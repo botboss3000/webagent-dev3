@@ -4,6 +4,7 @@
 
 import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
+import { createConfigForm, createConfigList, createTextRow } from '../components/config-rows/config-rows.js';
 
 const THEMES = [
   { value: 'light', label: 'Light', iconName: 'sun' },
@@ -90,38 +91,43 @@ function feedbackForm(onDone) {
 
 /* The sidebar footer's sign-in and create-account form for a signed-out visitor; a finished sign-in reloads. */
 function sidebarSignIn() {
-  const form = element('form', 'account-sign-in');
-  form.innerHTML = `<strong class="account-panel-label" data-title>Sign in</strong>
-    <label>Username <input name="username" autocomplete="username" required></label>
-    <label data-name hidden>Display name <input name="display_name" autocomplete="name" disabled></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-    <p class="account-sign-in-status" role="status"></p>
-    <button class="btn" type="submit" data-submit>Sign in</button>
-    <button class="btn account-sign-in-toggle" type="button" data-toggle>Create an account</button>`;
-  const $ = (selector) => form.querySelector(selector);
-  const status = $('.account-sign-in-status');
+  const box = element('div', 'account-sign-in');
+  const title = element('span', 'account-panel-label', 'Sign in');
+  box.append(title);
+  const list = createConfigList(box, { label: 'Sign in' });
   let register = false;
-  $('[data-toggle]').addEventListener('click', () => {
-    register = !register;
-    status.textContent = '';
-    $('[data-title]').textContent = register ? 'Create account' : 'Sign in';
-    $('[data-submit]').textContent = register ? 'Create account' : 'Sign in';
-    $('[data-toggle]').textContent = register ? 'Back to sign in' : 'Create an account';
-    $('[data-name]').hidden = !register;
-    $('[name=display_name]').disabled = !register;
-    $('[name=display_name]').required = register;
-    $('[name=password]').autocomplete = register ? 'new-password' : 'current-password';
-    $('[name=password]').minLength = register ? 8 : 0;
+  // The shared config form: its one button signs in (or creates the account) with the rows' values.
+  const form = createConfigForm(box, { saveLabel: 'Sign in', onSave: submit });
+  const username = createTextRow(list, { title: 'Username', stacked: true, key: 'username', form });
+  const name = createTextRow(list, { title: 'Display name', stacked: true, key: 'display_name', form });
+  const password = createTextRow(list, { title: 'Password', stacked: true, key: 'password', form });
+  username.control.autocomplete = 'username';
+  name.control.autocomplete = 'name';
+  name.row.hidden = true;
+  password.control.type = 'password';
+  password.control.autocomplete = 'current-password';
+  form.attach();
+  const save = form.element.querySelector('.ac-btn-primary');
+  // Enter in any field signs in, as on any sign-in form.
+  box.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target.matches('input') && !save.disabled) save.click();
   });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const submit = $('[data-submit]');
-    submit.disabled = true;
-    status.textContent = register ? 'Creating account…' : 'Signing in…';
-    try {
-      const data = new FormData(form);
-      const body = { username: String(data.get('username')).trim(), password: data.get('password') };
-      if (register) body.display_name = String(data.get('display_name')).trim();
+  const toggle = element('button', 'btn account-sign-in-toggle', 'Create an account');
+  toggle.type = 'button';
+  box.append(toggle);
+  toggle.addEventListener('click', () => {
+    register = !register;
+    title.textContent = register ? 'Create account' : 'Sign in';
+    save.textContent = register ? 'Create account' : 'Sign in';
+    toggle.textContent = register ? 'Back to sign in' : 'Create an account';
+    name.row.hidden = !register;
+    password.control.autocomplete = register ? 'new-password' : 'current-password';
+  });
+
+  async function submit(values) {
+    {
+      const body = { username: String(values.username || '').trim(), password: values.password || '' };
+      if (register) body.display_name = String(values.display_name || '').trim();
       const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' },
@@ -133,24 +139,18 @@ function sidebarSignIn() {
           : result.error || result.message || `Request failed (${response.status})`);
       }
       if (result.second_factor) {
-        status.textContent = '';
         const { secondStep } = await import('./sign-in/email-link.js');
         if (await secondStep(result.step, result.methods)) window.location.reload();
         return;
       }
       if (result.pending_approval) {
-        $('[name=password]').value = '';
-        status.textContent = 'Account created and waiting for administrator approval.';
-        return;
+        password.setValue('');
+        throw Error('Account created and waiting for administrator approval.');
       }
       window.location.reload();
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      submit.disabled = false;
     }
-  });
-  return form;
+  }
+  return box;
 }
 
 /**

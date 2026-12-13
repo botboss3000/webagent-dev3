@@ -52,14 +52,20 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'no sign-in screen');
     assert.notEqual(new URL(page.url()).hash, '#/chat', 'the visitor starts on the member start page');
-    assert.equal(await page.locator('#sidebar-nav').getByText('Session Management').count(), 0, 'no Session Management');
+    assert.equal(await page.locator('#sidebar-nav').getByText('Session Management').count(), 1, 'Session Management shows with no sessions');
+    assert.equal(await page.locator('#sidebar-nav').getByText('All sessions').count(), 1, 'All sessions shows with no sessions');
+    assert.equal(await page.locator('#sidebar-nav').getByText('Administrator', { exact: true }).count(), 0, 'no Administrator group for visitors');
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
     // At phone width the sidebar is a drawer: the visitor opens it to reach the sign-in form.
     if (viewport.name === 'phone') await page.click('#sidebar-button');
-    const form = page.locator('#account-panel form.account-sign-in');
-    await form.locator('[name=username]').fill('someone');
-    await form.locator('[name=password]').fill('wrong-password');
-    await form.locator('[data-submit]').click();
+    // The sign-in form is the shared config form with each heading stacked above its field.
+    const form = page.locator('#account-panel .account-sign-in');
+    assert.equal(await form.locator('.cfr-row.cfr-stacked').count(), 3, 'three stacked rows');
+    const inputs = form.locator('.cfr-row:not([hidden]) input');
+    await inputs.nth(0).fill('someone');
+    await inputs.nth(1).fill('wrong-password');
+    assert.equal(await inputs.nth(1).getAttribute('type'), 'password');
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
     await form.getByText('Incorrect username or password').waitFor();
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the panel form signs in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');

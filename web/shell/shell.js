@@ -273,14 +273,12 @@ function renderNav() {
     );
   }
 
-  // Session Management is for administrators; members and visitors see the rest of the same sidebar.
-  if (state.me?.is_admin) {
-    host.append(
-      navGroup('Session Management', [
-        { iconName: 'message', label: 'All sessions', href: '#/sessions' },
-      ]),
-    );
-  }
+  // Session Management and its All sessions row always show, for everyone, even with no sessions yet.
+  host.append(
+    navGroup('Session Management', [
+      { iconName: 'message', label: 'All sessions', href: '#/sessions' },
+    ]),
+  );
 
   syncAgentSidebar(state.agents);
   const link = (agent) => navItem({
