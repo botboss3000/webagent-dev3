@@ -35,6 +35,29 @@ rerun. Every queued job hits the same gap when the broker is busy (34–37 open 
 4. Update the `build_work` skill: "queued" names its reason in `queue`; there's no
    need to poll.
 
+## Shipped part: the whole queue held by an uncertain release
+
+Found 2026-12-13 after this spec was written. Its own release (`cc60768e`) and check
+`d4f63acb` sat queued for about an hour with no reason because release `6c749763`
+(`build_deploy`, task `remove-tier-model-lists`, another in-app session) lost its host
+authorization during `checking_api` after its containers were already replaced. It ended
+`uncertain` and, unadopted, held the whole queue (`_start_next` admits nothing while
+`_unresolved_releases()` is non-empty). `finish` still accepted new work, and the only
+place that named the hold, the UI publication refusal, never ran. The operator found it in
+the job receipts, confirmed the live containers ran its images, and adopted it; the queue
+moved at once.
+
+Shipped in broker task `queue-held-visibility` (job `7504b40b`):
+
+- every queued job's `waiting_reason` names the holding release (job, task, owning
+  session) and the reconcile call, and the reason is dropped when the hold clears;
+- `finish` and `check` replies carry `queue_held_by`; `maintenance` `status` returns
+  `held_by` with `serving` (the release's images are the ones running now);
+- any administrator may reconcile another session's holding release, only with that
+  call's approved host lease, and the broker leaves a board note on the release's task.
+
+Items 1–4 above remain open for ordinary queue waits.
+
 ## Acceptance
 
 - Broker test: with one check slot held by a running job, a second job's status carries

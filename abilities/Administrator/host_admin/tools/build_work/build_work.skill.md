@@ -243,10 +243,14 @@ before any deployment is reopened with `reopen`, which keeps its draft and claim
 only within the broker's grace window); do not restart it with a new `broker_id`. Edits to such a task are refused with the reopen instruction, so reopen it rather than begin again.
 
 An uncertain release whose effects started holds the whole release queue until it is
-reconciled, and as an administrator you can reconcile your own: `reconcile` with
+reconciled. You see it as `queue_held_by` on a `finish` or `check` reply, as a queued job's
+`waiting_reason`, or as `held_by` in `maintenance` `status`, which adds `serving`. As an
+administrator you can reconcile it, your own or another session's (that one needs your
+user's approval of the call, and its task gets a note): `reconcile` with
 `adopt` verifies the release already serving and promotes its exact checked source (or
 accepts it as the queue base while the checkout still conflicts), and
-`mark_not_installed` closes a hot UI release whose assets never went live. Neither
+`mark_not_installed` closes a hot UI release whose assets never went live. Pick `adopt`
+when `serving` is true; for a hot UI release with `serving` false, `mark_not_installed`. Neither
 rebuilds, restores or rolls back; backend recovery and a checkout you do not own stay
 with the local operator.
 
