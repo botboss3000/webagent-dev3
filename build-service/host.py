@@ -5266,6 +5266,8 @@ class Broker:
         hold = {"job_id": job["job_id"], "task_id": item.get("task_id") or job.get("task_id"),
                 "session": task_session(item), "operation": job.get("operation"),
                 "finished_at": job.get("finished_at"), "reason": job.get("reason", ""),
+                "hot": job.get("operation") in HOT_OPERATIONS,
+                "waiting": sum(other["status"] == "queued" for other in self.jobs.values()),
                 "next": str(self._unresolved_release_error(current))}
         if serving:
             hold["serving"] = self._runtime_release_matches(job)
@@ -5522,11 +5524,11 @@ class Broker:
             raise ValueError("UI test IDs are FILE or FILE::exact test name")
         path, _, name = value.partition("::")
         path = path if path.startswith("v3/") else "v3/" + path
-        # A node test (.cjs) cannot be picked, but the full ui_test run (ui_tests omitted) runs it; say so.
-        if path.endswith(".cjs") and path.startswith(UI_SOURCE_PREFIXES):
-            raise ValueError("ui_tests picks only .mjs or .js test files; " + value + " is a node test that the full "
-                             "ui_test check runs: omit ui_tests to run it")
-        if (not path.startswith(UI_SOURCE_PREFIXES) or ".." in Path(path).parts or not path.endswith((".mjs", ".js"))
+        # A node test (.test.cjs) is picked as a whole file; it has no per-test name filter.
+        if path.endswith(".test.cjs") and _:
+            raise ValueError("A node test file runs whole: pick " + path.removeprefix("v3/") + " without ::name")
+        if (not path.startswith(UI_SOURCE_PREFIXES) or ".." in Path(path).parts
+                or not path.endswith((".mjs", ".js", ".test.cjs"))
                 or (_ and not 1 <= len(name.strip()) <= 300)):
             raise ValueError("UI test IDs are FILE or FILE::exact test name under web/ or ui/: " + value)
         return path, (name.strip() if _ else None)
@@ -6598,7 +6600,11 @@ class Broker:
         # promotion remains conflicted; never replay its external effects.
         try:
             # A health-check phase is recorded only after both replacements started.
-            if (not job.get("isolated") or job["status"] != "uncertain" or job.get("phase") not in ADOPTABLE_PHASES
+            # A hot UI release interrupted while its served files were checked is adoptable too:
+            # the asset-snapshot, health and served-bytes checks below still decide.
+            adoptable = (job.get("phase") in ADOPTABLE_PHASES
+                         or job.get("hot_assets") and job.get("phase") == "checking_ui")
+            if (not job.get("isolated") or job["status"] != "uncertain" or not adoptable
                     or job.get("phase") == "promoting_checkout" and not job.get("effects_started")):
                 return False
             candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
@@ -8142,6 +8148,12 @@ class Broker:
                 return self._mark_not_installed(args["job_id"])
             if name == "v3_build_cancel":
                 return self._cancel_job(args, trusted, workspace)
+            if name == "v3_build_reconcile":
+                # The Builds page's reconcile button: the same bounded session reconcile agents use.
+                if set(args) - {"job_id", "reconcile", "reason", "request_id"}:
+                    raise ValueError("unsupported reconcile argument")
+                self._dashboard_cache = None
+                return self._session_reconcile(args, trusted, workspace)
             if name == "v3_build_retention_clearance":
                 if (not trusted.get("local_caller") or trusted["user_id"] not in scheduler_module.LOCAL_OPERATORS
                         or workspace != LOCAL_WORKSPACE):
@@ -8216,6 +8228,8 @@ class Broker:
                     view["started_at"] = job.get("started_at")
                     view["finished_at"] = job.get("finished_at")
                     view["phase_history"] = job.get("phase_history", [])[-32:]
+                    if job["status"] == "queued" and job.get("waiting_reason"):
+                        view["waiting_reason"] = job["waiting_reason"]
                     if job["operation"] in HOT_OPERATIONS:
                         legacy_tests = {"status": "not_required",
                             "summary": "Compatible assets/plugin; no core Rust build required"}
@@ -8244,6 +8258,7 @@ class Broker:
                 value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                         "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                         "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
+                        "queue_hold": self._queue_hold(serving=True),
                         "containers": containers, "synchronization": self._sync_report(live, live, ()),
                         "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot()}
                 self._dashboard_cache = (time.monotonic(), value)

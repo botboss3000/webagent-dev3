@@ -1009,7 +1009,7 @@ class QueueHoldTests(unittest.TestCase):
         now=time.time();uncertain={"job_id":"held-release","status":"uncertain","isolated":True,"effects_started":True,
             "operation":"build_deploy","created_at":now-60,"finished_at":now,"reason":"host job authorization expired",
             "workspace":workspace or self.workspace,"task_id":"tier-lists","user_id":"admin-user"}
-        queued={"job_id":"waiting-docs","status":"queued","operation":"plugin_deploy","created_at":now}
+        queued={"job_id":"waiting-docs","status":"queued","operation":"plugin_deploy","created_at":now,"user_id":"admin-user"}
         self.broker.jobs.update({j["job_id"]:j for j in (uncertain,queued)})
         return uncertain,queued
     def as_app(self,administrator,workspace=None,lease=True):
@@ -1078,3 +1078,34 @@ class QueueHoldTests(unittest.TestCase):
         self.assertIn("cannot start",result["next"]);self.assertEqual(result["queue_held_by"]["job_id"],"held-release")
         rows=json.dumps(self.broker.detail_page(self.broker.jobs["waiting-docs"],"phases"))
         self.assertIn("queue held by uncertain release held-release",rows)
+
+    def test_builds_dashboard_carries_the_hold_and_each_queued_jobs_reason(self):
+        self.hold();self.as_app(True);self.broker._start_next()
+        with patch.object(self.broker,"_runtime_release_matches",return_value=True):
+            value=self.call("v3_build_dashboard",{})
+        hold=value["queue_hold"]
+        self.assertEqual((hold["job_id"],hold["serving"],hold["hot"],hold["waiting"]),("held-release",True,False,1))
+        waiting=next(j for j in value["jobs"]if j["job_id"]=="waiting-docs")
+        self.assertIn("held-release",waiting["waiting_reason"])
+    def test_builds_page_reconcile_uses_the_session_reconcile_bounds(self):
+        owner=str(uuid.uuid4());self.hold(workspace=owner);self.as_app(True)
+        with self.assertRaisesRegex(ValueError,"unsupported reconcile argument"):
+            self.call("v3_build_reconcile",{"job_id":"held-release","task_id":"x"})
+        with patch.object(self.broker,"_adopt_verified_release",return_value={"status":"completed"}),\
+             patch.object(self.broker.scheduler.board,"call"):
+            self.assertEqual(self.call("v3_build_reconcile",{"job_id":"held-release","reconcile":"adopt",
+                "reason":"adopted from the Builds page"})["status"],"completed")
+    def test_hot_release_interrupted_while_checking_ui_is_adoptable_when_served(self):
+        uncertain,_=self.hold()
+        uncertain.update(operation="plugin_deploy",hot_assets=True,phase="checking_ui",inputs_sha256="d"*64,
+                         images={"api":"a","loop":"l"},changed_paths=["v3/config/web/chat/chat-header.json"])
+        folder=self.broker.state/"held-release";folder.mkdir(parents=True,exist_ok=True)
+        (folder/"candidate.tar").write_bytes(b"candidate")
+        runner=self.broker.runner
+        with patch.object(fixtures.host,"context_digest",return_value=("d"*64,)),\
+             patch.object(runner,"current_asset_id",return_value="held-release",create=True),\
+             patch.object(runner,"healthy",return_value=True,create=True),\
+             patch.object(runner,"verify_ui",return_value=None,create=True):
+            self.assertTrue(self.broker._runtime_release_matches(uncertain))
+            uncertain["hot_assets"]=False
+            self.assertFalse(self.broker._runtime_release_matches(uncertain))

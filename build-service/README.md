@@ -1157,8 +1157,13 @@ clears. `finish` and `check` replies, and `status` of a queued job (whose `next`
 cannot start, and whose `detail=phases` row shows the reason), carry the same detail as
 `queue_held_by`; reconcile refusals name the holding or newer release and the next step; and
 `maintenance` `status` returns it as `held_by` with `serving`: whether that release's
-images are the ones running now (the adopt check, read-only). `serving: true` means
-`adopt`; for a hot UI release with `serving: false`, `mark_not_installed`.
+images are the ones running now (the adopt check, read-only). A hot UI release interrupted in `checking_ui` is adoptable too when its asset
+snapshot is the active one and its changed files are served as recorded. `serving: true` means
+`adopt`; for a hot UI release with `serving: false`, `mark_not_installed`. The Builds
+page gets the same block as `queue_hold` in `v3_build_dashboard` (plus `hot` and the count
+of `waiting` jobs, and each queued job's `waiting_reason`), and its reconcile button calls
+`v3_build_reconcile` `{job_id, reconcile, reason, request_id}`, which applies the same
+bounds as `build_work` `reconcile`.
 
 Any other orphaned task keeps its claims until its owner or an administrator
 runs `take_over` (any time, no stall wait; the reply carries `warning` when the
