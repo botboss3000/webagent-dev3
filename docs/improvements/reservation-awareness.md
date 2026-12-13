@@ -110,7 +110,7 @@ reservation system to notify each other that that file is being used elsewhere".
   and has no promotion conflict, proceed without asking (report the drift in the result),
   and keep a `proceed` valid until the drift set changes.
 - **i. An orphaned task's claims block docs edits.** The same session's edit `send-anim-imp-1`
-  to `docs/improvements/session-42594818-tool-friction.md` was queued behind task
+  to `docs/improvements/archive/session-42594818-tool-friction.md` was queued behind task
   `friction-docs-redo`, an orphaned task (no live owner session), so it could not be applied
   and the spec was written to a new file instead. Fix: release an orphaned task's claims
   (or let a waiter take over) after a timeout, and name the orphan state in the refusal.

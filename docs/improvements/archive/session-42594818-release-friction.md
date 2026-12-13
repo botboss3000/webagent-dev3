@@ -1,5 +1,7 @@
 # Session 42594818: release recovery friction (r18-r20)
 
+**Archived 2026-12-13.** Every item is done: 1 (`6f5fe6a0`), 2 (`81f0659c`), 3 and 8 and 14 (no build needed), 4 (`c51df470`), 5 (`425d72ee`), 6 (`425d72ee`, stale-image rebuild), 7 (`a447de4a`), 9-12 (`2dadb2c4`), 13 (`65d3d4a6`), 15 (`7819eea6`), 16 (`7f7fac37`), 17 (`06bc187b`), 18-19 (`0c761530`), 20 (`7f1ffb64`).
+
 Follows items 1-15 in [session-42594818-tool-friction](session-42594818-tool-friction.md).
 Kept in its own file because new drafts start from the source checkout, which
 lacked that spec's items 12-15 (deployed by `140025c6`, checkout promotion
@@ -169,4 +171,4 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Release lane:** Rust (task list tool schema and refusal) + test.
 
 ---
-Index: [docs/index.md](../index.md)
+Index: [docs/index.md](../../index.md)
