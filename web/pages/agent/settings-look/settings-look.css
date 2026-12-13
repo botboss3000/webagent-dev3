@@ -9,7 +9,7 @@
   --look-radius: calc(22px * var(--radius-scale, 1));
   --look-radius-sm: calc(16px * var(--radius-scale, 1));
   --look-pad: 22px;
-  --look-gap: 20px;
+  --look-gap: 36px;
   --look-card-bg: var(--bg-elev);
   --look-card-ring: color-mix(in oklab, var(--border) 60%, transparent);
   --look-card-shadow: 0 20px 50px -34px rgba(var(--shadow-rgb), calc(0.55 * var(--shadow-strength, 1))),
@@ -86,13 +86,9 @@
 .agent-look .look-hero-actions:empty { display: none; }
 
 /* ── Cards ────────────────────────────────────────────────────────── */
-.agent-look .look-card {
-  min-width: 0;
-  padding: var(--look-pad) var(--look-pad) calc(var(--look-pad) - 6px);
-  border-radius: var(--look-radius);
-  background: var(--look-card-bg);
-  box-shadow: var(--look-card-shadow);
-}
+/* A section is open: its heading sits on the page, and each item in it (a table,
+   a list, a picker) is the one box. Nothing is boxed inside another box. */
+.agent-look .look-card { min-width: 0; }
 .agent-look .look-card + .look-card { margin-top: var(--look-gap); }
 .agent-look .look-card-head {
   display: flex;
@@ -135,11 +131,47 @@
 .agent-look .look-main > p:empty { display: none; }
 
 /* ── Shared rows inside a card: rounder lists, roomier rows, readable hints ─ */
-.agent-look .look-card .ac-list {
-  border-color: var(--look-card-ring);
+.agent-look .look-card .ac-list:not(.ac-list .ac-list),
+.agent-look .look-card .model-bridge-computers,
+.agent-look .look-card .agent-context-composition,
+.agent-look .look-card .member-policy-selector {
+  border: 0;
   border-radius: var(--look-radius-sm);
   background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
 }
+.agent-look .look-card .model-bridge-computers { padding: 14px 16px; }
+/* Wrappers that used to draw a card around an item only hold it now. */
+.agent-look .look-card-body .card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* The ability register is one list: its outer page shell is the box. */
+.agent-look .ab-register-card .look-card-body > .spl-shell {
+  padding: 8px 14px 14px;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+}
+/* The models table's header row draws no line across its top. */
+.agent-look .ac-saved-head { border-top: 0; }
+/* The provider's model list runs borderless, edge to edge, inside the provider box:
+   its row drops the side padding and the chevron slot, and lines split filters,
+   search and results. */
+.agent-look .look-card .ac-model-cfg-model { padding: 4px 0 0; }
+.agent-look .look-card .ac-model-cfg-model::before { display: none; }
+.agent-look .look-card .ac-model-config .ac-model-search-wrap {
+  border: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+  border-radius: 0;
+  background: transparent;
+}
+.agent-look .look-card .ac-model-search-wrap .ac-model-cap-filters { padding: 10px 14px 4px; }
+.agent-look .look-card .ac-model-search-wrap .ac-model-search-field { border-bottom-color: var(--look-card-ring); }
+.agent-look .look-card .ac-model-search-wrap .ac-model-search-field > .ac-input { padding-left: 14px; }
 .agent-look .look-card .ac-hint { color: var(--look-muted); }
 .agent-look .ac-btn { border-radius: var(--r-pill); }
 .agent-look .ac-btn-primary { font-weight: 600; }
@@ -153,6 +185,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
   overflow: visible;
 }
 .agent-look .look-jobs .ac-list.look-job-list > * + * { border-top: 0; }
@@ -160,8 +193,8 @@
   align-content: flex-start;
   padding: 14px;
   border-radius: var(--look-radius-sm);
-  background: color-mix(in oklab, var(--bg-tint) 70%, var(--look-card-bg));
-  box-shadow: 0 0 0 var(--border-width, 1px) var(--look-card-ring);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
 }
 .agent-look .look-jobs .look-job-list .ac-ability-name { font-size: 14px; }
 .agent-look .look-jobs .look-job-list .ac-ability-desc { margin-left: 0; font-size: 12.5px; }
@@ -169,7 +202,8 @@
 .agent-look .look-jobs .look-job-list .ac-input { border-radius: 12px; }
 /* A job given its own model, not the Default, is ringed in the accent. */
 .agent-look .look-jobs .look-job-list > .ac-ability-row[data-picked] {
-  box-shadow: 0 0 0 calc(var(--border-width, 1px) * 1.5) color-mix(in oklab, var(--accent) 45%, transparent);
+  box-shadow: 0 20px 50px -34px rgba(var(--shadow-rgb), calc(0.55 * var(--shadow-strength, 1))),
+    0 0 0 calc(var(--border-width, 1px) * 1.5) color-mix(in oklab, var(--accent) 45%, transparent);
 }
 .agent-look .look-jobs-group + .look-jobs-group { margin-top: 18px; }
 .agent-look .look-jobs-label {
@@ -195,11 +229,10 @@
 /* ── Phone ────────────────────────────────────────────────────────── */
 @container agent-look (max-width: 640px) {
   /* A query can't restyle its own container, so the narrow sizes go on its children. */
-  .agent-look > * { --look-pad: 14px; --look-gap: 14px; --look-radius: calc(18px * var(--radius-scale, 1)); }
+  .agent-look > * { --look-pad: 14px; --look-gap: 28px; --look-radius: calc(18px * var(--radius-scale, 1)); }
   .agent-look .look-hero { margin: 2px 0 16px; }
   .agent-look .look-lead { font-size: 14.5px; }
   .agent-look .look-card-title { font-size: 26px; }
-  .agent-look .look-card { padding-top: 16px; }
 }
 
 /* The side column is too narrow for the context readout's two halves or the level
