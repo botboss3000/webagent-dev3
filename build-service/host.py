@@ -1781,6 +1781,30 @@ def unittest_failures(text):
         found.append(name+" (import failed)"if where.startswith("unittest.")else where)
     return sorted(set(found))
 
+# Collapse runs of control bytes or escaped bytes (a printed tar blob) so one test cannot fill the job log.
+def readable_log(text):
+    text=re.sub(r"((?:\\x[0-9a-f]{2})|[\x00-\x08\x0b-\x1f\x7f])\1{7,}",lambda m:"[%r x %d]"%(m[1],len(m[0])//len(m[1])),text)
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]",lambda m:"\\x%02x"%ord(m[0]),text)
+
+# Each failed test's own traceback block from `python -m unittest -v` output, keyed like unittest_failures.
+def unittest_failure_blocks(text,limit=1200):
+    blocks={}
+    for part in re.split(r"^={20,}$",text,flags=re.M)[1:]:
+        part=re.split(r"^-{20,}\nRan \d+ tests?",part,flags=re.M)[0]
+        head=re.match(r"\s*(?:FAIL|ERROR): (\S+) \(([^)]+)\)",part)
+        if not head:continue
+        key=head[1]+" (import failed)"if head[2].startswith("unittest.")else head[2]
+        body=readable_log(part.strip())
+        blocks.setdefault(key,body if len(body)<=limit else body[:200]+"\n...\n"+body[-(limit-205):])
+    return blocks
+
+# The failure text for a python_test check: new failures' tracebacks first, then short tails of pre-existing ones.
+def python_failure_report(output,new,known,budget=3000):
+    blocks=unittest_failure_blocks(output);parts=[blocks[n]for n in new if n in blocks]
+    if not parts:return readable_log(output[-budget:])
+    parts+=["(also failing on published source) "+blocks[n][-300:]for n in known if n in blocks]
+    return "\n\n".join(parts)[:budget]
+
 def rerun_report(job,jobs,limit=30):
     """Tests a release saw fail and then pass when re-run alone, each with how many of the last `limit`
     releases needed that; None when no test needed it."""
@@ -4991,7 +5015,8 @@ class Broker:
                 hits[path] = ("same_folder", None)
                 continue
             stems = {name.rsplit("/", 1)[-1], name.rsplit("/", 1)[-1].split(".")[0]}
-            for source in own:
+            # Build-service source names nearly every app path, so its edits never count as reading one.
+            for source in (s for s in own if not s.startswith("v3/build-service/")):
                 body = task_files[source][1][:262144]
                 if any(len(stem) >= 4 and stem.encode() in body for stem in stems):
                     hits[path] = ("referenced_by_task_edit", source.removeprefix("v3/"))
@@ -5013,8 +5038,9 @@ class Broker:
             if source:
                 row["referenced_by"] = source
             rows.append(row)
-        return {"status": "base_behind_release", "total": len(hits), "files": rows,
-                "releases": sorted(releases.values(), key=lambda row: row["finished_at"] or 0),
+        ordered = sorted(releases.values(), key=lambda row: row["finished_at"] or 0)
+        return {"status": "base_behind_release", "total": len(hits), "files": rows[:10],
+                "releases_total": len(ordered), "releases": ordered[-5:],
                 "guidance": ("This task's base is behind a promoted release that changed files it likely reads but did not edit. "
                              "Preflight/synchronization compares checkout vs deployed release, not this task's base. "
                              "Begin a new task from the current release and reapply this task's edits (or copy the changed files), "
@@ -5533,12 +5559,14 @@ class Broker:
             existing = [t for t in targets if "v3/tests/" + t.split(".")[0] + ".py" in live]
             known = sorted(set(failed) & set(unittest_failures(run(published, existing)[0]))) if existing else []
         new = sorted(set(failed) - set(known))
+        blocks = unittest_failure_blocks(output)
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
-                                     "new_failures": new, "failing_on_published_too": known}
+                                     "new_failures": new, "failing_on_published_too": known,
+                                     "published_failure_errors": {n: blocks[n][-300:] for n in known if n in blocks}}
         summary = "Python tests: ran %s; %d new failure(s)%s" % (ran[-1] if ran else "?", len(new),
                   "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
         if new:
-            error = RuntimeError(summary + ": " + ", ".join(new) + "\n" + output[-3000:]); error.failed_tests = new
+            error = RuntimeError(summary + ": " + ", ".join(new) + "\n" + python_failure_report(output, new, known)); error.failed_tests = new
             raise error
         return summary
 

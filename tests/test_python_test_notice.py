@@ -1,0 +1,74 @@
+import importlib.util
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+PATH = Path(__file__).resolve().parents[1] / "build-service/host.py"
+spec = importlib.util.spec_from_file_location("python_test_notice_host", PATH)
+host = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(host)
+
+SEP = "=" * 70
+DASH = "-" * 70
+
+
+def block(kind, name, where, body):
+    return "%s\n%s: %s (%s)\n%s\n%s\n" % (SEP, kind, name, where, DASH, body)
+
+
+LOG = ("test_a ... ok\n"
+       + block("ERROR", "test_old", "test_mod.Old.test_old",
+               "Traceback (most recent call last):\nValueError: release mount input unavailable")
+       + block("FAIL", "test_new", "test_mod.New.test_new",
+               "Traceback (most recent call last):\nAssertionError: None != 'reason'\n" + "\\x00" * 2000)
+       + DASH + "\nRan 3 tests in 0.1s\n\nFAILED (failures=1, errors=1)\n")
+
+
+class FailureNoticeTests(unittest.TestCase):
+    def test_new_failure_error_comes_first_and_binary_runs_collapse(self):
+        report = host.python_failure_report(LOG, ["test_mod.New.test_new"], ["test_mod.Old.test_old"])
+        self.assertTrue(report.startswith("FAIL: test_new"))
+        self.assertIn("AssertionError: None != 'reason'", report)
+        self.assertIn("x 2000]", report)
+        self.assertNotIn("\\x00\\x00\\x00\\x00", report)
+        self.assertLess(report.index("test_new"), report.index("release mount input unavailable"))
+        self.assertIn("(also failing on published source)", report)
+        self.assertLessEqual(len(report), 3000)
+
+    def test_raw_control_bytes_are_escaped(self):
+        self.assertEqual(host.readable_log("a\x00b"), "a\\x00b")
+        self.assertIn("x 50]", host.readable_log("\x00" * 50))
+
+    def test_without_blocks_the_log_tail_is_used(self):
+        self.assertEqual(host.python_failure_report("boom", ["x"], []), "boom")
+
+
+SERVICE = next(c for c in vars(host).values() if isinstance(c, type) and hasattr(c, "_base_behind_report"))
+
+
+class BaseBehindTests(unittest.TestCase):
+    def report(self, task_files, live_extra):
+        base = {"v3/web/a.js": ("f", b"old")}
+        live = {**base, **live_extra}
+        blobs = {"live": live, "base": base, "task": {**base, **task_files}}
+        me = types.SimpleNamespace(jobs={}, _job_promoted=lambda job: False)
+        with patch.object(host.release, "entries", side_effect=lambda blob, digest: blobs[blob]), \
+                patch.object(host.release, "inspection_path", return_value=False):
+            return SERVICE._base_behind_report(me, "live", "base", "task", list(task_files))
+
+    def test_file_list_is_capped_with_the_total(self):
+        changed = {"v3/web/x%d.js" % i: ("f", b"new") for i in range(30)}
+        result = self.report({"v3/web/a.js": ("f", b"edit")}, changed)
+        self.assertEqual(result["total"], 30)
+        self.assertEqual(len(result["files"]), 10)
+        self.assertEqual(result["releases_total"], 0)
+
+    def test_build_service_edits_do_not_match_app_paths_by_name(self):
+        task = {"v3/build-service/host.py": ("f", b"serves chat.css and panel.js")}
+        result = self.report(task, {"v3/web/chat/chat.css": ("f", b"new")})
+        self.assertIsNone(result)
+
+
+if __name__ == "__main__":
+    unittest.main()
