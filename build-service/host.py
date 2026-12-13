@@ -6747,8 +6747,13 @@ class Broker:
             shown = "".join(patch.splitlines(True)[:40]) + "... new file, %d lines in all (file_read shows the rest)\n" % result["write_receipt"]["lines_after"]
         else:
             shown = patch
-        result["diff"] = shown[:16000]
-        result["diff_truncated"] = len(shown) > 16000
+        # Keep the echoed diff well inside the agent's 8 KB result preview so the new inputs digest stays visible.
+        if len(shown) > 4000:
+            shown = shown[:4000] + "\n... diff cut at 4000 of %d characters (build_work review or file_read shows the rest)\n" % len(shown)
+            result["diff_truncated"] = True
+        else:
+            result["diff_truncated"] = False
+        result["diff"] = shown
         result["task_created"] = created
         checking = [j["job_id"][:8] for j in self.jobs.values() if j.get("operation") == "check"
                     and j.get("task_id") == task_id and j["status"] in ("queued", "running") and self._owned(j, trusted, workspace)]

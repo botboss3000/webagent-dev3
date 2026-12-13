@@ -144,6 +144,16 @@ class TaskFileTests(unittest.TestCase):
         self.assertIn({"path":"v3/docs/long.md","added":900,"removed":0},review["files"])
         self.assertTrue(review["diff_truncated"]);self.assertLess(len(json.dumps(review)),8000)
 
+    def test_a_long_rewrite_echoes_a_short_diff_and_keeps_the_digest(self):
+        read=self.read("long-write-01")
+        first=self.call("file_write", {"task_id":"long-write-01","path":"docs/long.md","content":"".join("old line %d\n" % n for n in range(400)),
+            "request_id":"long-write-a","expected_inputs_sha256":read["workspace_inputs_sha256"]})
+        result=self.call("file_write", {"task_id":"long-write-01","path":"docs/long.md","content":"".join("new line %d\n" % n for n in range(400)),
+            "request_id":"long-write-b","mode":"replace","expected_inputs_sha256":first["workspace_inputs_sha256"]})
+        self.assertTrue(result["diff_truncated"]);self.assertIn("diff cut at 4000",result["diff"])
+        self.assertEqual(result["workspace_inputs_sha256"],self.read("long-write-01")["workspace_inputs_sha256"])
+        self.assertLess(len(json.dumps(result)),8000)
+
     def test_search_reads_mjs_and_refuses_an_unsupported_file_type(self):
         self.runner.blob = context(extra={
             "v3/web/shell/shell.browser.test.mjs": "runShell('bubbles');\nrunShell('toolbar');\n",
