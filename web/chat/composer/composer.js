@@ -191,7 +191,8 @@ async function applySurface(surface, profile) {
   // The gap between the bar and the panel's edges.
   surface.style.margin = pxBox(spec.margin_px);
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
-  void paintSurface(surface, spec, profile);
+  // The painter writes padding only as one number; a four-sided padding is set again after it.
+  void paintSurface(surface, spec, profile).then(() => { surface.style.padding = pxBox(spec.padding_px); });
   // Every rendered control is painted: its own surface block, else the transparent default.
   // The zones' controls too: they are painted like the bar's.
   // A control's own surface wins, then buttons.style, then the coded default.
