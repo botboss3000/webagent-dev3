@@ -46,6 +46,9 @@
   },
   "desktop": {},
   "mobile": {
+    "controls": {
+      "default": { "space_px": 16, "space_px_coarse": 11 }
+    },
     "rows": [
       { "left": ["sidebar"], "center": [], "right": ["session-title"] },
       { "left": [], "center": [], "right": [] },
