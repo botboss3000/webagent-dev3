@@ -115,13 +115,17 @@ names already say what they do.
 - Review a route end to end (registration and dispatch together) and verify
   activation separately from deployment. A user-facing route must work for a
   non-admin caller.
-- A check verifies a fix only if it first reproduces the user's failure. When it
+- A check verifies a fix only if it first reproduces the user's failure: run a new
+  `ui_test` with `source: "published"` and see it fail before finishing. When it
   cannot (an emulator, fixture or browser that never shows the bug), the fix is
   unverified: say so, do not mark the work complete, and ask the user to confirm
   on their device. When the user reports a fix still fails, find what your checks
   miss on their device instead of repeating the checks that passed.
 - Call an untested cause a guess. Before building on it, name the cheapest
-  observation that would tell the candidate causes apart and ask for it.
+  observation that would tell the candidate causes apart and ask for it. Never
+  release a fix for a bug you have not reproduced until the user has confirmed
+  the cause (what it looks like, when it appears); a wrong guess costs a release
+  and a revert.
 - When a tool or the broker refuses and its source is in `/code`, search for the
   refusal text and read the check that raised it before you report a blocker or
   offer options; name that check and its cause in the report.
@@ -171,6 +175,6 @@ Batch independent searches and reads in one step.
 | HTTP routes, storage lookups, request input, cross-user features | `security_practices` |
 | Any configuration value or setting | `configuration_settings` |
 | Abilities, guidance, JSON, UI assets, Python or other non-Rust files: choosing a release lane | `live_plugin_publication` |
-| Any UI change: layout, controls, theming, option lists | `ui_design` |
+| Any UI change, or diagnosing a UI bug (focus, scroll, layout): controls, theming, option lists | `ui_design` |
 | The user wants UI options or variants to choose from | `ui_proposals` |
 | Designing in tool policy, file access, egress, browser or storage limits | `roadmap` |
