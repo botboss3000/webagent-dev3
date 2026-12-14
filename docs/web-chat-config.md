@@ -80,8 +80,8 @@ card therefore publishes one value, `--card-inset` (`setCardInset` in `appearanc
 of its `padding_px` and the reach of an inward outline (negative `offset_px`: the outline's width plus
 the offset), plus the border width. `chat.css` moves the header's top and sides and the
 composer's sides and bottom in by it, so title, header divider and composer bar never touch the
-border or the frame line, on the column, the phone page and the widget alike. A card with neither
-padding nor an inward outline sets no value and keeps the edge-to-edge placement.
+border or the frame line, on the column, the phone page and the widget alike. A border heavier than a hairline (over 1 px) with no padding or outline gets a minimum 8 px gap; a card
+with none of these sets no value and keeps the edge-to-edge placement.
 
 ## Colour is the component's, a style is structure
 

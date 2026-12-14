@@ -334,15 +334,18 @@ export async function paintFrame(host, frame, agentStyles) {
 /* The room the card keeps clear inside its edge: its own padding or an inward outline (the
    inset frame line), whichever reaches further, plus the border. The header and composer sit
    on the card absolutely, so they ignore its padding; chat.css moves them in by this one value
-   on every layout (column, phone page, widget). A plain card with no padding or outline keeps
-   the edge-to-edge placement. */
+   on every layout (column, phone page, widget). A plain card with no padding, no inward outline and at most a hairline border keeps
+   the edge-to-edge placement; a heavier border gets a minimum 8 px gap. */
+const CARD_GAP = 8;
 function setCardInset(card) {
   const style = getComputedStyle(card);
   const px = (value) => parseFloat(value) || 0;
   const outline = style.outlineStyle !== 'none' && px(style.outlineWidth) > 0 && px(style.outlineOffset) < 0
     ? px(style.outlineWidth) - px(style.outlineOffset) : 0;
-  const room = Math.max(px(style.paddingLeft), px(style.paddingTop), outline);
-  if (room > 0) card.style.setProperty('--card-inset', `${Math.round((room + px(style.borderTopWidth)) * 10) / 10}px`);
+  const border = px(style.borderTopWidth);
+  // A border heavier than a hairline gets a minimum gap too, so the title and divider never touch it.
+  const room = Math.max(px(style.paddingLeft), px(style.paddingTop), outline, border > 1 ? CARD_GAP : 0);
+  if (room > 0) card.style.setProperty('--card-inset', `${Math.round((room + border) * 10) / 10}px`);
   else card.style.removeProperty('--card-inset');
 }
 
