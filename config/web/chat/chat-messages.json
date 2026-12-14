@@ -21,6 +21,7 @@
       }
     },
     "agent": {
+      "max_width_pct": null,
       "tail_corner_px": null,
       "tail_at": null,
       "tail": false,
