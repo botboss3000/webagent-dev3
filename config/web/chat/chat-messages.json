@@ -8,6 +8,7 @@
     "fade_top_px": 24,
     "fade_bottom_px": 64,
     "user": {
+      "edge_px": null,
       "tail_corner_px": null,
       "tail_at": null,
       "tail": false,
