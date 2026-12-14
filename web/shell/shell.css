@@ -542,6 +542,17 @@ body.sidebar-collapsed #sidebar-toggle {
     display: none;
   }
 
+  /* The drawer sits above the page's own floating chrome — the sessions search panel and bulk
+     bar (z 40–90), the file manager's selection bar, and the page-compat overlays (z 1000) — and
+     below modals, tooltips and the widget windows, so a page's popover can never paint over it. */
+  #sidebar {
+    z-index: 1500;
+  }
+
+  #sidebar-backdrop {
+    z-index: 1490;
+  }
+
   body.sidebar-collapsed #sidebar {
     width: min(280px, calc(100vw - 60px));
   }
@@ -688,6 +699,9 @@ body.chat-hidden #chat-divider {
   /* The stage the chat view is positioned over. */
   .shell-body {
     position: relative;
+    /* The space between the two views while they travel: the strip puts this much backdrop
+       between the card leaving and the card arriving. shell.js reads it for the drag. */
+    --view-gap: 20px;
   }
 
   /* The content panel paints the page it always did, now inside its clipped corners. Its
@@ -727,19 +741,35 @@ body.chat-hidden #chat-divider {
   }
 
   /* The switch (shell.js): each view parks across its own screen edge — the content panel to
-     the left, the chat to the right — so entering and leaving use the same two positions. */
+     the left, the chat to the right — a gap away from the other, shrunk and faded toward the
+     backdrop, so a view leaving shrinks and dims and the one arriving grows back into place. */
   #content.is-view-left {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - var(--view-gap))) scale(0.94);
+    opacity: 0.45;
   }
 
   #chat-view.is-view-right {
-    transform: translateX(100%);
+    transform: translateX(calc(100% + var(--view-gap))) scale(0.94);
+    opacity: 0.45;
   }
 
   .shell-body.is-view-sliding > #content,
   .shell-body.is-view-sliding > #chat-view {
-    transition: transform var(--view-slide-ms, 260ms) var(--view-slide-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
-    will-change: transform;
+    transition:
+      transform var(--view-slide-ms, 260ms) var(--view-slide-ease, cubic-bezier(0.2, 0.8, 0.2, 1)),
+      opacity var(--view-slide-ms, 260ms) var(--view-slide-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+    will-change: transform, opacity;
+  }
+
+  /* The drawers take the active view's corners inline (fitDrawerToCard): the content panel's
+     25 px, or the shown agent's chat card radius. These are the phone defaults so a frame that
+     cannot be measured never leaves the drawer square; the fit overrides them when it can. */
+  #sidebar {
+    border-radius: 25px 0 0 25px;
+  }
+
+  #sidebar-backdrop {
+    border-radius: 25px;
   }
 }
 

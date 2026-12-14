@@ -135,7 +135,10 @@ function closeMenu() {
    rounded ancestor would give; the two must stay one mechanism if a card ever gains a margin. */
 function fitDrawerToCard(card) {
   const rect = card?.getBoundingClientRect();
-  const radius = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
+  const measured = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
+  // A frame that cannot be measured, or reports no corners, leaves the phone defaults in
+  // shell.css to the drawer rather than writing a square corner over them.
+  const radius = parseFloat(measured) > 0 ? measured : '';
   for (const id of ['sidebar', 'sidebar-backdrop']) {
     const element = document.getElementById(id);
     if (!element) continue;
@@ -765,6 +768,11 @@ async function boot() {
   };
   window.addEventListener('resize', refitDrawer);
   window.visualViewport?.addEventListener('resize', refitDrawer);
+  // The chat card's corners are the shown agent's: a repaint or an agent swap keeps an open
+  // drawer on the current ones.
+  document.addEventListener('chat:window', (event) => {
+    if (event.detail?.action === 'look') refitDrawer();
+  });
   // Phone drawer swipes: the sidebar follows the finger in from the left edge and back out;
   // from the right edge the session shelf follows it in on the chat page, and any other page
   // switches to the chat. Not while a dialog is on screen (the chat keeps hidden ones mounted
@@ -773,14 +781,32 @@ async function boot() {
   // The phone's two views are neighbours: a swipe carries both as one strip, so the page
   // arriving is already beside the one leaving rather than being uncovered from empty space.
   const viewWidth = () => document.querySelector('.shell-body')?.getBoundingClientRect().width || window.innerWidth;
+  const viewGap = () => {
+    const stage = document.querySelector('.shell-body');
+    const gap = parseFloat(stage ? getComputedStyle(stage).getPropertyValue('--view-gap') : '');
+    return Number.isFinite(gap) ? gap : 20;
+  };
+  // The pair travels as one strip: the view on stage leaves (shrinking and dimming toward the
+  // black backdrop) while the other arrives (growing back to full), `base` being its slot.
   const viewPair = (arriving) => {
     const chat = document.getElementById('chat-view');
     const content = document.getElementById('content');
     if (!chat || !content) return [];
-    const width = viewWidth();
-    return arriving === 'content'
-      ? [{ element: chat, base: 0 }, { element: content, base: -width }]
-      : [{ element: content, base: 0 }, { element: chat, base: width }];
+    const span = viewWidth() + viewGap();
+    const sign = arriving === 'content' ? 1 : -1;
+    const entries = arriving === 'content'
+      ? [{ element: chat, base: 0, leaving: true }, { element: content, base: -span, leaving: false }]
+      : [{ element: content, base: 0, leaving: true }, { element: chat, base: span, leaving: false }];
+    return entries.map(({ element, base, leaving }) => ({
+      element,
+      base,
+      style: ({ at }) => {
+        const progress = Math.min(1, at / span);
+        const scale = leaving ? 1 - 0.06 * progress : 0.94 + 0.06 * progress;
+        const opacity = leaving ? 1 - 0.55 * progress : 0.45 + 0.55 * progress;
+        return { transform: `translateX(${sign * at + base}px) scale(${scale.toFixed(4)})`, opacity };
+      },
+    }));
   };
   // Shows the view behind the moving one for the length of the gesture.
   const revealView = (id) => {

@@ -957,8 +957,8 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
         && !document.querySelector('.shell-body')?.classList.contains('is-view-sliding')
         && !document.body.classList.contains('is-booting');
     });
-    // Drags one finger from x0 to x1 at mid height and returns the followed view's offset just
-    // before release (the shell follows the active view, not the content body).
+    // Drags one finger from x0 to x1 at mid height and returns the followed view's offset, plus
+    // where both views stood just before release: a phone swipe carries them as one strip.
     const swipe = async (x0, x1) => {
       await settled();
       return page.evaluate(([from, to]) => {
@@ -970,9 +970,25 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
           document.dispatchEvent(new TouchEvent('touchmove', { touches: at(x), cancelable: true, bubbles: true }));
         }
         const view = document.getElementById(location.hash.startsWith('#/chat') ? 'chat-view' : 'content');
-        const moved = view.style.transform;
+        const chat = document.getElementById('chat-view');
+        const content = document.getElementById('content');
+        // The strip writes translateX + scale inline; read both so the gap and the shrink can be
+        // asserted without depending on how the rounded rect reports its box.
+        const read = (element) => {
+          const match = element.style.transform.match(/translateX\(([-\d.]+)px\) scale\(([\d.]+)\)/);
+          return match ? { shift: Number(match[1]), scale: Number(match[2]) } : null;
+        };
+        const result = {
+          moved: view.style.transform,
+          width: innerWidth,
+          gap: 20,
+          chat: read(chat),
+          content: read(content),
+          chatDrawn: !chat.hidden && chat.getClientRects().length > 0,
+          contentDrawn: !content.classList.contains('is-view-away') && content.getClientRects().length > 0,
+        };
         document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
-        return moved;
+        return result;
       }, [x0, x1]);
     };
 
@@ -981,22 +997,36 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
     // A short swipe from the right edge slides the page with the finger and springs back.
-    assert.match(await swipe(385, 365), /translateX\(-\d/);
+    assert.match((await swipe(385, 365)).moved, /translateX\(-\d/);
     assert.equal(await page.evaluate(() => location.hash), '#/wiki');
 
-    // A full one switches to the chat, saving the main page beside it in the address.
-    await swipe(385, 200);
+    // A full one switches to the chat, saving the main page beside it in the address. Both views
+    // are drawn under the finger, one viewport plus the 20 px gap apart: they travel as a strip,
+    // the page shrinking and dimming as it leaves while the chat grows back in.
+    const toChat = await swipe(385, 200);
+    assert.ok(toChat.chatDrawn && toChat.contentDrawn, `both views stay drawn ${JSON.stringify(toChat)}`);
+    assert.ok(toChat.chat && toChat.content, `the strip writes its moves ${JSON.stringify(toChat)}`);
+    assert.ok(Math.abs(toChat.chat.shift - toChat.content.shift - (toChat.width + toChat.gap)) <= 1, `views keep the gap ${JSON.stringify(toChat)}`);
+    assert.ok(toChat.chat.scale > 0.93 && toChat.chat.scale < 1 && toChat.content.scale > 0.93 && toChat.content.scale <= 1.0001, `views shrink within bounds ${JSON.stringify(toChat)}`);
     await page.waitForFunction(() => location.hash === '#/chat');
     assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('main')), '/wiki');
 
-    // From the chat the left edge goes back to that page, not the sidebar.
-    await swipe(5, 200);
+    // From the chat the left edge goes back to that page, not the sidebar: the same strip the
+    // other way, with the page already beside the chat.
+    const toPage = await swipe(5, 200);
+    assert.ok(toPage.chatDrawn && toPage.contentDrawn, `both views stay drawn going back ${JSON.stringify(toPage)}`);
+    assert.ok(toPage.chat && toPage.content, `the strip writes its moves going back ${JSON.stringify(toPage)}`);
+    assert.ok(Math.abs(toPage.chat.shift - toPage.content.shift - (toPage.width + toPage.gap)) <= 1, `views keep the gap going back ${JSON.stringify(toPage)}`);
+    assert.ok(toPage.chat.scale < 1 && toPage.content.scale > 0.93, `one view leaves while the other arrives ${JSON.stringify(toPage)}`);
     await page.waitForFunction(() => location.hash === '#/wiki');
     assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false);
 
     // On a main page the left edge still opens the sidebar.
     await swipe(5, 300);
     await page.waitForFunction(() => document.body.classList.contains('menu-open'));
+    // An open drawer still swipes away: a swipe back out from inside it closes it.
+    await swipe(300, 10);
+    await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
 
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
     await context.close();

@@ -17,8 +17,10 @@
 //     trigger: () => void,                  instead of open, for a page with no drawer (the
 //                                           chat on a phone): fires after distance_px inward
 //     follow: element or () => element,     with trigger: this element slides with the finger,
-//             or [{element, base}]            or a strip of them (the phone's two views), each
-//                                           moved by the drag plus its resting offset `base`,
+//             or [{element, base, style}]     or a strip of them (the phone's two views), each
+//                                           moved by the drag plus its resting offset `base`;
+//                                           `style({at, inward, sign})` may return its own
+//                                           {transform, opacity} (scale, fade) for that entry
 //                                           and the trigger fires on release past distance_px
 //                                           unless the finger turned back; short of it, it
 //                                           springs back
@@ -134,7 +136,8 @@ function onMove(event) {
     const swipeRow = gesture.open && gesture.target?.closest?.('[data-swipe-row]');
     if (swipeRow && (dx < 0 || swipeRow.dataset.swipeRow === 'open')) { gesture = null; return; }
     gesture.locked = true;
-    gesture.opener.begin?.();
+    // Only a drawer opened from the edge has an opener; an already-open drawer closes instead.
+    gesture.opener?.begin?.();
     if (gesture.open) gesture.held = hold(gesture.open, false);
     else if (gesture.opener.open) {
       gesture.opener.open();
@@ -153,7 +156,8 @@ function onMove(event) {
   if (gesture.waiting) return;
   const inward = gesture.opener.side === 'left' ? dx : -dx;
   // A page switch slides the views under the finger and decides on release. One view, or a
-  // strip of them ([{element, base}]) so the phone's two views travel as neighbours.
+  // strip of them ([{element, base, style}]) so the phone's two views travel as neighbours;
+  // `style({at, inward, sign})` may take over the transform (scale, fade) for that entry.
   const followers = gesture.followers || followersOf(value(gesture.opener.follow));
   if (followers.length) {
     if (!gesture.followers) {
@@ -162,10 +166,13 @@ function onMove(event) {
     }
     const at = Math.max(0, inward);
     const sign = gesture.opener.side === 'left' ? 1 : -1;
-    for (const { element, base = 0 } of followers) element.style.transform = `translateX(${sign * at + base}px)`;
-    // A single page fades as it moves; a pair is two neighbours side by side and stays opaque.
-    if (followers.length === 1) {
-      followers[0].element.style.opacity = String(1 - Math.min(0.5, at / Math.max(1, window.innerWidth)));
+    for (const entry of followers) {
+      const { element, base = 0, style } = entry;
+      const look = typeof style === 'function' ? style({ at, inward, sign }) : null;
+      element.style.transform = look?.transform || `translateX(${sign * at + base}px)`;
+      // A single page fades as it moves; a pair brings its own look (or none, staying opaque).
+      if (look && typeof look.opacity === 'number') element.style.opacity = String(look.opacity);
+      else if (followers.length === 1) element.style.opacity = String(1 - Math.min(0.5, at / Math.max(1, window.innerWidth)));
     }
     gesture.inward = inward;
     return;
