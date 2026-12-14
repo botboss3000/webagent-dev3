@@ -161,6 +161,11 @@ fn valid_overlays_pass() {
         json!({"widget.launcher": {"common": {"launcher": {"accent": "accent", "mode": "pill", "label": "Ask us",
             "position": "top-left", "corner_buttons": {"enabled": false}}}}}),
         json!({"composer": {"common": {"motion": {"easing": "cubic-bezier(0.2, 0, 0, 1)", "duration_ms": 200}}}}),
+        json!({"bubble.agent": {"common": {"gap_px": 10, "agent": {
+            "surface": {"radius_px": [6, 16, 16, 16], "padding_px": [10, 14]},
+            "tail_corner_px": 6, "tail_at": "top", "tail": true,
+            "accent_line": {"width_px": 2, "colour": {"light": "#e8590c", "dark": "#ff8a3d"}, "gap_px": 14},
+            "text": {"font": "nunito", "size_px": 15, "line_height": 1.42}}}}}),
         json!({"composer": {"common": {"surface": {"fill": "hsl(210, 80%, 40%)"}}}}),
     ];
     // A single literal is refused in an overlay, so the corpus above uses pairs and tones; the
@@ -208,6 +213,22 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             surface("border_style", json!("groove")),
             "must be one of solid, dashed, dotted, double",
+        ),
+        (
+            surface("radius_px", json!([4, 4, 4])),
+            "radius_px must be a number from 0 to 64",
+        ),
+        (
+            json!({"bubble.agent": {"common": {"agent": {"tail_at": "left"}}}}),
+            "must be one of top, bottom",
+        ),
+        (
+            json!({"bubble.agent": {"common": {"agent": {"text": {"font": "comic"}}}}}),
+            "font must be one of",
+        ),
+        (
+            json!({"bubble.agent": {"common": {"agent": {"accent_line": {"colour": "url(x)"}}}}}),
+            "is not a valid colour",
         ),
         (
             surface("border_width_px", json!(17)),

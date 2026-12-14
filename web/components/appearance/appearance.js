@@ -66,7 +66,7 @@ function themeValue(value, element) {
   return value;
 }
 
-function colour(value, element = null) {
+export function colour(value, element = null) {
   const resolved = themeValue(value, element);
   if (resolved === null || resolved === undefined) return null;
   if (isLiteral(resolved)) return resolved;
@@ -143,6 +143,8 @@ function backdropValue(spec) {
 function radiusValue(spec) {
   if (spec.radius_px === 'pill') return 'calc(var(--control-size) / 2)';
   if (typeof spec.radius_px === 'number') return `${spec.radius_px}px`;
+  // Four corners: top-left, top-right, bottom-right, bottom-left.
+  if (Array.isArray(spec.radius_px)) return spec.radius_px.map((corner) => `${corner}px`).join(' ');
   return null;
 }
 
@@ -278,7 +280,7 @@ export function applySurface(element, spec) {
   // Radius, padding and height stay off the element unless configured, so a component's own
   // rule keeps applying when the config is silent.
   element.style.borderRadius = radiusValue(spec) || '';
-  element.style.padding = typeof spec.padding_px === 'number' ? `${spec.padding_px}px` : '';
+  element.style.padding = marginValue(spec.padding_px) || '';
   element.style.height = typeof spec.height_px === 'number' ? `${spec.height_px}px` : '';
   // A second line apart from the border; a negative offset draws it inside the surface.
   const outline = spec.outline && typeof spec.outline === 'object' ? spec.outline : null;

@@ -53,8 +53,8 @@ const SURFACE_KEYS: [&str; 18] = [
     "shadows",
     "outline",
 ];
-/// Non-surface keys whose value is a colour and gets the exact colour grammar.
-const COLOUR_LEAVES: [&str; 2] = ["background", "accent"];
+/// Non-surface keys whose value is a colour (`colour`: a bubble accent line) and gets the exact colour grammar.
+const COLOUR_LEAVES: [&str; 3] = ["background", "accent", "colour"];
 /// Font keys the chat theme may name; must match `config/web/fonts.json`.
 const FONT_KEYS: [&str; 12] = [
     "system",
@@ -1204,6 +1204,8 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
     }
     let words: &[&str] = match key {
         "theme" => &["light", "dark"],
+        "tail_at" => &["top", "bottom"],
+        "font" => &FONT_KEYS,
         "mode" => &["button", "pill"],
         "shape" => &["circle", "rounded-square", "pill"],
         "position" => &[
@@ -1321,17 +1323,32 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
             "bevel_px" => {
                 number_between(&at, value, 0.0, 16.0)?;
             }
-            "padding_px" => {
-                number_between(&at, value, 0.0, 64.0)?;
-            }
+            // One number, or [vertical, horizontal].
+            "padding_px" => match value {
+                Value::Array(items) if items.len() == 2 => {
+                    for item in items {
+                        number_between(&at, item, 0.0, 64.0)?;
+                    }
+                }
+                _ => {
+                    number_between(&at, value, 0.0, 64.0)?;
+                }
+            },
             "height_px" => {
                 number_between(&at, value, 0.0, 200.0)?;
             }
-            "radius_px" => {
-                if value.as_str() != Some("pill") {
+            // One number, "pill", or [top-left, top-right, bottom-right, bottom-left].
+            "radius_px" => match value {
+                Value::Array(items) if items.len() == 4 => {
+                    for item in items {
+                        number_between(&at, item, 0.0, 64.0)?;
+                    }
+                }
+                _ if value.as_str() == Some("pill") => {}
+                _ => {
                     number_between(&at, value, 0.0, 64.0)?;
                 }
-            }
+            },
             "margin_px" => match value {
                 Value::Array(items) if items.len() == 4 => {
                     for item in items {

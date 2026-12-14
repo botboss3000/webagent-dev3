@@ -191,6 +191,8 @@ component names it owns and which of its keys an agent may override:
 | --- | --- |
 | `chat-footer.json` | `composer` (`surface`, `motion`), `controls` (`controls`) |
 | `chat-messages.json` | `bubble.user` (`user`), `bubble.agent` (`agent`) |
+
+Bubble sides (`user`, `agent`) also take `tail_corner_px` (the sender's corner, bottom or with `tail_at: top` the top), `tail` (a drawn pointed tail at that corner), `accent_line` `{width_px, colour, gap_px}` (a line on the outer side) and `text` `{font, size_px, line_height}`; `font` must be a key from `config/web/fonts.json` and `colour` follows the colour rules below. The top-level `gap_px` spaces the messages.
 | `chat-header.json` | `header` (`controls`) |
 | `chat-shell.json` | `frame` (`surface`) |
 | `chat-widget.json` | `widget.window` (`window`), `widget.launcher` (`launcher`) |
@@ -213,8 +215,8 @@ Agent owners need not be administrators, so every value is untrusted input:
   `var(…)`, `;`, `{`, `}`, comments, other functions — is rejected, so a value can never add
   CSS or load an outside resource. `ink` also accepts `inherit`, `auto` and `theme`;
 - numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4, and composer line sizing `font_size_px` 0–64, `line_height_px` 0–200, `min_lines`/`max_lines` 0–20 (per stage `idle`/`compact`/`primary`; 0 means unconfigured and resolves to the usable default),
-  `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
-  0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
+  `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64, `pill` or four corners [top-left, top-right, bottom-right, bottom-left], `padding_px`
+  0–64 (one number or [vertical, horizontal]), `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
   0–16, and `border_style` one of solid, dashed, dotted, double; `shadows` at most 4 entries with x/y/spread −64–64 and blur 0–128; `outline` width 0–16 and offset −32–32;
 - unknown style, tone, component, layer and surface key names are rejected, and so is a key
   outside the component's list;

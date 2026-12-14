@@ -9,6 +9,18 @@
 .bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
   font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* User and agent paints come from chat-messages.json through the shared resolver. */
+/* tail true in chat-messages.json: a small pointed tail in the bubble's fill at the corner nearest
+   the sender (bottom unless tail_at is top), outside the bubble so its text keeps its padding. */
+.bubble-tail { position: relative; }
+.bubble-tail::after { content: ''; position: absolute; width: 9px; height: 12px; background: var(--surface-fill); pointer-events: none; }
+.bubble-tail-bottom::after { bottom: 0; }
+.bubble-tail-top::after { top: 0; }
+.bubble-agent.bubble-tail::after { left: -8px; }
+.bubble-user.bubble-tail::after { right: -8px; }
+.bubble-agent.bubble-tail-bottom::after { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.bubble-user.bubble-tail-bottom::after { clip-path: polygon(0 0, 100% 100%, 0 100%); }
+.bubble-agent.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.bubble-user.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 0 100%); }
 /* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there.
    min-width 0 lets the bubble shrink to its row, so a long code or maths line scrolls inside its
    block instead of widening the bubble past a phone screen (and hiding the code's Copy button). */
