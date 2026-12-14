@@ -78,44 +78,8 @@ export function windowMenuRows(element) {
   ];
 }
 
-/** Move mode from the menu: the window follows the pointer (by screen position, so it works from
- * inside the embed's iframe) or the arrow keys until a click, Enter or Escape places it. */
+/** Move mode from the menu: the window (chat/widget/window.js) runs it on its own page, where the
+ * pointer is never measured from inside a moving frame. */
 function moveWindow(element) {
-  let origin = null;
-  send(element, { action: 'move', phase: 'start' });
-  let dx = 0, dy = 0;
-  const move = (event) => {
-    origin ??= { x: event.screenX, y: event.screenY };
-    dx = event.screenX - origin.x;
-    dy = event.screenY - origin.y;
-    send(element, { action: 'move', phase: 'move', dx, dy });
-  };
-  const keys = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
-  const key = (event) => {
-    if (keys[event.key]) {
-      event.preventDefault();
-      dx += keys[event.key][0];
-      dy += keys[event.key][1];
-      send(element, { action: 'move', phase: 'move', dx, dy });
-    } else if (event.key === 'Enter' || event.key === 'Escape') {
-      event.preventDefault();
-      end();
-    }
-  };
-  // The click that places the window does nothing else.
-  const place = (event) => { event.preventDefault(); event.stopPropagation(); end(); };
-  const end = () => {
-    document.removeEventListener('pointermove', move, true);
-    document.removeEventListener('keydown', key, true);
-    document.removeEventListener('click', place, true);
-    document.documentElement.style.cursor = '';
-    send(element, { action: 'move', phase: 'end' });
-  };
-  document.documentElement.style.cursor = 'move';
-  // Added after the menu row's own click has finished.
-  setTimeout(() => {
-    document.addEventListener('pointermove', move, true);
-    document.addEventListener('keydown', key, true);
-    document.addEventListener('click', place, true);
-  }, 0);
+  send(element, { action: 'move-mode' });
 }

@@ -70,12 +70,28 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
    // Shown on the next frame, once the card and the window have both painted their look.
    if(!looked)requestAnimationFrame(()=>requestAnimationFrame(reveal));return}
   if(action==='zones'){setZones(detail.rects);return}
+  if(action==='move-mode'){if(profile.window?.movable!==false)moveMode();return}
   if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
   else if(action==='move'&&profile.window?.movable!==false){
    if(detail.phase==='start')moveStart={...geometry};
    else if(detail.phase==='move'&&moveStart){const dx=Number(detail.dx)||0,dy=Number(detail.dy)||0;geometry={...moveStart,x:moveStart.x+dx,y:moveStart.y+dy};layout()}
    else moveStart=null}};
  content.addEventListener('chat:window',e=>{e.stopPropagation();api.handle(e.detail)});
+ // Move mode (the header menu's Move window): a sheet over the whole page, on this page, so the
+ // pointer never reports from inside a moving frame. The window follows the pointer, or the arrow
+ // keys, until a click, Enter or Escape places it.
+ function moveMode(){
+  const sheet=document.createElement('div');sheet.className='wa-chat-move-sheet';sheet.tabIndex=-1;sheet.setAttribute('aria-label','Moving chat window: arrow keys move it, Enter or Escape places it');
+  container.append(sheet);sheet.focus({preventScroll:true});
+  const start={...geometry};let origin=null,frame=0,kx=0,ky=0;
+  const draw=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;fit()})};
+  sheet.addEventListener('pointermove',e=>{origin??={x:e.clientX,y:e.clientY};geometry={...start,x:start.x+kx+e.clientX-origin.x,y:start.y+ky+e.clientY-origin.y};draw()});
+  const done=()=>{cancelAnimationFrame(frame);layout();sheet.remove()};
+  sheet.addEventListener('pointerdown',e=>{e.preventDefault();done()});
+  sheet.addEventListener('keydown',e=>{const keys={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};
+   if(keys[e.key]){e.preventDefault();kx+=keys[e.key][0];ky+=keys[e.key][1];geometry={...geometry,x:geometry.x+keys[e.key][0],y:geometry.y+keys[e.key][1]};draw()}
+   else if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();done()}});
+ }
  // Drag areas: a chat inside an iframe (a website's embed) reports where its grip buttons are
  // (`zones`, iframe pixels), and the window lays invisible areas over them, so a drag runs on
  // this page like any window drag instead of through messages from a frame that is moving.
@@ -95,9 +111,12 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
    if(!edge){geometry.x+=dx;geometry.y+=dy}else{
     if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
     if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}}
-   layout()};
+   // One draw per frame, and the size is saved once at the end: drawing and saving on every
+   // pointer event left the window trailing a fast mouse.
+   if(!frame)frame=requestAnimationFrame(()=>{frame=0;fit()})};
   // Purpose: Detach gesture listeners after pointer release or cancellation.
-  const end=()=>{el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
+  let frame=0;
+  const end=()=>{cancelAnimationFrame(frame);frame=0;layout();el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
   el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
  })}
  for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge)}

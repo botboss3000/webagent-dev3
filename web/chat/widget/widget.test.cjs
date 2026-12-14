@@ -47,6 +47,8 @@ test('embedded window keeps its iframe mounted once across open, minimize and cl
  const card=panel.parentNode.parentNode;assert.equal(card.style.visibility,'hidden');shell.handle({action:'look',radius:'24px',shadow:''});assert.equal(card.style.visibility,'');assert.equal(card.style.borderRadius,'24px');
  // A framed chat's grip places a drag area on the window's own page; a new report replaces it.
  shell.handle({action:'zones',rects:[{x:10,y:12,w:34,h:34}]});const zone=()=>panel.parentNode.children.filter(n=>n.className==='wa-chat-drag-zone');assert.equal(zone().length,1);assert.equal(zone()[0].style.left,'10px');shell.handle({action:'zones',rects:[]});assert.equal(zone().length,0);
+ // Move window runs on the window's own page: a sheet over everything takes the pointer.
+ shell.handle({action:'move-mode'});assert.equal(body.children.filter(n=>n.className==='wa-chat-move-sheet').length,1);
  // No bar of its own: the chat header carries move, minimize and close.
  const win=panel.parentNode.parentNode;assert.ok(!win.children.some(n=>n.className==='wa-chat-window-bar'));assert.equal(win.children.filter(n=>n.className==='wa-chat-window-content').length,1);shell.destroy();
 });
