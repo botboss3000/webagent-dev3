@@ -492,11 +492,13 @@ impl BridgeQueue for Queue {
                         // whole answer window.
                         Some("claimed") if doc["progress"].as_u64().is_some_and(|beat| now() > beat + b.heartbeat_timeout_seconds) =>
                             (since("progress"), format!(
-                                "Bridge client stopped responding (no heartbeat for {} s)", b.heartbeat_timeout_seconds)),
+                                "Bridge client stopped responding (no heartbeat for {} s){}",
+                                b.heartbeat_timeout_seconds, reported_health(&doc))),
                         // The whole answer window caps a claimed call, heartbeats or not: a client
                         // that beats forever without answering (a stuck harness) cannot hold the run.
                         Some("claimed") if now() > since("claimed") + b.answer_seconds =>
-                            return Err(typed_failure(FailureKind::Transient, false, "Bridge reply timed out")),
+                            return Err(typed_failure(FailureKind::Transient, false,
+                                format!("Bridge reply timed out{}", reported_health(&doc)))),
                         _ => continue,
                     };
                     // No poll since the step began: the clients are gone, so the call moves to
@@ -523,6 +525,25 @@ impl BridgeQueue for Queue {
             result
         })
     }
+}
+
+/// The client's last health report for a call, appended to a timeout: what its harness was doing
+/// and for how long it had produced nothing. Empty when the client reported nothing.
+fn reported_health(doc: &Value) -> String {
+    let stage = doc["stage"].as_str().unwrap_or("");
+    let silent = doc["silent_seconds"].as_u64().unwrap_or(0);
+    if stage.is_empty() && silent == 0 {
+        return String::new();
+    }
+    let probed = doc["probed"].as_u64().unwrap_or(0);
+    format!(
+        "; the client last reported {stage} with no harness output for {silent} s{}",
+        if probed > 0 {
+            format!(" over {probed} probe{}", if probed == 1 { "" } else { "s" })
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// A client-reported failure, kept apart by where it happened: between the harness and its own
@@ -1018,6 +1039,23 @@ pub async fn progress(
             )
         })?;
     call["progress"] = json!(now());
+    // The client's own report of what its harness is doing (display only: the heartbeat and
+    // answer windows below stay the enforcement). Unknown stages are ignored; numbers are bounded.
+    if let Some(stage) = input["stage"]
+        .as_str()
+        .filter(|stage| matches!(*stage, "starting" | "running" | "waiting" | "probing"))
+    {
+        call["stage"] = json!(stage);
+    }
+    if let Some(silent) = input["silent_seconds"].as_u64() {
+        call["silent_seconds"] = json!(silent.min(86_400));
+    }
+    if let Some(at) = input["last_activity_at"].as_u64() {
+        call["last_activity_at"] = json!(at.min(now()));
+    }
+    if let Some(probed) = input["probed"].as_u64() {
+        call["probed"] = json!(probed.min(100));
+    }
     db.put(&key, &call).await?;
     Ok(Json(json!({"ok":true})))
 }
@@ -1478,6 +1516,19 @@ mod tests {
         assert!(!id.contains("fixture"));
         assert_eq!(id, super::link_id("fixture-link-value"));
         assert_ne!(id, super::link_id("fixture-link-other"));
+    }
+
+    #[test]
+    fn a_timeout_quotes_the_clients_last_health_report() {
+        assert_eq!(
+            super::reported_health(&json!({"stage":"waiting","silent_seconds":240,"probed":2})),
+            "; the client last reported waiting with no harness output for 240 s over 2 probes"
+        );
+        assert_eq!(
+            super::reported_health(&json!({"stage":"waiting","silent_seconds":240,"probed":1})),
+            "; the client last reported waiting with no harness output for 240 s over 1 probe"
+        );
+        assert_eq!(super::reported_health(&json!({})), "");
     }
 
     #[test]

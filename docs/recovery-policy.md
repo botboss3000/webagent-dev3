@@ -92,6 +92,16 @@ that uses the local `claude` or `opencode` command-line tool (no desktop app nee
 queues each call; the script fetches it, confirms it, sends a progress signal while it runs, and
 posts the reply. Code: `crates/modules/models/host/harness_bridge.rs`.
 
+**The client reports its harness health.** With each 5-second heartbeat the client sends what
+its harness is doing: `stage` (`starting`, `running`, `waiting`, `probing`), how long it has
+produced nothing (`silent_seconds`), when it last did (`last_activity_at`) and how many probes it
+has made. The server stores the latest report on the call and quotes it in a heartbeat or
+answer-window failure ("the client last reported waiting with no harness output for 240 s over 1
+probe"). The report is display data only: the heartbeat timeout, the answer window and the client's
+own probe rule remain the enforcement, so a client that wedges or lies cannot extend a call. A
+silent turn that keeps answering probes fails on the client itself after `SLOW_PROBES` (= 2)
+cycles, about five minutes, with the total silent time and probe count in the error.
+
 **Which computer answers.** Any number of paired computers ("clients") may serve one bridge
 provider. A model answers on every client by default; with more than one client paired, the Models
 page shows a checkbox per client, and a model with some unticked is offered only to the ticked ones.

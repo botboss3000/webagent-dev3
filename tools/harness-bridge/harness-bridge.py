@@ -1045,6 +1045,31 @@ def post(path, body, timeout=60, url=None, pairing=None):
 
 # Harness processes by call id, so a Stop from WebAgent can interrupt the one running that call.
 RUNNING, STOPPED, CURRENT = {}, set(), threading.local()
+# What each running call's harness is doing, sent with its heartbeat: stage, how long it has
+# produced nothing and when it last did. The client owns this knowledge (it watches the harness);
+# WebAgent keeps the heartbeat and answer windows as the enforcement, so this is display data.
+HEALTH = {}
+
+
+def note_health(stage=None, **fields):
+    """Record the running call's harness state for its next heartbeat; a no-op without a call."""
+    call = getattr(CURRENT, "call", None)
+    if not call:
+        return
+    state = HEALTH.setdefault(call, {"stage": "starting", "silent_seconds": 0,
+                                     "last_activity_at": int(time.time()), "probed": 0})
+    if stage:
+        state["stage"] = stage
+    for key, value in fields.items():
+        if value is not None:
+            state[key] = value
+
+
+def progress_body(call):
+    """The heartbeat body: the call id plus whatever the harness watcher last reported."""
+    return {"id": call, **HEALTH.get(call, {})}
+
+
 # Calls WebAgent no longer holds (its heartbeat answered 404): their failures are not reported.
 GONE = set()
 
@@ -1818,6 +1843,7 @@ class StallWatch:
                 # The probe's own session reports on this server too; only the call's events are progress.
                 if not self.probing:
                     self.last, self.slow = time.time(), 0
+                    note_health("running", silent_seconds=0, last_activity_at=int(time.time()))
         except Exception:  # closed on purpose, or no stream: the call then runs unwatched
             pass
 
@@ -1835,7 +1861,9 @@ class StallWatch:
             if time.time() - self.last < STALL_SECS or self.closed:
                 continue
             silent = round(time.time() - self.last)
+            note_health("waiting", silent_seconds=silent)
             self.probing = True
+            note_health("probing", probed=self.slow + 1)
             try:
                 error = self.probe()
             finally:
@@ -1845,7 +1873,8 @@ class StallWatch:
                 if self.slow < SLOW_PROBES:
                     self.last = time.time()
                     continue
-                error = f"the model answers probes but this call has been silent {self.slow} times running"
+                error = (f"the model answers probes but this call produced nothing for {silent} s "
+                         f"over {self.slow} probes")
             upstream = classify(error) or ("stalled", None)
             self.failure = HarnessFailure(f"no response for {silent} s and a probe failed: {error}"[:300],
                                           "upstream", *upstream)
@@ -1924,6 +1953,7 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
     # The prompt goes on stdin: a fresh session's full history can exceed the 128 KiB argument cap.
     # `opencode run` takes its directory from PWD, not the process cwd; without it every chat is /home/ar.
     started_ms = time.time() * 1000
+    note_health("starting", silent_seconds=0, last_activity_at=int(time.time()), probed=0)
     rw, ro = opencode_binds(work, stub)
     process = start_harness(sandboxed(command, "opencode_bridge", rw, ro, cwd=work), cwd=work,
                             env={**os.environ, "PWD": str(work), "OPENCODE_SERVER_PASSWORD": password_for(work)})
@@ -1945,6 +1975,8 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
                 continue
             session = event.get("sessionID") or session
             part = event.get("part") or {}
+            if event.get("type") in ("text", "step_finish"):
+                note_health("running", silent_seconds=0, last_activity_at=int(time.time()))
             if event.get("type") == "text":
                 texts.setdefault(part.get("messageID"), []).append(part.get("text", ""))
             elif event.get("type") == "step_finish":
@@ -1968,6 +2000,7 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
         stop()
         if watch:
             watch.close()
+        HEALTH.pop(getattr(CURRENT, "call", None), None)
     check_stopped()
     if watch and watch.failure:
         raise watch.failure
@@ -2143,7 +2176,7 @@ def heartbeat(call, done, pairing=None):
     endpoint, or one that no longer holds the call, answers 404 and ends the beating."""
     while not done.is_set():
         try:
-            post("/api/v3/harness-bridge/progress", {"id": call}, pairing=pairing)
+            post("/api/v3/harness-bridge/progress", progress_body(call), pairing=pairing)
         except Gone:
             GONE.add(call)
             return
@@ -3574,6 +3607,16 @@ def selftest():
         assert "codex_session" not in state and "codex_fork_base" not in state
     finally:
         FORK_SUPPORT = saved_support
+    # A call's heartbeat carries the harness health its watcher reported; without a call it is bare.
+    CURRENT.call = "h1"
+    HEALTH["h1"] = {"stage": "waiting", "silent_seconds": 42, "last_activity_at": 100, "probed": 1}
+    assert progress_body("h1") == {"id": "h1", "stage": "waiting", "silent_seconds": 42,
+                                   "last_activity_at": 100, "probed": 1}
+    HEALTH.clear()
+    CURRENT.call = None
+    assert progress_body("h1") == {"id": "h1"}
+    note_health("waiting", silent_seconds=5)
+    assert HEALTH == {}
     print("selftest ok")
 
 
