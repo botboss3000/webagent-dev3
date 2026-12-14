@@ -635,7 +635,7 @@ for (const viewport of VIEWPORTS) {
           assert.equal(await page.locator('#chat-button').isVisible(), true, 'chat button shows on a phone');
           await page.click('#chat-button');
           await page.waitForFunction(() => window.location.hash === '#/chat');
-          await page.waitForSelector('#page-body .chat-surface');
+          await page.waitForSelector('#chat-view .chat-surface');
           await page.waitForFunction(() => document.getElementById('page-title').textContent === 'Chat');
           assert.equal(await page.locator('#page-title').textContent(), 'Chat', 'header switches to the chat');
           assert.equal(await page.locator('#chat-button').getAttribute('aria-pressed'), 'true');
@@ -652,18 +652,18 @@ for (const viewport of VIEWPORTS) {
           assert.ok(phoneShell.footerChildren >= 1, 'the composer grid fills the footer region on a phone');
           // The hidden desktop dock mounts its own copy of the shell, so scope the bubbles to the page.
           // No sessions: the phone transcript is drawn as an empty new chat, not a Main Chat.
-          await page.waitForSelector('#page-body .chat-surface #chat-messages:not([data-transcript="empty"])');
+          await page.waitForSelector('#chat-view .chat-surface #chat-messages:not([data-transcript="empty"])');
           assert.ok(phoneShell.height > 300, `chat panel fills the height (${phoneShell.height}px)`);
 
           // The mobile chat header carries the sidebar control from chat-header.json.
           // Scope to the page: the hidden desktop dock mounts its own copy of the shell.
           const phoneHeadControls = await page.evaluate(
-            () => document.querySelectorAll('#page-body .chat-panel-head .sidebar-button').length,
+            () => document.querySelectorAll('#chat-view .chat-panel-head .sidebar-button').length,
           );
           assert.equal(phoneHeadControls, 1, 'the mobile chat header carries the sidebar control');
           // With no surface block the control uses the coded floating tinted default.
           await page.waitForTimeout(400);
-          const headButton = await page.$eval('#page-body .chat-panel-head .sidebar-button', (node) => {
+          const headButton = await page.$eval('#chat-view .chat-panel-head .sidebar-button', (node) => {
             const style = getComputedStyle(node);
             return {
               fill: style.backgroundColor,
@@ -675,7 +675,7 @@ for (const viewport of VIEWPORTS) {
           assert.notEqual(headButton.fill, headButton.page, `header control uses the tinted default ${JSON.stringify(headButton)}`);
           assert.ok(Math.abs(headButton.radius - headButton.half) <= 0.5, `header control is a circle ${JSON.stringify(headButton)}`);
           // The header shares the control box, and its row surface paints a tinted pill behind it.
-          const headRow = await page.$eval('#page-body .chat-head-row', (row) => {
+          const headRow = await page.$eval('#chat-view .chat-head-row', (row) => {
             const style = getComputedStyle(row);
             const button = row.querySelector('[data-chat-control]');
             return {
@@ -695,7 +695,7 @@ for (const viewport of VIEWPORTS) {
 
           // The content header is hidden on the chat route, so the way back is the
           // sidebar: open it from the chat header and pick the sessions entry.
-          await page.click('#page-body .chat-panel-head .sidebar-button');
+          await page.click('#chat-view .chat-panel-head .sidebar-button');
           await page.click('#sidebar-nav [data-href="#/sessions"]');
           await page.waitForFunction(() => window.location.hash === '#/sessions');
           // The route renders asynchronously, so wait for the header to catch up.
@@ -924,7 +924,7 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     await page.goto(`${origin}/web/index.html#/chat`, { waitUntil: 'load' });
     // The boot curtain hides the shell until its first page has drawn.
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
-    await page.waitForSelector('#page-body .chat-surface');
+    await page.waitForSelector('#chat-view .chat-surface');
     await page.evaluate(() => history.back());
     await page.waitForFunction(() => window.location.hash === '#/sessions');
     // The route renders asynchronously, so wait for the header to catch up.
@@ -949,14 +949,16 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
     // The release runs this beside other browser tests on a loaded machine: give each step room.
     page.setDefaultTimeout(20000);
 
-    // Waits until the previous swipe's spring has finished: the page carries no offset or
-    // transition and the route has rendered, so the next gesture starts from rest.
+    // Waits until the previous swipe's spring has finished and the view switch has settled: the
+    // followed view carries no offset and the stage is not sliding.
     const settled = () => page.waitForFunction(() => {
-      const body = document.getElementById('page-body');
-      return body && !body.style.transform && !body.style.transition
+      const view = document.getElementById(location.hash.startsWith('#/chat') ? 'chat-view' : 'content');
+      return view && !view.style.transform && !view.style.transition
+        && !document.querySelector('.shell-body')?.classList.contains('is-view-sliding')
         && !document.body.classList.contains('is-booting');
     });
-    // Drags one finger from x0 to x1 at mid height and returns the page's offset just before release.
+    // Drags one finger from x0 to x1 at mid height and returns the followed view's offset just
+    // before release (the shell follows the active view, not the content body).
     const swipe = async (x0, x1) => {
       await settled();
       return page.evaluate(([from, to]) => {
@@ -967,7 +969,8 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
           const x = from + ((to - from) * i) / steps;
           document.dispatchEvent(new TouchEvent('touchmove', { touches: at(x), cancelable: true, bubbles: true }));
         }
-        const moved = document.getElementById('page-body').style.transform;
+        const view = document.getElementById(location.hash.startsWith('#/chat') ? 'chat-view' : 'content');
+        const moved = view.style.transform;
         document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
         return moved;
       }, [x0, x1]);

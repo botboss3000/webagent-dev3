@@ -40,11 +40,10 @@ export async function panelItem(context) {
         label: 'Back to settings',
         onClick: () => {
           context.close();
-          // A phone switches back to the page the chat came from (the configurator), with the
-          // edge swipe's slide; beside a desktop column the settings are already on screen.
+          // A phone switches back to the page the chat came from (the configurator), and the
+          // shell slides the two views; beside a desktop column the settings are already on screen.
           if (!window.matchMedia('(max-width: 800px)').matches) return;
-          void import('../../../components/drawer-swipe/drawer-swipe.js').then(({ slidePage }) =>
-            slidePage(document.getElementById('page-body'), 'left', () => document.dispatchEvent(new CustomEvent('shell:chat'))));
+          document.dispatchEvent(new CustomEvent('shell:chat'));
         },
       }),
       optionRow({

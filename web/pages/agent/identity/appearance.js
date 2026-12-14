@@ -409,11 +409,8 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
       const preview = await import('../../../chat/preview/preview.js');
       const route = location.href;
       if (phone()) {
-        const {slidePage} = await import('../../../components/drawer-swipe/drawer-swipe.js');
-        await new Promise(done => slidePage(document.getElementById('page-body'), 'right', () => {
-          document.dispatchEvent(new CustomEvent('shell:chat'));
-          done();
-        }));
+        // The shell slides the chat view in; openPreview waits for the page it mounts.
+        document.dispatchEvent(new CustomEvent('shell:chat'));
       } else if (document.body.classList.contains('chat-hidden')) {
         document.dispatchEvent(new CustomEvent('shell:chat'));
       }

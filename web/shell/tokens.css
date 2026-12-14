@@ -51,6 +51,10 @@
   --sidebar-rail: 68px;
   --shell-gap: 8px;
   --row-h: 38px;
+
+  /* The installed app's system-bar colour (manifest.webmanifest theme_color). The phone shows
+     it past a view card's clipped corners; the shell reads the manifest over this fallback. */
+  --system-bar: #000000;
 }
 
 
@@ -207,10 +211,14 @@ body {
   font-size: 14px;
   line-height: 1.5;
   color: var(--fg-1);
-  background:
+  /* The page paint in one place: declared here so it resolves with this element's theme
+     values, and moved onto the content panel on a phone (shell.css, phone block) so a clipped
+     corner reveals the system-bar colour instead of the page. */
+  --page-paint:
     radial-gradient(70% 50% at 0% 0%, color-mix(in oklab, var(--brand) 6%, transparent), transparent 60%),
     radial-gradient(60% 50% at 100% 100%, color-mix(in oklab, var(--border) 5%, transparent), transparent 60%),
     var(--bg-0);
+  background: var(--page-paint);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

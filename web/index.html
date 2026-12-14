@@ -6,6 +6,9 @@
 <title>WebAgent</title>
 <link rel="icon" type="image/svg+xml" href="/web/favicon.svg?v=2026-12-13a">
 <link rel="manifest" href="/web/manifest.webmanifest?v=2026-12-13a">
+<!-- The installed app's system-bar colour; the shell re-reads the manifest's theme_color at
+     boot and keeps this meta and --system-bar in step (shell/shell.js). -->
+<meta name="theme-color" content="#000000">
 <!-- Stylesheets first: tokens, then the shell frame, then one file per component.
      Every URL carries the release stamp so no cache layer can serve an older file. -->
 <link rel="stylesheet" href="/web/boot/boot.css?v=2026-12-13a">
@@ -100,6 +103,9 @@
   <main id="content" class="content">
     <div class="content-body" id="page-body"></div>
   </main>
+  <!-- The phone's chat view, beside the content panel: the chat page mounts here below 800px
+       so the two views can slide past each other (shell.js, /web/shell/shell.css). -->
+  <div id="chat-view" hidden></div>
   <div id="chat-divider" role="separator" aria-orientation="vertical" aria-label="Resize chat" tabindex="0"></div>
   <aside id="chat-panel" aria-label="Chat"></aside>
   </div>

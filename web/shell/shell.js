@@ -34,6 +34,9 @@ const state = {
   me: null,
   agents: [],
   route: '',
+  // Which view is on stage on a phone: 'content' or 'chat'. A desktop always shows 'content'
+  // (the chat page, when routed there, lives in the content body).
+  view: '',
   // Counts navigations: a page that finishes loading after a newer one began stays hidden.
   turn: 0,
   pages: new Map(),
@@ -60,6 +63,32 @@ function setTheme(value) {
   if (value === 'system') localStorage.removeItem(THEME_KEY);
   else localStorage.setItem(THEME_KEY, value);
   applyTheme();
+}
+
+/* The installed app's system-bar colour: the phone paints it past a view card's clipped
+   corners (shell.css, phone block), and the browser bar follows <meta name="theme-color">.
+   The manifest is the one place it is defined; the stylesheet's --system-bar fallback paints
+   until this lands, so nothing flashes. */
+async function readSystemBarColour() {
+  const link = document.querySelector('link[rel="manifest"]');
+  if (!link) return;
+  try {
+    const response = await fetch(link.getAttribute('href'), { credentials: 'same-origin' });
+    if (!response.ok) return;
+    const manifest = await response.json();
+    const value = typeof manifest?.theme_color === 'string' ? manifest.theme_color.trim() : '';
+    if (!value || !CSS.supports('color', value)) return;
+    document.documentElement.style.setProperty('--system-bar', value);
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      document.head.append(meta);
+    }
+    meta.content = value;
+  } catch (error) {
+    console.warn('shell: the manifest theme colour is unavailable', error);
+  }
 }
 
 /* ── Sidebar ── */
@@ -99,27 +128,31 @@ function closeMenu() {
   setTimeout(() => { if (!document.body.classList.contains('menu-open')) fitDrawerToCard(null); }, 300);
 }
 
-/* On a phone whose chat card is clipped to rounded corners, the sidebar drawer and its backdrop
-   open inside the card's box and corners, so the drawer reads as part of the card. `card` null
-   clears the fit. */
+/* On a phone the drawers open inside the view on stage: the content panel's own clamped
+   corners on a main page, the chat card's (the shown agent's) rounded corners on the chat.
+   The drawer takes the frame's leading corners and the backdrop all four. `card` null clears
+   the fit. The frame is the screen on a full-bleed phone card, so the fit is the same clip a
+   rounded ancestor would give; the two must stay one mechanism if a card ever gains a margin. */
 function fitDrawerToCard(card) {
   const rect = card?.getBoundingClientRect();
-  const radius = card ? getComputedStyle(card).borderTopLeftRadius : '';
+  const radius = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
   for (const id of ['sidebar', 'sidebar-backdrop']) {
     const element = document.getElementById(id);
     if (!element) continue;
-    element.style.top = rect ? `${rect.top}px` : '';
-    element.style.left = rect ? `${rect.left}px` : '';
-    element.style.bottom = rect ? `${window.innerHeight - rect.bottom}px` : '';
-    element.style.right = rect && id === 'sidebar-backdrop' ? `${window.innerWidth - rect.right}px` : '';
-    // The drawer takes the card's left corners; the backdrop all four.
-    element.style.borderRadius = !rect ? '' : id === 'sidebar' ? `${radius} 0 0 ${radius}` : radius;
+    element.style.top = rect && radius ? `${rect.top}px` : '';
+    element.style.left = rect && radius ? `${rect.left}px` : '';
+    element.style.bottom = rect && radius ? `${window.innerHeight - rect.bottom}px` : '';
+    element.style.right = rect && radius && id === 'sidebar-backdrop' ? `${window.innerWidth - rect.right}px` : '';
+    element.style.borderRadius = !radius ? '' : id === 'sidebar' ? `${radius} 0 0 ${radius}` : radius;
   }
 }
 
-function clippedChatCard() {
-  const card = document.querySelector('[data-frame-clip] > .chat-surface');
-  return card?.getClientRects().length ? card : null;
+/* The view whose corners the drawers open inside: the chat card the chat view (or, at tablet
+   widths, the chat page in the content body) is showing, else the content panel. */
+function drawerFrame() {
+  const chat = document.querySelector('#chat-view .chat-surface') || document.querySelector('#page-body .chat-surface');
+  if (chat?.getClientRects().length) return chat;
+  return document.getElementById('content');
 }
 
 /* ── Data ── */
@@ -365,13 +398,14 @@ async function loadPage(specifier, key) {
 /* A page moved from the old ui starts once in its own mount, which is shown again on later visits. */
 async function showMounted(body, page, current) {
   const key = state.keys.get(page);
+  const host = viewHost(key) || body;
   let mount = state.mounts.get(key);
   if (!mount) {
     mount = document.createElement('div');
     mount.className = 'page-mount';
     mount.dataset.pageMount = key;
     state.mounts.set(key, mount);
-    body.append(mount);
+    host.append(mount);
     // A ported page's CSS is written for the old app's containers (#tab-builds, #app-models-page):
     // meta.legacyIds rebuilds that chain, outermost first, and the page starts in the innermost.
     let target = mount;
@@ -388,6 +422,10 @@ async function showMounted(body, page, current) {
       mount.replaceChildren(noteLine(`${page.meta?.title || 'This page'} could not load: ${error.message}`));
       console.error(error);
     }
+  } else if (mount.parentElement !== host) {
+    // The window crossed the phone breakpoint: the chat page belongs in the other host now.
+    // A DOM move keeps the running chat (its listeners and scroll state) intact.
+    host.append(mount);
   }
   // A click made while this page was still starting has moved on; leave the mount hidden.
   if (current()) mount.hidden = false;
@@ -461,11 +499,118 @@ function closeChatPage() {
   void renderRoute();
 }
 
+/* ── The phone's two views ────────────────────────────────────
+   A phone shows one view at a time: the content panel (#content) or the chat (#chat-view).
+   The chat page mounts into #chat-view below 800px so the two can slide past each other; the
+   slide classes, edges and duration live in shell.css (phone block). A desktop keeps the chat
+   page in the content body and never slides. */
+const PHONE_VIEW = '(max-width: 800px)';
+const viewOf = (route) => (route.startsWith('/chat') ? 'chat' : 'content');
+const phoneNow = () => window.matchMedia(PHONE_VIEW).matches;
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const viewElement = (view) => document.getElementById(view === 'chat' ? 'chat-view' : 'content');
+
+/* The element a page mounts into: the phone's chat view, else the content body. */
+function viewHost(key) {
+  const chat = document.getElementById('chat-view');
+  return key === 'chat' && chat && phoneNow() ? chat : document.getElementById('page-body');
+}
+
+/* Shows one view and hides the other at once: first paint, reduced motion, a breakpoint change. */
+function applyView(view) {
+  const content = document.getElementById('content');
+  const chat = document.getElementById('chat-view');
+  const shown = phoneNow() ? view : 'content';
+  if (content) {
+    content.classList.toggle('is-view-away', shown === 'chat');
+    content.classList.remove('is-view-left');
+    content.inert = shown === 'chat';
+  }
+  if (chat) {
+    chat.hidden = shown !== 'chat';
+    chat.classList.toggle('is-view-away', shown !== 'chat');
+    chat.classList.remove('is-view-right');
+    chat.inert = shown !== 'chat';
+  }
+}
+
+// Each view parks across its own screen edge (shell.css): the content panel left, the chat right.
+const parkSide = (view) => (view === 'chat' ? 'is-view-right' : 'is-view-left');
+
+let slideEnd = null;
+
+/* Completes the switch in flight instead of waiting for its transition. */
+function finishSlide() {
+  const end = slideEnd;
+  slideEnd = null;
+  end?.();
+}
+
+/* Puts the incoming view off its edge before its page is drawn, so the switch has a painted
+   position to start from instead of jumping there. */
+function prepareSlide(view) {
+  const incoming = viewElement(view);
+  if (!incoming) return;
+  incoming.hidden = false;
+  incoming.classList.remove('is-view-away');
+  incoming.classList.add(parkSide(view));
+  incoming.inert = false;
+  // Commit the parked position before the transition is enabled.
+  void incoming.offsetWidth;
+}
+
+/* Runs the switch once the destination page has drawn: the incoming returns from its edge
+   while the outgoing leaves across the other. `leaving` holds the mounts that must stay drawn
+   until the outgoing view is gone. */
+function playSlide(view, leaving) {
+  const stage = document.querySelector('.shell-body');
+  const incoming = viewElement(view);
+  const outgoing = viewElement(view === 'chat' ? 'content' : 'chat');
+  if (!stage || !incoming || !outgoing) {
+    applyView(view);
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = 0;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      outgoing.removeEventListener('transitionend', onEnd);
+      stage.classList.remove('is-view-sliding');
+      incoming.classList.remove('is-view-left', 'is-view-right');
+      outgoing.classList.add('is-view-away');
+      outgoing.classList.remove('is-view-left', 'is-view-right');
+      if (outgoing.id === 'chat-view') outgoing.hidden = true;
+      outgoing.inert = true;
+      for (const mount of leaving) mount.hidden = true;
+      if (slideEnd === settle) slideEnd = null;
+      resolve();
+    };
+    const onEnd = (event) => { if (event.target === outgoing && event.propertyName === 'transform') settle(); };
+    outgoing.addEventListener('transitionend', onEnd);
+    stage.classList.add('is-view-sliding');
+    outgoing.inert = true;
+    incoming.classList.remove(parkSide(view));
+    outgoing.classList.add(parkSide(view === 'chat' ? 'content' : 'chat'));
+    // A background tab may never report the transition; the timer ends it regardless.
+    timer = setTimeout(settle, 400);
+    slideEnd = settle;
+  });
+}
+
 async function renderRoute() {
   const turn = ++state.turn;
   const current = () => turn === state.turn;
   state.route = currentRoute();
   if (!state.route.startsWith('/chat')) lastMainRoute = state.route;
+  // The view the route asks for, and whether this route change is a phone switch between the
+  // two; a desktop always draws the content view (the chat page keeps the content body there).
+  const view = phoneNow() ? viewOf(state.route) : 'content';
+  const previous = state.view;
+  state.view = view;
+  const sliding = Boolean(previous) && previous !== view && phoneNow() && !reducedMotion();
   markActive();
   syncChatSwitch();
   // The chat page fills the panel edge to edge, so the shell drops its body padding there.
@@ -474,32 +619,43 @@ async function renderRoute() {
   const noteHost = document.getElementById('page-note');
   const body = document.getElementById('page-body');
   if (!body) return;
-  // Persistent mounts are hidden, not removed; everything else is redrawn per visit.
+  // A switch started by an earlier navigation (a slow page, a fast second tap) finishes first.
+  finishSlide();
+  // Persistent mounts are hidden, not removed; everything else is redrawn per visit. The mount
+  // the outgoing view is drawing stays until its slide ends, so it does not blank mid-slide.
+  const leaving = sliding
+    ? [...body.children].filter((child) => child.dataset.pageMount && !child.hidden)
+    : [];
   for (const child of [...body.children]) {
-    if (child.dataset.pageMount) child.hidden = true;
-    else child.remove();
+    if (!child.dataset.pageMount) { child.remove(); continue; }
+    if (!leaving.includes(child)) child.hidden = true;
   }
   document.getElementById('page-head-slot')?.replaceChildren();
   if (titleHost) titleHost.hidden = false;
   // Navigating closes the phone sidebar now, not once the page has loaded: a sidebar opened
   // while a slow page loads stays open.
   closeMenu();
+  if (sliding) prepareSlide(view);
   try {
     const page = await resolvePage(state.route);
-    if (!current()) return;
+    if (!current()) { finishSlide(); return; }
     const meta = page.meta || {};
     document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
     if (typeof page.start === 'function') await showMounted(body, page, current);
     else page.render(body, { route: state.route, me: state.me, agents: state.agents });
+    if (!current()) { finishSlide(); return; }
+    if (sliding) await playSlide(view, leaving);
+    else applyView(view);
   } catch (error) {
-    if (!current()) return;
+    if (!current()) { finishSlide(); return; }
     document.body.classList.remove('page-full-bleed');
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';
     body.append(noteLine('This page could not be loaded.'));
     console.error(error);
+    applyView(view);
   }
 }
 
@@ -556,10 +712,23 @@ async function boot() {
   void loadSharedStyles();
   applyTheme();
   applyCollapse();
+  void readSystemBarColour();
 
   const media = window.matchMedia('(prefers-color-scheme: light)');
   media.addEventListener?.('change', () => {
     if (!localStorage.getItem(THEME_KEY)) applyTheme();
+  });
+
+  // Crossing the phone breakpoint moves the kept chat page between the two view hosts and
+  // redraws the route; a resize never plays the view slide.
+  window.matchMedia(PHONE_VIEW).addEventListener?.('change', () => {
+    finishSlide();
+    const mount = state.mounts.get('chat');
+    const host = viewHost('chat');
+    if (mount && mount.parentElement !== host) host.append(mount);
+    state.view = phoneNow() ? viewOf(state.route) : 'content';
+    applyView(state.view);
+    void renderRoute();
   });
 
   document.getElementById('sidebar-toggle')?.addEventListener('click', toggleCollapse);
@@ -569,7 +738,7 @@ async function boot() {
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
-    fitDrawerToCard(clippedChatCard());
+    fitDrawerToCard(drawerFrame());
     document.body.classList.add('menu-open');
     document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {
@@ -579,6 +748,12 @@ async function boot() {
   });
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
   sidebarBackdrop?.addEventListener('click', closeMenu);
+  // A rotation, a resize or the keyboard keeps the open drawer inside the view's corners.
+  const refitDrawer = () => {
+    if (document.body.classList.contains('menu-open')) fitDrawerToCard(drawerFrame());
+  };
+  window.addEventListener('resize', refitDrawer);
+  window.visualViewport?.addEventListener('resize', refitDrawer);
   // Phone drawer swipes: the sidebar follows the finger in from the left edge and back out;
   // from the right edge the session shelf follows it in on the chat page, and any other page
   // switches to the chat. Not while a dialog is on screen (the chat keeps hidden ones mounted
@@ -597,7 +772,7 @@ async function boot() {
   addDrawer({
     side: 'left',
     enabled: () => noDialog() && currentRoute().startsWith('/chat'),
-    follow: () => document.getElementById('page-body'),
+    follow: () => document.getElementById('chat-view'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   addDrawer({
@@ -608,7 +783,7 @@ async function boot() {
   addDrawer({
     side: 'right',
     enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
-    follow: () => document.getElementById('page-body'),
+    follow: () => document.getElementById('content'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   document.addEventListener('keydown', (event) => {
