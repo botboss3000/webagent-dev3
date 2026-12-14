@@ -13,12 +13,15 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks inline
 scripts; for the same reason the page loads no fonts from other sites. Inter and
 JetBrains Mono come from `web/vendor/fonts/fonts.css`; the display fonts the demos use
-(Instrument Serif, Fraunces, DM Serif Display, DM Sans, Nunito, Space Grotesk, Lexend) come
-from `web/vendor/fonts/display.css`, which only the landing page loads. They are latin
-subsets vendored from `@fontsource` 5.3.1 under the SIL Open Font License 1.1.
+(Instrument Serif, Fraunces, DM Serif Display, DM Sans, Nunito, Space Grotesk, Lexend,
+Archivo, Bricolage Grotesque, IBM Plex Sans, IBM Plex Mono, Libre Baskerville, Courier
+Prime) come from `web/vendor/fonts/display.css`, which only the landing page loads. They
+are latin subsets vendored from `@fontsource` 5.3.x under the SIL Open Font License 1.1.
 
-The demo chats, the role switches and the early-access form are scripted previews: nothing
-on the page calls the app API or sends data. A UI-only change to these files releases
+The demo chats, the role switches, each demo's minimize button and launcher, and the
+early-access form are scripted previews: nothing on the page calls the app API or sends
+data. The page follows the "WebAgent landing page" design artifact; the footer keeps the
+artifact's Sign in and Proceed to app links, both pointing to `/app`. A UI-only change to these files releases
 through the broker's `ui_deploy` lane with no Rust build.
 
 ## Search and link-preview tags

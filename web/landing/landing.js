@@ -4,6 +4,7 @@
 {
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const IC={cal:'<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',lock:'<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',check:'<path d="M5 12.5l4.2 4.2L19 7"/>',clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',user:'<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.8 4-5.5 7.5-5.5s6.3 1.7 7.5 5.5"/>',bag:'<path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',warn:'<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',shield:'<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>',mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',note:'<path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',box:'<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',chart:'<path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/>',arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',book:'<path d="M3.5 5h6a2.5 2.5 0 0 1 2.5 2.5V20a2 2 0 0 0-2-2H3.5zM20.5 5h-6A2.5 2.5 0 0 0 12 7.5V20a2 2 0 0 1 2-2h6.5z"/>',spark:'<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M18.5 16v4M16.5 18h4"/>',cut:'<circle cx="6" cy="7" r="2.6"/><circle cx="6" cy="17" r="2.6"/><path d="M8.2 8.4L20 17M8.2 15.6L20 7"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10" cy="7" r="1.1"/><circle cx="15" cy="7" r="1.1"/>',sliders:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'};
+Object.assign(IC,{sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M2.5 12H5M19 12h2.5M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/>',pin:'<path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 0 1 13 0c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',home:'<path d="M4 20V10l8-6 8 6v10"/><path d="M9.5 20v-6h5v6"/>',wrench:'<path d="M15 4.5a4.5 4.5 0 0 0-4.3 5.8L4.5 16.5a2.1 2.1 0 0 0 3 3l6.2-6.2A4.5 4.5 0 0 0 19.5 9l-2.7 2.7-2.6-.9-.9-2.6z"/>',image:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.8"/><path d="M20.5 15.5l-5-5-8.5 9"/>',file:'<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5"/>',list:'<path d="M10 6.5h10M10 12h10M10 17.5h10"/><path d="M4 6.5l1.2 1.2L7.5 5.4M4 12l1.2 1.2 2.3-2.3"/><circle cx="5.5" cy="17.5" r="1"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',globe:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z"/>',code:'<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/>',rocket:'<path d="M12.5 15.5L8.5 11.5C10 6.5 13.5 4 20 4c0 6.5-2.5 10-7.5 11.5z"/><path d="M8.5 11.5l-4 .5 2.5-3.5h3.5M12.5 15.5l-.5 4 3.5-2.5V13.5"/><circle cx="15" cy="9" r="1.4"/>',eye:'<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',msg:'<path d="M4.5 5.5h15v10h-9l-4.5 3.5v-3.5h-1.5z"/>'});
 const icon=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n]||''}</svg>`;
 const swapIcons=r=>$$('i[data-i]',r).forEach(e=>{e.outerHTML=icon(e.dataset.i)});
 swapIcons(document);
@@ -32,6 +33,7 @@ function Chat(root,bot){
       if(typeof s==='string'||s.tool){const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<i></i><i></i><i></i>';log.appendChild(ty);scroll();await sleep(rmq.matches?120:(s.tool?520:Math.min(1100,380+(s.length||0)*9)));ty.remove()}
       if(g!==gen)return;
       render(s);
+      if(typeof s==='string'&&api.onAgent)api.onAgent(s);
     }
   }
   function send(t){
@@ -67,7 +69,9 @@ function Chat(root,bot){
       }else if(a.fx){a.fx();await sleep(a.wait||1300)}
     }
   }
-  return Object.assign(api,{send,reset,touch,auto,setChips});
+  function say(t){const g=gen;q=q.then(()=>play([t],g));return q}
+  function run(s){const g=gen;q=q.then(()=>play(s,g));return q}
+  return Object.assign(api,{send,reset,touch,auto,setChips,say,run});
 }
 
 /* ---------- musician ---------- */
@@ -331,7 +335,270 @@ const admin={
 };
 
 /* ---------- wire up chats, roles and cards ---------- */
-const bots={music,resto,vet,tutor,shop,salon,admin}, chats={};
+/* ---------- outdoor shop: live weather, maps and page events ---------- */
+const TRWX=()=>{const w=$('#tr-wx');w.innerHTML='<b>52°</b><span>Partly cloudy, wind 9 mph. Rain chance 40% after 3 pm.</span>';w.classList.remove('up');void w.offsetWidth;w.classList.add('up')};
+const trail={
+  roles:[['visitor','Visitor'],['member','Member']], role:'visitor',
+  who:{visitor:'Gear, rentals and trail questions',member:'Signed in: Jordan, member since 2023'},
+  auto:["What's the weather Saturday?",'How far is the trailhead from town?'],
+  seed(){return this.role==='member'?[['a',"Welcome back, Jordan. Your two-person tent is due back Sunday by 6 pm."]]:[['u','Is the ridge trail open this weekend?'],['a',"It is. The ridge loop reopened Monday after the bridge repair, and guided hikes run both days."]]},
+  chips(){return this.role==='member'?['Extend my tent rental',"What's the weather Saturday?",'Book a guided hike','What should I pack?']:["What's the weather Saturday?",'Book a guided hike','How far is the trailhead from town?','What do rentals cost?']},
+  reply(t,st){
+    const mem=this.role==='member';
+    if(st.f==='hike'&&/^(sat|sun)/.test(t)){st.f=null;const h=/^sat/.test(t)?'Saturday 8:00 am ridge loop':'Sunday 6:15 am sunrise hike';return[T('request_human','wait','A guide confirms your spot'),`I've asked our guides to hold a spot for you on the ${h}. They confirm by email, usually within the hour, and you pay at the shop on the day.`]}
+    if(/boot|sock/.test(t))return[T('knowledge_file_search','ok','Boot fit guide'),"The Switchback boots come in wide sizes 7 to 13. Most people go up half a size for long descents, and you can try them with wool socks at the shop."];
+    if(/shell|jacket/.test(t))return[T('get_weather','ok','Ridge trailhead · Sat'),"With a 40% chance of rain after 3 pm, the Drizzle Lite shell is plenty and packs the smallest. If you'll be out late, the Stormline has vents for the climb.",{fx:TRWX}];
+    if(/weather|forecast|rain|cold|wind|temperature/.test(t))return[T('get_weather','ok','Ridge trailhead · Sat'),"Saturday looks good: 52°F at the trailhead, partly cloudy and light wind. Rain chances climb to 40% after 3 pm, so a morning start is best.",{fx:TRWX},{opts:['Book a guided hike','What should I pack?']}];
+    if(/far|distance|drive|directions|get there|trailhead/.test(t))return[T('maps_geocode','ok','Cedar Falls → ridge trailhead'),"It's about 24 miles from downtown Cedar Falls, roughly 35 minutes by car. The last 3 miles are gravel, and the lot fills by 9 on Saturdays."];
+    if(/pack|bring|wear|layer/.test(t))return["For Saturday: a rain shell, a warm layer, 2 liters of water, snacks and boots with good grip. We rent shells and boots if you're missing either."];
+    if(/hike|guide|tour|book/.test(t)){st.f='hike';return[T('offer_choices','ok','2 guided hikes this weekend'),"Two guided hikes have space this weekend. Which suits you?",{opts:['Sat 8:00 am, ridge loop','Sun 6:15 am, sunrise']}]}
+    if(/cost|price|how much/.test(t))return[T('knowledge_file_search','ok','Rental price list'),"Tents are $18 a day and boots $9 a day, and members get 10% off. A guided hike is $35."];
+    if(/extend|return|my rental|my tent/.test(t)){if(!mem)return[T('request_human','no','Members only, sign in'),"Rental changes are for signed-in members, so we know whose tent it is."];return[T('request_human','wait','Shop staff approve it'),"I've asked the shop to keep your tent until Tuesday. It's $16.20 a day with your member discount, and they'll confirm by text."]}
+    if(/thank|great|perfect/.test(t))return["Have a great time out there!"];
+    return["I can check trail weather, find a guided hike, or help with gear and rentals."];
+  }
+};
+/* the shop's page sends events; the owner's rules turn them into suggestions */
+const TRG={boots:{ev:'cart_add',data:{sku:'SW-210',name:'Switchback boots'},rule:'boot-fit',tpl:'Do the {{name}} come in wide sizes?'},shell:{ev:'product_view',data:{sku:'RS-04',name:'rain shells'},rule:'shell-pick',tpl:'Which of the {{name}} is best for Saturday?'}};
+function trFire(k){
+  const r=TRG[k],text=r.tpl.replace(/\{\{(\w+)\}\}/g,(_,f)=>r.data[f]||'');
+  const evl=$('#tr-evl');evl.textContent=`WebAgentWidget.trigger('${r.ev}', {sku: '${r.data.sku}'})`;evl.classList.remove('hit');void evl.offsetWidth;evl.classList.add('hit');
+  const ch=$('.chips',chats.trail.root);
+  $$('.sg',ch).forEach(b=>{if(b.dataset.rule===r.rule)b.remove()});
+  const b=document.createElement('button');b.type='button';b.className='sg new';b.dataset.rule=r.rule;b.innerHTML=icon('spark')+esc(text);
+  b.onclick=()=>{chats.trail.touch();b.remove();chats.trail.send(text)};
+  ch.prepend(b);ch.scrollLeft=0;
+  const S=W2.trail;if(S&&S.min){notify(S,text,'trigger');S.toast.dataset.say=text}
+}
+
+/* ---------- apartments: message review, building files, staff inbox ---------- */
+const LFI=(u,x)=>$('#lf-inbox').insertAdjacentHTML('afterbegin',`<li class="new"><b>${esc(u)}</b><span>${esc(x)}</span><em>new</em></li>`);
+const lfOpen=()=>$$('#lf-inbox li:not(.done)');
+const lofts={
+  roles:[['visitor','Visitor'],['tenant','Tenant'],['staff','Staff']], role:'visitor',
+  who:{visitor:'Messages are reviewed before I reply',tenant:'Signed in: Dana, apartment 4B',staff:'Signed in: Luis, building manager'},
+  auto:['Can I have a cat?','Book a tour','Sat 11:00 am'],
+  seed(){const r=this.role;return r==='tenant'?[['a',"Hi Dana. The water on your floor is off Thursday from 10 am to noon for a valve repair."]]:r==='staff'?[['a',`Morning, Luis. ${lfOpen().length} repair requests are open, and nothing is urgent.`]]:[['u','Is there laundry in the building?'],['t',T('Message review','ok','Accepted')],['a',"Yes, there's a laundry room on every floor, open 7 am to 10 pm."]]},
+  chips(){const r=this.role;return r==='tenant'?['My sink is leaking','When is rent due?','Can I paint my walls?','Is parking included?']:r==='staff'?['Show open requests','Mark the leak fixed','Send the roof quote to the owner','Book a tour']:['Can I have a cat?','Book a tour','Is parking included?','I sell roofing services']},
+  reply(t,st){
+    const r=this.role;
+    if(r==='visitor'){
+      if(/sell|services|seo|marketing|crypto|invest|partner|backlink/.test(t))return[T('Message review','no','Not accepted, so no reply is sent')];
+      return[T('Message review','ok','Accepted')].concat(this.ans(t,st,r));
+    }
+    return this.ans(t,st,r);
+  },
+  ans(t,st,r){
+    const staff=r==='staff';
+    if(st.f==='tour'&&/^(sat|mon)/.test(t)){st.f=null;return[T('request_human','wait','Leasing team confirms'),`I've asked the leasing team to hold ${cap(t)} for you. They'll confirm by email and show you 2C and 5A, the two open apartments.`]}
+    if(/cat|dog|pet/.test(t))return[T('knowledge_file_search','ok','Pet policy'),"Yes. Each apartment can have up to two cats or one dog under 40 lb, with a $300 pet deposit. Dogs need a current vaccine record."];
+    if(/park/.test(t))return[T('knowledge_file_get','ok','Parking rules'),"One garage spot comes with each apartment. A second spot is $85 a month, and there's a short waitlist."];
+    if(/rent|due|pay/.test(t)&&!/quote/.test(t))return[T('knowledge_file_get','ok','Lease questions'),"Rent is due on the 1st, with no late fee through the 5th. You can pay in the resident portal or drop a check at the office."];
+    if(/paint|wall/.test(t))return[T('knowledge_file_search','ok','Lease questions'),"You can paint with any color on the building's approved list, as long as the walls go back to white when you move out."];
+    if(/tour|visit|available|apartment/.test(t)){st.f='tour';return[T('offer_choices','ok','Open tour times'),"Two apartments are open, a one-bedroom and a two-bedroom. These tour times are free:",{opts:['Sat 11:00 am','Mon 5:30 pm']}]}
+    if(/fixed|mark|done/.test(t)){
+      if(!staff)return[T('staff_message_update','no','Staff only'),"Only building staff can close a repair."];
+      const li=$('#lf-inbox li.new')||lfOpen()[0];
+      if(!li)return["There's nothing open to mark fixed."];
+      const u=$('b',li).textContent,x=$('span',li).textContent.toLowerCase();
+      return[T('staff_message_update','ok',`${u} · fixed`),`Marked fixed: ${u}, ${x}. ${u==='4B'?'Dana gets a note that maintenance finished.':'The request is closed.'}`,{fx:()=>{li.classList.remove('new');li.classList.add('done');$('em',li).textContent='fixed'}}];
+    }
+    if(/leak|sink|broken|repair|heat|toilet/.test(t)){
+      if(r==='visitor')return["Repair requests come from tenants, so the team knows which apartment. If something in a hallway looks unsafe, please call the office at (555) 013-4470."];
+      if(staff)return["Which apartment is it? I'll send it to the maintenance inbox."];
+      return[T('staff_message_send','ok','To maintenance · 4B kitchen sink'),"Sent to maintenance with your apartment number. Until they arrive, turning the valve under the sink to the right slows the leak. They usually come the same day.",{fx:()=>LFI('4B','Kitchen sink leaking')}];
+    }
+    if(/open|requests|inbox/.test(t)){
+      if(!staff)return[T('staff_message_list','no','Staff only'),"The repair inbox is for building staff."];
+      const o=lfOpen().map(li=>`${$('b',li).textContent} ${$('span',li).textContent.toLowerCase()}`);
+      return[T('staff_message_list','ok',`${o.length} open`),o.length?`Open now: ${o.join(', ')}.`:"Nothing is open. Nice work.",...(o.length?[{opts:['Mark the leak fixed','Leave them']}]:[])];
+    }
+    if(/owner|quote/.test(t)){
+      if(!staff)return[T('staff_message_send','no','Staff only'),"Messages to the owner come from building staff."];
+      return[T('staff_message_send','ok','To Harriet, the owner'),"Sent Harriet the roof quote with a note that it expires on the 20th. Her answer will come to the staff inbox."];
+    }
+    if(/leave|not now/.test(t))return["Okay, I'll leave them open."];
+    if(/thank|great|perfect/.test(t))return["You're welcome!"];
+    return[staff?"I can show open repairs, close one, or message the owner.":"I can answer building questions, set up a tour, or send a repair to maintenance."];
+  }
+};
+
+/* ---------- print studio: image mockups and client files ---------- */
+const PKA={moon:'a-moon',sun:'a-sun',wave:'a-wave'};
+let pkLast=null,pkN=1;
+function pkArt(k,label){
+  pkLast=k;
+  const log=$('.log',chats.print.root),m=document.createElement('div');m.className='msg a';m.innerHTML=`<i class="art ${PKA[k]}" role="img" aria-label="${esc(label)}"></i>`;log.appendChild(m);log.scrollTop=log.scrollHeight;
+  const fr=$$('#pk-wall .fr'),slot=fr.find(f=>!f.firstElementChild)||fr[pkN++%3];slot.innerHTML=`<i class="art ${PKA[k]}"></i>`;
+}
+const pkName=()=>({moon:'moon-poster',sun:'sunset-poster',wave:'wave-poster'}[pkLast]||'poster')+'-mockup.png';
+const print={
+  roles:[['visitor','Visitor'],['client','Client']], role:'visitor',
+  who:{visitor:'Quotes, papers and quick mockups',client:'Signed in: Ana, Moss & Fern Café'},
+  auto:['Make a poster of a moon over green hills','Make it warmer'],
+  seed(){return this.role==='client'?[['a',"Hi Ana. Your menu draft is with a designer for a proof. Want to start on the poster for the café's opening?"]]:[['u','Can you print on recycled paper?'],['a',"Yes. Our cotton matte and kraft papers are both made from recycled fibers."]]},
+  chips(){return this.role==='client'?['Make a poster of a moon over green hills','Show my files','Attach my menu draft','Send the poster to print']:['Make a poster of a moon over green hills','What does printing cost?','Which papers do you have?','Save it to my files']},
+  reply(t,st){
+    const cl=this.role==='client';
+    if(/warm|sunset/.test(t))return[T('generate_image','ok','Same poster, warmer'),"Here it is with a sunset palette. Warm colors print a little darker on matte, so the proof will show the real tones.",{fx:()=>pkArt('sun','Mockup: a setting sun over golden hills')},{opts:['Save it to my files','Try a wave pattern']}];
+    if(/wave|pattern/.test(t))return[T('generate_image','ok','Poster · wave pattern'),"A bolder take: one ink color in rings, which also costs less to print.",{fx:()=>pkArt('wave','Mockup: blue rings like ripples on cream paper')}];
+    if(/save|keep/.test(t)){
+      if(!cl)return[T('save_file','no','Clients only, sign in'),"Saving needs a client account, so your files stay private to you."];
+      if(!pkLast)return["Let's make a mockup first, then I'll save it for you."];
+      const n=pkName();return[T('save_file','ok',n),"Saved to your files, next to your logo and menu draft.",{fx:()=>{$('#pk-files').insertAdjacentHTML('afterbegin',`<li class="new">${icon('image')}<span>${esc(n)}</span></li>`)}}];
+    }
+    if(/my files|show.*files/.test(t)){if(!cl)return[T('list_user_files','no','Clients only, sign in'),"Files are kept in each client's account."];const f=$$('#pk-files span').map(s=>s.textContent);return[T('list_user_files','ok',`${f.length} files`),`You have ${f.slice(0,-1).join(', ')}${f.length>1?' and ':''}${f[f.length-1]}.`]}
+    if(/attach|menu draft/.test(t)){if(!cl)return[T('attach_file','no','Clients only, sign in'),"Sign in and I can attach your files for the studio."];return[T('attach_file','ok','menu-v3.pdf'),"I've attached your menu draft to this chat so the studio has it in one place."]}
+    if(/to print|print it|order/.test(t))return[T('request_human','wait','A designer prepares the proof'),"Sent to the studio. A designer sets up the print file and emails you a proof, and nothing prints until you approve it."];
+    if(/poster|make|design|mockup|moon|hill/.test(t))return[T('generate_image','ok','Poster · moon over green hills'),"Here's a first mockup for an 11 × 17 poster. I've hung it on the wall to the left too.",{fx:()=>pkArt('moon','Mockup: a pale moon over green hills at night')},{opts:['Make it warmer','Save it to my files']}];
+    if(/cost|price|how much|quote/.test(t))return[T('knowledge_file_search','ok','Price list'),"Posters start at $14 each for 11 × 17 on cotton matte, and less from 25 copies. Business cards are $38 for 250."];
+    if(/paper|stock|matte|gloss|kraft/.test(t))return[T('knowledge_file_get','ok','Paper guide'),"Cotton matte suits art posters, bright gloss makes photos pop, kraft is great for menus and tags, and black card takes white or metallic ink."];
+    if(/thank|great|love/.test(t))return["Glad you like it!"];
+    return["Describe a poster and I'll sketch a mockup, or ask about prices and papers."];
+  }
+};
+
+/* ---------- bookkeeper: a task list, reminders and weekly automations ---------- */
+const CPT=[['Collect',[['st','Bank statements',1],['rc','December receipts',0],['pr','Payroll report',1]]],['Reconcile',[['ck','Checking account',0],['cc','Credit card',0]]],['Report',[['pl','Profit and loss',0],['ye','Year-end summary',0]]]];
+const cpAll=()=>CPT.flatMap(s=>s[1]), cpDone=()=>cpAll().filter(x=>x[2]).length, cpNext=()=>cpAll().find(x=>!x[2]);
+function cpDraw(fl){
+  const nx=cpNext();
+  $('#cp-tasks').innerHTML=CPT.map(([h,l])=>`<p class="tsec">${h}</p><ul>${l.map(([k,n,d])=>`<li class="${d?'dn':''}${nx&&nx[0]===k?' now':''}${fl===k?' fl':''}"><i></i><span>${esc(n)}</span></li>`).join('')}</ul>`).join('')+`<div class="prog" aria-label="${cpDone()} of 7 done"><b style="width:${cpDone()/7*100}%"></b></div>`;
+}
+function cpTick(k){cpAll().forEach(x=>{if(x[0]===k)x[2]=1});cpDraw(k)}
+const cpAuto=(w,x)=>$('#cp-auto').insertAdjacentHTML('afterbegin',`<li class="new">${icon('clock')}<span><b>${esc(w)}</b> ${esc(x)}</span></li>`);
+cpDraw();
+const books={
+  roles:[['visitor','Visitor'],['client','Client'],['keeper','Bookkeeper']], role:'client',
+  who:{visitor:'Bookkeeping for local businesses',client:'Signed in: Theo, Dove Street Bakery',keeper:'Signed in: Mara, bookkeeper'},
+  auto:['Here are my December receipts',"How's my year-end close going?"],
+  seed(){const r=this.role;return r==='client'?[['a',`Morning, Theo. Your year-end close is ${cpDone()} of 7 steps done, and December receipts are the next thing we need from you.`]]:r==='keeper'?[['a',"Morning, Mara. Dove Street Bakery's close is in progress, and the checking account is ready to reconcile."]]:[['u','Do you work with restaurants?'],['a',"We do. About a third of our clients are cafés, bakeries and restaurants."]]},
+  chips(){const r=this.role;return r==='client'?['Here are my December receipts',"How's my year-end close going?",'Remind me about estimated taxes','Can I deduct my delivery van?']:r==='keeper'?['Reconcile the checking account','Chase missing receipts every Monday',"How's Dove Street's close going?",'Draft the profit and loss']:['What do you charge?','Book a free call','Can I deduct my delivery van?','How does it work?']},
+  onRole(){cpDraw()},
+  reply(t,st){
+    const r=this.role,vis=r==='visitor',kp=r==='keeper';
+    const sign=k=>[T(k,'no','Clients only, sign in'),"That's for signed-in clients, so only you and your bookkeeper see your books."];
+    if(st.f==='call'&&/^(tue|thu)/.test(t)){st.f=null;return[T('request_human','wait','Mara confirms the call'),`I've asked Mara to hold ${cap(t)} for you. She'll send a calendar invite by email.`]}
+    if(/deduct|write off|tax (question|advice)/.test(t))return[T('request_human','wait','Sent to Mara'),"That depends on how you use the van, so I've passed it to Mara instead of guessing. She usually answers within a day, right here."];
+    if(/receipt/.test(t)&&!/chase|monday|missing/.test(t)){
+      if(vis)return sign('read_user_file');
+      if(cpAll().find(x=>x[0]==='rc')[2])return[T('task_list_read','ok','December receipts ✓'),"December receipts are already in. Thanks!"];
+      return[T('read_user_file','ok','3 receipts · December'),"Got all three: flour from Hillside Mill for $412.60, the oven repair for $285.00 and packaging for $96.40. They're filed under December.",T('task_list_write','ok','December receipts ✓'),{fx:()=>cpTick('rc')}];
+    }
+    if(/close|progress|how's|status|going/.test(t)){
+      if(vis)return["Each client gets a task list for their close, so they can see what's done and what's next."];
+      const n=cpNext();return[T('task_list_read','ok','Year-end close'),`${cpDone()} of 7 steps are done. ${n?`Next up is the ${n[1].toLowerCase()}${n[0]==='ck'?', which Mara has planned for Thursday':''}.`:'Everything is done!'}`];
+    }
+    if(/reconcile|checking/.test(t)){
+      if(!kp)return vis?sign('task_list_write'):[T('task_list_read','ok','Checking account'),"Mara reconciles the accounts. It's planned for Thursday, and you'll see it tick off here."];
+      return[T('task_list_write','ok','Checking account ✓'),"Marked the checking account reconciled. Everything matched except one $18 bank fee, which I've noted for Theo.",{fx:()=>cpTick('ck')}];
+    }
+    if(/profit|p&l|draft the/.test(t)){
+      if(!kp)return vis?sign('save_file'):["Mara drafts the profit and loss once the accounts are reconciled."];
+      const w=['rc','ck'].filter(k=>!cpAll().find(x=>x[0]===k)[2]);
+      if(w.length)return[T('task_list_read','ok',`${w.length} step${w.length>1?'s':''} first`),`The profit and loss comes after ${w.map(k=>k==='rc'?'the December receipts':'the checking account').join(' and ')}, so I'll draft it once ${w.length>1?'those are':'that is'} finished.`];
+      return[T('task_list_write','ok','Profit and loss ✓'),T('save_file','ok','Dove Street P&L 2026.pdf'),"Drafted and saved to Theo's files. Sales are up 12% on last year.",{fx:()=>cpTick('pl')}];
+    }
+    if(/remind/.test(t)){if(vis)return sign('remind_me');return[T('remind_me','ok','Jan 12, 9:00 am'),"I'll remind you on Jan 12, three days before the fourth-quarter estimated payment is due on Jan 15.",{fx:()=>cpAuto('Jan 12, 9:00 am','Estimated tax reminder')}]}
+    if(/monday|chase|every/.test(t)){if(!kp)return[T('schedule_task','no','Bookkeepers only'),"Repeating jobs are set up by the bookkeepers."];return[T('schedule_task','ok','Mondays, 8:00 am'),"Done. Every Monday at 8 am I'll check each client's list and ask for any missing receipts. It's under Automations, where you can pause it.",{fx:()=>cpAuto('Mondays, 8:00 am','Ask clients for missing receipts')}]}
+    if(/cost|charge|price/.test(t))return[T('knowledge_file_search','ok','Services and prices'),"Monthly bookkeeping starts at $180 for one bank account. A year-end close is $450, or included with a yearly plan."];
+    if(/call|talk|meet|book/.test(t)){st.f='call';return[T('offer_choices','ok','Free 20-minute calls'),"Mara has these free 20-minute calls open:",{opts:['Tue 10:00 am','Thu 2:30 pm']}]}
+    if(/how does|how it works|work\?/.test(t))return["You send statements and receipts here, we keep your books each month, and you can watch the task list tick off as each step is done."];
+    if(/thank|great|perfect/.test(t))return["Anytime!"];
+    return[kp?"I can update the task list, set up a weekly job, or draft reports.":"I can file receipts, show where your books stand, or set a reminder."];
+  }
+};
+
+/* ---------- library: web search, the catalog, voice, daily limits, returning visitors ---------- */
+const LIBCAP={visitor:20,member:200}, libUsed={visitor:1,member:4};
+let libBack=false,libRec=0;
+function libDraw(tick){const r=lib.role,c=LIBCAP[r],left=Math.max(0,c-libUsed[r]),b=$('#lib-left');b.textContent=left;$('#lib-cap').textContent=c;$('#lib-bar').style.width=(left/c*100)+'%';if(tick){b.classList.remove('tk');void b.offsetWidth;b.classList.add('tk');setTimeout(()=>b.classList.remove('tk'),260)}}
+const libSrc=l=>{$('#lib-src').innerHTML=l.map(([n,d])=>`<li class="new"><b>${esc(n)}</b><span>${esc(d)}</span></li>`).join('')};
+const libDay=d=>({fx:()=>$('.s-lib .log').insertAdjacentHTML('beforeend',`<div class="day">${d}</div>`)});
+function libVoice(){
+  if(libRec)return;const f=$('.s-lib .comp'),inp=$('input',f),say='Do you have books on bread baking?';
+  libRec=1;f.classList.add('rec');inp.placeholder='Listening…';
+  setTimeout(()=>{inp.value=say;setTimeout(()=>{f.classList.remove('rec');inp.placeholder='Ask, or press the mic';inp.value='';libRec=0;chats.lib.send(say)},rmq.matches?0:450)},rmq.matches?200:1500);
+}
+const lib={
+  roles:[['visitor','Visitor'],['member','Card holder']], role:'visitor',
+  who:{visitor:'Ask a librarian, any time',member:'Signed in: Robin, card holder'},
+  auto:['Who wrote The Hobbit?',{fx:()=>libVoice(),wait:3600}],
+  seed(){
+    if(this.role==='member')return[['a',"Hi Robin. One of your holds came in: The Quiet Orchard is waiting at the front desk."]];
+    if(libBack)return[['x',libDay('Yesterday')],['u','Do you have books on bread baking?'],['a',"We have 12. The Weekend Loaf is a good first one, and it was on the shelf."],['x',libDay('Today')],['a',"Welcome back! Want me to check whether The Weekend Loaf is still in?"]];
+    return[['u','Are you open on Sundays?'],['a',"Yes, Bayview is open 10 am to 5 pm on Sundays."]];
+  },
+  chips(){return this.role==='member'?['When are my books due?','Place a hold on The Weekend Loaf','Book a study room','Who wrote The Hobbit?']:libBack?['Is it still in?','Who wrote The Hobbit?','How much is printing?','Can I book a study room?']:['Who wrote The Hobbit?','Books on bread baking','Can I book a study room?','How much is printing?']},
+  onRole(){libDraw()},
+  reply(t,st){
+    const r=this.role,mem=r==='member';
+    libUsed[r]++;libDraw(true);
+    if(libUsed[r]>LIBCAP[r])return[T('Daily limit','no',`${LIBCAP[r]} of ${LIBCAP[r]} used`),"That's today's messages for visitors. Sign in with your library card for more, or come back tomorrow."];
+    if(st.f==='room'&&/^\d/.test(t)){st.f=null;return[T('mcp_call_tool','ok','rooms.book · Room B'),`Room B is yours today at ${t}. Check in at the front desk.`]}
+    if(/hobbit|who wrote/.test(t))return[T('web_search','ok','who wrote The Hobbit'),T('web_read','ok','2 pages read'),T('mcp_call_tool','ok','catalog.search · 4 copies'),"J. R. R. Tolkien wrote it, and it was first published in 1937. We have 4 copies, and 2 are on the shelf at Bayview right now.",{fx:()=>libSrc([['An encyclopedia article','The Hobbit, publication history'],["The publisher's page",'About the author'],['Bayview catalog','4 copies, 2 on the shelf']])}];
+    if(/still in|weekend loaf\?/.test(t))return[T('mcp_call_tool','ok','catalog.search · 1 on the shelf'),"Yes, one copy of The Weekend Loaf is still on the shelf at 641.815."];
+    if(/hold/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Holds need a library card, so we know who to save it for. Sign in and I'll place it."];return[T('mcp_call_tool','ok','catalog.place_hold'),"Done. The Weekend Loaf is on hold for you at Bayview until Saturday."]}
+    if(/bread|baking|sourdough|cook/.test(t))return[T('mcp_call_tool','ok','catalog.search · 12 titles'),"We have 12 books on bread baking. For beginners, The Weekend Loaf and Flour, Water, Time are both on the shelf at 641.815.",{fx:()=>libSrc([['Bayview catalog','12 titles on bread baking']])},...(mem?[{opts:['Place a hold on The Weekend Loaf']}]:[])];
+    if(/room|study/.test(t)){if(!mem)return[T('wiki_get','ok','Study rooms'),"Rooms seat up to 6, and card holders can book 2 hours a day. Without a card, the second-floor tables are first come, first served."];st.f='room';return[T('wiki_get','ok','Study rooms'),"Rooms seat up to 6 and you can book 2 hours a day. These are free today:",{opts:['3:00 pm','5:30 pm']}]}
+    if(/print/.test(t))return[T('wiki_get','ok','Printing'),"Printing is 10 cents a page in black and white and 50 cents in color. Send files from your phone to the print desk, then pay at the kiosk."];
+    if(/hour|open|close/.test(t))return[T('wiki_get','ok','Hours'),"Bayview is open 9 am to 8 pm Monday to Thursday, and 10 am to 5 pm Friday to Sunday."];
+    if(/renew/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can renew it."];return[T('mcp_call_tool','ok','catalog.renew'),"Renewed. Night Gardens is now due Jan 10."]}
+    if(/due|my books|loans|checked out/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can check your loans."];return[T('mcp_call_tool','ok','catalog.loans · 2 items'),"You have 2 books out. Night Gardens is due Dec 20, and Small Engines is due Jan 4.",{opts:['Renew Night Gardens','Not now']}]}
+    if(/not now|no thanks/.test(t))return["No problem."];
+    if(/thank|great|perfect/.test(t))return["Happy reading!"];
+    return["I can search the catalog, look things up on the web, or tell you about rooms, printing and hours."];
+  }
+};
+
+/* ---------- web studio: browser checks, a change with its checks, and an approval before deploy ---------- */
+const KDEV={phone:'bad',tablet:'ok',desktop:'ok',dark:'bad'};
+let ksFixed=false,ksPend=false;
+function ksRun(good){const R=good?{phone:'ok',tablet:'ok',desktop:'ok',dark:'ok'}:KDEV,sp=$$('#ks-devs span');sp.forEach(s=>s.className='run');sp.forEach((s,i)=>setTimeout(()=>{s.className=R[s.dataset.d]},rmq.matches?0:400+i*320))}
+function ksLog(x){const ol=$('#ks-log');ol.insertAdjacentHTML('beforeend',`<li class="new"><time>${hhmm()}</time>${esc(x)}</li>`);ol.scrollTop=ol.scrollHeight}
+function ksAsk(){ksPend=true;$('#ks-ap').innerHTML=`<div class="apv"><b>cf_pages_deploy</b><span>Publish the phone menu and dark text fix to lumen-yoga.example</span><div><button type="button" data-ap="approve">Approve</button><button type="button" class="no" data-ap="deny">Deny</button></div></div>`}
+const dev={
+  roles:[['visitor','Visitor'],['client','Client'],['dev','Developer']], role:'client',
+  who:{visitor:'Websites for small businesses',client:'Signed in: Priya, Lumen Yoga',dev:'Signed in: Kai, developer'},
+  auto:['Check my site on phones','Fix both'],
+  seed(){const r=this.role;return r==='client'?[['a',"Hi Priya. Your site had 1,240 visits last week, and the new class schedule page is live."]]:r==='dev'?[['a',ksPend?"Morning, Kai. One deploy is waiting for your approval.":"Morning, Kai. Lumen Yoga's preview build finished, and nothing is waiting for approval."]]:[['u','Do you build sites for yoga studios?'],['a',"We do. About a third of our clients are studios and gyms, and every site is checked on phones before launch."]]},
+  chips(){const r=this.role;return r==='visitor'?['Check my site on phones','How much is a new site?','Book a call','Is my site slow?']:r==='dev'?['Check my site on phones','Fix both','Publish the fix','Show the deploy log']:['Check my site on phones','Fix both','Publish the fix','Is my site slow?']},
+  reply(t,st){
+    const r=this.role,vis=r==='visitor',site=vis?'your-site.example':'lumen-yoga.example';
+    if(st.f==='call'&&/^(wed|fri)/.test(t)){st.f=null;return[T('request_human','wait','The studio confirms'),`I've asked the team to hold ${cap(t)} for a call. They'll confirm by email.`]}
+    if(/publish|deploy|go live|ship/.test(t)&&!/log/.test(t)){
+      if(vis)return[T('cf_pages_deploy','no','Studio clients only'),"Publishing is for studio clients and developers."];
+      if(!ksFixed)return["There's nothing new to publish yet. Want me to run a check first?",{opts:['Check my site on phones']}];
+      if(ksPend)return["It's already waiting in the approvals list."];
+      return[T('cf_pages_deploy','wait',r==='dev'?'Needs your approval':'Waiting for a developer'),r==='dev'?"It's in your approvals now, so nothing goes live by accident.":"Publishing waits for a developer's yes. Kai has it in the approvals list.",{fx:ksAsk}];
+    }
+    if(/fix|menu/.test(t)){
+      if(vis)return["We can fix that. Our care plan covers small fixes like these. Want to book a call?",{opts:['Book a call']}];
+      if(ksFixed)return["That fix is already done. It's waiting to be published."];
+      ksFixed=true;
+      return[T('gh_pr_create','ok','#41 Fix phone menu and dark text'),T('gh_checks_read','ok','4 of 4 checks passed'),T('browser_record','ok','Preview at all 4 sizes'),r==='dev'?"The change is ready and the preview looks right at every size. Publish it?":"The fix is ready and the preview looks right at every size. A developer approves it before it goes live.",{fx:()=>{ksRun(true);ksLog('gh_pr_create #41');ksLog('gh_checks_read 4/4 ✓')}},{opts:['Publish the fix']}];
+    }
+    if(/check|test|phone|mobile|dark|tablet/.test(t)){
+      const ok=ksFixed&&!vis;
+      return[T('browser_read','ok',`${site} · home`),T('browser_record','ok','Phone, tablet, desktop, dark'),ok?"All four look right now: phone, tablet, desktop and dark mode.":"Tablet and desktop look right. On phones the menu button covers the logo, and in dark mode the class times are too faint to read.",{fx:()=>ksRun(ok)},...(ok?[]:[{opts:vis?['How much is a new site?','Book a call']:['Fix both','Just the phone menu']}])];
+    }
+    if(/log/.test(t)){if(r!=='dev')return[T('cf_pages_read','no','Developers only'),"The deploy log is for the studio's developers."];return[T('cf_pages_read','ok','lumen-yoga · deploys'),`The latest are listed in the deploy log on the left. ${ksPend?'One production deploy is waiting for approval.':'Nothing is waiting.'}`]}
+    if(/slow|speed|fast|load/.test(t))return[T('browser_read','ok','Load timing'),"The home page loads in 1.4 seconds on a phone. The biggest delay is the hero photo, which could be half its size."];
+    if(/cost|price|how much/.test(t))return[T('knowledge_file_search','ok','Packages'),"A five-page site starts at $2,400. Care plans with monthly checks and small fixes are $90 a month."];
+    if(/call|talk|book/.test(t)){st.f='call';return[T('offer_choices','ok','Free intro calls'),"These 20-minute calls are open:",{opts:['Wed 11:00 am','Fri 3:00 pm']}]}
+    if(/thank|great|perfect/.test(t))return["Anytime."];
+    return["I can check a page on every screen size, fix what's broken, or get it ready to publish."];
+  }
+};
+function ksDecide(d){
+  const c=chats.dev,ap=$('#ks-ap .apv');if(!ap)return;
+  c.touch();
+  if(dev.role!=='dev'){c.run([T('cf_pages_deploy','no','Developers only'),"Only Kestrel's developers can approve a live deploy."]);return}
+  ksPend=false;ap.classList.add(d==='approve'?'dn':'dny');$$('button',ap).forEach(b=>b.disabled=true);
+  const code=$('.s-dev .r .evl');code.textContent=`WebAgentWidget.approve('ap_7f2', '${d}')`;
+  c.run(d==='approve'?[T('cf_pages_deploy','ok','lumen-yoga.example · live'),"Live. The phone menu and dark-mode fixes are on the real site now.",{fx:()=>ksLog('cf_pages_deploy production ✓')}]:[T('cf_pages_deploy','no','Denied'),"Okay, nothing was published. The change stays ready for later."]);
+}
+const bots={music,resto,vet,tutor,shop,salon,trail,lofts,print,books,lib,dev,admin}, chats={};
 const ping=ch=>{ch.classList.remove('ping');void ch.offsetWidth;ch.classList.add('ping')};
 function setRole(name,r,byUser){
   const bot=bots[name], c=chats[name], sl=c.root.closest('.slide');
@@ -360,7 +627,9 @@ stage.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(!b)
 const N=slides.length, LEAD=.6, TAIL=.45, D=.035;
 const NAMES=slides.map(s=>s.dataset.name);
 const hex=h=>{h=h.trim().replace('#','');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)||255)};
-const BG=slides.map(s=>hex(getComputedStyle(s).getPropertyValue('--sbg')));
+let BG=[],PB=[255,255,255];
+function readBG(){BG=slides.map(s=>hex(getComputedStyle(s).getPropertyValue('--sbg')));PB=(getComputedStyle(body).backgroundColor.match(/[\d.]+/g)||[255,255,255]).slice(0,3).map(Number)}
+readBG();
 const SHOP_K=slides.indexOf($('.s-shop'));
 let HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0;
 dial.innerHTML=NAMES.map((n,i)=>`<button type="button" class="lab" data-go="${i}"><i></i>${n}</button>`).join('')+Array.from({length:N*4+5},()=>'<span class="tk"></span>').join('');
@@ -374,7 +643,7 @@ function layout(){
   const ph=W<700;
   sw=W;sh=H;top0=0;
   R=3*(W+H);DA=(W*1.5+120)/R;
-  seg=Math.max(560,H*1.25);
+  seg=Math.max(640,H*1.6);
   wheel.style.height=(H+(LEAD+N-1+TAIL)*seg)+'px';
   slides.forEach(s=>{s.style.width=sw+'px';s.style.height=sh+'px';s.style.left=(W-sw)/2+'px';s.style.top=top0+'px'});
   rd=Math.min(Math.max(W*.75,460),1000);da=(ph?132:176)/rd;
@@ -385,7 +654,7 @@ function target(){
   const r=-wheel.getBoundingClientRect().top/seg-LEAD;
   if(r<0){const u=Math.min(1,Math.max(0,(r+LEAD)/(LEAD*.8)));return -LEAD+(LEAD-D)*(1-(1-u)**3)}
   if(r>=N-1)return N-1-D+2*D*Math.min(1,(r-N+1)/TAIL)*.5;
-  const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-.3)/(1-.3-.22)));
+  const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-.5)/(1-.5-.12)));
   return i-D+2*D*f+(1-2*D)*ease(u);
 }
 function draw(s){
@@ -399,7 +668,7 @@ function draw(s){
     el.inert=Math.abs(k-s)>.5;
     el.style.setProperty('--near',Math.max(0,1-Math.abs(k-s)*2.2).toFixed(3));
   });
-  const k0=Math.round(Math.max(0,Math.min(N-1,s))),t=Math.min(1,Math.abs(s-k0)/.5),f=t*t*(3-2*t),col=BG[k0].map(v=>Math.round(v+(255-v)*f));
+  const k0=Math.round(Math.max(0,Math.min(N-1,s))),t=Math.min(1,Math.abs(s-k0)/.5),f=t*t*(3-2*t),col=BG[k0].map((v,i)=>Math.round(v+(PB[i]-v)*f));
   stage.style.background=`rgb(${col})`;if(typeof navEl!=='undefined')headTint();
   labs.forEach((el,k)=>{const a=(k-s)*da,x=W/2+rd*Math.sin(a),y=34+rd*(1-Math.cos(a));el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${(a*57.2958).toFixed(2)}deg)`;el.style.opacity=Math.max(0,1-Math.abs(a)/1.1).toFixed(3);el.classList.toggle('on',Math.abs(k-s)<.5)});
   const ri=rd-26;
@@ -413,7 +682,7 @@ function settle(){
     const r=wheel.getBoundingClientRect();
     if(r.top>1||r.bottom<innerHeight-1)return;
     const k=Math.round(cur);
-    if(k>=0&&k<N&&Math.abs(k-cur)<.06)chats[$('.chat',slides[k]).dataset.bot].auto();
+    if(k>=0&&k<N&&Math.abs(k-cur)<.06&&!$('.sl.min',slides[k]))chats[$('.chat',slides[k]).dataset.bot].auto();
   },700);
 }
 function tick(t){
@@ -505,7 +774,7 @@ function pinY(p){
   if(p.t==='top')return 0;
   if(p.t==='demo'){
     if(rmq.matches)return slides[p.k].getBoundingClientRect().top+scrollY-HH-12;
-    return wheel.getBoundingClientRect().top+scrollY+(LEAD+p.k)*seg+seg*.12;
+    return wheel.getBoundingClientRect().top+scrollY+(LEAD+p.k)*seg+seg*.04;
   }
   return p.el.getBoundingClientRect().top+scrollY-HH;
 }
@@ -613,9 +882,185 @@ railLayout();
 const segMQ=matchMedia('(max-width:860px)');
 function placeSegs(){slides.forEach(sl=>{const seg=$('.seg',sl),home=$('.who',sl),hd=$('.ch-h',sl);if(!seg||!home||!hd)return;const t=segMQ.matches?hd:home;if(seg.parentNode!==t)t.appendChild(seg)})}
 segMQ.addEventListener('change',placeSegs);placeSegs();
+
+IC.min='<path d="M6 12h12"/>';
+/* ---------- minimize a demo's chat into its own launcher ---------- */
+const PEN='<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="16" width="6" height="8" rx="1.5" fill="#ff8fa3" stroke="#2a1d5c" stroke-width="1.6"/><rect x="11" y="16" width="16" height="8" fill="#ffd166" stroke="#2a1d5c" stroke-width="1.6"/><path d="M27 16l8 4-8 4z" fill="#f6d9ad" stroke="#2a1d5c" stroke-width="1.6" stroke-linejoin="round"/><path d="M32.5 18.8l2.5 1.2-2.5 1.2z" fill="#2a1d5c"/></svg>';
+const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>';
+const HEART='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>';
+const SHIELD='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg>';
+const WG={
+  music:{label:"Juniper's assistant",
+    fab:'<span class="rec"></span><span class="arm"></span><span class="nt n1">♪</span><span class="nt n2">♫</span><span class="nt n3">♪</span>',
+    bh:{t:"Juniper's assistant",ld:'Answers on her site while she teaches, so new students never wait for a reply.',site:'juniper-hale',
+      h:[['cal','Books first lessons into open slots'],['note','Shares lesson notes with signed-in students'],['mic','Passes interview requests to Juniper herself']],
+      tools:['Lesson calendar','Student portal','Practice log','Show listings']},
+    pokes:['Thursday at 5:30 pm just opened up, if you were hoping for an evening lesson.',"Juniper's next show is Saturday at the Orchard Room. Want the details?"]},
+  resto:{label:'host',
+    fab:'<span class="plate"></span><span class="dome"></span><span class="stm t1"></span><span class="stm t2"></span><span class="stm t3"></span>',
+    bh:{t:'The host at Basil and Ember',ld:'Takes bookings and menu questions while the floor staff stay on the floor.',site:'basil-ember',
+      h:[['cal','Books tables and keeps the waitlist moving'],['warn','Answers allergy and ingredient questions'],['user','Lets staff mark dishes sold out mid-service']],
+      tools:['Reservations','Tonight\'s menu','Waitlist texts','Pickup orders']},
+    pokes:['A table for 2 just opened at 7:30 tonight.',"Tonight's special is ember-roasted squash. It's vegetarian and gluten free."]},
+  vet:{label:'Fernhill front desk',
+    fab:`<span class="ear l"></span><span class="ear r"></span><span class="face"><span class="eye l"><i></i></span><span class="eye r"><i></i></span><span class="nose"></span></span><span class="hrt">${HEART}</span>`,
+    bh:{t:'Fernhill front desk',ld:'Books visits around the clock and sends anything urgent straight to a nurse.',site:'fernhill',
+      h:[['cal','Books checkups, vaccines and follow-ups'],['clock','Sends reminders before each visit'],['warn','Flags urgent symptoms to the on-call nurse']],
+      tools:['Appointments','Pet records','Reminders','Photo intake']},
+    pokes:["Biscuit's vaccines are due next week. Want me to book them?",'We have a same-day opening at 3:15 pm.']},
+  tutor:{label:'Brightwater helper',
+    fab:`<span class="pad"></span><span class="pen">${PEN}</span><span class="star">${STAR}</span>`,
+    bh:{t:'Brightwater helper',ld:'Helps families book, and helps students think, without handing out answers.',site:'brightwater',
+      h:[['cal','Books free assessments and weekly sessions'],['book','Gives homework hints, one step at a time'],['user','Shows tutors the notes from each session']],
+      tools:['Scheduling','Session notes','Homework helper','Parent updates']},
+    pokes:['New: a free SAT practice test this Saturday at 10 am.','Your tutor left a note on last session\'s fractions work.']},
+  shop:{label:'Halftone help',
+    fab:`<span class="sq">${icon('bag')}</span><span class="plus">+1</span>`,
+    bh:{t:'Halftone help',ld:'Knows what is on the shelf right now, and lets staff handle the rest.',site:'halftone',
+      h:[['box','Answers stock questions from live inventory'],['check','Sends refunds to staff for a yes'],['chart','Shows sales and restocks as they happen']],
+      tools:['Inventory','Orders','Refunds','Shipping']},
+    pokes:['Ocean ink is back in stock.','Free shipping on orders over $40 this weekend.']},
+  salon:{label:'Marlow front desk',
+    fab:'<span class="ring"></span><svg class="sc" viewBox="0 0 40 40" aria-hidden="true"><g class="b1"><circle cx="11" cy="31" r="4.6"/><path d="M14 27.5L31 7"/></g><g class="b2"><circle cx="29" cy="31" r="4.6"/><path d="M26 27.5L9 7"/></g></svg><span class="spk p1">✦</span><span class="spk p2">✦</span><span class="spk p3">✦</span>',
+    bh:{t:'Marlow front desk',ld:'Styled to match the salon\'s own site, and it remembers each client\'s usual.',site:'marlow',
+      h:[['cut','Rebooks a client\'s usual service and stylist'],['clock','Sends late cancels to the front desk'],['palette','Takes its colors, font and shape from your settings']],
+      tools:['Appointments','Client history','Stylist schedules','Theme']},
+    pokes:['Priya has an opening Thursday at 11 am, your usual time.','It has been 7 weeks since your last cut. Want to rebook?']},
+  admin:{label:'live preview',
+    fab:`<span class="rd"></span><span class="sw"></span><span class="pl"></span><span class="shd">${SHIELD}</span>`,
+    bh:{t:'What you control',ld:'Every tool starts switched off. You decide who gets each one, and what waits for your yes.',site:'your-business',
+      h:[['lock','Turn each tool on or off per role'],['shield','Make sensitive steps wait for approval'],['chart','Read every action in the activity log']],
+      tools:['Permissions','Roles','Approvals','Activity log']},
+    pokes:['A refund of $36 is waiting for your yes.','New sign-in: Rosa, staff, at the front desk tablet.']}
+};
+Object.assign(WG,{
+  trail:{label:'Ridgeline trail desk',
+    fab:'<span class="cmp"></span><span class="nN">N</span><span class="nw"><span class="ndl"></span></span><span class="hub"></span>',
+    bh:{t:'The Ridgeline trail desk',ld:'Answers with the live forecast and real drive times, and turns what visitors do on the page into helpful suggestions.',site:'ridgeline',code:"WebAgentWidget.trigger('cart_add', {sku: 'SW-210'})",
+      h:[['sun','Checks the live forecast for each trailhead'],['pin','Works out distance and drive time'],['spark','Suggests questions from what people browse']],
+      tools:['get_weather','maps_geocode','offer_choices','Page triggers']},
+    pokes:['Saturday morning still looks dry at the trailhead.','The Sunday sunrise hike has 3 spots left.']},
+  lofts:{label:'Northgate front desk',
+    fab:'<span class="bl"><i class="w on"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w on"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w on"></i></span><span class="dr"></span>',
+    bh:{t:'Northgate front desk',ld:'Answers renters from the building files, and sends repairs to the right person.',site:'northgate',
+      h:[['shield','Reviews each visitor message before replying'],['file','Quotes building rules from your own files'],['wrench','Sends repairs to the maintenance inbox']],
+      tools:['knowledge_file_search','staff_message_send','request_human','Message review']},
+    pokes:['A one-bedroom on the 5th floor just opened for tours.','Reminder: the water is off Thursday from 10 am to noon.']},
+  print:{label:'Paper Kite studio',
+    fab:'<span class="ap"><span class="bls"></span><span class="hole"></span></span><span class="fl"></span>',
+    bh:{t:'Paper Kite studio assistant',ld:'Sketches quick mockups while you talk, keeps client files together, and hands real print jobs to a designer.',site:'paper-kite',
+      h:[['image','Makes mockups from a short description'],['file','Saves and attaches files for signed-in clients'],['user','Sends every print job to a designer for a proof']],
+      tools:['generate_image','save_file','attach_file','list_user_files']},
+    pokes:['New this month: a free proof with any poster order.','Kraft paper is back in stock for menus and tags.']},
+  books:{label:'Cedar & Pine desk',
+    fab:'<span class="rcp"></span><span class="reg"></span>',
+    bh:{t:'Cedar & Pine desk',ld:"Keeps each client's close on a task list they can watch, and passes tax questions to a person.",site:'cedar-pine',
+      h:[['list','Ticks off the task list as each step is done'],['clock','Sets reminders and runs weekly jobs'],['user','Sends tax questions to a real bookkeeper']],
+      tools:['task_list_write','schedule_task','remind_me','read_user_file']},
+    pokes:['Quarterly estimates are due Jan 15. Want a reminder?','Tip: snap receipts as you go and drop them in this chat.']},
+  lib:{label:'Ask a librarian',
+    fab:'<span class="pill"><span class="bk"><i class="pg"></i><i class="pg2"></i><i class="lf"></i><i class="cv"></i><i class="rb"></i></span>Ask a librarian</span>',
+    bh:{t:'Ask a librarian',ld:'Searches the catalog and the web, lists what it read, and keeps each visitor within the daily limit the library sets.',site:'bayview',code:'<script src="/web/embed/loader.js" data-agent="bayview" data-theme="auto" async><\/script>',
+      h:[['search','Searches the web and reads the pages it cites'],['book','Checks the catalog and places holds'],['mic','Takes questions by voice']],
+      tools:['web_search','web_read','mcp_call_tool','wiki_get']},
+    pokes:['The Weekend Loaf is back on the shelf.',"Story time starts at 10:30 tomorrow in the children's room."]},
+  dev:{label:'Kestrel helper',
+    fab:'<span class="tm"><span class="pr">&gt;<span class="cur"></span></span><span class="out">✓ deployed</span></span>',
+    bh:{t:'Kestrel helper',ld:'Checks client sites in a real browser at every size, opens fixes, and publishes only after a developer approves.',site:'kestrel',code:"WebAgentWidget.on('approval', showApproveButton)",
+      h:[['eye','Looks at pages on phone, tablet, desktop and dark mode'],['code','Opens a change and waits for its checks'],['shield','Holds every live deploy for approval']],
+      tools:['browser_record','gh_pr_create','gh_checks_read','cf_pages_deploy']},
+    pokes:["Tonight's check: all 4 sizes of your site look right.",'Your home page loaded in 1.3 seconds on phones today.']}
+});
+const behindHTML=b=>`<p class="bk">Behind the widget</p><h3>${esc(b.t)}</h3><p class="bld">${esc(b.ld)}</p><ul class="bhl">${b.h.map(([ic,x])=>`<li>${icon(ic)}<span>${esc(x)}</span></li>`).join('')}</ul><p class="bk">Connected tools</p><div class="btl">${b.tools.map(x=>`<span>${esc(x)}</span>`).join('')}</div><p class="bk">On your site</p><code class="bcd">${esc(b.code||`<script src="/web/embed/loader.js" data-agent="${b.site}" async><\/script>`)}</code><p class="bhint">${icon('arrow')}Press the bubble to bring the chat back</p>`;
+const W2={};
+function drawBadge(S){S.bd.textContent=S.unread>9?'9+':S.unread||'';S.bd.classList.toggle('on',S.unread>0);S.fab.setAttribute('aria-label',`Open the ${WG[S.name].label} chat`+(S.unread?`, ${S.unread} new`:''))}
+function react(S,kind){const f=S.fab;f.dataset.k=kind||'msg';f.classList.remove('react');void f.offsetWidth;f.classList.add('react');clearTimeout(S.rt);S.rt=setTimeout(()=>f.classList.remove('react'),1600)}
+function toast(S,t){delete S.toast.dataset.say;S.toast.textContent=t;S.toast.classList.add('on');clearTimeout(S.tt);S.tt=setTimeout(()=>S.toast.classList.remove('on'),4500)}
+function notify(S,t,kind,count=true){if(count){S.unread++;drawBadge(S)}if(t)toast(S,t);react(S,kind)}
+function minimize(S,quiet){
+  if(S.min)return;
+  S.min=true;S.idle=0;S.unread=0;drawBadge(S);
+  S.sl.classList.remove('opening');S.sl.classList.add('min');
+  S.ch.inert=true;S.bh.inert=false;S.fab.tabIndex=0;S.fab.setAttribute('aria-expanded','false');
+  if(!quiet)setTimeout(()=>{if(S.min)S.fab.focus({preventScroll:true})},rmq.matches?0:480);
+}
+function restore(S,quiet){
+  if(!S.min)return;
+  S.min=false;S.unread=0;drawBadge(S);S.toast.classList.remove('on');
+  S.sl.classList.remove('min');S.ch.inert=false;S.bh.inert=true;S.fab.tabIndex=-1;S.fab.setAttribute('aria-expanded','true');
+  S.sl.classList.remove('opening');void S.sl.offsetWidth;S.sl.classList.add('opening');
+  clearTimeout(S.ot);S.ot=setTimeout(()=>S.sl.classList.remove('opening'),900);
+  const log=$('.log',S.ch);log.scrollTop=log.scrollHeight;
+  if(!quiet)$('.mini',S.ch).focus({preventScroll:true});
+}
+$$('.chat').forEach(ch=>{
+  const name=ch.dataset.bot,cfg=WG[name];if(!cfg)return;
+  const hd=$('.ch-h',ch);
+  hd.insertAdjacentHTML('beforeend',`<button type="button" class="mini" aria-label="Minimize the chat">${icon('min')}</button>`);
+  const dock=document.createElement('div');dock.className='dock';
+  dock.innerHTML=`<div class="behind" inert>${behindHTML(cfg.bh)}</div><div class="toast" role="status"></div><button type="button" class="fab" tabindex="-1" aria-expanded="true"><span class="fi">${cfg.fab}</span><span class="bd" aria-hidden="true"></span></button>`;
+  ch.before(dock);
+  const S={name,ch,dock,sl:ch.closest('.sl'),bh:$('.behind',dock),fab:$('.fab',dock),toast:$('.toast',dock),bd:$('.bd',dock),min:false,unread:0,pk:0,idle:0};
+  W2[name]=S;drawBadge(S);
+  $('.mini',hd).addEventListener('click',()=>minimize(S));
+  S.fab.addEventListener('click',()=>restore(S));
+  S.toast.addEventListener('click',()=>{const t=S.toast.dataset.say;restore(S);if(t){delete S.toast.dataset.say;chats[name].touch();$$('.sg',chats[name].root).forEach(b=>{if(b.textContent===t)b.remove()});chats[name].send(t)}});
+  chats[name].onAgent=t=>{if(S.min)notify(S,t,'msg')};
+});
+/* while a chat is minimized and on screen, its agent sends a couple of short updates */
+const onScreen=S=>{const sl=S.ch.closest('.slide');if(sl&&sl.inert)return false;const r=S.dock.getBoundingClientRect();return r.width>0&&r.top<innerHeight&&r.bottom>0};
+setInterval(()=>{if(document.visibilityState!=='visible')return;Object.values(W2).forEach(S=>{
+  if(!S.min||!onScreen(S))return;
+  const P=WG[S.name].pokes;S.idle++;
+  if(S.pk<P.length&&S.idle>=(S.pk?9:3)){S.idle=0;chats[S.name].say(P[S.pk++])}
+})},1000);
+/* follow the pointer: each launcher uses the direction and distance in its own way */
+let pX=null,pY=null,mRaf=0;
+function track(){mRaf=0;if(pX==null)return;Object.values(W2).forEach(S=>{
+  if(!S.min)return;const r=S.fab.getBoundingClientRect();if(!r.width)return;
+  const dx=pX-(r.left+r.width/2),dy=pY-(r.top+r.height/2),d=Math.hypot(dx,dy),cl=v=>Math.max(-1,Math.min(1,v)),f=S.fab.style;
+  f.setProperty('--mx',cl(dx/260).toFixed(3));f.setProperty('--my',cl(dy/260).toFixed(3));
+  f.setProperty('--ang',(Math.atan2(dy,dx)*57.2958).toFixed(1)+'deg');f.setProperty('--op',Math.max(0,1-d/320).toFixed(3));
+  S.fab.classList.toggle('near',d<130);
+})}
+addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;pX=e.clientX;pY=e.clientY;if(!mRaf)mRaf=requestAnimationFrame(track)},{passive:true});
+addEventListener('scroll',()=>{if(pX!=null&&!mRaf)mRaf=requestAnimationFrame(track)},{passive:true});
+/* in-app updates: shop sales, salon restyles and admin permission changes */
+if(W2.shop&&$('#feed'))new MutationObserver(()=>{const S=W2.shop;if(!S.min)return;const li=$('#feed li');if(!li)return;const t=li.textContent.trim();$('.plus',S.fab).textContent=/restock/i.test(t)?'+5':'Sold!';notify(S,t,'sale',false)}).observe($('#feed'),{childList:true});
+if(W2.salon){
+  const S=W2.salon;
+  const sync=()=>{const cs=getComputedStyle(S.ch);S.fab.style.setProperty('--a',cs.getPropertyValue('--a').trim()||'#0e7c66');S.fab.dataset.shape=S.ch.dataset.shape||'';S.fab.dataset.w=S.ch.dataset.w||''};
+  sync();new MutationObserver(()=>{sync();if(S.min)notify(S,'The chat has a new look.','style',false)}).observe(S.ch,{attributes:true,attributeFilter:['style','data-shape','data-w','data-size','data-comp']});
+}
+if(W2.admin&&$('#mx'))$('#mx').addEventListener('change',e=>{const S=W2.admin;if(!S.min||!e.target.dataset.k)return;notify(S,'Permissions updated. The chat follows the new settings right away.','perm',false)});
+/* v13: page events, voice, returning visitors and deploy approvals */
+$$('.s-trail [data-ev]').forEach(b=>b.addEventListener('click',()=>{chats.trail.touch();trFire(b.dataset.ev)}));
+$('.s-lib .mic').addEventListener('click',()=>{chats.lib.touch();libVoice()});
+$('#lib-back').addEventListener('click',()=>{libBack=true;libUsed.visitor=0;chats.lib.touch();if(lib.role!=='visitor')setRole('lib','visitor',true);else{chats.lib.reset();ping(chats.lib.root)}libDraw()});
+$('#ks-ap').addEventListener('click',e=>{const b=e.target.closest('[data-ap]');if(b)ksDecide(b.dataset.ap)});
+
+/* dark mode: re-read the slide colours when the device setting changes */
+const dkq=matchMedia('(prefers-color-scheme: dark)');
+const onScheme=()=>{readBG();lastTint='';lastFT='';cur=null;kick();if(typeof navEl!=='undefined')headTint()};
+dkq.addEventListener?dkq.addEventListener('change',onScheme):dkq.addListener&&dkq.addListener(onScheme);
+/* scrolling through a demo minimizes its chat partway, before the wheel turns to the next one */
+const MINAT=.22;
+function scrollMin(){
+  if(rmq.matches)return;
+  const r=-wheel.getBoundingClientRect().top/seg-LEAD;
+  slides.forEach((el,k)=>{
+    const S=W2[$('.chat',el).dataset.bot];if(!S)return;
+    const want=r>=k+MINAT;
+    if(S.want===want)return;
+    S.want=want;want?minimize(S,true):restore(S,true);
+  });
+}
+addEventListener('scroll',scrollMin,{passive:true});
+addEventListener('resize',scrollMin);
+scrollMin();
 function go(k){
   if(rmq.matches){slides[k].scrollIntoView({block:'start'});return}
-  const y=wheel.getBoundingClientRect().top+scrollY+(LEAD+k)*seg+seg*.12;
+  const y=wheel.getBoundingClientRect().top+scrollY+(LEAD+k)*seg+seg*.04;
   scrollTo({top:y,behavior:'smooth'});
 }
 $$('[data-go]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();go(+b.dataset.go)}));
