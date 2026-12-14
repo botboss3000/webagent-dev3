@@ -689,6 +689,9 @@ def wait_idle(chat):
 # Client tunables. The server sends the live values (`models-runtime.json`, harness_bridge.client)
 # with every poll; these defaults apply until then and with an older server.
 HEARTBEAT_SECS = 20
+# A call's first beats can reach WebAgent before its acknowledgement lands; the call is still
+# merely offered until then, so beating continues for this long instead of writing it off.
+ACK_GRACE_SECS = 10
 SERVER_IDLE_SECS = 15 * 60
 STOP_GRACE_SECS = 5
 SETTINGS = {"heartbeat_seconds": "HEARTBEAT_SECS", "stall_seconds": "STALL_SECS", "probe_seconds": "PROBE_SECS",
@@ -1070,7 +1073,8 @@ def progress_body(call):
     return {"id": call, **HEALTH.get(call, {})}
 
 
-# Calls WebAgent no longer holds (its heartbeat answered 404): their failures are not reported.
+# Calls WebAgent no longer holds (a heartbeat answered 404 past the acknowledgement grace): the
+# failure report is still attempted once, in case the call was merely awaiting its ack.
 GONE = set()
 
 
@@ -2172,12 +2176,18 @@ def check_stopped(text=lambda: ""):
 
 
 def heartbeat(call, done, pairing=None):
-    """Tell WebAgent this call is still running, now and every HEARTBEAT_SECS. A server without the
-    endpoint, or one that no longer holds the call, answers 404 and ends the beating."""
+    """Tell WebAgent this call is still running, now and every HEARTBEAT_SECS. A server that no
+    longer holds the call answers 404 and ends the beating, once its acknowledgement had time to
+    land: the ack is sent in parallel, so the first beats can arrive while the call is merely
+    offered (and a beat that gave up there would also swallow the harness's failure report)."""
+    started = time.time()
     while not done.is_set():
         try:
             post("/api/v3/harness-bridge/progress", progress_body(call), pairing=pairing)
         except Gone:
+            if time.time() - started < ACK_GRACE_SECS:
+                done.wait(1)
+                continue
             GONE.add(call)
             return
         except Transient:
@@ -2235,16 +2245,14 @@ def answer(call):
             if isinstance(error, HarnessFailure) else {"source": "harness"}
         if isinstance(error, HarnessFailure) and error.category == "quota":
             note_limits(call.get("provider"), status="over", detail=detail)
-        if call["id"] in GONE:
-            # WebAgent already gave up on this call (its own retry is running); nothing to report.
+        # Always try: a call marked gone by an early heartbeat may still be waiting (its ack had
+        # not landed), and a real failure must never be swallowed by that race.
+        try:
+            post("/api/v3/harness-bridge/reply", {"id": call["id"], "error": detail, **source}, pairing=pairing_of(call))
+        except Gone:
             print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
-        else:
-            try:
-                post("/api/v3/harness-bridge/reply", {"id": call["id"], "error": detail, **source}, pairing=pairing_of(call))
-            except Gone:
-                print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
-            except Transient as failure:
-                print(f"{call['id']}: could not report the failure ({failure})", file=sys.stderr)
+        except Transient as failure:
+            print(f"{call['id']}: could not report the failure ({failure})", file=sys.stderr)
     finally:
         done.set()
         RUNNING.pop(call["id"], None)

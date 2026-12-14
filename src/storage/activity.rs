@@ -268,7 +268,11 @@ fn event(
             "retry_scheduled",
             json!({"attempt":item["attempt"],"of":item["of"],"wait_seconds":item["wait_seconds"],
                 "error":item["error"],"backup":item["backup"],"auto_resume":item["auto_resume"],
-                "from_model":item["from_model"],"to_model":item["to_model"],"reason":item["reason"]}),
+                "from_model":item["from_model"],"to_model":item["to_model"],"reason":item["reason"],
+                // An offline client resume is its own case in the chat (waiting for a paired
+                // client), and the row names what failed and which model call it was.
+                "offline":item["offline"],"model":item["model"],"provider":item["provider"],
+                "route":item["route"],"call":item["call"],"elapsed_seconds":item["elapsed_seconds"]}),
         ),
         // A tool call a saved approval let through without asking (engine `approve_by_saved`).
         "saved_approval" => (
@@ -858,7 +862,8 @@ mod tests {
         // A scheduled retry is an activity-only row too: counted, flagged as the group's latest
         // state, and kept out of the model's context.
         let retry = json!({"type":"retry_scheduled","attempt":1,"of":2,"wait_seconds":8,
-            "error":"Bridge provider overloaded","backup":false,"auto_resume":false});
+            "error":"Bridge provider overloaded","backup":false,"auto_resume":false,
+            "offline":false,"model":"m","provider":"p","route":"r","call":1,"elapsed_seconds":4});
         let mut tx = store.pool.begin().await.unwrap();
         store
             .insert_interaction(&mut tx, "s", "r", "retry:1", &retry)
@@ -878,6 +883,18 @@ mod tests {
         let events = store.private_run_activity("s", "r", 0).await.unwrap()["events"].clone();
         assert_eq!(events[3]["kind"], "retry_scheduled");
         assert_eq!(events[3]["payload"]["wait_seconds"], 8);
+        // What failed and where, and whether the wait is for a returning paired client, reach
+        // the chat so the row and the countdown can say so.
+        assert_eq!(
+            (
+                events[3]["payload"]["offline"].as_bool(),
+                events[3]["payload"]["model"].as_str(),
+                events[3]["payload"]["route"].as_str(),
+                events[3]["payload"]["call"].as_u64(),
+                events[3]["payload"]["elapsed_seconds"].as_u64(),
+            ),
+            (Some(false), Some("m"), Some("r"), Some(1), Some(4))
+        );
     }
     #[tokio::test]
     async fn counts_recorded_calls_for_only_the_selected_agent() {

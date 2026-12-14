@@ -174,6 +174,11 @@ offline on the Models page.
 | Script stopped sending progress signals | `heartbeat_timeout_seconds` = 15 (script sends one every `client.heartbeat_seconds` = 5) | Same rule: no check-in since the last signal means the script is gone, so switch at once |
 | Script running but no reply at all, heartbeats or not | `answer_seconds` = 1800 after the call was taken | Temporary failure "Bridge reply timed out" (the server's clean-up keeps the call `unclaimed_call_seconds` longer, so this is the verdict, not "offline") |
 
+A claimed call with no heartbeat yet counts from the moment it was claimed, so a first heartbeat
+lost in a race with the acknowledgement costs one heartbeat window, not the whole answer window.
+The same goes the other way: the script keeps beating through that race instead of writing the
+call off, and it always tries to report its harness's failure even when a beat saw the call gone.
+
 All bridge timers are in `config/models/models-runtime.json` (`harness_bridge`, live). The script
 receives the `client` values with every request, so changing them needs no reinstall.
 

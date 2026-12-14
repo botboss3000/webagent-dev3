@@ -416,6 +416,18 @@ fn stale(call: &Value, at: u64, b: &Bridge) -> bool {
     }
 }
 
+/// Whether a claimed call has stopped beating: its last progress report, or the claim itself
+/// until the first report arrives. The client beats every few seconds, so a claim with no beat
+/// at all is a client that lost its first report (it raced the ack) or died, not a slow harness.
+fn claim_stalled(call: &Value, at: u64, heartbeat_timeout: u64) -> bool {
+    // A claimed document always carries its claim time in a live system; a missing
+    // timestamp is a dead call, so it counts as stalled at once rather than waiting.
+    match (call["progress"].as_u64(), call["claimed"].as_u64()) {
+        (Some(beat), _) | (None, Some(beat)) => at > beat + heartbeat_timeout,
+        (None, None) => true,
+    }
+}
+
 /// Short pairing code from an unambiguous alphabet, shown as `XXXX-XXXX`.
 fn pairing_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -539,10 +551,12 @@ impl BridgeQueue for Queue {
                             (since("created"), "Bridge call not picked up; a client polled since, retrying".to_owned()),
                         Some("offered") if stale(&doc, now(), &b) =>
                             (since("offered"), "Bridge call was never acknowledged by a client".to_owned()),
-                        // A heartbeating client must keep beating; one that never beats gets the
-                        // whole answer window.
-                        Some("claimed") if doc["progress"].as_u64().is_some_and(|beat| now() > beat + b.heartbeat_timeout_seconds) =>
-                            (since("progress"), format!(
+                        // A claimed call must keep beating, the first beat included: the claim
+                        // time stands in until one arrives, so a client whose first beat was
+                        // lost (it raced the ack) cannot hold the run for the whole answer
+                        // window. A healthy client beats every few seconds.
+                        Some("claimed") if claim_stalled(&doc, now(), b.heartbeat_timeout_seconds) =>
+                            (since("progress").max(since("claimed")), format!(
                                 "Bridge client stopped responding (no heartbeat for {} s){}",
                                 b.heartbeat_timeout_seconds, reported_health(&doc))),
                         // The whole answer window caps a claimed call, heartbeats or not: a client
@@ -1580,6 +1594,21 @@ mod tests {
             "; the client last reported waiting with no harness output for 240 s over 1 probe"
         );
         assert_eq!(super::reported_health(&json!({})), "");
+    }
+
+    #[test]
+    fn a_claimed_call_counts_from_its_claim_until_a_beat_arrives() {
+        // Claimed, never beaten: the claim stands in, so it stalls after the timeout instead of
+        // waiting the whole answer window (a lost first beat must not hold the run).
+        let claimed = json!({"state":"claimed","claimed":1_000});
+        assert!(!super::claim_stalled(&claimed, 1_014, 15));
+        assert!(super::claim_stalled(&claimed, 1_016, 15));
+        // A beat replaces the claim time; a healthy client keeps it fresh.
+        let beating = json!({"state":"claimed","claimed":1_000,"progress":1_020});
+        assert!(!super::claim_stalled(&beating, 1_034, 15));
+        assert!(super::claim_stalled(&beating, 1_036, 15));
+        // A stalled clock with no timestamps at all counts as stalled at once.
+        assert!(super::claim_stalled(&json!({"state":"claimed"}), 10, 15));
     }
 
     #[test]
