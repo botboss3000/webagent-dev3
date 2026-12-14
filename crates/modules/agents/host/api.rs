@@ -164,9 +164,14 @@ async fn identity_get(
     let manager = crate::manager::config::incoming(&store, &id).await?;
     let closing_protocol = crate::gate_registry::closing_config()?;
     let voice_output = voice_output(&store, &id).await?;
+    let guests = if rights["can_manage"] == true {
+        new_guests(&app, &id).await
+    } else {
+        Value::Null
+    };
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"tail_tokens":effective.tail_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_source_bytes":effective.max_source_bytes,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_tokens":effective.merge_tokens,"merge_percent":effective.merge_percent,"min_fold_tokens":effective.min_fold_tokens,"tool_result_preview_bytes":effective.tool_result_preview_bytes,"keep_alive":effective.keep_alive,"fold_tasks_retained":effective.fold_tasks_retained},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_tokens":defaults.tail_tokens,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_source_bytes":defaults.max_source_bytes,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_tokens":defaults.merge_tokens,"merge_percent":defaults.merge_percent,"min_fold_tokens":defaults.min_fold_tokens,"tool_result_preview_bytes":defaults.tool_result_preview_bytes,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy(&store,&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -187,6 +192,27 @@ pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [
     "member_access",
     "message_visibility",
 ];
+/// The agent's new guests per day and how many it admitted in the last 24 hours, for its
+/// managers on Member access (`docs/person-limits.md`, "Guest limits"); null when the agent
+/// takes no guests or its rules are unreadable.
+async fn new_guests(app: &App, agent: &str) -> Value {
+    let Ok(Some(target)) = crate::api::embed::guest_target(app, agent, false).await else {
+        return Value::Null;
+    };
+    let Some(limits) = app
+        .store
+        .read_access_policy()
+        .and_then(|policy| webagent_accounts::RequestLimits::from_policy(&policy))
+        .ok()
+    else {
+        return Value::Null;
+    };
+    let today = app
+        .login_attempts
+        .guests_admitted(agent, crate::now())
+        .await;
+    json!({"per_day":target.daily_cap(&limits),"last_24_hours":today})
+}
 /// The agent owner's tier limits on people and visitors, read through `caller`'s access
 /// (`None`: owner or tier unreadable).
 async fn owner_limits(app: &App, caller: &str, agent: &str) -> Option<crate::access::OwnerLimits> {

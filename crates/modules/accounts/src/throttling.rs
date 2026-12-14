@@ -675,6 +675,12 @@ impl LoginAttempts {
         }
         Ok(())
     }
+    /// New guests `agent` admitted in the last 24 hours ([`Self::admit_guest`]'s daily count,
+    /// kept in this process's memory).
+    pub async fn guests_admitted(&self, agent: &str, now: u64) -> usize {
+        let mut state = self.0.lock().await;
+        state.counters.count(&format!("guests_agent:{agent}"), now)
+    }
     /// Seconds until a `hit` on `key` could pass again; zero when it would pass now.
     pub async fn retry_after(&self, key: &str, cap: u32, now: u64) -> u64 {
         let state = self.0.lock().await;

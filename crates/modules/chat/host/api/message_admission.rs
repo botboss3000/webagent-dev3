@@ -38,9 +38,6 @@ fn blocked_summary(reason: &str) -> Option<&'static str> {
         "Account run limit reached" => {
             "You have the most runs allowed going at once. Wait for one to finish."
         }
-        crate::store::AGENT_USERS_BUSY => {
-            "This agent is busy with as many people as it can serve at once. Try again in a few minutes."
-        }
         crate::store::AGENT_USERS_FULL => {
             "This agent can't take on new people right now. Try again later."
         }

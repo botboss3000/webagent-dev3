@@ -1,5 +1,5 @@
 // A non-administrator has no run log, so a queued run waiting to retry its model call (it carries
-// an error) must say so instead of a bare "Queued…" that never ends.
+// an error) must say so; a plain queued run tells the reader it is waiting for the agent.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
-test('a non-administrator sees a retrying run as an unreachable model, a plain queued run as queued', async () => {
+test('a non-administrator sees a retrying run as an unreachable model, a plain queued run as waiting for the agent', async () => {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const label = await page.evaluate(async () => {
@@ -43,8 +43,34 @@ test('a non-administrator sees a retrying run as an unreachable model, a plain q
     return { retrying, queued: text() };
   });
   assert.equal(label.retrying, 'The model is unreachable; retrying…');
-  assert.equal(label.queued, 'Queued…');
+  assert.equal(label.queued, 'Waiting for the agent - your reply will start soon');
   await page.close();
+});
+
+test('the waiting note shows whole at phone and desktop widths', async () => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1200, height: 900 }]) {
+    const page = await browser.newPage({ viewport });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.evaluate(async () => {
+      const { mountComposerProgress } = await import('/web/chat/core/composer-progress.js');
+      const progress = mountComposerProgress({ host: document.getElementById('root'), isAdmin: () => false });
+      progress.open('s1');
+      progress.update([{ id: 'r1', session_id: 's1', status: 'queued', error: null }]);
+    });
+    // Measured once the elapsed counter shows, so the widest form of the note is checked.
+    await page.waitForFunction(() => / · \d+s$/.test(document.querySelector('.chat-activity-text')?.textContent || ''), null, { timeout: 10000 });
+    const shown = await page.evaluate(() => {
+      const text = document.querySelector('.chat-activity-text');
+      const box = text.getBoundingClientRect();
+      return { label: text.textContent, clipped: text.scrollWidth > text.clientWidth + 1,
+        inside: box.left >= 0 && box.right <= innerWidth, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    assert.match(shown.label, /^Waiting for the agent - your reply will start soon · \d+s$/);
+    assert.equal(shown.clipped, false, `clipped at ${viewport.width}px`);
+    assert.equal(shown.inside, true, `outside the screen at ${viewport.width}px`);
+    assert.equal(shown.overflow, false);
+    await page.close();
+  }
 });
 
 test('an approval card in the notices strip takes the place of the composer above band', async () => {

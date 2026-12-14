@@ -40,8 +40,6 @@ const LEFT_BEHIND_SECONDS: i64 = 600;
 const LEFT_BEHIND_PASS_SECONDS: i64 = 60;
 /// A new person refused because the agent serves its most people of the last 30 days.
 pub(crate) const AGENT_USERS_FULL: &str = "Agent user limit reached";
-/// A new person refused because the agent serves its most people at once.
-pub(crate) const AGENT_USERS_BUSY: &str = "Agent users at once limit reached";
 /// A new run refused because the agent's owner has their plan's most runs going at once on all
 /// their agents together.
 pub(crate) const OWNER_RUNS_FULL: &str = "Owner run limit reached";
@@ -49,10 +47,7 @@ pub(crate) const OWNER_RUNS_FULL: &str = "Owner run limit reached";
 /// told why; nothing failed.
 pub(crate) fn limit_refusal(error: &anyhow::Error) -> bool {
     let text = error.to_string();
-    text == "Account run limit reached"
-        || text == AGENT_USERS_FULL
-        || text == AGENT_USERS_BUSY
-        || text == OWNER_RUNS_FULL
+    text == "Account run limit reached" || text == AGENT_USERS_FULL || text == OWNER_RUNS_FULL
 }
 /// How long a person counts as one of an agent's users after their last message (seconds).
 const AGENT_USER_WINDOW: i64 = 30 * 86_400;
@@ -595,7 +590,7 @@ impl Store {
     }
 
     /// Reserve (or confirm) `run`'s slot and return the requester's live access. A new run is
-    /// refused on the agent past the caller's level's runs at once, its people at once, its
+    /// refused on the agent past the caller's level's runs at once, its
     /// people of the last 30 days (people already counted keep working) and the owner's total
     /// runs at once (a test account also past its own cap); a run whose slot was set aside while
     /// it was stopped, paused or parked takes it again without that check (it then waits its
@@ -841,7 +836,10 @@ impl Store {
 
     /// Whether `run` may start now (C5). In one writer transaction on the slot table: the
     /// requester's place among their held slots on the agent is within their level's runs at
-    /// once there (a test account's also within its cap); for a non-administrator, its place
+    /// once there (a test account's also within its cap); the requester is among the first of
+    /// the agent's people at once by when each joined the line (their earliest held slot
+    /// there), so people past that limit wait in arrival order and never expire; for a
+    /// non-administrator, its place
     /// among the owner's held slots is within the owner's total, among the agent's held
     /// non-administrator slots is within `run_limits.max_active_runs_per_agent` (default half
     /// the server's ceiling, at least 2), and fewer runs are going in all loops than the
@@ -885,6 +883,22 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await?;
             if place > i64::from(runs) {
+                return Ok(false);
+            }
+        }
+        // The agent's people at once (guest limits decision 6): a person waits in line until
+        // fewer than the limit of the agent's other people (not the owner, not administrators)
+        // joined it before them. Someone already being served stays ahead while any of their
+        // runs is held, so they keep going; the line survives restarts in `app.db`.
+        if let Some(at_once) = access.agent_limits.users_at_once {
+            let ahead: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM (SELECT MIN(sequence) AS first FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>? GROUP BY requester_id) WHERE first < (SELECT MIN(sequence) FROM requester_run_slots WHERE agent_id=? AND released=0 AND requester_id=(SELECT requester_id FROM requester_run_slots WHERE run_id=?))")
+                .bind(&access.agent_id)
+                .bind(&access.agent_owner_id)
+                .bind(&access.agent_id)
+                .bind(rid)
+                .fetch_one(&mut *tx)
+                .await?;
+            if ahead >= i64::from(at_once) {
                 return Ok(false);
             }
         }
@@ -1108,11 +1122,13 @@ impl Store {
 }
 
 /// The agent's limits for a new run of `actor`, inside the slot reservation's transaction:
-/// their level's runs at once there, then (for a person with no run going there) its people
-/// at once, then (for a person not seen there in 30 days) its people of the last 30 days,
-/// whom this run then counts with the level they use. Operators and administrators have no
-/// such limits. Returns the owner alerts (kind, percent, limit) this run's place crossed,
-/// raised once the transaction commits.
+/// their level's runs at once there, then (for a person not seen there in 30 days) its people
+/// of the last 30 days, whom this run then counts with the level they use. Its people at once
+/// never refuse a run (guest limits decision 6): a person past them waits in line at claim
+/// ([`Store::requester_claim_ready_within`]); here they only raise the owner's alerts, and a
+/// limit of 0 (an agent that serves nobody) refuses as a full agent would. Operators and
+/// administrators have no such limits. Returns the owner alerts (kind, percent, limit) this
+/// run's place crossed, raised once the transaction commits.
 async fn agent_admission(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     access: &access::authority::LiveAccess,
@@ -1137,6 +1153,9 @@ async fn agent_admission(
     {
         return Err(anyhow!("Account run limit reached"));
     }
+    if limits.users_at_once == Some(0) {
+        return Err(anyhow!(AGENT_USERS_FULL));
+    }
     if let (0, Some(at_once)) = (mine, limits.users_at_once) {
         let others: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT requester_id) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>? AND requester_id<>?")
             .bind(agent)
@@ -1144,9 +1163,6 @@ async fn agent_admission(
             .bind(&access.agent_owner_id)
             .fetch_one(&mut **tx)
             .await?;
-        if others >= i64::from(at_once) {
-            return Err(anyhow!(AGENT_USERS_BUSY));
-        }
         alerts.extend(crossed_alerts(
             webagent_engine::usage_ledger::ALERT_AGENT_AT_ONCE,
             agent,
@@ -1210,7 +1226,7 @@ fn crossed_alerts(kind: &str, agent: &str, before: i64, limit: u32) -> Vec<(Stri
 }
 
 /// The owner alert (kind, limit) for an agent limit that refused a new run: the agent's people
-/// (30 days or at once), or a level's runs at once there.
+/// of the last 30 days, or a level's runs at once there.
 fn refused_alert(
     access: &access::authority::LiveAccess,
     error: &anyhow::Error,
@@ -1219,7 +1235,6 @@ fn refused_alert(
     let limits = access.agent_limits;
     let (kind, limit) = match error.to_string().as_str() {
         AGENT_USERS_FULL => (ledger::ALERT_AGENT_USERS, limits.users?),
-        AGENT_USERS_BUSY => (ledger::ALERT_AGENT_AT_ONCE, limits.users_at_once?),
         "Account run limit reached" => (ledger::ALERT_LEVEL_LIMITS, 0),
         _ => return None,
     };
@@ -1255,8 +1270,8 @@ mod slot_index_tests {
 
     /// SLOT-INDEXES: the run path's statements on `requester_run_slots` read an index, never
     /// the whole table: the reconcile pass (held and set-aside slots of one account), the
-    /// claim's place in line, the set-aside list and each admission's next sequence number.
-    /// The per-session release keeps its session index.
+    /// claim's place in line (and among the agent's people at once), the set-aside list and
+    /// each admission's next sequence number. The per-session release keeps its session index.
     #[tokio::test]
     async fn run_path_slot_statements_use_an_index() {
         let root = tempfile::tempdir().unwrap();
@@ -1282,6 +1297,7 @@ mod slot_index_tests {
             "SELECT COUNT(*) FROM requester_run_slots WHERE released=0 AND admin=0 AND paid=0 AND sequence <= (SELECT sequence FROM requester_run_slots WHERE run_id=?)",
             "SELECT run_id,owner_id FROM requester_run_slots WHERE released=2",
             "SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots",
+            "SELECT COUNT(*) FROM (SELECT MIN(sequence) AS first FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>? GROUP BY requester_id) WHERE first < (SELECT MIN(sequence) FROM requester_run_slots WHERE agent_id=? AND released=0 AND requester_id=(SELECT requester_id FROM requester_run_slots WHERE run_id=?))",
         ] {
             let found = plan(sql).await;
             assert!(found.contains("INDEX"), "{sql}: {found}");
@@ -1773,29 +1789,35 @@ mod tests {
             .reserve_requester_run(&run_on("p2-a", &id(2), &agent))
             .await
             .unwrap();
-        // Refused: a third person at once (the owner's 2), with a clear reason.
-        let busy = accounts[3]
-            .reserve_requester_run(&run_on("p3-a", &id(3), &agent))
-            .await;
-        assert_eq!(busy.unwrap_err().to_string(), AGENT_USERS_BUSY);
+        // Admitted, not refused: a third person at once (the owner's 2) waits in line, counted as
+        // the third person of the last 30 days.
+        let p3 = run_on("p3-a", &id(3), &agent);
+        accounts[3].reserve_requester_run(&p3).await.unwrap();
+        let ready = |i: usize, run: Value| {
+            let account = &accounts[i];
+            async move {
+                account
+                    .requester_claim_ready_within(&run, "loop-test", capacity(10))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(ready(1, p1.clone()).await);
+        assert!(!ready(3, p3.clone()).await);
         // Allowed: a person already served adds a run (Free's tier allows 2 runs at once).
-        accounts[1]
-            .reserve_requester_run(&run_on("p1-b", &id(1), &agent))
-            .await
-            .unwrap();
-        // p1 finishes everything: p3 gets in as the third person of the last 30 days.
+        let p1b = run_on("p1-b", &id(1), &agent);
+        accounts[1].reserve_requester_run(&p1b).await.unwrap();
+        assert!(ready(1, p1b).await);
+        // p1 finishes everything: p3's place opens.
         for rid in ["p1-a", "p1-b"] {
             let mut done = run_on(rid, &id(1), &agent);
             done["status"] = json!("completed");
             accounts[1].put(&format!("run:{rid}"), &done).await.unwrap();
         }
         accounts[1].reconcile_requester_slots().await.unwrap();
-        accounts[3]
-            .reserve_requester_run(&run_on("p3-b", &id(3), &agent))
-            .await
-            .unwrap();
+        assert!(ready(3, p3).await);
         // Refused: a fourth person in 30 days, though someone is free at once.
-        for rid in ["p2-a", "p3-b"] {
+        for rid in ["p2-a", "p3-a"] {
             let i = if rid == "p2-a" { 2 } else { 3 };
             let mut done = run_on(rid, &id(i), &agent);
             done["status"] = json!("completed");
@@ -1855,6 +1877,76 @@ mod tests {
                 (at_once, 100, 2)
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn people_past_the_at_once_limit_wait_in_arrival_order_without_expiry_across_a_restart() {
+        let (root, store) = opened().await;
+        let accounts = free_accounts(&store, &["owner", "p1", "p2", "p3"]).await;
+        let agent = owned_agent(&store, &accounts[0], None, json!({"max_users_at_once":1})).await;
+        join(&store, &accounts[1..], &agent).await;
+        let id = |i: usize| accounts[i].current_user_id().to_owned();
+        // Each run is saved queued, so its account's run index shows it waiting.
+        let queue = |i: usize, rid: &'static str| {
+            let account = &accounts[i];
+            let run = run_on(rid, &id(i), &agent);
+            async move {
+                account.put(&format!("run:{rid}"), &run).await.unwrap();
+                account.reserve_requester_run(&run).await.unwrap();
+                run
+            }
+        };
+        let (r1, r2, r3) = (
+            queue(1, "p1-a").await,
+            queue(2, "p2-a").await,
+            queue(3, "p3-a").await,
+        );
+        let ready = |store: &Store, run: &Value| {
+            let (store, run) = (store.clone(), run.clone());
+            async move {
+                store
+                    .requester_claim_ready_within(&run, "loop-test", capacity(10))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(ready(&accounts[1], &r1).await);
+        assert!(!ready(&accounts[2], &r2).await);
+        assert!(!ready(&accounts[3], &r3).await);
+        // A week later the waiting runs still hold their places: nothing expires them.
+        let week = crate::now() as i64 + 7 * 86_400;
+        store.release_left_behind_slots(week).await.unwrap();
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM requester_run_slots WHERE run_id IN ('p2-a','p3-a') AND released=0",
+        )
+        .fetch_one(&store.app_pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 2);
+        // p1 finishes; after a restart (the store opened again on the same state) the line
+        // keeps its order: p2 arrived first, so p2 starts and p3 still waits.
+        let mut done = r1.clone();
+        done["status"] = json!("completed");
+        accounts[1].put("run:p1-a", &done).await.unwrap();
+        accounts[1].reconcile_requester_slots().await.unwrap();
+        drop(accounts);
+        drop(store);
+        let reopened = Store::open(root.path()).await.unwrap();
+        let p2 = reopened
+            .for_user(r2["requester_user_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        let p3 = reopened
+            .for_user(r3["requester_user_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!ready(&p3, &r3).await);
+        assert!(ready(&p2, &r2).await);
+        let mut done = r2.clone();
+        done["status"] = json!("completed");
+        p2.put("run:p2-a", &done).await.unwrap();
+        p2.reconcile_requester_slots().await.unwrap();
+        assert!(ready(&p3, &r3).await);
     }
 
     #[tokio::test]

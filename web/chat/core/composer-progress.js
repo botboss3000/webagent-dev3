@@ -4,6 +4,8 @@
 import {activityRows,watchActivity} from './activity.js';
 import {createTranscriptRow,patchTranscriptRow} from '../elements/mini-transcript/rows.js';
 import {isLive,PHASE} from '../controls/session-dropdown/row.js';
+// A queued run waits its turn (the agent's people or runs at once are in use); the reader is told it will start.
+const WAITING='Waiting for the agent - your reply will start soon';
 // Mount the profile-positioned progress control; its activity details are read-only.
 export function mountComposerProgress({host,isAdmin}) {
   const wrap=document.createElement('div');wrap.className='chat-activity-wrapper';wrap.dataset.presentation='progress-note';
@@ -29,6 +31,8 @@ export function mountComposerProgress({host,isAdmin}) {
     if(text.textContent!==shown)text.textContent=shown;
     // A held stop notice may carry extra lines (broker tasks still building).
     text.classList.toggle('multiline',!!held&&label.includes('\n'));
+    // The waiting note wraps on a phone rather than losing its end to the ellipsis.
+    text.classList.toggle('wrap',label===WAITING);
     host.classList.toggle('thinking',!!run);
   }
   // Reset the elapsed-time origin only when the visible label changes.
@@ -52,7 +56,7 @@ export function mountComposerProgress({host,isAdmin}) {
     // Everyone else has no run log: a queued run carrying an error is waiting to retry its model call.
     const retrying=run?.status!=='queued'?'':last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):run.error?'The model is unreachable; retrying…':'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
-    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||PHASE[run.status]:compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
+    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||(run.status==='queued'?WAITING:PHASE[run.status]):compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
   // Invalidate stale callbacks, stop the prior watch, and clear session-specific progress state.
   function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;panel.replaceChildren();close();setLabel('');}

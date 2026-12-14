@@ -595,7 +595,7 @@ pub fn alert_text(kind: &str, level: u32, limit: u32, agent_name: Option<&str>) 
             "{name} is serving 80% of the {limit} people it can serve at once."
         ),
         (ALERT_AGENT_AT_ONCE, 100) => format!(
-            "{name} is serving the {limit} people it can serve at once; others are asked to try again in a few minutes."
+            "{name} is serving the {limit} people it can serve at once; anyone else now waits in line, so their replies start later."
         ),
         (ALERT_LEVEL_LIMITS, 100) => format!(
             "People using {named} reached their level's limits today (messages or runs at once). You can raise a level's limits on the agent's Identity page."

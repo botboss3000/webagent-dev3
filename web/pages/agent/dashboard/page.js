@@ -97,7 +97,7 @@ export async function renderDashboard(host,request,{agentId}){
   const [recent,recentShare]=against(data.users.last_30_days);
   row(people,'People in the last 30 days','Members and visitors with a message here. New people are refused at the limit; those counted keep working.',recent,recentShare);
   const [now,nowShare]=against(data.users.at_once);
-  row(people,'People at once','People with a run going now.',now,nowShare);
+  row(people,'People at once','People with a run going or waiting in line now. Past the limit new people wait in line; nobody is refused.',now,nowShare);
   for(const level of data.users.levels||[]){
     if(level.operator)continue;
     const limits=[level.runs_at_once!=null?level.runs_at_once+' runs at once':'',level.daily_turns!=null?level.daily_turns+' messages a day':'',level.monthly_turns!=null?level.monthly_turns+' in 30 days':''].filter(Boolean);

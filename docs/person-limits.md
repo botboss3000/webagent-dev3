@@ -24,6 +24,37 @@ The effective 24-hour limit is the lower of the level's own and the ceiling; a l
 of its own gets the ceiling. Absent means no ceiling. A tier's value is capped by every tier ranked
 above it, like the other owner limits. Administrator-owned agents have no owner ceilings.
 
+## People at once: a queue, not a refusal (2026-12-14)
+
+An agent's **people at once** is the lower of its owner's tier `owner_limits.agent_users_at_once`
+and the agent's own `member_access.max_users_at_once` (Agents → Identity → Member access;
+`AgentLimits::users_at_once` in `crates/modules/access/src/authority.rs`). People are counted by
+their held run slots on the agent (`requester_run_slots` in `app.db`: runs queued, running or
+waiting for a tool or approval), leaving out the owner and administrators. Operators and
+administrators are never limited.
+
+- **Admission never refuses for it.** A message from a person past the limit is admitted like any
+  other and its run is saved `queued` (`src/storage/requester_quota.rs` `agent_admission`). Only a
+  limit of 0 (an agent that serves nobody, for example a missing owner tier) still refuses, as a
+  full agent ("This agent can't take on new people right now").
+- **The line is served in arrival order.** When the agent loop tries to start the run
+  (`requester_claim_ready_within`), the person starts only while fewer than the limit of the
+  agent's other people joined the line before them, each by their earliest held slot there. A
+  person already being served stays ahead while any of their runs is held, so their next message
+  is not queued behind newcomers (their level's runs at once still applies). A refused start is
+  tried again when a run ends anywhere (the loop scheduler's slot-release wake), the same path the
+  Free tier's `run_limits.free_max_wait_seconds` hold-back uses.
+- **Nothing expires.** A waiting run keeps its slot (the left-behind sweep only frees slots of runs
+  that are no longer going) and the line lives in `app.db`, so restarts and deploys keep it and
+  its order. Real failures still end a run with their own notices; waiting is not a failure.
+- **What people see.** The chat's progress note (app and website widget) shows
+  "Waiting for the agent - your reply will start soon" while the run is queued
+  (`web/chat/core/composer-progress.js`). A queue position that counts down is on the roadmap.
+- **What the owner sees.** Member access explains that at the limit visitors wait in line and
+  feel it as delayed replies, and that higher tiers allow more at once. The Dashboard's People at
+  once counts people with a run going or waiting. The owner alert at 80 % and 100 % stays (once a
+  day per level): at 100 % it says that anyone else now waits in line.
+
 ## Who pays for a guest
 
 A guest account (app guest or widget guest) on someone else's agent is that owner's visitor. When
@@ -55,7 +86,11 @@ An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` 
 1–100,000), which counts its app visitors as well as its widget guests. On an administrator's agent
 (`shared_default` included) there is no tier ceiling and the agent's own setting decides, even above
 the default. With neither, `request_limits.default_guests_per_agent_per_day` (500, not in the
-shipped policy file) applies. At the cap visitors see "This agent is busy, try later".
+shipped policy file) applies. At the cap visitors see "This agent is busy, try later". Its
+managers see the agent's cap, the guests it admitted in the last 24 hours and that message on
+Agents → Identity → Member access (`new_guests` in `GET /models/agents/{id}/identity`); the count
+is kept in the API process's memory, so a restart starts it again (step 6 moves it to the
+creation log).
 
 `public_visitors` is now on for Free (each agent's Member access still allows or denies visitors).
 The tier only sets amounts.

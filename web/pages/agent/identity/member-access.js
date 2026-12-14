@@ -44,7 +44,13 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
       if(value&&!(Number.isInteger(Number(value))&&Number(value)>=1)){status.textContent='Limits must be whole numbers of at least 1, or empty for the plan\'s limit.';return;}
       change[key]=value?Number(value):undefined;}
     status.textContent='Saving…';save1(change).then(()=>{status.textContent='Saved.';},error=>{status.textContent=error.message;});}));
-  body.append(node('h4','User limits'),node('p','New people are refused at these limits; people already using the agent keep working. A number above the owner\'s plan counts as the plan\'s limit.','ac-hint'),people);
+  body.append(node('h4','User limits'),node('p','People in the last 30 days: new people are refused at this limit; people already using the agent keep working.','ac-hint'),
+    node('p','People at once: when this many people have replies going, anyone else waits in line and their reply starts when a place frees, so they feel it as a delayed reply. Waiting messages never expire. Higher plans allow more people at once, so waits are shorter.','ac-hint'),
+    node('p','A number above the owner\'s plan counts as the plan\'s limit.','ac-hint'),people);
+  // New guests: the agent's daily cap (owner's plan and the widget's New guests per day) and its recent count.
+  const guests=agent.new_guests;
+  if(guests)body.append(node('h4','New guests'),node('p','New guests per day: '+guests.per_day+'. In the last 24 hours: '+guests.last_24_hours+'.','member-new-guests'),
+    node('p','Signed-out visitors become guests with their first message, through the app link and the website widget together. At this limit new visitors see "This agent is busy, try later". Set the agent\'s own number under Website chat widget; the owner\'s plan caps it.','ac-hint'));
   createSelectRow(createConfigList(body,{label:'Conversation privacy setting'}),{title:'Conversation privacy',value:settings.conversation_privacy,disabled:!agent.can_manage,
     hint:'Applies to new conversations. Existing conversations keep their privacy mode. Reviewable conversations disclose that Operators can read and join.',
     options:[['private','Private'],['operator_reviewable','Operator-reviewable']],onSave:value=>save1({conversation_privacy:value})});

@@ -52,9 +52,7 @@ pub(crate) mod participation;
 mod requester_quota;
 #[cfg(test)]
 pub(crate) use requester_quota::FAIL_RETAKE;
-pub(crate) use requester_quota::{
-    limit_refusal, AGENT_USERS_BUSY, AGENT_USERS_FULL, OWNER_RUNS_FULL,
-};
+pub(crate) use requester_quota::{limit_refusal, AGENT_USERS_FULL, OWNER_RUNS_FULL};
 mod review;
 #[cfg(test)]
 mod run_save_long_history_tests;
