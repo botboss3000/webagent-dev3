@@ -344,6 +344,53 @@ async fn last_poll(db: &Db, link: &str, clients: &[String]) -> Result<Option<u64
     Ok(newest)
 }
 
+/// Why no client can take this call right now, for the run's error and its retry rows: the
+/// model may be pinned to named clients that are not connected, or no paired client of the
+/// link offers the call's route. The message names the fix, not just the symptom.
+async fn offline_failure_detail(db: &Db, link: &str, call: &BridgeCall) -> String {
+    if call.clients.is_empty() {
+        return offline_failure_message(&[], call.route.as_deref());
+    }
+    let mut names = Vec::with_capacity(call.clients.len());
+    for client in &call.clients {
+        let name = db
+            .get(&format!("{CLIENTS}{link}:{client}"))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|record| {
+                record["name"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or_else(|| client.clone());
+        names.push(name);
+    }
+    offline_failure_message(&names, call.route.as_deref())
+}
+
+/// The offline failure's text: `names` are the paired clients the model is pinned to (empty
+/// when any client of the link may take the call), `route` the route they must offer.
+fn offline_failure_message(names: &[String], route: Option<&str>) -> String {
+    if names.is_empty() {
+        let route = route
+            .map(|route| format!(" with route '{route}'"))
+            .unwrap_or_default();
+        return format!(
+            "Bridge client offline: no paired client{route} for this model is connected. \
+             Start a paired client for this model"
+        );
+    }
+    let listed = names.join(", ");
+    let plural = if names.len() == 1 { "is" } else { "are" };
+    format!(
+        "Bridge client offline: this model is pinned to {listed}, which {plural} not \
+         connected. Start the pinned client, or clear the pin on the Models page so another \
+         paired client can take this model"
+    )
+}
+
 /// A call no process holds: never fetched, or offered and left unacknowledged past its lease.
 fn open(call: &Value, at: u64, b: &Bridge) -> bool {
     match call["state"].as_str() {
@@ -399,15 +446,15 @@ impl BridgeQueue for Queue {
         Box::pin(async move {
             let db = Db::open(&self.0).await?;
             let link = link_id(&call.link);
-            let offline =
-                || offline_failure("Bridge client offline; start a paired client for this model");
             let seen = db
                 .get(&format!("{SEEN}{link}"))
                 .await?
                 .unwrap_or(Value::Null);
             let polled = last_poll(&db, &link, &call.clients).await?;
             if !recently_seen(polled, now(), &bridge()) {
-                return Err(offline());
+                return Err(offline_failure(
+                    offline_failure_detail(&db, &link, &call).await,
+                ));
             }
             // A fork goes only to a client that can make one; without one it fails at once, so
             // the summary falls back to the System model instead of waiting in the queue.
@@ -466,7 +513,11 @@ impl BridgeQueue for Queue {
                     if !changed {
                         continue;
                     }
-                    let Some(doc) = db.get(&key).await? else { return Err(offline()) };
+                    let Some(doc) = db.get(&key).await? else {
+                        return Err(offline_failure(
+                            offline_failure_detail(&db, &link, &call).await,
+                        ));
+                    };
                     // A timed-out step: when it began, and the retryable failure if clients still poll.
                     let since = |field: &str| doc[field].as_u64().unwrap_or(0);
                     // Not picked up because the link is at its parallel limit: wait for a place,
@@ -507,7 +558,7 @@ impl BridgeQueue for Queue {
                     return Err(if polled_since(seen, lapse.0, &b) {
                         typed_failure(FailureKind::Transient, false, lapse.1)
                     } else {
-                        offline()
+                        offline_failure(offline_failure_detail(&db, &link, &call).await)
                     });
                 }
             }.await;
@@ -1529,6 +1580,34 @@ mod tests {
             "; the client last reported waiting with no harness output for 240 s over 1 probe"
         );
         assert_eq!(super::reported_health(&json!({})), "");
+    }
+
+    #[test]
+    fn an_offline_failure_names_the_pinned_clients_and_the_fix() {
+        // A pinned model names its clients and both ways out.
+        assert_eq!(
+            super::offline_failure_message(&["Sidekick admin".to_owned()], None),
+            "Bridge client offline: this model is pinned to Sidekick admin, which is not \
+             connected. Start the pinned client, or clear the pin on the Models page so \
+             another paired client can take this model"
+        );
+        assert_eq!(
+            super::offline_failure_message(&["a".to_owned(), "b".to_owned()], Some("opencode")),
+            "Bridge client offline: this model is pinned to a, b, which are not connected. \
+             Start the pinned client, or clear the pin on the Models page so another paired \
+             client can take this model"
+        );
+        // An unpinned model names the route its clients must offer.
+        assert_eq!(
+            super::offline_failure_message(&[], Some("opencode")),
+            "Bridge client offline: no paired client with route 'opencode' for this model is \
+             connected. Start a paired client for this model"
+        );
+        assert_eq!(
+            super::offline_failure_message(&[], None),
+            "Bridge client offline: no paired client for this model is connected. Start a \
+             paired client for this model"
+        );
     }
 
     #[test]

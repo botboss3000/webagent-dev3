@@ -87,6 +87,34 @@ test('a retry row adds how long the failed attempt took and what ran it',()=>{
   assert.equal(legacy[0].text,'busy');
 });
 
+test('an offline client row says what it waits for and counts its own attempts',()=>{
+  const rows=activityRows([{kind:'retry_scheduled',event_id:'e1',run_id:'r1',seq:1,
+    payload:{attempt:1,of:3,wait_seconds:30,error:'Bridge client offline: this model is pinned to localhost, which is not connected',
+      backup:false,auto_resume:true,offline:true,elapsed_seconds:4,model:'opencode/big-pickle',
+      provider:'opencode_bridge',route:'opencode',reason:'model_unavailable',call:1}}]);
+  assert.equal(rows[0].label,'No client for this model · waiting for a paired client to return · attempt 1 of 3 · retrying in 30 s · after 4 s');
+  assert.equal(rows[0].offline,true);
+  assert.equal(rows[0].autoResume,true);
+  // The offline story replaces the failure-class meta line, not the model's identity.
+  assert.equal(rows[0].text,'opencode/big-pickle · opencode_bridge · route opencode · call 1\n\nBridge client offline: this model is pinned to localhost, which is not connected');
+});
+
+test('a spent auto-resume names the failure class beside the wait',()=>{
+  const rows=activityRows([{kind:'retry_scheduled',event_id:'e1',run_id:'r1',seq:1,
+    payload:{attempt:0,of:2,wait_seconds:180,error:'HTTP 503',backup:false,auto_resume:true,reason:'transient'}}]);
+  assert.equal(rows[0].label,'Retries used up (temporary error) · resuming automatically in 3 min');
+});
+
+test('a stopped run keeps its notice inside its group once a later run exists',()=>{
+  const run={id:'r1',state:'failed',error:'The model is unreachable',public_error:'The model is unreachable'};
+  const groups=activityGroups({events:[],segments:[segment('a','r1'),segment('b','r2',false)]},[run,{id:'r2',state:'running'}]);
+  assert.deepEqual(groups[0].rows.map(r=>[r.category,r.stopped,r.label]),
+    [['system',true,'Stopped — The model is unreachable']]);
+  // The newest run's failure still shows as the transcript card, not a group row.
+  const latest=activityGroups({events:[],segments:[segment('a','r1')]},[run]);
+  assert.equal(latest[0].rows.length,0);
+});
+
 test('an unreachable model gets an operator row naming the model, provider and recovery',()=>{
   const rows=activityRows([{kind:'model_unreachable',event_id:'e1',run_id:'r1',seq:1,
     payload:{model:'model-a',provider:'bridge',detail:'Recovery tried: 2 of 2 same-model retries'}}]);

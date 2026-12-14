@@ -47,6 +47,26 @@ test('a non-administrator sees a retrying run as an unreachable model, a plain q
   await page.close();
 });
 
+test('a queued run with a scheduled attempt counts down to it instead of only waiting', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const shown = await page.evaluate(async () => {
+    const { mountComposerProgress } = await import('/web/chat/core/composer-progress.js');
+    const progress = mountComposerProgress({ host: document.getElementById('root'), isAdmin: () => false });
+    progress.open('s1');
+    const at = Math.floor(Date.now() / 1000) + 65;
+    progress.update([{ id: 'r1', session_id: 's1', status: 'queued', error: 'No client for this model is connected; the run retries automatically', provider_retry_at: at }]);
+    const first = document.querySelector('.chat-activity-text').textContent;
+    await new Promise((done) => setTimeout(done, 2100));
+    return { first, later: document.querySelector('.chat-activity-text').textContent };
+  });
+  // The note names the wait and the counter runs down toward the server's next attempt.
+  assert.match(shown.first, /^Retrying in 1:0\d$/);
+  assert.match(shown.later, /^Retrying in 1:0\d$/);
+  assert.notEqual(shown.first, shown.later, 'the countdown ticks');
+  await page.close();
+});
+
 test('the waiting note shows whole at phone and desktop widths', async () => {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1200, height: 900 }]) {
     const page = await browser.newPage({ viewport });

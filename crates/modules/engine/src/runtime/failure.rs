@@ -129,6 +129,22 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     let resumable = (kind == FailureKind::Transient || failure.is_some_and(|e| e.offline))
         && !state.response_started
         && !state.uncertain_tool_effect;
+    // An offline bridge client gets its own short resume schedule (30 s, 2 min, 5 min by
+    // default) before the generic auto-resume below: a client that comes back should give the
+    // run back quickly, and the chat counts down to the next attempt instead of only saying
+    // the run waits. Offline failures never spent same-model retries, so this budget is
+    // counted separately, per run, in `offline_resumes`.
+    let offline = failure.is_some_and(|e| e.offline);
+    let offline_tries = run["offline_resumes"].as_u64().unwrap_or(0);
+    let offline_resume = offline
+        && resumable
+        && action == NextAction::Terminal
+        && offline_tries < u64::from(policy.offline_resume_attempts);
+    if offline_resume {
+        run["attempt"] = json!(0);
+        run["offline_resumes"] = json!(offline_tries + 1);
+        action = NextAction::Retry;
+    }
     // Once the retries and aliases run out on a run that is safe to resume, resume it
     // automatically after `auto_resume_after_seconds`, at most `auto_resume_attempts` times per
     // run, with a fresh retry budget. It stays queued, so Stop cancels it like any queued retry.
@@ -144,7 +160,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         run["auto_resumes"] = json!(resumes + 1);
         action = NextAction::Retry;
     }
-    let wait = if auto_resume {
+    let wait = if offline_resume {
+        offline_wait(&policy, offline_tries + 1)
+    } else if auto_resume {
         policy.auto_resume_after_seconds
     } else {
         retry_delay(&policy, &state, failure.and_then(|f| f.retry_after))
@@ -153,9 +171,13 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     // Kept for the operator's "model unreachable" row if a later limit stops this call.
     run["last_model_error"] = json!(detail);
     if action != NextAction::Terminal {
-        let mut item = json!({"type":"retry_scheduled","attempt":state.retries,
-            "of":policy.same_model_retries,"wait_seconds":wait,"error":detail,
-            "backup":action == NextAction::Backup,"auto_resume":auto_resume,
+        let mut item = json!({"type":"retry_scheduled",
+            "attempt":if offline_resume { offline_tries + 1 } else { u64::from(state.retries) },
+            "of":if offline_resume { u64::from(policy.offline_resume_attempts) }
+                else { u64::from(policy.same_model_retries) },
+            "wait_seconds":wait,"error":detail,
+            "backup":action == NextAction::Backup && !offline_resume,
+            "auto_resume":auto_resume || offline_resume,"offline":offline_resume,
             "elapsed_seconds":elapsed,"model":failed_model,"provider":failed_provider,
             "route":failed_route,"reason":kind,"call":call});
         if let Some(switch) = switched.as_ref().and_then(Value::as_object) {
@@ -183,6 +205,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     });
     // A switch to the next alias is silent: the activity group's retry row records it.
     run["error"] = match action {
+        NextAction::Retry if offline_resume => json!(format!(
+            "{OFFLINE_RESUME}; waiting for a paired client to return; retrying in {wait} s: {error}"
+        )),
         NextAction::Retry if auto_resume => json!(format!(
             "{AUTO_RESUME}; resuming automatically in {wait} s: {error}"
         )),
@@ -207,14 +232,17 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
 const BOUNDED_RETRY: &str = "Transient provider failure";
 /// Start of the error a run carries while an automatic resume of its model call is queued.
 const AUTO_RESUME: &str = "Provider still failing";
+/// Start of the error a run carries while an offline-client resume of its model call is queued.
+const OFFLINE_RESUME: &str = "Bridge client offline";
 
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
 /// to complete does not still say it is retrying; the activity's retry row keeps the record.
 pub fn retry_answered(run: &mut Value) {
-    if run["error"]
-        .as_str()
-        .is_some_and(|error| error.starts_with(BOUNDED_RETRY) || error.starts_with(AUTO_RESUME))
-    {
+    if run["error"].as_str().is_some_and(|error| {
+        error.starts_with(BOUNDED_RETRY)
+            || error.starts_with(AUTO_RESUME)
+            || error.starts_with(OFFLINE_RESUME)
+    }) {
         run["error"] = Value::Null;
     }
 }
@@ -296,6 +324,9 @@ pub fn public_error(error: &str) -> &str {
     }
     if error.starts_with(AUTO_RESUME) {
         return "The model did not answer; an automatic resume is scheduled";
+    }
+    if error.starts_with(OFFLINE_RESUME) {
+        return "No client for this model is connected; the run retries automatically";
     }
     if USER_ERRORS.iter().any(|known| error.starts_with(known)) {
         error
@@ -394,12 +425,15 @@ pub fn model_unreachable(run: &mut Value, stopped_by: &str, kind: model_selectio
     let detail = format!(
         "Model {model} on provider {provider}. Recovery tried: {retries} of {retry_limit} \
          same-model retries, backup models {used} of {backups}, automatic resumes {resumes} of \
-         {resume_limit}. Stopped: {stopped_by}. Last error: {error}",
+         {resume_limit}, offline client resumes {offline_tries} of {offline_limit}. \
+         Stopped: {stopped_by}. Last error: {error}",
         retries = state["retries"].as_u64().unwrap_or(0),
         retry_limit = policy.same_model_retries,
         used = state["candidate_index"].as_u64().unwrap_or(0),
         resumes = run["auto_resumes"].as_u64().unwrap_or(0),
         resume_limit = policy.auto_resume_attempts,
+        offline_tries = run["offline_resumes"].as_u64().unwrap_or(0),
+        offline_limit = policy.offline_resume_attempts,
         error = run["last_model_error"].as_str().unwrap_or("none recorded"),
     );
     let item = json!({"type":"model_unreachable","model":model,"provider":provider,
@@ -533,6 +567,16 @@ fn retry_delay(
     policy.delay(state.retries, retry_after, entropy)
 }
 
+/// Seconds before the next offline-client resume (1-based), from the policy's own short
+/// offline schedule, with the same time-derived jitter as a same-model retry.
+fn offline_wait(policy: &BackupPolicy, attempt: u64) -> u64 {
+    let entropy = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::from(d.subsec_nanos()))
+        .unwrap_or(0);
+    policy.offline_delay(u8::try_from(attempt).unwrap_or(u8::MAX), entropy)
+}
+
 /// Record a failed call on `role`'s own pinned plan and cursor; the chat's plan is untouched.
 /// When a fold's Compaction model and every backup have failed, the run pauses with a message
 /// naming Compaction, and its cursor starts again from the first model so resuming retries.
@@ -545,7 +589,12 @@ pub fn role_model_failure(
     let mut dispatch = role_dispatch_run(run, role)?;
     model_failure(&mut dispatch, error)?;
     run[state_field] = dispatch["failover_state"].clone();
-    for field in ["auto_resumes", "retry_rows", "_activity_items"] {
+    for field in [
+        "auto_resumes",
+        "offline_resumes",
+        "retry_rows",
+        "_activity_items",
+    ] {
         run[field] = dispatch[field].clone();
     }
     run["provider_recovery"] = dispatch["provider_recovery"].clone();
@@ -828,5 +877,84 @@ mod tests {
         assert_eq!(item["reason"], "transient");
         assert_eq!(item["call"], 1);
         assert!(item["elapsed_seconds"].as_u64().unwrap() >= 700);
+    }
+
+    /// A pinned bridge model whose client went offline resumes on its own short schedule
+    /// (30 s, 2 min, 5 min), the row naming the attempt, and the budget is counted per run.
+    /// Once it is spent the generic auto-resume takes over once, then the run stops with a
+    /// recovery marker a human resume can use.
+    #[test]
+    fn an_offline_client_resumes_on_its_own_short_schedule() {
+        let mut run = json!({
+            "id":"r","session_id":"s","agent_id":"a","status":"running",
+            "provider_selection":{"provider":"opencode_bridge","model":"opencode/big-pickle"},
+            "selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
+                    "connection_revision":1,"credential_ref":"cred","transport":"opencode_bridge",
+                    "upstream_model":"opencode/big-pickle","bridge_route":"opencode"}]},
+            "failover_state":model_selection::FailoverState::default()});
+        let error = webagent_models::transport::offline_failure(
+            "Bridge client offline: this model is pinned to localhost, which is not connected",
+        );
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["status"], "queued");
+        assert_eq!(run["offline_resumes"], 1);
+        let item = &run["_activity_items"][0]["item"];
+        assert_eq!(item["type"], "retry_scheduled");
+        assert_eq!(item["offline"], true);
+        assert_eq!(item["auto_resume"], true);
+        assert_eq!(item["backup"], false);
+        assert_eq!(item["attempt"], 1);
+        assert_eq!(item["of"], 3);
+        assert_eq!(item["reason"], "model_unavailable");
+        assert!((30..=37).contains(&item["wait_seconds"].as_u64().unwrap()));
+        let waiting = run["error"].as_str().unwrap().to_owned();
+        assert!(
+            waiting.starts_with(
+                "Bridge client offline; waiting for a paired client to return; retrying in"
+            ),
+            "{waiting}"
+        );
+        assert_eq!(
+            public_error(&waiting),
+            "No client for this model is connected; the run retries automatically"
+        );
+        // The second and third offline resumes use the schedule's longer waits.
+        model_failure(&mut run, &error).unwrap();
+        let item = &run["_activity_items"][1]["item"];
+        assert_eq!(item["attempt"], 2);
+        assert!((120..=150).contains(&item["wait_seconds"].as_u64().unwrap()));
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["offline_resumes"], 3);
+        // A fourth failure falls to the generic auto-resume: one resume after 180 s.
+        model_failure(&mut run, &error).unwrap();
+        let item = &run["_activity_items"][3]["item"];
+        assert_eq!(item["offline"], false);
+        assert_eq!(item["auto_resume"], true);
+        assert_eq!(item["wait_seconds"], 180);
+        assert_eq!(run["auto_resumes"], 1);
+        // After that the run stops, carrying the recovery marker a human resume uses.
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["status"], "stopped");
+        assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+        assert!(run["provider_retry_at"].is_null());
+        assert_eq!(run["error"], MODEL_UNAVAILABLE);
+        // The operator's unreachable row counts the offline budget beside the rest.
+        let unreachable = run["_activity_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["item"]["type"] == "model_unreachable")
+            .map(|entry| entry["item"]["detail"].as_str().unwrap().to_owned())
+            .unwrap();
+        assert!(
+            unreachable.contains("offline client resumes 3 of 3"),
+            "{unreachable}"
+        );
+        // A run whose offline budget was reset (a human resume) starts the schedule again.
+        run["offline_resumes"] = json!(0);
+        run["status"] = json!("running");
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["offline_resumes"], 1);
     }
 }

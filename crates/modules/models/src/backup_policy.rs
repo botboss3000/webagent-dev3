@@ -31,6 +31,24 @@ pub struct BackupPolicy {
     /// After every alias fails on a call that is safe to resume, resume after this wait.
     pub auto_resume_after_seconds: u64,
     pub auto_resume_attempts: u8,
+    /// A bridge client that went offline took nothing, so its failure resumes on its own short
+    /// schedule (a client that comes back should give the run back quickly) this many times
+    /// before the generic auto-resume above. Added after these fields shipped: older configs,
+    /// overlays and pinned plans parse with these defaults.
+    #[serde(default = "default_offline_resume_attempts")]
+    pub offline_resume_attempts: u8,
+    /// Wait before each offline resume; the last entry repeats if there are more resumes
+    /// than entries. The client is gone, so a provider Retry-After never applies.
+    #[serde(default = "default_offline_resume_delays")]
+    pub offline_resume_delays_seconds: Vec<u64>,
+}
+
+fn default_offline_resume_attempts() -> u8 {
+    3
+}
+
+fn default_offline_resume_delays() -> Vec<u64> {
+    vec![30, 120, 300]
 }
 
 /// Which failures move a call to the model's next alias. A temporary error switches only once
@@ -61,6 +79,8 @@ impl Default for BackupPolicy {
             },
             auto_resume_after_seconds: 180,
             auto_resume_attempts: 1,
+            offline_resume_attempts: default_offline_resume_attempts(),
+            offline_resume_delays_seconds: default_offline_resume_delays(),
         }
     }
 }
@@ -117,6 +137,19 @@ impl BackupPolicy {
                 self.auto_resume_attempts <= 3,
                 "auto_resume_attempts must be 0-3",
             ),
+            (
+                self.offline_resume_attempts <= 8,
+                "offline_resume_attempts must be 0-8",
+            ),
+            (
+                !self.offline_resume_delays_seconds.is_empty()
+                    && self.offline_resume_delays_seconds.len() <= 8
+                    && self
+                        .offline_resume_delays_seconds
+                        .iter()
+                        .all(|d| (1..=3600).contains(d)),
+                "offline_resume_delays_seconds needs 1-8 entries of 1-3600 seconds",
+            ),
         ];
         if let Some((_, message)) = checks.iter().find(|(ok, _)| !ok) {
             bail!("{LIVE}: {message}");
@@ -147,6 +180,17 @@ impl BackupPolicy {
         let jitter = base * self.jitter_percent / 100;
         let delay = base + entropy % (jitter + 1);
         delay.max(retry_after.unwrap_or(0).min(self.max_retry_after_seconds))
+    }
+
+    /// Seconds before offline resume `attempt` (1-based), with jitter. The bridge client is
+    /// gone, not the provider, so a provider Retry-After never applies and the waits stay
+    /// short: a client that comes back gives the run back quickly.
+    pub fn offline_delay(&self, attempt: u8, entropy: u64) -> u64 {
+        let index =
+            usize::from(attempt.max(1) - 1).min(self.offline_resume_delays_seconds.len() - 1);
+        let base = self.offline_resume_delays_seconds[index];
+        let jitter = base * self.jitter_percent / 100;
+        base + entropy % (jitter + 1)
     }
 }
 
@@ -226,6 +270,35 @@ mod tests {
         assert!((8..=10).contains(&policy.delay(3, None, 13)));
         assert_eq!(policy.delay(1, Some(30), 0), 30);
         assert_eq!(policy.delay(1, Some(900), 0), 60);
+    }
+
+    #[test]
+    fn offline_resumes_wait_30s_2m_5m_and_older_policies_parse() {
+        let policy = BackupPolicy::default();
+        assert_eq!(policy.offline_resume_attempts, 3);
+        assert_eq!(policy.offline_delay(1, 0), 30);
+        assert!((30..=37).contains(&policy.offline_delay(1, 7)));
+        assert!((120..=150).contains(&policy.offline_delay(2, 13)));
+        assert!((300..=375).contains(&policy.offline_delay(3, 13)));
+        // More resumes than entries repeat the last wait.
+        assert!((300..=375).contains(&policy.offline_delay(4, 13)));
+        // A policy pinned before these fields existed parses with the same defaults.
+        let pinned = serde_json::from_value::<BackupPolicy>(json!({
+            "schema_version":1,"same_model_retries":2,"retry_delays_seconds":[2,8],
+            "jitter_percent":25,"max_retry_after_seconds":60,"response_start_seconds":60,
+            "switch_on":{"transient":true,"quota_exhausted":true,
+                "invalid_credentials":true,"model_unavailable":true},
+            "auto_resume_after_seconds":180,"auto_resume_attempts":1
+        }))
+        .unwrap();
+        assert_eq!(pinned, policy);
+        // The bounds reject a wait past an hour and an empty schedule.
+        let mut too_long = serde_json::to_value(&policy).unwrap();
+        too_long["offline_resume_delays_seconds"] = json!([30, 7200]);
+        assert!(BackupPolicy::from_value(too_long).is_err());
+        let mut empty = serde_json::to_value(&policy).unwrap();
+        empty["offline_resume_delays_seconds"] = json!([]);
+        assert!(BackupPolicy::from_value(empty).is_err());
     }
 
     #[test]

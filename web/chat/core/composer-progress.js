@@ -14,7 +14,7 @@ export function mountComposerProgress({host,isAdmin}) {
   const text=document.createElement('span');text.className='chat-activity-text';text.setAttribute('aria-live','polite');text.setAttribute('aria-atomic','true');
   const chevron=document.createElement('span');chevron.className='chat-activity-chevron';chevron.textContent='›';chevron.setAttribute('aria-hidden','true');bar.append(text,chevron);wrap.append(panel,bar);host.prepend(wrap);
   const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('./composer-progress.css',import.meta.url).href;document.head.append(css);
-  let session='',run=null,label='',started=0,stop=null,events=[],disposed=false,optimistic='',generation=0,held=null,watched=null;
+  let session='',run=null,label='',started=0,stop=null,events=[],disposed=false,optimistic='',generation=0,held=null,watched=null,retry=null;
   // Close the details panel and remove expanded styling.
   function close(){panel.hidden=true;bar.setAttribute('aria-expanded','false');host.classList.remove('expanded');}
   // Toggle only when there are tool rows to display.
@@ -26,8 +26,14 @@ export function mountComposerProgress({host,isAdmin}) {
     if(wrap.hidden!==!label)wrap.hidden=!label;
     host.classList.toggle('visible',!!label);bar.classList.toggle('ambient',!!label&&!run);
     const seconds=started?Math.floor((performance.now()-started)/1000):0;
-    // A stopped note is final state, not progress, so it shows no elapsed time.
-    const shown=label+(label&&!held&&seconds>=1?' · '+seconds+'s':'');
+    // A queued retry counts down to its next attempt ("Retrying connection in 1:42") instead
+    // of only saying that it waits; the target comes from the run's server clock, so a slow
+    // page tick or a reload never skips the count.
+    let shown=label;
+    if(label&&retry){
+      const left=Math.max(0,retry.at-Math.floor(Date.now()/1000));
+      shown=left>0?label+' in '+(Math.floor(left/60)+':'+String(left%60).padStart(2,'0')):'Retrying…';
+    } else if(label&&!held&&seconds>=1) shown=label+' · '+seconds+'s';
     if(text.textContent!==shown)text.textContent=shown;
     // A held stop notice may carry extra lines (broker tasks still building).
     text.classList.toggle('multiline',!!held&&label.includes('\n'));
@@ -53,13 +59,24 @@ export function mountComposerProgress({host,isAdmin}) {
     const compaction=runRows.filter(r=>r.compaction).at(-1);
     // A queued run whose latest row is a scheduled retry is reconnecting, not waiting its turn.
     const last=runRows.at(-1);
+    // A queued run with a scheduled attempt counts down to it: `provider_retry_at` is the
+    // server's next-attempt time, and the phrase follows what the run is waiting for. A
+    // viewer without the run's error (another user's run) has no phrase and keeps the plain
+    // queued note; they never saw the failure either.
+    const at=typeof run?.provider_retry_at==='number'?run.provider_retry_at:0;
+    const phrase=last?.offline?'Waiting for a paired client'
+      :last?.retry?(last.autoResume?'Resuming run':'Retrying connection')
+      :run?.error?'Retrying':null;
+    retry=run?.status==='queued'&&phrase&&at>Math.floor(Date.now()/1000)-5
+      ?{at,phrase}
+      :null;
     // Everyone else has no run log: a queued run carrying an error is waiting to retry its model call.
-    const retrying=run?.status!=='queued'?'':last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):run.error?'The model is unreachable; retrying…':'';
+    const retrying=run?.status!=='queued'?'':retry?retry.phrase:last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):run.error?'The model is unreachable; retrying…':'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
     setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||(run.status==='queued'?WAITING:PHASE[run.status]):compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
   // Invalidate stale callbacks, stop the prior watch, and clear session-specific progress state.
-  function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;panel.replaceChildren();close();setLabel('');}
+  function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;retry=null;panel.replaceChildren();close();setLabel('');}
   // Start a fresh session; private activity is watched only for an active run.
   function open(id){reset(id);setLabel('Assessing…');}
   // Watches only the active run's log (administrators only), so no earlier history is downloaded; stops when no run is active.

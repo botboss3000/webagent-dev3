@@ -3,6 +3,12 @@
   "auto_resume_attempts": 1,
   "jitter_percent": 25,
   "max_retry_after_seconds": 60,
+  "offline_resume_attempts": 3,
+  "offline_resume_delays_seconds": [
+    30,
+    120,
+    300
+  ],
   "response_start_seconds": 60,
   "retry_delays_seconds": [
     2,

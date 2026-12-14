@@ -438,6 +438,129 @@ pub(crate) async fn prepare_followup(
 ) -> std::result::Result<PreparedMessage, ApiError> {
     prepare_message_inner(app, id, body, None, true).await
 }
+/// The model plans a manual resume runs on: the session's current pick — the composer's saved
+/// entry (`session_chat_controls`), else the chat's execution mode — resolved, entitled and
+/// pinned exactly as a new message's admission pins it, so a model or effort change made
+/// while the run was stopped applies when the user resumes. Nothing is written to the chat
+/// or the model's context: the run just re-runs its message on the current models.
+pub(crate) async fn resume_model_plans(
+    app: &App,
+    id: &str,
+    agent_id: &str,
+) -> std::result::Result<Value, ApiError> {
+    let access =
+        crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, agent_id)
+            .await
+            .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
+    if !access.admitted() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
+    }
+    // The agent owner's models, whoever chats (`agent_rosters`).
+    let catalog = app.store.agent_model_catalog(agent_id).await?;
+    let saved_model = app
+        .store
+        .get(&format!("session_chat_controls:{id}"))
+        .await?;
+    let selected = saved_model
+        .as_ref()
+        .and_then(|saved| saved.get("entry_id"))
+        .filter(|entry| !entry.is_null());
+    // Without a composer pick, the chat's execution mode chooses the text model.
+    let mode = match app.engine().session_mode(id).await {
+        Ok(mode) => mode["execution_mode"].clone(),
+        Err(_) => Value::Null,
+    };
+    let mut plan = match selected {
+        Some(Value::String(entry)) => catalog.resolve_custom(agent_id, entry),
+        Some(_) => return Err(bad("Invalid custom model entry")),
+        None => catalog.resolve_mode(agent_id, mode.as_str()),
+    }
+    .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
+    // The Message admission slot (or the Default it inherits) answers system calls; a later
+    // assignment applies at the next model call.
+    let mut system_plan = if catalog.agent_models.get(agent_id).is_some_and(|models| {
+        models
+            .roles
+            .contains_key(&model_selection::ModelRole::Admission)
+    }) {
+        Some(
+            catalog
+                .resolve_role(agent_id, model_selection::ModelRole::Admission)
+                .map_err(|_| {
+                    conflict("Message admission model assignment is invalid or unauthorized")
+                })?,
+        )
+    } else {
+        catalog
+            .resolve_role(agent_id, model_selection::ModelRole::Admission)
+            .ok()
+    };
+    // Preserve the public forbidden response for live BYO entitlement denial.
+    for candidate in std::iter::once(&plan)
+        .chain(system_plan.iter())
+        .flat_map(|p| &p.candidates)
+    {
+        if candidate.platform.is_none()
+            && !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        {
+            return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
+        }
+    }
+    // A removed primary model is named; other pin failures keep the generic text.
+    app.pin_model_plan(&mut plan).await.map_err(|error| {
+        let message = error.to_string();
+        conflict(if message.starts_with("Model \"") {
+            &message
+        } else {
+            "Assigned model is no longer entitled or configured"
+        })
+    })?;
+    for plan in system_plan.iter_mut() {
+        app.pin_model_plan(plan).await.map_err(|error| {
+            let message = error.to_string();
+            conflict(if message.starts_with("Model \"") {
+                &message
+            } else {
+                "Assigned model is no longer entitled or configured"
+            })
+        })?;
+    }
+    // Compaction is pinned beside System; without a usable one the run pauses only when a
+    // fold needs the Compaction model.
+    let compaction_plan = super::chat_controls::compaction_plan(app, &catalog, agent_id)
+        .await
+        .map(|mut plan| {
+            plan.candidates.retain(|candidate| {
+                candidate.platform.is_some()
+                    || access
+                        .model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+            });
+            plan
+        })
+        .filter(|plan| !plan.candidates.is_empty());
+    let selection = provider::ProviderSelection {
+        provider: plan.candidates[0].transport.provider_id(),
+        model: plan.candidates[0].upstream_model.clone(),
+    };
+    Ok(json!({
+        "selection_plan":plan,
+        "system_selection_plan":system_plan,
+        "compaction_selection_plan":compaction_plan,
+        "provider_selection":selection.value(),
+        // Role changes on the Models page after this revision apply at the next model call.
+        "model_catalog_revision":catalog.revision,
+        "chat_model_mode":mode,
+        "chat_model_revision":saved_model
+            .as_ref()
+            .and_then(|v| v["revision"].as_u64())
+            .unwrap_or(0),
+        // The conversation's effort belongs to its saved entry, not a per-message override.
+        "chat_effort":saved_model
+            .as_ref()
+            .map(|v| v["effort"].clone())
+            .unwrap_or(Value::Null),
+    }))
+}
 async fn prepare_message_inner(
     app: &App,
     id: &str,

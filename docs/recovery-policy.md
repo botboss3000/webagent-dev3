@@ -35,11 +35,24 @@ The order of steps for one call:
 3. **Resume automatically.** When every model on the list has failed on a call that is safe to
    resume (a temporary failure, or an offline bridge, with nothing sent back yet and no tool effect
    in doubt), the run waits `auto_resume_after_seconds` = 180 and starts again with a fresh retry
-   budget, `auto_resume_attempts` = 1 time. The activity row reads "Retries used up · resuming
-   automatically in 3 min". Stop cancels the wait.
+   budget, `auto_resume_attempts` = 1 time. The activity row reads "Retries used up (<failure
+   class>) · resuming automatically in 3 min". Stop cancels the wait.
 4. **Stop with a Resume button.** After that the run is stopped (not failed) and the chat offers
    Resume. Resume is refused when part of a reply had already arrived or a tool effect is
    uncertain (section 4).
+
+**An offline bridge client has its own resume schedule.** A bridge model whose paired client is
+offline (the model call never left the server) skips the same-model retries and the alias switch
+by design: no client can take the call on any alias. Instead the run resumes on
+`offline_resume_delays_seconds` = 30 s, 2 min, 5 min, up to `offline_resume_attempts` = 3 times
+per run, counted separately from the generic auto-resume. The activity row reads "No client for
+this model · waiting for a paired client to return · attempt N of 3 · retrying in 30 s", the
+progress note counts down to the next attempt ("Retrying connection in 1:42", "Waiting for a
+paired client in 0:12"), and a client that comes back picks the run up at the next attempt. After
+the offline budget is spent, step 3's generic auto-resume takes over once before the run stops.
+The offline failure's message names the fix: a pinned model names its pinned clients and says to
+start one or clear the pin on the Models page; an unpinned model says no paired client with the
+model's route is connected.
 
 A call is never retried or switched once part of its reply has arrived, or while an earlier tool
 call's outcome is uncertain: the run fails instead, so nothing is done twice.
@@ -165,8 +178,9 @@ All bridge timers are in `config/models/models-runtime.json` (`harness_bridge`, 
 receives the `client` values with every request, so changing them needs no reinstall.
 
 **Offline bridge with no backup model.** The call is safe to resume (nothing was sent), so the run
-waits 3 minutes, tries once more, and then stops with Resume. The Models page warns under the
-backup list of any bridge model that has none.
+follows section 1's offline schedule: 30 s, 2 min, 5 min, then the generic auto-resume once, then
+it stops with the Resume button. The Models page warns under the backup list of any bridge model
+that has none.
 
 **Nothing waits in the queue for a returning bridge.** A call that failed as offline is not picked
 up later; the run moves on (backup, automatic resume or Resume). A restarted script needs no
@@ -306,5 +320,26 @@ waits growing up to 30 seconds. The server ends each stream after an hour and th
 described in section 1, grouped under "retry" or "recovering". A run whose tool outcome is in doubt
 shows the recovery panel (section 4) with its diagnostics collapsed. Code: `web/chat/core/client.js`,
 `web/chat/core/activity.js`, `web/chat/core/recovery-details.js`.
+
+**Waiting for a retry counts down.** A queued run waiting to retry its model call carries
+`provider_retry_at` (the server's next-attempt time) in its run view. The composer's progress note
+counts down to it ("Retrying connection in 1:42", "Waiting for a paired client in 0:12", "Resuming
+run in 2:58") instead of only saying the run waits; the matching activity row states the wait and
+the attempt ("attempt 2 of 3 · retrying in 2 min").
+
+**The Resume button.** A stopped run's notice (and a failure marked safe to resume) carries
+`resumable`; the notice card shows a Resume control at its bottom right. It calls the same resume
+endpoint a reconciled recovery uses (`POST /runs/{id}/resume`): the run re-runs its own message
+with the session's current model and effort — a model or effort changed while the run was stopped
+applies, because the resume re-pins the selection, system and compaction plans exactly as a new
+message's admission would, and resets every retry budget. Nothing about the resume enters the
+model's context or the chat transcript; the run simply runs again. The endpoint still refuses an
+uncertain run, another active run of the conversation, or a reply that had already started.
+
+**A consumed stop leaves the transcript.** While a stopped run's notice is the newest thing in
+the chat it shows as the card above. Once a later run exists (the user resumed, or sent a new
+message), the card leaves the transcript and the run's activity group carries the stop instead:
+a system row "Stopped — <the notice's public text>" inside the group, and no card between the
+messages. Model context never included notice rows; this only changes what the page draws.
 
 Index: docs/index.md — update this doc's row there whenever you change it.

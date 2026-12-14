@@ -69,6 +69,9 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     const kind = kindOf(message);
     const how = { ...KINDS[kind], ...(spec.kinds?.[kind] || {}) };
     if (how.render === 'hidden') return null;
+    // A run notice whose run is no longer the session's newest has had its turn: the run's
+    // activity group carries the stop from here on, and the transcript shows no card for it.
+    if (kind === 'run_notice' && message.run_id && latestRunId && message.run_id !== latestRunId) return null;
     if (how.render !== 'bubble') {
       const row = noticeRow(message, how, host);
       if (row) return row;
@@ -77,6 +80,16 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   };
   const answers = createAnswerFilter();
   let similarity = 0;
+  // The session's newest run id, from the snapshots `updateRuns` delivers: a notice older
+  // than it is folded into its run's activity group instead of the transcript.
+  let latestRunId = '';
+  const latestOf = (runs) => {
+    let latest = null;
+    for (const run of runs || []) {
+      if (!latest || Number(run.created_at || 0) >= Number(latest.created_at || 0)) latest = run;
+    }
+    return latest?.id || '';
+  };
   const place = () => placeCards(list, () => scroll.windowing.hasEarlier());
   // Each drawn row's message as JSON, so a redraw keeps a row whose message did not change.
   const drawnAs = new WeakMap();
@@ -175,7 +188,16 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     if (!existing) scroll.anchor.published(message);
     else scroll.anchor.changed();
   };
-  host.updateRuns = (runs) => scroll.anchor.updateRuns(runs);
+  host.updateRuns = (runs) => {
+    latestRunId = latestOf(runs);
+    // A notice whose run is no longer the newest leaves the transcript for its run's group.
+    if (latestRunId) {
+      for (const node of list.querySelectorAll(':scope > .notice-row')) {
+        if (node.dataset.noticeRunId && node.dataset.noticeRunId !== latestRunId) node.remove();
+      }
+    }
+    scroll.anchor.updateRuns(runs);
+  };
   /* The composer is sending: the next user row to arrive is that message and flies in; others land at once. */
   host.armSend = () => { scroll.windowing.forget(); scroll.anchor.armSend(); };
   host.hasEarlier = () => scroll.windowing.hasEarlier();

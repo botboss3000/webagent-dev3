@@ -2,6 +2,7 @@ import { icon } from '../../components/icon/icon.js';
 import { kindOf, PAGE_EVENT } from './row-kinds.js';
 import { fillText } from './text.js';
 import { contextRemedyCard } from './context-remedy.js';
+import { createChatActionButton } from '../core/chat-action-panel.js';
 
 const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed' };
 const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
@@ -76,6 +77,33 @@ export function noticeRow(message, how, host = null) {
     if (message.run_id) row.dataset.noticeRunId = message.run_id;
     // A context error with an operator-approvable fix gets its decision card instead.
     const surface = host?.closest('[data-session]');
+    // A stop the server marked resumable gets a Resume control at the card's bottom right: it
+    // re-runs the run's message on the session's current model and effort (changed while the
+    // run was stopped included), without writing a new message and without any resume note
+    // entering the model's context.
+    if (notice.resumable && surface?.chatClient && message.run_id) {
+      const note = (text) => surface.dispatchEvent(new CustomEvent('chat:note', { detail: { message: text } }));
+      const actions = document.createElement('div');
+      // The same row the decision cards use, so the control lands bottom-right with the
+      // shared button styling (panels.css `chat-action-actions`).
+      actions.className = 'chat-action-actions';
+      const resume = createChatActionButton({
+        label: 'Resume', kind: 'approve',
+        run: async (event) => {
+          const button = event?.currentTarget || null;
+          if (button) { button.disabled = true; button.textContent = 'Resuming…'; }
+          try {
+            await surface.chatClient.resume(message.run_id, { client_request_id: `resume:${message.run_id}:${Date.now()}` });
+            note('Resuming the run');
+          } catch (error) {
+            if (button) { button.disabled = false; button.textContent = 'Resume'; }
+            note(error.message || 'The run could not be resumed');
+          }
+        },
+      });
+      actions.append(resume);
+      card.append(actions);
+    }
     const remedy = surface && contextRemedyCard(title, notice, message, {
       client: surface.chatClient, getSession: () => surface.dataset.session, getAccess: () => surface.chatAccess,
       note: (text) => surface.dispatchEvent(new CustomEvent('chat:note', { detail: { message: text } })),

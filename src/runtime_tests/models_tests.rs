@@ -1196,10 +1196,10 @@ async fn transient_retries_back_off_and_honor_retry_after() {
     assert!((29..=30).contains(&wait(&run)));
 }
 
-/// A bridge with no client online took nothing: with no alias left the run resumes by itself
-/// once, then stops as resumable instead of failing.
+/// A bridge with no client online took nothing: the run resumes on the offline schedule
+/// (30 s, 2 min, 5 min), then once generically, and stops as resumable instead of failing.
 #[tokio::test]
-async fn offline_provider_resumes_once_then_stops_resumable() {
+async fn offline_provider_resumes_on_its_schedule_then_stops_resumable() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
     let id = queued(&app, &sid).await;
@@ -1207,7 +1207,20 @@ async fn offline_provider_resumes_once_then_stops_resumable() {
     let error = webagent_models::transport::offline_failure("Bridge client offline");
     model_failure(&mut run, &error).unwrap();
     assert_eq!(run["status"], "queued");
+    assert_eq!(run["offline_resumes"], 1);
+    let wait = |run: &Value| run["provider_retry_at"].as_u64().unwrap() - crate::now();
+    assert!((29..=37).contains(&wait(&run)));
+    model_failure(&mut run, &error).unwrap();
+    assert_eq!(run["offline_resumes"], 2);
+    assert!((119..=150).contains(&wait(&run)));
+    model_failure(&mut run, &error).unwrap();
+    assert_eq!(run["offline_resumes"], 3);
+    assert!((299..=375).contains(&wait(&run)));
+    // The offline budget spent: one automatic resume after the configured wait.
+    model_failure(&mut run, &error).unwrap();
     assert_eq!(run["auto_resumes"], 1);
+    assert_eq!(run["status"], "queued");
+    assert!((179..=180).contains(&wait(&run)));
     model_failure(&mut run, &error).unwrap();
     assert_eq!(run["status"], "stopped");
     assert_eq!(run["provider_recovery"]["safe_to_resume"], true);

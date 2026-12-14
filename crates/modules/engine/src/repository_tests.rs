@@ -694,6 +694,45 @@ async fn failed_or_error_stopped_runs_keep_one_notice_row_until_they_move_on() {
 }
 
 #[tokio::test]
+async fn a_stopped_runs_notice_says_when_the_resume_button_applies() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    // A stopped run, and a failure marked safe to resume, offer the button; a plain failure
+    // (nothing safe to re-run) keeps its notice without the key at all.
+    for (status, recovery, resumable) in [
+        (
+            "stopped",
+            serde_json::json!({"version":1,"safe_to_resume":true}),
+            Some(true),
+        ),
+        (
+            "failed",
+            serde_json::json!({"version":1,"safe_to_resume":true}),
+            Some(true),
+        ),
+        ("failed", serde_json::Value::Null, None),
+    ] {
+        let run = json!({"id":"r","session_id":"s","status":status,"error":"The model is unreachable",
+            "provider_recovery":recovery,"uncertain":false,"updated_at":1});
+        let mut tx = f.pool.begin().await.unwrap();
+        r.index_run(&mut tx, &run).await.unwrap();
+        tx.commit().await.unwrap();
+        let raw: Vec<u8> = sqlx::query_scalar("SELECT content FROM chat WHERE id='notice:r'")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        let content = f.unseal(&raw).unwrap();
+        assert_eq!(
+            content
+                .get("resumable")
+                .and_then(serde_json::Value::as_bool),
+            resumable,
+            "{status} recovery={recovery}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn finished_background_tasks_are_pruned_past_the_newest_kept_and_live_ones_stay() {
     let f = Fixture::new().await;
     let _run = f.initial().await;

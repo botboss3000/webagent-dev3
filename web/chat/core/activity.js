@@ -150,14 +150,18 @@ export function activityRows(events) {
       const reason={transient:'temporary error',quota_exhausted:'quota used up',invalid_credentials:'key rejected',
         model_unavailable:'model unavailable',backup_in_use:'backup still in use',
         first_model_again:'trying the first model again'}[p.reason]||'';
-      const label=(p.auto_resume?'Retries used up · resuming automatically in '+wait
+      // An offline bridge client has its own story and its own attempt counter; a spent
+      // auto-resume says what went wrong instead of only "retries used up".
+      const label=(p.offline?'No client for this model · waiting for a paired client to return · attempt '+p.attempt+' of '+p.of+' · retrying in '+wait
+        :p.auto_resume?'Retries used up'+(reason?' ('+reason+')':'')+' · resuming automatically in '+wait
         :p.backup&&p.to_model?'Switched from '+(p.from_model||'the model')+' to '+p.to_model+(reason?' ('+reason+')':'')+(p.wait_seconds?' · in '+wait:'')
         :p.backup?'Switching to the next model in '+wait
         :'Retrying connection in '+wait+' · attempt '+p.attempt+' of '+p.of)+took;
       // What failed and where it ran: model, provider, route and which model call of the step.
-      const meta=[p.model,p.provider,p.route?'route '+p.route:'',p.backup?'':reason,p.call?'call '+p.call:'']
+      // An offline row's label already tells the story, so its meta line keeps the identity only.
+      const meta=[p.model,p.provider,p.route?'route '+p.route:'',p.backup||p.offline?'':reason,p.call?'call '+p.call:'']
         .filter(Boolean).join(' · ');
-      rows.push({id:event.event_id,category:'retries',retry:true,autoResume:!!p.auto_resume,label,
+      rows.push({id:event.event_id,category:'retries',retry:true,autoResume:!!p.auto_resume,offline:!!p.offline,label,
         text:[meta,p.error].filter(Boolean).join('\n\n'),events:[event]});
     } else if (kind === 'model_unreachable') {
       // Administrators only (run logs): the model, provider and recovery behind the chat's
@@ -230,6 +234,13 @@ export function activityGroups(activity, runs) {
     const finalOutcome=lastByRun.get(segment.run_id)===segment.id && terminal.has(run?.state);
     // A stop is superseded once the conversation resumes in any later segment.
     const resumed=run?.state==='cancelled' && index<activity.segments.length-1;
+    // Once a later run exists, a failed or stopped run's notice lives only in its group: the
+    // transcript drops the card and the group keeps a system row with the same public text.
+    const laterRun=index<activity.segments.length-1;
+    const stopText=laterRun && ['failed','stopped'].includes(run?.state)
+      ?String(run?.public_error||run?.error||''):'';
+    if (stopText) rows.push({id:'stop:'+segment.run_id,category:'system',stopped:true,
+      label:'Stopped — '+stopText,events:[]});
     // Closed segments display as finished except for a latest segment with a terminal run outcome.
     return {...segment,events,rows,counts,cache,kind:run?.kind,
       state:resumed || (segment.closed && !finalOutcome)?'finished':run?.state || 'queued'};

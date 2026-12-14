@@ -237,7 +237,11 @@ impl<
             // `requester_user_id` with `pending` lets the chat's run rows tell who may decide an
             // approval without reading the full run; the key is present even when null, so its
             // absence marks a view written before it (the projection then reads the run).
+            // `provider_retry_at` lets the chat count down to a queued retry's next attempt;
+            // `public_error` is the text every reader may see (failure::public_error).
             let view = serde_json::json!({"requester_user_id":run["requester_user_id"],"usage":new_usage,"compaction_usage":crate::output::public_compaction_usage(run),"model":crate::output::public_run_model(run),"attachments":run["attachments"],"run_revision":run["run_revision"],"context_assembly_report":run["context_assembly_report"],"context_controls":run["context_controls"],"compactions":run["compactions"],"dispatch_mode":run["dispatch_mode"],"chat_model_revision":run["chat_model_revision"],"id":run["id"],"session_id":run["session_id"],"status":run["status"],"error":run["error"],
+            "public_error":run["error"].as_str().map(crate::runtime::failure::public_error),
+            "provider_retry_at":run["provider_retry_at"],
             "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],"phase":run["phase"],"created_at":run["created_at"],"updated_at":run["updated_at"],"parked":run["parked"],
             "run_health":run["run_health"],"compaction_only":run["compaction_only"]});
             crate::send_future(sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
@@ -298,6 +302,15 @@ impl<
                         content["guidance"] = json!(failure::contact_administrator(contact));
                     }
                     _ => {}
+                }
+                // A stop a human can reactivate without writing a message: the Resume button
+                // re-runs the run's message on the session's current model. Only a stop, or a
+                // failure marked safe to resume, offers it; the endpoint re-checks ownership,
+                // uncertainty and state before acting.
+                if run["uncertain"] != true
+                    && (status == "stopped" || run["provider_recovery"]["safe_to_resume"] == true)
+                {
+                    content["resumable"] = json!(true);
                 }
                 crate::send_future(sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,'notice',?,strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET content=excluded.content")
                     .bind(id.clone()).bind(run["session_id"].as_str().unwrap_or("").to_owned()).bind(rid.to_owned())

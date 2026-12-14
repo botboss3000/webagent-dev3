@@ -689,6 +689,36 @@ pub(crate) async fn command(
                 // The per-call attempt limit counts the spent retries too; resume starts it again.
                 run["attempt"] = json!(0);
             }
+            // A human resume runs the same message on the session's current model pick, pinned
+            // again exactly as a new message's admission would pin it: a model or effort change
+            // made while the run was stopped applies, and nothing about the resume enters the
+            // chat or the model's context. The endpoint's own checks (ownership, uncertainty,
+            // state, the session's other runs) have already passed at this point.
+            let plans = super::message_admission::resume_model_plans(
+                &app,
+                run["session_id"].as_str().unwrap_or_default(),
+                run["agent_id"].as_str().unwrap_or("shared_default"),
+            )
+            .await?;
+            run["selection_plan"] = plans["selection_plan"].clone();
+            run["system_selection_plan"] = plans["system_selection_plan"].clone();
+            run["compaction_selection_plan"] = plans["compaction_selection_plan"].clone();
+            run["provider_selection"] = plans["provider_selection"].clone();
+            run["model_catalog_revision"] = plans["model_catalog_revision"].clone();
+            run["chat_model_mode"] = plans["chat_model_mode"].clone();
+            run["chat_model_revision"] = plans["chat_model_revision"].clone();
+            run["chat_effort"] = plans["chat_effort"].clone();
+            // The fresh plans also reset every retry budget this run had spent.
+            let fresh = serde_json::to_value(model_selection::FailoverState::default())
+                .map_err(anyhow::Error::from)?;
+            run["failover_state"] = fresh.clone();
+            run["system_failover_state"] = fresh.clone();
+            run["compaction_failover_state"] = fresh;
+            run["offline_resumes"] = json!(0);
+            run["auto_resumes"] = json!(0);
+            // The resumed run starts on the session's current pick; the backup alias the last
+            // attempt ended on does not override it.
+            run["backup_stick_checked"] = json!(true);
             run["provider_retry_at"] = Value::Null;
             run["component_pause"] = Value::Null;
             let external = run["pending"]["external_job"]["kind"] == "v3_build";

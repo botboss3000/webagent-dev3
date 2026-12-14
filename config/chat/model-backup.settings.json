@@ -242,10 +242,66 @@
       "min": 0,
       "max": 3,
       "bounds": "validator"
+    },
+    {
+      "id": "chat.model_backup.offline_resume_attempts",
+      "description": "How many times a run whose bridge client went offline is resumed on the offline schedule (30 s, 2 min, 5 min) before the generic auto-resume takes over.",
+      "type": "integer",
+      "pointer": "/offline_resume_attempts",
+      "layers": [
+        "app",
+        "agent"
+      ],
+      "examples": [
+        "wait for the paired client longer",
+        "stop sooner when no client is connected"
+      ],
+      "areas": [
+        "models",
+        "reliability",
+        "backup",
+        "bridge"
+      ],
+      "unit": "attempts",
+      "min": 0,
+      "max": 8,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.model_backup.offline_resume_delays_seconds",
+      "description": "Wait before each offline-client resume; the last value repeats for further resumes.",
+      "type": "integer",
+      "pointer": "/offline_resume_delays_seconds/{step}",
+      "layers": [
+        "app",
+        "agent"
+      ],
+      "examples": [
+        "retry the offline model sooner",
+        "wait up to ten minutes for the client"
+      ],
+      "areas": [
+        "models",
+        "reliability",
+        "backup",
+        "bridge"
+      ],
+      "parameters": {
+        "step": [
+          "0",
+          "1",
+          "2"
+        ]
+      },
+      "unit": "seconds",
+      "min": 1,
+      "max": 3600,
+      "bounds": "validator"
     }
   ],
   "excluded": {
     "/schema_version": "File format version; not a setting.",
-    "/retry_delays_seconds": "A list; each wait is described on its own (chat.model_backup.retry_delays_seconds)."
+    "/retry_delays_seconds": "A list; each wait is described on its own (chat.model_backup.retry_delays_seconds).",
+    "/offline_resume_delays_seconds": "A list; each wait is described on its own (chat.model_backup.offline_resume_delays_seconds)."
   }
 }

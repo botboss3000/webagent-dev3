@@ -22,8 +22,8 @@ export function activityLabel(group,{error='',extra=[]}={}) {
       finished:'Finished'}[group.state] || group.state;
     // Loaded rows decide; before the group is expanded its server summary says whether it is retrying.
     const last=group.rows?.at(-1);
-    const retrying=last?(last.retry?(last.autoResume?'recovering':'retry'):null):group.retrying;
-    const progress=group.state==='queued' && retrying ? (retrying==='recovering' ? 'Recovering…' : 'Retrying connection…')
+    const retrying=last?(last.retry?(last.offline?'offline':last.autoResume?'recovering':'retry'):null):group.retrying;
+    const progress=group.state==='queued' && retrying ? (retrying==='offline' ? 'Waiting for a paired client…' : retrying==='recovering' ? 'Recovering…' : 'Retrying connection…')
       : group.kind==='compaction' && ['queued','running','finalizing'].includes(group.state)
       ? (group.state==='queued' ? 'Compaction queued…' : 'Compacting…') : phase;
     // Normal completion needs no status suffix; retain active and exceptional states.
