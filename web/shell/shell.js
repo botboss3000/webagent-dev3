@@ -532,6 +532,12 @@ function applyView(view) {
     chat.classList.remove('is-view-right');
     chat.inert = shown !== 'chat';
   }
+  for (const element of [content, chat]) {
+    if (!element) continue;
+    element.style.removeProperty('transform');
+    element.style.removeProperty('opacity');
+    element.style.removeProperty('transition');
+  }
 }
 
 // Each view parks across its own screen edge (shell.css): the content panel left, the chat right.
@@ -560,9 +566,9 @@ function prepareSlide(view) {
 }
 
 /* Runs the switch once the destination page has drawn: the incoming returns from its edge
-   while the outgoing leaves across the other. `leaving` holds the mounts that must stay drawn
-   until the outgoing view is gone. */
-function playSlide(view, leaving) {
+   while the outgoing leaves across the other. A swipe may have left both views mid-strip, so
+   their inline offsets become the starting point and the transition carries on from there. */
+function playSlide(view) {
   const stage = document.querySelector('.shell-body');
   const incoming = viewElement(view);
   const outgoing = viewElement(view === 'chat' ? 'content' : 'chat');
@@ -584,7 +590,6 @@ function playSlide(view, leaving) {
       outgoing.classList.remove('is-view-left', 'is-view-right');
       if (outgoing.id === 'chat-view') outgoing.hidden = true;
       outgoing.inert = true;
-      for (const mount of leaving) mount.hidden = true;
       if (slideEnd === settle) slideEnd = null;
       resolve();
     };
@@ -592,6 +597,11 @@ function playSlide(view, leaving) {
     outgoing.addEventListener('transitionend', onEnd);
     stage.classList.add('is-view-sliding');
     outgoing.inert = true;
+    for (const element of [incoming, outgoing]) {
+      element.style.removeProperty('transform');
+      element.style.removeProperty('opacity');
+      element.style.removeProperty('transition');
+    }
     incoming.classList.remove(parkSide(view));
     outgoing.classList.add(parkSide(view === 'chat' ? 'content' : 'chat'));
     // A background tab may never report the transition; the timer ends it regardless.
@@ -622,7 +632,8 @@ async function renderRoute() {
   // A switch started by an earlier navigation (a slow page, a fast second tap) finishes first.
   finishSlide();
   // Persistent mounts are hidden, not removed; everything else is redrawn per visit. The mount
-  // the outgoing view is drawing stays until its slide ends, so it does not blank mid-slide.
+  // the outgoing view is drawing stays visible for the whole switch: the view's own class hides
+  // it, and the next swipe back needs the page drawn behind the chat.
   const leaving = sliding
     ? [...body.children].filter((child) => child.dataset.pageMount && !child.hidden)
     : [];
@@ -646,7 +657,7 @@ async function renderRoute() {
     if (typeof page.start === 'function') await showMounted(body, page, current);
     else page.render(body, { route: state.route, me: state.me, agents: state.agents });
     if (!current()) { finishSlide(); return; }
-    if (sliding) await playSlide(view, leaving);
+    if (sliding) await playSlide(view);
     else applyView(view);
   } catch (error) {
     if (!current()) { finishSlide(); return; }
@@ -759,6 +770,34 @@ async function boot() {
   // switches to the chat. Not while a dialog is on screen (the chat keeps hidden ones mounted
   // after it closes, so only a visible one counts).
   const noDialog = () => ![...document.querySelectorAll('[role="dialog"]')].some((node) => node.getClientRects().length);
+  // The phone's two views are neighbours: a swipe carries both as one strip, so the page
+  // arriving is already beside the one leaving rather than being uncovered from empty space.
+  const viewWidth = () => document.querySelector('.shell-body')?.getBoundingClientRect().width || window.innerWidth;
+  const viewPair = (arriving) => {
+    const chat = document.getElementById('chat-view');
+    const content = document.getElementById('content');
+    if (!chat || !content) return [];
+    const width = viewWidth();
+    return arriving === 'content'
+      ? [{ element: chat, base: 0 }, { element: content, base: -width }]
+      : [{ element: content, base: 0 }, { element: chat, base: width }];
+  };
+  // Shows the view behind the moving one for the length of the gesture.
+  const revealView = (id) => {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.hidden = false;
+    element.classList.remove('is-view-away');
+    element.inert = false;
+  };
+  let settleToken = 0;
+  const beginGesture = (id) => { settleToken += 1; revealView(id); };
+  // A cancelled swipe springs the strip back before the view behind it is hidden again.
+  const settleGesture = (fired) => {
+    if (fired) return;
+    const token = ++settleToken;
+    setTimeout(() => { if (token === settleToken) applyView(state.view); }, 280);
+  };
   addDrawer({
     side: 'left',
     panel: document.getElementById('sidebar'),
@@ -768,12 +807,15 @@ async function boot() {
     close: closeMenu,
     enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
   });
-  // On the phone chat page the left edge goes back to the saved main page instead.
+  // On the phone chat page the left edge goes back to the saved main page instead: both views
+  // travel as one strip, so the panel arriving is already beside the chat.
   addDrawer({
     side: 'left',
     enabled: () => noDialog() && currentRoute().startsWith('/chat'),
-    follow: () => document.getElementById('chat-view'),
+    follow: () => viewPair('content'),
+    begin: () => beginGesture('content'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
+    settle: settleGesture,
   });
   addDrawer({
     side: 'right',
@@ -783,8 +825,10 @@ async function boot() {
   addDrawer({
     side: 'right',
     enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
-    follow: () => document.getElementById('content'),
+    follow: () => viewPair('chat'),
+    begin: () => beginGesture('chat-view'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
+    settle: settleGesture,
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {

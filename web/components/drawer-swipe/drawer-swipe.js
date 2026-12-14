@@ -17,9 +17,14 @@
 //     trigger: () => void,                  instead of open, for a page with no drawer (the
 //                                           chat on a phone): fires after distance_px inward
 //     follow: element or () => element,     with trigger: this element slides with the finger,
+//             or [{element, base}]            or a strip of them (the phone's two views), each
+//                                           moved by the drag plus its resting offset `base`,
 //                                           and the trigger fires on release past distance_px
 //                                           unless the finger turned back; short of it, it
 //                                           springs back
+//     begin: () => void,                     optional: once the gesture locks, before the strip
+//                                           first moves (reveal the view arriving behind it)
+//     settle: (fired) => void,               optional: after release, told whether it fired
 //     enabled: () => bool }                 whether the edge may open it now
 // It returns a remover. Zone, lock and reverse distance are edge_swipe in
 // config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
@@ -129,6 +134,7 @@ function onMove(event) {
     const swipeRow = gesture.open && gesture.target?.closest?.('[data-swipe-row]');
     if (swipeRow && (dx < 0 || swipeRow.dataset.swipeRow === 'open')) { gesture = null; return; }
     gesture.locked = true;
+    gesture.opener.begin?.();
     if (gesture.open) gesture.held = hold(gesture.open, false);
     else if (gesture.opener.open) {
       gesture.opener.open();
@@ -146,13 +152,21 @@ function onMove(event) {
   if (gesture.held) { place(gesture.held, dx); return; }
   if (gesture.waiting) return;
   const inward = gesture.opener.side === 'left' ? dx : -dx;
-  // A page switch with a follow element slides it under the finger and decides on release.
-  const page = gesture.page || value(gesture.opener.follow);
-  if (page) {
-    if (!gesture.page) { gesture.page = page; page.style.transition = 'none'; }
+  // A page switch slides the views under the finger and decides on release. One view, or a
+  // strip of them ([{element, base}]) so the phone's two views travel as neighbours.
+  const followers = gesture.followers || followersOf(value(gesture.opener.follow));
+  if (followers.length) {
+    if (!gesture.followers) {
+      gesture.followers = followers;
+      for (const { element } of followers) element.style.transition = 'none';
+    }
     const at = Math.max(0, inward);
-    page.style.transform = `translateX(${gesture.opener.side === 'left' ? at : -at}px)`;
-    page.style.opacity = String(1 - Math.min(0.5, at / Math.max(1, window.innerWidth)));
+    const sign = gesture.opener.side === 'left' ? 1 : -1;
+    for (const { element, base = 0 } of followers) element.style.transform = `translateX(${sign * at + base}px)`;
+    // A single page fades as it moves; a pair is two neighbours side by side and stays opaque.
+    if (followers.length === 1) {
+      followers[0].element.style.opacity = String(1 - Math.min(0.5, at / Math.max(1, window.innerWidth)));
+    }
     gesture.inward = inward;
     return;
   }
@@ -160,23 +174,32 @@ function onMove(event) {
   if (inward >= distance) { const fire = gesture.opener.trigger; gesture = null; fire(); }
 }
 
-// Puts a followed page back in place, sliding unless the page switch replaces it.
-function releasePage(page, animate) {
-  page.style.transition = animate ? springTransition() : '';
-  page.style.transform = '';
-  page.style.opacity = '';
-  if (animate) setTimeout(() => { page.style.transition = ''; }, rubberBand().spring.release_ms);
+/* The followed views: one element, or a strip of [{element, base}] (the phone's two views),
+   where `base` is the element's resting offset in px. */
+const followersOf = (follow) => (Array.isArray(follow) ? follow : [{ element: follow, base: 0 }])
+  .filter((entry) => entry && entry.element);
+
+// Puts the followed views back in place, sliding unless the page switch replaces them.
+function releasePage(followers, animate) {
+  for (const { element } of followers) {
+    element.style.transition = animate ? springTransition() : '';
+    element.style.transform = '';
+    element.style.opacity = '';
+  }
+  if (animate) setTimeout(() => { for (const { element } of followers) element.style.transition = ''; }, rubberBand().spring.release_ms);
 }
 
 function onEnd() {
   if (!gesture) return;
-  const { held, dir, page, opener, inward } = gesture;
+  const { held, dir, followers, opener, inward } = gesture;
   gesture = null;
-  if (page) {
+  if (followers) {
     const awayFromInward = opener.side === 'left' ? -1 : 1;
     const fire = inward >= rubberBand().edge_swipe.distance_px && dir !== awayFromInward;
-    releasePage(page, !fire);
-    if (fire) opener.trigger();
+    // A page switch keeps the strip where the finger left it: the host continues the slide
+    // from those positions instead of snapping back first.
+    if (fire) opener.trigger(); else releasePage(followers, true);
+    opener.settle?.(fire);
     return;
   }
   if (!held) return;
@@ -187,9 +210,12 @@ function onEnd() {
 }
 
 function cancel() {
-  const held = gesture?.held;
-  if (gesture?.page) releasePage(gesture.page, true);
+  const { held, followers, opener } = gesture || {};
   gesture = null;
+  if (followers) {
+    releasePage(followers, true);
+    opener?.settle?.(false);
+  }
   if (held) settle(held, held.from !== 0);
 }
 

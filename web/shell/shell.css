@@ -510,6 +510,10 @@ body.sidebar-collapsed #sidebar-toggle {
     flex-basis: auto;
     transform: translateX(calc(-100% - 12px));
     transition: transform 0.2s ease;
+    /* fitDrawerToCard gives the drawer the view's leading corners inline; clipping its own
+       content to them is what makes the corners read, the way the chat card clips the session
+       shelf (a bare border-radius would only round the drawer's background). */
+    overflow: clip;
   }
 
   body.menu-open #sidebar {
