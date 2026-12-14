@@ -4,7 +4,7 @@ export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
     const [data,tiers,me]=await Promise.all([request('/admin/access/accounts'),request('/admin/access/tiers'),fetch('/api/v3/auth/me').then(r=>r.json())]);
-    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status);status.textContent='';
+    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,guestLogSection());status.textContent='';
     for(const [title,filter] of [['Admins',a=>a.role==='administrator'],['Users',a=>a.role==='user'],['Anonymous',a=>a.role==='guest']]){
       const section=el('section','members-section');section.append(el('div','members-policy-title',title));
       const rows=data.accounts.filter(filter);if(!rows.length){section.append(el('p','members-empty','No '+title.toLowerCase()+' yet.'));host.append(section);continue;}
@@ -30,7 +30,6 @@ export async function mountUsers(host){
       }
       wrap.append(table);section.append(wrap);host.append(section);
     }
-    host.append(guestLogSection());
   }catch(e){status.textContent='Users unavailable: '+e.message;}
 }
 // Whether a tier can be given an end date: ranked above Free and below Administrator (the

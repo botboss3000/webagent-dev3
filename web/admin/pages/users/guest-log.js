@@ -1,6 +1,7 @@
 // Guest creations on the Users page: the guest creation log (GET /admin/access/guest-creations,
 // docs/guest-accounts.md "Creation log"): attempts per result, the newest entries, and the
-// networks and browser ids behind more than one new guest.
+// networks and browser ids behind more than one new guest. Collapsed at the top of the page; it
+// loads when opened, so the account lists below never wait on it.
 import { el, request } from './support.js';
 
 const RESULTS = {
@@ -52,8 +53,9 @@ function stacked(main, sub, title) {
 }
 
 export function guestLogSection() {
-  const section = el('section', 'members-section guest-log');
-  section.append(el('div', 'members-policy-title', 'Guest creations'));
+  const section = el('details', 'members-section guest-log');
+  const title = el('summary', 'members-policy-title guest-log-summary', 'Guest creations');
+  section.append(title);
   const [daysWrap, days] = select('Last', [['1', '1 day'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '365 days']], '7');
   const [showWrap, show] = select('Show', [['all', 'All attempts'], ['refused', 'Refusals only']], 'all');
   const controls = el('div', 'guest-log-controls');
@@ -99,6 +101,9 @@ export function guestLogSection() {
   }
   days.onchange = load;
   show.onchange = load;
-  load();
+  let loaded = false;
+  section.addEventListener('toggle', () => {
+    if (section.open && !loaded) { loaded = true; load(); }
+  });
   return section;
 }
