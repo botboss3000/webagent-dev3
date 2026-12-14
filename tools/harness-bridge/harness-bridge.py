@@ -58,6 +58,9 @@
 #   5. The human signs in to each harness that needs an account for the models they use (`claude`,
 #      `opencode auth login` for subscription models, `codex login`, ...; with --home: HOME=<that path>
 #      <cli> login). OpenCode's free models need no sign-in. Never type, copy or print their credentials.
+#      `auto` imports OpenCode credentials from the user's own home into every route that has its
+#      own --home the first time it runs (best effort; `import-auth` retries it); routes without
+#      --home already share the user's own OpenCode home, so nothing is needed there.
 #   6. Restart the service (or run `auto`), run `selftest`, then verify: send a message in WebAgent
 #      with the bridge model; the reply should arrive and `stats` should count the call.
 #
@@ -445,6 +448,94 @@ def harness_home():
     """The harness's sign-in home: the route's `home` when given, else this user's home."""
     route = current_route()
     return Path(route["home"]).expanduser() if route and route.get("home") else Path.home()
+
+
+def opencode_auth_count(home):
+    """OpenCode credentials stored for `home` (0 if none or unreadable)."""
+    db = Path(home) / ".local" / "share" / "opencode" / "opencode.db"
+    if not db.exists():
+        return 0
+    try:
+        import sqlite3
+        connection = sqlite3.connect(str(db))
+        count = connection.execute("select count(*) from credential").fetchone()[0]
+        connection.close()
+        return count
+    except Exception:
+        return 0
+
+
+def opencode_homes_with_routes(routes):
+    """The harness homes that need their own OpenCode sign-in: every route with an explicit home."""
+    homes = {Path(r["home"]).expanduser() for r in routes if r.get("home")}
+    if not homes:
+        homes = {REAL_HOME / "webagent-bridge-home" / "opencode"}
+    return homes
+
+
+def maybe_import_opencode_auth(routes=None):
+    """OpenCode Go (and other subscription models) are signed in under the user's own OpenCode
+    home, but each route with an explicit home runs its harness in an isolated one. Copy the
+    credentials once so subscription models work through the bridge without a manual
+    export/import. Credentials only: session state is never copied. Best effort; a failure
+    leaves a marker and the next `import-auth` can retry."""
+    routes = routes if routes is not None else load_routes()
+    real_home = REAL_HOME
+    if opencode_auth_count(real_home) == 0:
+        return  # nothing to import from
+    for home in opencode_homes_with_routes(routes):
+        if opencode_auth_count(home) > 0:
+            continue  # already signed in
+        marker = ROOT / ("opencode-auth-imported-" + str(home).replace("/", "_"))
+        if marker.exists():
+            continue  # tried before; use `import-auth` to retry
+        try:
+            exported = subprocess.run([OPENCODE, "auth", "export", "--standalone"],
+                                     env={**os.environ, "HOME": str(real_home)},
+                                     capture_output=True, text=True, timeout=60)
+            if exported.returncode != 0 or not exported.stdout.strip():
+                marker.write_text("failed: export\n" + exported.stderr[:200])
+                continue
+            imported = subprocess.run([OPENCODE, "auth", "import", "--standalone"],
+                                     env={**os.environ, "HOME": str(home)},
+                                     input=exported.stdout, capture_output=True, text=True, timeout=60)
+            marker.write_text(("ok\n" if imported.returncode == 0 else "failed: import\n")
+                              + imported.stderr[:200])
+        except Exception as error:
+            try:
+                marker.write_text(f"failed: {error}\n")
+            except OSError:
+                pass
+
+
+def cmd_import_auth():
+    """Copy OpenCode credentials from the user's own home into every route home that lacks them."""
+    routes = load_routes()
+    homes = opencode_homes_with_routes(routes)
+    if opencode_auth_count(REAL_HOME) == 0:
+        print("no OpenCode credentials in the user's own home; nothing to import")
+        return
+    for home in homes:
+        before = opencode_auth_count(home)
+        if before > 0:
+            print(f"{home}: already has {before} credential(s); skipped")
+            continue
+        try:
+            exported = subprocess.run([OPENCODE, "auth", "export", "--standalone"],
+                                     env={**os.environ, "HOME": str(REAL_HOME)},
+                                     capture_output=True, text=True, timeout=60)
+            if exported.returncode != 0 or not exported.stdout.strip():
+                print(f"{home}: export failed: {exported.stderr.strip()[:200]}")
+                continue
+            imported = subprocess.run([OPENCODE, "auth", "import", "--standalone"],
+                                     env={**os.environ, "HOME": str(home)},
+                                     input=exported.stdout, capture_output=True, text=True, timeout=60)
+            if imported.returncode == 0:
+                print(f"{home}: imported {opencode_auth_count(home)} credential(s)")
+            else:
+                print(f"{home}: import failed: {imported.stderr.strip()[:200]}")
+        except Exception as error:
+            print(f"{home}: {error}")
 
 
 def sandbox_active(provider):
@@ -3163,6 +3254,7 @@ def cmd_auto(session):
     if not PAIRINGS:
         sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
     routes = load_routes()
+    maybe_import_opencode_auth(routes)
     if routes and not LINUX and any(r["sandbox"] == "on" for r in routes) and not PERSONAL:
         sys.exit("refusing to start: a sandboxed route cannot run without bubblewrap")
 
@@ -3939,6 +4031,7 @@ def cmd_install(service=True):
         os.chmod(temp, 0o700)
         os.replace(temp, target)
     print(f"installed {target}")
+    maybe_import_opencode_auth(load_routes())
     command = f"{sys.executable} -B {target} auto"
     print("service: " + (install_service(target) if service else f"skipped; run `{command}` to serve calls"))
     print(f"next: `{sys.executable} {target} status`, `pair`, `add-route`")
@@ -4050,6 +4143,8 @@ if __name__ == "__main__":
         cmd_install(service=args[1:] != ["--no-service"])
     elif args == ["status"]:
         cmd_status()
+    elif args == ["import-auth"]:
+        cmd_import_auth()
     elif args[:1] == ["add-route"] and len(args) >= 2:
         found = options(args[2:], ("--provider", "--home"), ("--pairing", "--agent"), ("--no-sandbox-acknowledged",))
         cmd_add_route(args[1], found.get("--provider"), found["--pairing"], found["--agent"], found.get("--home"),
