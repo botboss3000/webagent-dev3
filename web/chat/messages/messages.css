@@ -17,6 +17,9 @@
 .bubble-tail-top::after { top: 0; }
 .bubble-agent.bubble-tail::after { left: -8px; }
 .bubble-user.bubble-tail::after { right: -8px; }
+/* The row keeps at least the tail's width between the bubble and the panel edge, so it is not clipped. */
+.bubble-row-user:has(> .bubble-tail) { padding-inline-end: max(var(--bubble-edge-user, var(--bubble-pad)), 10px); }
+.bubble-row-agent:has(> .bubble-tail) { padding-inline-start: max(var(--bubble-edge-agent, 0px), 10px); }
 .bubble-agent.bubble-tail-bottom::after { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
 .bubble-user.bubble-tail-bottom::after { clip-path: polygon(0 0, 100% 100%, 0 100%); }
 .bubble-agent.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 100% 100%); }
