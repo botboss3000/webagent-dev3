@@ -1,7 +1,7 @@
 // App → Issues: the shared issue tracker (docs/issue-reporting.md) as a table to search,
 // sort and filter by any column, with one entry's detail and the administrator actions
-// (priority, resolve, won't fix) below it. Data: GET /admin/issues, GET /admin/issues/{id},
-// POST /admin/issues/manage (the issue_manage rules).
+// (priority, revise, resolve, won't fix) below it. Data: GET /admin/issues,
+// GET /admin/issues/{id}, POST /admin/issues/manage (the issue_manage rules).
 import { el, request, button } from '../users/support.js';
 import { createDataTable } from './data-table.js';
 
@@ -33,7 +33,7 @@ function field(label, value) {
 
 /** Mount the page in `host`. */
 export async function mountIssues(host) {
-  host.replaceChildren(el('h2', '', 'Issues'), el('p', 'ac-hint', 'Bugs, improvements and friction recorded by agents and detected by the app. Open a column’s menu to sort, filter its values or hide it; choose a row for its detail and actions.'));
+  host.replaceChildren(el('h2', '', 'Issues'), el('p', 'ac-hint', 'Bugs, improvements and friction recorded by agents and detected by the app. The table opens sorted by number with resolved rows hidden; open a column’s menu to sort, filter its values or hide it, and choose a row for its detail and actions.'));
   const status = el('p', 'members-loading', 'Loading issues…');
   status.setAttribute('role', 'status');
   const tableHost = el('div', 'it-table');
@@ -44,7 +44,7 @@ export async function mountIssues(host) {
     host: tableHost,
     columns: COLUMNS,
     storageKey: 'webagent.issues-tracker.v1',
-    defaults: {sort: {key: 'updated_at', dir: 'desc'}, hidden: ['comments', 'created_by', 'created_at', 'claimed_task', 'resolution_commit']},
+    defaults: {sort: {key: 'entry', dir: 'asc'}, excluded: {status: ['resolved']}, hidden: ['comments', 'created_by', 'created_at', 'claimed_task', 'resolution_commit']},
     onRow: (row) => void openEntry(row.entry),
   });
   async function reload() {
@@ -55,8 +55,8 @@ export async function mountIssues(host) {
     } catch (error) { status.textContent = 'Issues unavailable: ' + error.message; }
   }
   async function manage(body, done) {
-    try { await request('/admin/issues/manage', 'POST', body); await reload(); await openEntry(body.entries?.[0] ?? body.entry); done?.(); }
-    catch (error) { status.textContent = error.message; }
+    try { const reply = await request('/admin/issues/manage', 'POST', body); await reload(); await openEntry(body.entries?.[0] ?? body.entry); done?.(); return reply; }
+    catch (error) { status.textContent = error.message; return null; }
   }
   async function openEntry(id) {
     if (id == null) return;
@@ -91,6 +91,23 @@ export async function mountIssues(host) {
     const priorityRow = el('div', 'it-action'); priorityRow.append(el('span', 'it-label', 'Priority'), priority, setPriority);
     actions.append(priorityRow);
     if (['open', 'in_progress'].includes(entry.status)) {
+      // Revise: prefilled copies of the entry's words. The store keeps each replaced text
+      // as a comment and refuses when nothing differs, so the page only sends non-empty
+      // fields and surfaces the refusal's reason.
+      const title = el('input', 'ac-input'); title.value = entry.title; title.maxLength = 200; title.setAttribute('aria-label', 'Title');
+      const words = el('textarea', 'ac-input'); words.rows = 3; words.value = entry.body; words.maxLength = 8192; words.setAttribute('aria-label', 'Body');
+      const notes = el('textarea', 'ac-input'); notes.rows = 3; notes.value = entry.detail; notes.maxLength = 8192; notes.setAttribute('aria-label', 'Detail');
+      const signature = el('input', 'ac-input'); signature.value = entry.error_signature; signature.maxLength = 200; signature.setAttribute('aria-label', 'Error text');
+      const reviseRow = el('div', 'it-action');
+      reviseRow.append(el('span', 'it-label', 'Revise'), title, signature, words, notes,
+        button('Revise', async () => {
+          const body = {action: 'revise', entry: entry.entry};
+          for (const [key, input] of [['title', title], ['error_signature', signature], ['body', words], ['detail', notes]])
+            if (input.value.trim()) body[key] = input.value.trim();
+          const reply = await manage(body);
+          if (reply && reply.revised === false) status.textContent = '#' + entry.entry + ' was not revised: ' + reply.reason;
+        }));
+      actions.append(reviseRow);
       // The issue_manage rules need both: the note says why, the commit or release what fixed
       // it ("none" when nothing did).
       const note = el('input', 'ac-input'); note.placeholder = 'Resolution note'; note.setAttribute('aria-label', 'Resolution note'); note.maxLength = 2000;

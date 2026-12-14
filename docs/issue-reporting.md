@@ -126,14 +126,16 @@ runs, with status, kind, feature and counts, and a link to the tracker page.
 ## Tracker page
 
 Administrator → **Issues** (`#/admin/issues`, `web/admin/pages/issues/`) shows every entry
-(at most `TABLE_LIMIT`, 5,000, latest activity first) in a table to search, sort and filter
-by any column, modelled on the v2 database viewer: each column header opens a menu to sort
-either way, tick the values to show (a searchable checklist) or hide the column; a search
-box matches any shown cell; filtered headers carry a dot; 50 rows a page. The sort, value
-filters and hidden columns are kept per viewer in browser storage. Choosing a row shows the
+(at most `TABLE_LIMIT`, 5,000) in a table to search, sort and filter by any column,
+modelled on the v2 database viewer: each column header opens a menu to sort either way,
+tick the values to show (a searchable checklist) or hide the column; a search box matches
+any shown cell; filtered headers carry a dot; 50 rows a page. The table opens sorted by
+entry number with resolved rows hidden; a viewer's saved sort, value filters and hidden
+columns (per-viewer browser storage) still take precedence. Choosing a row shows the
 entry's fields and text, its occurrences and comments, and the actions: set priority,
-resolve or won't fix (with a note and an optional commit). The table code
-(`data-table.js`) is generic so other admin pages can reuse it.
+revise (open entries only; the form is prefilled with the entry's words and the replaced
+text is kept as a comment), and resolve or won't fix (with a note and an optional commit).
+The table code (`data-table.js`) is generic so other admin pages can reuse it.
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):
 `GET /api/v3/admin/issues` (the table, `Issues::table`), `GET /api/v3/admin/issues/{id}`
