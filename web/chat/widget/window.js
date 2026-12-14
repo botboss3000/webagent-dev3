@@ -1,6 +1,8 @@
 // Connects the native chat surface, floating window, and launcher.
 // Purpose: Use fallback geometry whenever a configured or saved value is non-finite.
 // null, '' and a missing value are unset (the config's own null): Number(null) is 0, which must not win.
+/** How long a first open waits for the chat's look before showing anyway. */
+export const LOOK_WAIT_MS=4000;
 const finite=(v,d)=>v===null||v===undefined||v===''||typeof v==='boolean'?d:Number.isFinite(Number(v))?Number(v):d;
 /** Clamps widget dimensions and position to the viewport using profile min/default sizes; narrow viewports use the full width inside a wider margin and at most 80% of the height, so the page stays visible around it. */
 export function clampGeometry(value,profile={},viewport={width:innerWidth,height:innerHeight}){
@@ -29,6 +31,10 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  // Reparenting a live iframe reloads its document and loses in-memory authentication.
  if(embedded)content.append(panel);
  let mode='closed',geometry={},savedFocus=null,disposed=false,extra=0;
+ // The first open stays invisible until the chat reports its card look (corners, shadow), so the
+ // window never shows the default design first; LOOK_WAIT_MS bounds the wait if no look comes.
+ let looked=false,lookTimer=0;
+ const reveal=()=>{looked=true;clearTimeout(lookTimer);shell.style.visibility=''};
  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'{}');if(saved&&typeof saved==='object')geometry=saved}catch{}
  if(!Number.isFinite(geometry.x)&&profile.launcher?.position?.endsWith('left'))geometry.x=20;
  if(!Number.isFinite(geometry.y)&&profile.launcher?.position?.startsWith('top'))geometry.y=20;
@@ -46,7 +52,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  const fit=()=>layout(false);
  // Window lifecycle API preserves focus and restores the panel at its dock anchor.
  /** Methods: open displays and focuses the window; minimize/close hide it and restore prior focus; dock restores the panel; setProfile reclamps; setExtraWidth widens it for a side pane (0 restores); isOpen/state expose mode; destroy removes the window. */
- const api={open(){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';layout();shell.focus({preventScroll:true})},
+ const api={open(){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';layout();if(!looked){shell.style.visibility='hidden';clearTimeout(lookTimer);lookTimer=setTimeout(reveal,LOOK_WAIT_MS)}shell.focus({preventScroll:true})},
  minimize(){shell.hidden=true;mode='minimized';onMinimize();savedFocus?.focus?.({preventScroll:true})},
  close(){shell.hidden=true;mode='closed';onClose();savedFocus?.focus?.({preventScroll:true})},
  dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';onDock()},
@@ -60,7 +66,9 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  api.handle=(detail={})=>{const action=detail.action;
   // The chat card's corners and outer shadow (appearance.js announceLook): the window clips to the
   // card's corners and casts its shadow; without a usable look the stylesheet defaults stay.
-  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow='';return}shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:'';return}
+  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow=''}else{shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''}
+   // Shown on the next frame, once the card and the window have both painted their look.
+   if(!looked)requestAnimationFrame(()=>requestAnimationFrame(reveal));return}
   if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
   else if(action==='move'&&profile.window?.movable!==false){
    if(detail.phase==='start')moveStart={...geometry};
