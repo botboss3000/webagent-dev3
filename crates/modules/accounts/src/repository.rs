@@ -4,6 +4,8 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 const ADMIN_ID: &str = "admin";
+/// The refusal `upgrade_guest` gives when the guest no longer matches the presented generation.
+pub(crate) const GUEST_CHANGED: &str = "Account changed; sign in again";
 pub(crate) async fn audit(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     store: &Repository<'_, impl RecordCodec>,
@@ -367,7 +369,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             || account["is_approved"] != true
             || account["generation"] != expected_generation
         {
-            bail!("Account changed; sign in again");
+            bail!(GUEST_CHANGED);
         }
         let revision = account["access_revision"].as_u64().unwrap_or(0) + 1;
         account["username"] = json!(username);

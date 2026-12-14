@@ -234,6 +234,27 @@ fn guest_sign_up_admission() -> crate::AdmissionContext {
     }
 }
 #[tokio::test]
+async fn an_upgrade_refuses_a_guest_whose_generation_moved() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let refused = r
+        .upgrade_guest(
+            &guest_id,
+            "moved-generation",
+            "moved-member",
+            &"x".repeat(40),
+            "Visitor",
+            fixture_user_access(),
+        )
+        .await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        crate::repository::GUEST_CHANGED
+    );
+}
+#[tokio::test]
 async fn new_guest_ids_are_plain_and_the_anonymous_tier_marks_a_guest() {
     let f = Fixture::new().await;
     let r = f.repo();
@@ -263,13 +284,17 @@ async fn open_sign_up_upgrades_the_guest_in_place() {
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
-    crate::registration_api::set_mode(
-        &host,
-        &json!({"_user_id":"admin"}),
-        &json!({"access_mode":"public_registered","expected_revision":1}),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        crate::registration_api::set_mode(
+            &host,
+            &json!({"_user_id":"admin"}),
+            &json!({"access_mode":"public_registered","expected_revision":1}),
+        )
+        .await
+        .unwrap()
+        .0["guest_access"],
+        true
+    );
     let guest = r.fixture_guest().await.unwrap();
     let guest_id = guest["user_id"].as_str().unwrap().to_owned();
     let guest_generation = guest["generation"].as_str().unwrap().to_owned();
@@ -315,13 +340,17 @@ async fn an_upgrade_does_not_spend_a_new_account_charge() {
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
-    crate::registration_api::set_mode(
-        &host,
-        &json!({"_user_id":"admin"}),
-        &json!({"access_mode":"public_registered","expected_revision":1}),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        crate::registration_api::set_mode(
+            &host,
+            &json!({"_user_id":"admin"}),
+            &json!({"access_mode":"public_registered","expected_revision":1}),
+        )
+        .await
+        .unwrap()
+        .0["guest_access"],
+        true
+    );
     let guest = r.fixture_guest().await.unwrap();
     let guest_id = guest["user_id"].as_str().unwrap().to_owned();
     let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
@@ -351,13 +380,17 @@ async fn a_taken_username_is_refused_with_conflict_and_the_guest_stays() {
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
-    crate::registration_api::set_mode(
-        &host,
-        &json!({"_user_id":"admin"}),
-        &json!({"access_mode":"public_registered","expected_revision":1}),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        crate::registration_api::set_mode(
+            &host,
+            &json!({"_user_id":"admin"}),
+            &json!({"access_mode":"public_registered","expected_revision":1}),
+        )
+        .await
+        .unwrap()
+        .0["guest_access"],
+        true
+    );
     r.fixture_user("taken-name", &hash).await.unwrap();
     let guest = r.fixture_guest().await.unwrap();
     let guest_id = guest["user_id"].as_str().unwrap().to_owned();
@@ -389,13 +422,17 @@ async fn a_stale_guest_session_is_not_upgraded() {
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
-    crate::registration_api::set_mode(
-        &host,
-        &json!({"_user_id":"admin"}),
-        &json!({"access_mode":"public_registered","expected_revision":1}),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        crate::registration_api::set_mode(
+            &host,
+            &json!({"_user_id":"admin"}),
+            &json!({"access_mode":"public_registered","expected_revision":1}),
+        )
+        .await
+        .unwrap()
+        .0["guest_access"],
+        true
+    );
     let guest = r.fixture_guest().await.unwrap();
     let guest_id = guest["user_id"].as_str().unwrap().to_owned();
     let identity = crate::identity(&guest).unwrap();
@@ -429,13 +466,17 @@ async fn a_test_guest_is_never_upgraded() {
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
-    crate::registration_api::set_mode(
-        &host,
-        &json!({"_user_id":"admin"}),
-        &json!({"access_mode":"public_registered","expected_revision":1}),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        crate::registration_api::set_mode(
+            &host,
+            &json!({"_user_id":"admin"}),
+            &json!({"access_mode":"public_registered","expected_revision":1}),
+        )
+        .await
+        .unwrap()
+        .0["guest_access"],
+        true
+    );
     let test_guest = r
         .create_test_guest_account(InitialAccess {
             role: "guest",

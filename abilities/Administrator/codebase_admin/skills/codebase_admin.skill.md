@@ -73,6 +73,7 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
   that UI. Key specs: `docs/context-assembly.md` (what fills each model call, the
   model's limits, compaction) and `docs/model-assignment.md` (which model serves
   each kind of call, and its backups).
+- A doc may call behaviour current only when its code has shipped: in the same release, or after that code's release completed. A doc released ahead of its code marks each unreleased section `Planned` or `In progress (not released, broker task <id>)`, and its `docs/index.md` row gets status `planned` or `wip`. The task that releases the code flips those marks to current.
 - Reviewing or updating a feature: first read `docs/index.md` and the docs it
   lists for that feature, then search the code to verify each doc against the
   implementation. When the feature changes, or verification finds a doc wrong,

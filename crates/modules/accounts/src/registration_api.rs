@@ -168,20 +168,30 @@ pub async fn register<C: RecordCodec, H: Host>(
         let generation = guest["generation"]
             .as_str()
             .ok_or_else(|| bad("Account unavailable"))?;
-        let taken = conflict("Account creation rejected; username may already be registered");
+        let taken = || conflict("Account creation rejected; username may already be registered");
         if repo.account_by_username(&username).await?.is_some() {
-            return Err(taken);
+            return Err(taken());
         }
-        repo.upgrade_guest(
-            guest_id,
-            generation,
-            &username,
-            &hash,
-            &display,
-            host.initial_user_access(),
-        )
-        .await
-        .map_err(|_| taken)?;
+        if let Err(error) = repo
+            .upgrade_guest(
+                guest_id,
+                generation,
+                &username,
+                &hash,
+                &display,
+                host.initial_user_access(),
+            )
+            .await
+        {
+            if repo.account_by_username(&username).await?.is_some() {
+                return Err(taken());
+            }
+            return Err(if error.to_string() == crate::repository::GUEST_CHANGED {
+                conflict("Guest session changed; sign in again")
+            } else {
+                Error::Storage(error)
+            });
+        }
         drop(guard);
         repo.logout(crate::session_token(headers)).await?;
         let mut response = login_admitted(

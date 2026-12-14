@@ -344,13 +344,6 @@ impl Tier {
             .is_none_or(|policy| policy.allow_byo && next <= policy.max_byo_entries as usize)
     }
 }
-fn valid_model(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'/'))
-}
 pub fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
