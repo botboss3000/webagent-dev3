@@ -850,22 +850,7 @@ impl<
                 .filter(|_| !published_this_step(&run["input"], &config.publish_tool.name)),
             _ => None,
         };
-        // Improvement reports this result (or earlier results of its batch) opened join the
-        // same message (docs/improvement-reports.md).
-        let reports = if batch_continues {
-            Vec::new()
-        } else {
-            std::mem::take(&mut run["improvement_hint"])
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|line| line.as_str().map(str::to_owned))
-                .collect()
-        };
-        let hint = publish
-            .into_iter()
-            .chain(reports)
-            .reduce(|text, line| format!("{text}\n{line}"));
+        let hint = publish;
         let input = run["input"].as_array_mut().expect("run input is an array");
         input.push(
             json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}),
@@ -1242,37 +1227,16 @@ impl<
     }
 
     /// Note the friction tool result `result` shows for the pending call on `run` (rules in
-    /// `webagent_improvement_reports::events`) and count the call for the draft window;
-    /// [`Self::improvement_flush`] compares them with the agent's thresholds and records
-    /// them. A report the result opens is named at once, from the kinds the last flush left
-    /// in `improvement_known`: its line waits in `improvement_hint` for [`Self::append_tool`],
-    /// which journals it as a message right after the result (the publish hint mechanism),
-    /// so the result itself stays the tool's exact output (provenance checks it).
+    /// `webagent_improvement_reports::events`) for [`Self::improvement_flush`], which compares
+    /// them with the thresholds and files them in the issue tracker. The agent is not told:
+    /// detection never changes the tool's result or adds a message.
     fn friction_observe(run: &mut Value, result: &Value) {
         use webagent_improvement_reports as reports;
         let events = reports::events(run, result, |name| {
             webagent_abilities::tool_definitions::is_core(name)
         });
-        run["improvement_calls"] = json!(run["improvement_calls"].as_u64().unwrap_or(0) + 1);
         if events.is_empty() {
             return;
-        }
-        let settings = reports::Settings::from_value(&run["improvement_settings"]);
-        if run["task_admin"] == true && settings.enabled {
-            if let Ok(mut known) =
-                serde_json::from_value::<reports::Known>(run["improvement_known"].clone())
-            {
-                let hits = reports::hits(&events, &json!(null), &settings);
-                let lines = reports::preview(&mut known, &hits, &settings);
-                if !lines.is_empty() {
-                    run["improvement_known"] = json!(known);
-                    for field in ["improvement_previewed", "improvement_hint"] {
-                        let mut list = run[field].as_array().cloned().unwrap_or_default();
-                        list.extend(lines.iter().cloned().map(Value::from));
-                        run[field] = json!(list);
-                    }
-                }
-            }
         }
         if !run["improvement_events"].is_array() {
             run["improvement_events"] = json!([]);
@@ -1282,29 +1246,14 @@ impl<
         }
     }
 
-    /// The task list sections of session `sid` as the reports see them (current and busy);
-    /// none before the first list write or when it cannot be read.
-    async fn improvement_sections(app: &Self, sid: &str) -> webagent_improvement_reports::Sections {
-        match app.store.get(&format!("base_tasks:{sid}")).await {
-            Ok(Some(document)) if document["session_id"] == sid => {
-                webagent_improvement_reports::sections(&document["list"])
-            }
-            _ => webagent_improvement_reports::Sections::default(),
-        }
-    }
-
-    /// Improvement Reports (docs/improvement-reports.md): record the friction noted on `run`
-    /// since the last flush, with failed or stale builds noted since
-    /// (`improvement_pending:<sid>`), in session `sid`'s reports when the ability is on for
-    /// the agent (`improvement_settings`, set each step) and the user is an administrator
-    /// (`task_admin`). Lines for new reports wait in `improvement_opened` for the next
-    /// call's guidance. Bookkeeping: a failed read or write is dropped, never fatal.
+    /// Issue Reporting (docs/issue-reporting.md): file the friction noted on `run` since the
+    /// last flush, with failed or stale builds noted since (`improvement_pending:<sid>`), in
+    /// the issue tracker (`db/issues.db`) when the ability is on for the agent
+    /// (`improvement_settings`, set each step) and the user is an administrator
+    /// (`task_admin`). Bookkeeping: a failed read or write is dropped, never fatal.
     async fn improvement_flush(app: &Self, run: &mut Value, sid: &str) {
         use webagent_improvement_reports as reports;
         let events = std::mem::take(&mut run["improvement_events"]);
-        let calls = std::mem::take(&mut run["improvement_calls"])
-            .as_u64()
-            .unwrap_or(0);
         // Failed or stale builds noted by their background notices (background.rs).
         let pending = reports::pending_key(sid);
         let builds = match app.store.get(&pending).await {
@@ -1315,57 +1264,30 @@ impl<
             _ => json!([]),
         };
         let settings = reports::Settings::from_value(&run["improvement_settings"]);
-        let previewed = std::mem::take(&mut run["improvement_previewed"]);
         if run["task_admin"] != true || !settings.enabled {
-            run["improvement_known"] = Value::Null;
             return;
         }
         let events = events.as_array().map(Vec::as_slice).unwrap_or(&[]);
         let hits = reports::hits(events, &builds, &settings);
-        let key = reports::key(sid);
-        let Ok(stored) = app.store.get(&key).await else {
-            run["improvement_known"] = Value::Null;
+        let Some(root) = app.store.state_root() else {
             return;
         };
-        if hits.is_empty() && stored.is_none() {
-            run["improvement_known"] = json!(reports::Known::default());
+        if hits.is_empty() {
             return;
         }
-        let mut state: reports::Reports = stored
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default();
-        state.calls = state.calls.saturating_add(calls);
-        let section = if hits.is_empty() {
-            None
-        } else {
-            Self::improvement_sections(app, sid).await.current
+        let Ok(tracker) = webagent_issue_reporting::Issues::open(root).await else {
+            return;
         };
-        let opened = reports::record(&mut state, &hits, &settings, section.as_deref());
-        run["improvement_known"] = json!(reports::known(&state));
-        // Lines a tool result already carried are not repeated in the guidance.
-        let shown = previewed.as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let unseen: Vec<Value> = opened
-            .into_iter()
-            .map(|(_, line)| Value::from(line))
-            .filter(|line| !shown.contains(line))
-            .collect();
-        if !unseen.is_empty() {
-            if !run["improvement_opened"].is_array() {
-                run["improvement_opened"] = json!([]);
-            }
-            if let Some(lines) = run["improvement_opened"].as_array_mut() {
-                lines.extend(unseen);
-            }
-        }
-        run["improvement_retained"] = json!(reports::retained_calls(&state));
-        if let Ok(value) = serde_json::to_value(&state) {
-            let _ = app.store.put(&key, &value).await;
+        let user = run["requester_user_id"].as_str().unwrap_or("");
+        for hit in &hits {
+            let _ = tracker
+                .file_detected(&hit.key, &hit.evidence, sid, user)
+                .await;
         }
     }
 
-    /// The turn-end check: friction first, then the task list's check (see
-    /// [`Self::task_turn_end_tasks`]). A turn that would end continues with a reminder
-    /// while improvement reports are unsettled, unless the reply asks the user something.
+    /// The turn-end check: detected friction is filed first, then the task list's check (see
+    /// [`Self::task_turn_end_tasks`]) and the unreleased-broker-work reminder.
     #[allow(clippy::too_many_arguments)]
     async fn task_turn_end(
         app: &Self,
@@ -1401,42 +1323,7 @@ impl<
             run["closing"] = Value::Null;
             return Ok(true);
         }
-        let settings =
-            webagent_improvement_reports::Settings::from_value(&run["improvement_settings"]);
-        // Reports exist only where an administrator's run recorded them; with the ability
-        // off they are dropped, so no closed section waits on them.
-        if !settings.enabled {
-            if run["task_admin"] == true {
-                let _ = app
-                    .store
-                    .delete(&webagent_improvement_reports::key(sid))
-                    .await;
-            }
-            return Ok(false);
-        }
-        if run["closing"]["flag"] == "needs_input" {
-            return Ok(false);
-        }
-        let Some(stored) = app
-            .store
-            .get(&webagent_improvement_reports::key(sid))
-            .await?
-        else {
-            return Ok(false);
-        };
-        let state: webagent_improvement_reports::Reports =
-            serde_json::from_value(stored).unwrap_or_default();
-        let n = run["improvement_nudges"].as_u64().unwrap_or(0) + 1;
-        // Reports of a section still at work wait for its end (docs/improvement-reports.md).
-        let busy = Self::improvement_sections(app, sid).await.busy;
-        let Some(nudge) = webagent_improvement_reports::nudge(&state, &settings, n, &busy) else {
-            return Ok(false);
-        };
-        run["improvement_nudges"] = json!(n);
-        run["task_nudge"] = json!(nudge);
-        // That status described a reply that no longer ends the turn.
-        run["closing"] = Value::Null;
-        Ok(true)
+        Ok(false)
     }
 
     /// The turn-end task check (docs/task-progress.md): whether a final reply that would leave
@@ -6781,18 +6668,10 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     }
 }
 
-/// The agent's Improvement Reports settings from step `visibility`, switched off when the
-/// ability itself is off.
+/// Friction detection's settings from step `visibility`: on while the agent's Issue Reporting
+/// toggle is on (off until saved on, see `DEFAULT_OFF`); the thresholds take their defaults.
 fn improvement_settings(visibility: &Value) -> Value {
-    let id = webagent_improvement_reports::ID;
-    let mut settings = visibility["settings"][id].clone();
-    if !settings.is_object() {
-        settings = json!({});
-    }
-    // The Abilities page toggle is the only switch: on while the agent's visibility for it
-    // is saved and not `off` (it is off until saved on, see `DEFAULT_OFF`).
-    settings["enabled"] = json!(ability_on(visibility, id, false));
-    settings
+    json!({"enabled": ability_on(visibility, "issue_reporting", false)})
 }
 
 /// Whether ability `id` is on for the agent (its Abilities page toggle): its saved visibility
@@ -6865,16 +6744,12 @@ mod ability_toggle_tests {
     use super::{ability_on, improvement_settings};
     use serde_json::json;
 
-    /// The Abilities page toggle alone turns Improvement Reports on; a stale `enabled` key
-    /// in its settings changes nothing.
+    /// The Issue Reporting toggle alone turns friction detection on.
     #[test]
-    fn improvement_reports_follow_the_toggle_only() {
-        let on = json!({"visibility":{"improvement_reports":"on_request"},
-            "settings":{"improvement_reports":{"enabled":false,"draft_calls":4}}});
+    fn friction_detection_follows_the_issue_reporting_toggle() {
+        let on = json!({"visibility":{"issue_reporting":"on_request"}});
         assert_eq!(improvement_settings(&on)["enabled"], true);
-        assert_eq!(improvement_settings(&on)["draft_calls"], 4);
-        let off = json!({"visibility":{"improvement_reports":"off"},
-            "settings":{"improvement_reports":{"enabled":true}}});
+        let off = json!({"visibility":{"issue_reporting":"off"}});
         assert_eq!(improvement_settings(&off)["enabled"], false);
         assert_eq!(improvement_settings(&json!({}))["enabled"], false);
     }
@@ -6885,6 +6760,6 @@ mod ability_toggle_tests {
         let saved = json!({"visibility":{"task_progress":"off"}});
         assert!(!ability_on(&saved, "task_progress", true));
         assert!(ability_on(&json!({}), "task_progress", true));
-        assert!(!ability_on(&json!({}), "improvement_reports", false));
+        assert!(!ability_on(&json!({}), "issue_reporting", false));
     }
 }

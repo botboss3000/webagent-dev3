@@ -71,6 +71,7 @@ webagent-usage = { path = "crates/modules/usage" }
 webagent-files = { path = "crates/modules/files" }
 webagent-media = { path = "crates/modules/media" }
 webagent-inference = { path = "crates/modules/inference" }
+webagent-issue-reporting = { path = "crates/modules/issue_reporting" }
 webagent-notifications = { path = "crates/modules/notifications" }
 webagent-browser = { path = "crates/modules/browser" }
 webagent-cloudflare = { path = "crates/modules/cloudflare" }

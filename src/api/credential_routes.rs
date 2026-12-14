@@ -113,7 +113,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // The conversation's task list chip.
     both("/api/v3/sessions/{sid}/tasks", "GET POST"),
     // The improvement reports panel: the signed-in app only.
-    none("/api/v3/sessions/{sid}/improvements"),
+    none("/api/v3/sessions/{sid}/tracker"),
     // Shared-chat state, and asking a person for help.
     both("/api/v3/sessions/{sid}/sharing", "GET"),
     widget("/api/v3/sessions/{sid}/help", "POST DELETE"),

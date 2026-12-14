@@ -312,41 +312,6 @@ impl<
                 call: call.call,
             });
         }
-        // Improvement Reports (docs/improvement-reports.md): reports opened since the last call
-        // and every unsettled report's step join this call's guidance only.
-        let improvement =
-            webagent_improvement_reports::Settings::from_value(&run["improvement_settings"]);
-        if improvement.enabled {
-            let opened = std::mem::take(&mut run["improvement_opened"]);
-            let state: webagent_improvement_reports::Reports = scoped
-                .get(&webagent_improvement_reports::key(&sid))
-                .await?
-                .and_then(|value| serde_json::from_value(value).ok())
-                .unwrap_or_default();
-            let steps = webagent_improvement_reports::steps(
-                &state,
-                &improvement,
-                run["improvement_compacting"] == true,
-            );
-            let content = opened
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|line| line.as_str().map(str::to_owned))
-                .chain(steps)
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !content.is_empty() {
-                contributions.push(context_input::Contribution {
-                    id: "improvement_reports".into(),
-                    source: "native_improvement_reports".into(),
-                    lifetime: context_input::Lifetime::Call,
-                    content,
-                    turn: call.turn,
-                    call: call.call,
-                });
-            }
-        }
         // Another session's Main Notes changes join the history as tool-call rows, once each,
         // where they stay (and stay cached); a fold keeps them after its block.
         let mut rows = Vec::new();

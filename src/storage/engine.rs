@@ -357,6 +357,9 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     fn models_pool(&self) -> &SqlitePool {
         &self.models_pool
     }
+    fn state_root(&self) -> Option<&std::path::Path> {
+        Some(self.root.as_path())
+    }
     fn owner_models_pool<'a>(
         &'a self,
         owner: &'a str,

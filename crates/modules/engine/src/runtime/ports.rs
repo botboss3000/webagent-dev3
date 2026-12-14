@@ -20,6 +20,11 @@ pub trait ScopedStorage:
         async { None }
     }
     fn agent_id(&self) -> &str;
+    /// The state root holding the shared databases (`db/issues.db`); `None` for a store
+    /// without files.
+    fn state_root(&self) -> Option<&std::path::Path> {
+        None
+    }
     fn configure_cache(&self, contexts: usize);
     fn for_user<'a>(&'a self, user: &'a str) -> impl Future<Output = Result<Self>> + Send + 'a;
     fn all_user_ids(&self) -> impl Future<Output = Result<Vec<String>>> + Send;

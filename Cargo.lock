@@ -2686,6 +2686,7 @@ dependencies = [
  "webagent-context-contracts",
  "webagent-gate",
  "webagent-improvement-reports",
+ "webagent-issue-reporting",
  "webagent-models",
  "webagent-platform",
  "webagent-provider-contracts",
@@ -2940,7 +2941,6 @@ dependencies = [
  "webagent-files",
  "webagent-gate",
  "webagent-host-core",
- "webagent-improvement-reports",
  "webagent-issue-reporting",
  "webagent-models",
 ]
@@ -3141,6 +3141,7 @@ dependencies = [
  "webagent-git-hosts",
  "webagent-host-core",
  "webagent-inference",
+ "webagent-issue-reporting",
  "webagent-manager",
  "webagent-media",
  "webagent-model-discovery",

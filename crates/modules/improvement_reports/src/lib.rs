@@ -1,8 +1,8 @@
-//! Improvement Reports (docs/improvement-reports.md): the app notices friction in tool
+//! Friction detection (docs/issue-reporting.md): the app notices friction in tool
 //! results (refusals, cut results, rereads, empty searches, paging, long steps, slow calls,
-//! big results, failed builds), opens one report entry per kind in the session, and the
-//! agent drafts and settles each with `improvement_write`. Every rule here is pure; the
-//! engine keeps the session's [`Reports`] and calls these from its hooks.
+//! big results, failed builds); the engine files each hit in the issue tracker. The report,
+//! draft and settle rules below served the retired Improvement Reports ability and are no
+//! longer called. Every rule here is pure.
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -3,9 +3,8 @@ name = "webagent-improvement-reports"
 version = "0.1.0"
 edition = "2021"
 
-# Improvement Reports rules (docs/improvement-reports.md): friction detection from tool
-# results, the session's report entries, their steps, drafts and settlement. Pure: the
-# engine stores the entries and calls these rules from thin hooks.
+# Friction detection rules (docs/issue-reporting.md): friction events from tool results and
+# their threshold hits, which the engine files in the issue tracker. Pure.
 [dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

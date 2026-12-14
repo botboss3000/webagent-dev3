@@ -73,6 +73,8 @@ pub const MATCH_LIMIT: usize = 5;
 pub const MATCH_SCORE: f64 = 0.34;
 /// Feature-name overlap at or above this score is offered as a similar name.
 pub const FEATURE_SCORE: f64 = 0.5;
+/// The feature friction the app detects on its own is filed under.
+pub const DETECTED_FEATURE: &str = "Agent tools";
 
 /// The tables and indexes the issue database needs; applied once per opened database.
 const SCHEMA: &str = "\
@@ -672,9 +674,13 @@ impl Issues {
         .bind(now)
         .execute(&self.pool)
         .await?;
+        let entry = inserted.last_insert_rowid();
+        // The filing session is the first occurrence, so the chat's Issues panel lists it.
+        self.occurrence(entry, "Filed", signature, sid, user)
+            .await?;
         Ok(Some(json!({
             "created": true,
-            "entry": inserted.last_insert_rowid(),
+            "entry": entry,
             "feature": feature,
             "kind": kind,
             "similar_features": similar,
@@ -1089,6 +1095,98 @@ impl Issues {
             "skipped": skipped,
         }))
     }
+
+    /// File friction the app detected in session `sid` (an administrator's run): the open
+    /// or in-progress entry with the same signature `key` gets another occurrence; otherwise
+    /// a new friction entry under [`DETECTED_FEATURE`] opens with this first occurrence.
+    pub async fn file_detected(
+        &self,
+        key: &str,
+        evidence: &str,
+        sid: &str,
+        user: &str,
+    ) -> Result<Value> {
+        let key = clip(key.trim(), SIGNATURE_LIMIT);
+        let evidence = clip(evidence.trim(), NOTE_LIMIT);
+        let existing = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM entries WHERE error_signature=? AND status IN ('open','in_progress')
+             ORDER BY id LIMIT 1",
+        )
+        .bind(&key)
+        .fetch_optional(&self.pool)
+        .await?;
+        let (entry, created) = match existing {
+            Some(entry) => (entry, false),
+            None => {
+                let feature_id = self.ensure_feature(DETECTED_FEATURE).await?;
+                let now = unix_now();
+                let inserted = sqlx::query(
+                    "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
+                         error_signature,created_by,created_at,updated_at)
+                     VALUES(?,'friction','open','normal',?,?,?,?,?,?,?)",
+                )
+                .bind(feature_id)
+                .bind(clip(&key, TITLE_LIMIT))
+                .bind(format!("Detected by the app in a tool result: {key}"))
+                .bind(&evidence)
+                .bind(&key)
+                .bind(user)
+                .bind(now)
+                .bind(now)
+                .execute(&self.pool)
+                .await?;
+                (inserted.last_insert_rowid(), true)
+            }
+        };
+        self.occurrence(entry, &evidence, &key, sid, user).await?;
+        Ok(json!({"entry": entry, "created": created}))
+    }
+
+    /// Entries with an occurrence in session `sid`, latest activity first, for the chat's
+    /// Issues panel.
+    pub async fn session_entries(&self, sid: &str) -> Result<Value> {
+        let rows = sqlx::query(
+            "SELECT e.id,e.title,e.kind,e.status,e.priority,f.name AS feature,
+                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id AND o.session_id=?)
+                     AS here,
+                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences
+             FROM entries e JOIN features f ON f.id=e.feature_id
+             WHERE e.id IN (SELECT entry_id FROM occurrences WHERE session_id=?)
+             ORDER BY e.updated_at DESC, e.id DESC LIMIT 100",
+        )
+        .bind(sid)
+        .bind(sid)
+        .fetch_all(&self.pool)
+        .await?;
+        let entries: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "entry": row.get::<i64, _>("id"),
+                    "title": row.get::<String, _>("title"),
+                    "kind": row.get::<String, _>("kind"),
+                    "status": row.get::<String, _>("status"),
+                    "priority": row.get::<String, _>("priority"),
+                    "feature": row.get::<String, _>("feature"),
+                    "here": row.get::<i64, _>("here"),
+                    "occurrences": row.get::<i64, _>("occurrences"),
+                })
+            })
+            .collect();
+        Ok(json!({"entries": entries}))
+    }
+}
+
+/// `text` cut to at most `max` bytes on a character boundary.
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
 
 /// The body and detail columns for `args.kind`.
@@ -1259,15 +1357,56 @@ mod tests {
             .unwrap();
         assert_eq!(added["created"], false);
         let read = issues.get(entry).await.unwrap().unwrap();
+        // The filing session is the first occurrence; the one added here follows it.
+        assert_eq!(read["occurrences"].as_array().unwrap().len(), 2);
+        assert_eq!(read["occurrences"][0]["note"], "Filed");
         assert_eq!(
-            read["occurrences"][0]["note"],
+            read["occurrences"][1]["note"],
             "Seen again after opening two chats."
         );
         assert_eq!(
-            read["occurrences"][0]["error_signature"],
+            read["occurrences"][1]["error_signature"],
             "panic: index out of bounds"
         );
-        assert_eq!(read["occurrences"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn detected_friction_files_once_and_counts_each_session() {
+        let (_root, issues) = tracker().await;
+        let key = "file_read: one result paged 3+ times";
+        let first = issues
+            .file_detected(key, "pages 3", "s1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(first["created"], true);
+        let again = issues
+            .file_detected(key, "pages 4", "s2", "admin")
+            .await
+            .unwrap();
+        assert_eq!(again["created"], false);
+        assert_eq!(again["entry"], first["entry"]);
+        let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
+        assert_eq!(entry["entry"]["kind"], "friction");
+        assert_eq!(entry["entry"]["feature"], DETECTED_FEATURE);
+        assert_eq!(entry["occurrences"].as_array().unwrap().len(), 2);
+        let listed = issues.session_entries("s2").await.unwrap();
+        assert_eq!(listed["entries"][0]["entry"], first["entry"]);
+        assert_eq!(listed["entries"][0]["here"], 1);
+        assert_eq!(listed["entries"][0]["occurrences"], 2);
+        assert!(issues.session_entries("s3").await.unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // A resolved entry is not reopened: the same friction files a new one.
+        issues
+            .resolve(&[only_entry(&first)], "resolved", "abc123", "fixed")
+            .await
+            .unwrap();
+        let later = issues
+            .file_detected(key, "pages 3", "s4", "admin")
+            .await
+            .unwrap();
+        assert_eq!(later["created"], true);
     }
 
     #[tokio::test]

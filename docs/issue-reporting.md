@@ -1,6 +1,6 @@
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-13
+Status: living · Last updated: 2026-12-14
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
@@ -83,6 +83,35 @@ reason and the release that fixed them. `issue_manage claim` takes `entries` and
 `broker_id` of the task doing the work, and records it in `claimed_task` beside
 `claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
 feature, and the duplicate keeps `merged_into` pointing at the canonical entry.
+
+## Detected friction
+
+The app files friction on its own, replacing the retired Improvement Reports ability. It
+works only while Issue Reporting is on for the agent (its Abilities page toggle, off until
+saved on: `DEFAULT_OFF` in `crates/modules/abilities/src/controls.rs`) and an administrator
+is the user (`task_admin`). The agent is never told: no message joins a tool result, no
+report steps enter its context, and nothing holds a turn or a task section open.
+
+- After each tool result the engine notes friction events (`events` in
+  `crates/modules/improvement_reports`, the detection rules): refused, failed, not run, held
+  or denied calls; results cut short; a cut result paged back; a large `file_write` that
+  changes little; the same `file_read` range read again; and metrics checked against fixed
+  thresholds (3 empty searches in a row, one result paged 3 times, 15 tool calls since the
+  last `task_list_write`, a call over 60 s, a result over 8192 bytes). Builds that end failed
+  or stale are queued by their background notice in `improvement_pending:<sid>`.
+- The flush (`improvement_flush` in the engine's `run.rs`, at each model step, before each
+  tool call and at turn end) turns them into hits and files each with `file_detected`: an
+  open or in-progress entry with the same `error_signature` (the hit's key, such as
+  `file_read: one result paged 3+ times`) gets an occurrence with the snippet and the
+  session; otherwise a `friction` entry opens under the feature `Agent tools`. A resolved
+  entry is not reopened: the friction seen again opens a new entry.
+
+## Chat panel
+
+Chat options has an **Issues tracker** section listing the entries with an occurrence in the
+chat (`GET /api/v3/sessions/{sid}/tracker`, administrators only): entries the agent filed
+there (a new entry's first occurrence is its filing session) and friction detected in its
+runs, with status, kind, feature and counts, and a link to the tracker page.
 
 ## Related
 

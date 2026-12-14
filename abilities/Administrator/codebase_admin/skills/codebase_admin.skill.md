@@ -138,10 +138,9 @@ When something in the app, a tool, the broker or guidance costs you a retry, a
 workaround, a guess or a wrong answer, record it while it is fresh: a refused or
 mismatched tool call, a notice missing what you need, a result you had to page
 for, a guidance gap, a flaky test. Tell the user in one line in your next
-message and add it as a spec under `docs/improvements/` (load
-`improvement_finder`, in the Improvement Reports ability, for the format) in its own broker work, never mixed into a
-code task, so it ships in the fast live-file lane. Do not let it derail the
-user's task: record and continue; fix it only when the user picks it.
+message and file it in the issue tracker with `issue_write` (Issue Reporting
+ability): it needs no broker work and no file. Do not let it derail the user's
+task: record and continue; fix it only when the user picks it.
 
 ## Scope and efficiency
 

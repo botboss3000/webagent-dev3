@@ -39,9 +39,10 @@ other tool calls.
   `archived` (its work is complete; for `docs/improvements` follow its README), `deleted`
   (obsolete, nothing to keep), or `unchanged` with a reason (it still matches). Update a
   changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
-- Friction your calls run into is recorded by the separate Improvement Reports ability when
-  it is on (skill `improvement_reports`).
-- Token economy: with Improvement Reports on, also record waste only you can see: reading or exploring what the request
+- Friction your calls run into is filed in the issue tracker by the app when Issue Reporting
+  is on (skill `issue_reporting`).
+- Token economy: with Issue Reporting on, also file waste only you can see (`issue_write`, kind
+  friction): reading or exploring what the request
   did not need, narration between calls, re-checking what a check already proved, a check
   run before your edits were finished, or a tool that returned far more than you used
   (propose a `limit`, summary or shorter result for it).

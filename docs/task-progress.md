@@ -28,8 +28,7 @@ is the feature's scope and requirements. Mechanics live where they are used:
 3. **Every objective is finished or explained.** A step ends `done`, or `blocked` or
    `cancelled` with an outcome saying why. A turn does not quietly end with work left.
 4. **Work ends by settling what it touched.** Docs the agent may edit get a decision.
-   Friction the work ran into is the separate Improvement Reports ability's
-   (`docs/improvement-reports.md`).
+   Friction the work ran into is filed in the issue tracker (`docs/issue-reporting.md`).
 5. **Keeping the list never stops a session.** The list is bookkeeping: a failure in it is
    logged and skipped, never a failed or paused run. It costs no model call of its own,
    except the turn-end reminders below.
@@ -153,7 +152,7 @@ call, at most `turn_end_nudges` per turn, and adds one history row.
 - Statuses are the agent's claims, not verified evidence: the check enforces that work is
   written down and finished or explained, not that a `done` is true.
 - Nothing refuses a tool call for a missing step; steps are enforced at turn end only.
-- Friction review: moved to the Improvement Reports ability (`docs/improvement-reports.md`),
-  which also adds its own turn-end reminders after this check.
+- Friction review: the app files detected friction in the issue tracker
+  (`docs/issue-reporting.md`); it adds no turn-end reminder.
 
 Back to the [documentation index](index.md).
