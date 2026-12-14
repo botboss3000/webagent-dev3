@@ -26,9 +26,11 @@
 .chat-panel-head {
   pointer-events: none;
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  /* --card-inset: the card's inner spacing (appearance.js setCardInset), so the title and the
+     divider never touch its border or frame line. */
+  top: var(--card-inset, 0);
+  left: var(--card-inset, 0);
+  right: var(--card-inset, 0);
   z-index: var(--z-chat-head);
   display: flex;
   flex-direction: column;
@@ -68,9 +70,9 @@
    clickable. Only its controls re-enable pointer events (composer.css). */
 #composer {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: var(--card-inset, 0);
+  right: var(--card-inset, 0);
+  bottom: var(--card-inset, 0);
   /* Centred under the transcript, capped by chat-shell.json widths. */
   max-width: var(--chat-footer-max-width, 500px);
   margin-inline: auto;

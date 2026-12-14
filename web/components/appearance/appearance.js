@@ -324,8 +324,26 @@ export async function paintFrame(host, frame, agentStyles) {
   ensureStyles();
   paintSurround(host, frame?.surround || {});
   const card = host.querySelector(':scope > .chat-surface');
-  if (card) await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
+  if (card) {
+    await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
+    setCardInset(card);
+  }
   announceLook(host);
+}
+
+/* The room the card keeps clear inside its edge: its own padding or an inward outline (the
+   inset frame line), whichever reaches further, plus the border. The header and composer sit
+   on the card absolutely, so they ignore its padding; chat.css moves them in by this one value
+   on every layout (column, phone page, widget). A plain card with no padding or outline keeps
+   the edge-to-edge placement. */
+function setCardInset(card) {
+  const style = getComputedStyle(card);
+  const px = (value) => parseFloat(value) || 0;
+  const outline = style.outlineStyle !== 'none' && px(style.outlineWidth) > 0 && px(style.outlineOffset) < 0
+    ? px(style.outlineWidth) - px(style.outlineOffset) : 0;
+  const room = Math.max(px(style.paddingLeft), px(style.paddingTop), outline);
+  if (room > 0) card.style.setProperty('--card-inset', `${Math.round((room + px(style.borderTopWidth)) * 10) / 10}px`);
+  else card.style.removeProperty('--card-inset');
 }
 
 /* A chat in a floating window (chat/widget/window.js, directly or through a website's loader):

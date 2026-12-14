@@ -75,6 +75,13 @@ widget keeps the plain frame
 and no surround, so the widget window shows through. Agents override any of these per layout
 (Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
 `frame.<layer>.surround.background` / `.clip`).
+The header and the composer sit on the card absolutely, so they would ignore its padding. The
+card therefore publishes one value, `--card-inset` (`setCardInset` in `appearance.js`): the larger
+of its `padding_px` and the reach of an inward outline (negative `offset_px`: the outline's width plus
+the offset), plus the border width. `chat.css` moves the header's top and sides and the
+composer's sides and bottom in by it, so title, header divider and composer bar never touch the
+border or the frame line, on the column, the phone page and the widget alike. A card with neither
+padding nor an inward outline sets no value and keeps the edge-to-edge placement.
 
 ## Colour is the component's, a style is structure
 
@@ -342,7 +349,10 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   else the chat card's outer shadows (`frame` surface) at 0.6 of their offset, blur and spread
   (rings keep their size), else the `elevation` preset. Inside a painted panel the app tokens
   (`--bg-*`, `--fg-*`, `--border*`, `--accent-soft`) are redefined from the panel fill and ink, so
-  rows, hover and selected states, separators and secondary text follow the theme.
+  rows, hover and selected states, separators and secondary text follow the theme. With a
+  `misc`/`theme` colour the chat itself (header buttons, rows, hover and pressed states) also gets
+  `--bg-tint`, `--bg-tint-2` and `--bg-tint-strong` as steps (6, 10, 16 %) from that fill toward the
+  ink, so hover shades follow the colour in both themes; an unthemed chat keeps the app grey.
 
 - **Colour.** A group's colour is its own `color`, else `theme.base`, else the page, moved by
   `tone.shift` in OKLCH lightness in the *raised* direction: lighter in the dark theme, darker in

@@ -129,6 +129,8 @@ const PANEL_TOKENS = [
   '--accent-soft: color-mix(in oklab, var(--accent) 16%, var(--ap-misc-fill))',
 ].join('; ');
 
+const TINT_TOKENS = PANEL_TOKENS.split('; ').filter((token) => token.startsWith('--bg-tint')).join('; ');
+
 /**
  * Writes the appearance onto `host` (a mounted chat). `appearance` may be null: clears it.
  * `frame` is the chat card's resolved surface, whose shadows the pop-ups reuse.
@@ -186,6 +188,10 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
     rule(POPOVERS, `border: ${line} !important; border-radius: var(--ap-misc-radius, 20px) !important; box-shadow: var(--ap-misc-shadow, none) !important;`);
     rule(SHEETS, `border-inline-start: ${line} !important; box-shadow: none !important;`);
   }
+  // The chat's own controls (header buttons, rows, hover and pressed states) read the --bg-tint
+  // family, a fixed app grey. With a theme colour they take a small step from it instead, as
+  // panels do; an unthemed chat has no fill here and keeps the app look.
+  if (miscPaint.fill) rules.push(`${scope} { ${TINT_TOKENS} }`);
   const miscSize = num(misc.font?.size_px);
   if (miscSize !== null) rule(MISC, `font-size: ${miscSize}px;`);
 
