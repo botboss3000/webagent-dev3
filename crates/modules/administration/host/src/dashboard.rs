@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use webagent_administration::dashboard::{
     reply_complete, valid_job_id, CancelRequest, ReconcileRequest, SchedulerRequest,
-    DASHBOARD_SESSION,
+    TaskControlRequest, DASHBOARD_SESSION,
 };
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
@@ -35,8 +35,10 @@ async fn broker(
         )
         .await?;
     // Scheduler controls and reconciles answer a refusal with the broker's own next step.
-    if matches!(name, "v3_build_scheduler" | "v3_build_reconcile")
-        && response["status"] != "success"
+    if matches!(
+        name,
+        "v3_build_scheduler" | "v3_build_reconcile" | "v3_build_work"
+    ) && response["status"] != "success"
     {
         let message = response["output"]
             .as_str()
@@ -245,6 +247,19 @@ pub async fn reconcile(
         .arguments(job_id)
         .ok_or_else(|| bad("Invalid reconcile request"))?;
     broker(host, "v3_build_reconcile", arguments).await
+}
+
+/// Suspend or abandon another owner's task; the broker requires the administrator's reason
+/// and refuses while the task has a queued or running job.
+pub async fn task_control(
+    host: &dyn AdministrationHost,
+    task_id: &str,
+    request: &TaskControlRequest,
+) -> Result<Value, ApiError> {
+    let arguments = request
+        .arguments(task_id)
+        .ok_or_else(|| bad("Invalid task control request"))?;
+    broker(host, "v3_build_work", arguments).await
 }
 
 /// One scheduler control.

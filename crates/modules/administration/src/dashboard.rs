@@ -73,6 +73,43 @@ impl ReconcileRequest {
     }
 }
 
+/// An administrator's suspend (free the claims, keep the edits) or abandon of a task.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskControlRequest {
+    action: String,
+    task_key: String,
+    reason: String,
+    request_id: String,
+}
+
+impl TaskControlRequest {
+    /// Broker work arguments for `task_id`, or `None` when a field is invalid.
+    #[must_use]
+    pub fn arguments(&self, task_id: &str) -> Option<Value> {
+        let reason = self.reason.trim();
+        let token = |value: &str, len: std::ops::RangeInclusive<usize>| {
+            len.contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        };
+        let valid = matches!(self.action.as_str(), "suspend" | "abandon")
+            && token(task_id, 1..=80)
+            && self.task_key.len() == 64
+            && self
+                .task_key
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            && (3..=500).contains(&reason.chars().count())
+            && token(&self.request_id, 8..=64);
+        valid.then(|| {
+            json!({"action": self.action, "task_id": task_id, "task_key": self.task_key,
+                "reason": reason, "request_id": self.request_id})
+        })
+    }
+}
+
 /// One scheduler control: reservations, ownership, handoff, priority and the like.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -230,6 +267,35 @@ mod tests {
         let extra =
             json!({"reconcile":"adopt","reason":"serving","request_id":"reconcile-1","force":true});
         assert!(serde_json::from_value::<ReconcileRequest>(extra).is_err());
+    }
+
+    #[test]
+    fn task_control_requests_are_closed_and_bounded() {
+        const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let request = |value: Value| -> TaskControlRequest {
+            serde_json::from_value(value).expect("task control request")
+        };
+        let valid = request(
+            json!({"action":"suspend","task_key":KEY,"reason":" owner gone ","request_id":"control-1"}),
+        );
+        assert_eq!(
+            valid.arguments("some-task"),
+            Some(
+                json!({"action":"suspend","task_id":"some-task","task_key":KEY,
+                "reason":"owner gone","request_id":"control-1"})
+            )
+        );
+        assert!(valid.arguments("bad task").is_none());
+        let short_key = json!({"action":"suspend","task_key":"t-1","reason":"owner gone","request_id":"control-1"});
+        assert!(request(short_key).arguments("some-task").is_none());
+        let delete = json!({"action":"delete","task_key":KEY,"reason":"owner gone","request_id":"control-1"});
+        assert!(request(delete).arguments("some-task").is_none());
+        let short =
+            json!({"action":"abandon","task_key":KEY,"reason":"no","request_id":"control-1"});
+        assert!(request(short).arguments("some-task").is_none());
+        let extra = json!({"action":"abandon","task_key":KEY,"reason":"owner gone",
+            "request_id":"control-1","force":true});
+        assert!(serde_json::from_value::<TaskControlRequest>(extra).is_err());
     }
 
     #[test]

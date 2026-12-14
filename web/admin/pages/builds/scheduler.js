@@ -58,6 +58,24 @@ export function schedulerPanel() {
     requests.delete(key);
     return result;
   }
+  /** Suspend or abandon one whole task by its exact key, keeping one retry ID per decision. */
+  async function control(task, action, reason) {
+    const meResponse = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
+    if (!meResponse.ok) throw Error('Sign in required');
+    const me = await meResponse.json();
+    if (!me.is_admin || stopped) throw Error('Administrator access required');
+    const key = JSON.stringify([task.id, action]);
+    if (!requests.has(key)) requests.set(key, crypto.randomUUID());
+    const response = await fetch('/api/v3/admin/builds/tasks/' + encodeURIComponent(task.label) + '/control', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
+      body: JSON.stringify({action, task_key: task.id, reason, request_id: requests.get(key)})
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'Task control failed; refresh before retrying.');
+    requests.delete(key);
+    return result;
+  }
   /** Keep controls disabled during a mutation, then refresh ownership and resource revisions. */
   async function perform(action) {
     if (busy || stopped) return;
@@ -106,8 +124,21 @@ export function schedulerPanel() {
     for (const task of ownership.tasks || []) {
       const card = document.createElement('article'); card.className = 'build-card';
       const title = document.createElement('h4'); title.textContent = task.label + ' · ' + label(task.state); card.append(title);
+      const owner = task.session || task.origin || 'unknown owner';
+      const quiet = task.heartbeat ? Math.round((Date.now() / 1000 - task.heartbeat) / 60) : null;
+      paragraph(card, 'Owner: ' + owner + (quiet == null ? '' : ' · last heartbeat ' + quiet + ' min ago'));
       paragraph(card, 'Generation ' + task.generation + ' · Revision ' + task.revision + ' · Epoch ' + task.epoch);
-      paragraph(card, 'Reserved: ' + ((task.scopes || []).join(', ') || 'No source claimed'));
+      const scopes = task.scopes || [];
+      const files = scopes.filter(scope => scope.startsWith('path:')).map(scope => scope.slice(5));
+      const areas = scopes.filter(scope => !scope.startsWith('path:'));
+      paragraph(card, 'Reserved areas: ' + (areas.join(', ') || 'No source claimed'));
+      if (files.length) {
+        const list = document.createElement('details');
+        const head = document.createElement('summary'); head.textContent = files.length + ' claimed file' + (files.length === 1 ? '' : 's');
+        const body = document.createElement('ul');
+        for (const file of files) { const item = document.createElement('li'); item.textContent = file; body.append(item); }
+        list.append(head, body); card.append(list);
+      }
       if (task.requested?.length) paragraph(card, 'Waiting for: ' + task.requested.join(', '));
       const controls = document.createElement('div'); controls.className = 'build-scheduler-controls';
       if (task.owned_by_caller) {
@@ -142,6 +173,17 @@ export function schedulerPanel() {
         await send(taskArgs({...task, revision: preview.task.revision, epoch: preview.task.epoch}, 'takeover',
           {target_task_id: target, reason}));
       }, !['owned', 'validating', 'orphaned'].includes(task.state));
+      // Administrator release of a whole task: suspend frees its claims and keeps its edits;
+      // abandon drops the task. The broker refuses both while a job is queued or running.
+      const held = scopes.length || task.requested?.length;
+      for (const [text, action, warning] of [
+        ['Suspend (free claims)', 'suspend', 'Free every claim of ' + task.label + '? Its edits stay; its owner reapplies to continue.'],
+        ['Abandon task', 'abandon', 'Abandon ' + task.label + '? Its claims, queued requests and unfinished edits are dropped.']
+      ]) button(controls, text, async () => {
+        const reason = window.prompt('Reason, sent to the owning chat (required)');
+        if (!reason || !window.confirm(warning)) return;
+        await control(task, action, reason);
+      }, action === 'suspend' && !held);
       card.append(controls); taskList.append(card);
     }
     const pages = document.createElement('div'); pages.className = 'build-scheduler-controls';
