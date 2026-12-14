@@ -1,0 +1,21 @@
+[package]
+name = "webagent-issue-reporting"
+version = "0.1.0"
+edition = "2021"
+
+# Issue Reporting (docs/issue-reporting.md): the shared issue database and the rules the
+# issue tools apply. The tool adapters stay in abilities/Core/issue_reporting.
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["sync"] }
+webagent-storage = { path = "../storage" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

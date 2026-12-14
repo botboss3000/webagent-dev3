@@ -1,0 +1,17 @@
+{
+  "display_name": "Issue Reporting",
+  "kind": "ability",
+  "description": "Record a bug, an improvement or a friction in the installation's shared issue tracker, and (as an administrator) search, resolve, merge and curate what is stored there.",
+  "icon": "circle-alert",
+  "color": "#7aa2f7",
+  "order": 17,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "migration_note": "Compiled Rust adapter over the webagent-issue-reporting module crate. Features, entries, occurrences and comments live in one SQLite database at <state root>/db/issues.db, shared by every session and agent, so an entry outlives the session that filed it. Deployment requires rebuilding both API and loop.",
+  "skill_summary": "Record bugs, improvements and frictions in the shared issue tracker; administrators search, resolve and merge them.",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

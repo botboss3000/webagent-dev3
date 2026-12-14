@@ -149,6 +149,7 @@ pub(crate) fn folder_handlers() -> impl Iterator<Item = &'static str> {
         webagent_browser::TOOLS,
         webagent_cloudflare::TOOLS,
         webagent_git_hosts::TOOLS,
+        native::issue_reporting::TOOLS,
     ]
     .into_iter()
     .flatten()
@@ -401,6 +402,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(webagent_cloudflare::TOOLS));
     schemas.extend(native::schemas(webagent_git_hosts::TOOLS));
     schemas.extend(native::schemas(webagent_abilities::base::TOOLS));
+    schemas.extend(native::schemas(native::issue_reporting::TOOLS));
     #[cfg(test)] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",
             "authorization":{"kind":"credential_owner","credential_kind":"test"},
             "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}));

@@ -23,6 +23,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-11 |
 | [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings | living | 2026-12-11 |
 | [docs/improvement-reports.md](improvement-reports.md) | Improvement Reports ability: friction detection, per-session reports, drafts, settlement, compaction safety, turn-end reminders, the Improvements panel, settings (the Abilities page toggle is the only switch) | living | 2026-12-10 |
+| [docs/issue-reporting.md](issue-reporting.md) | Issue Reporting ability: the shared tracker at `db/issues.db`, its features/entries/occurrences/comments tables, the write/read/manage tools, administrator-only read and manage, duplicate search, resolve-many and merge | living | 2026-12-13 |
 | [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
 | [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-11 |
 | [docs/logging.md](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output | living | 2026-12-11 |

@@ -32,6 +32,8 @@ pub mod directory_decision;
 pub mod human_escalation;
 #[path = "../../../../../abilities/Core/improvement_reports/tools/improvement_write/improvement_write.rs"]
 pub mod improvement_reports;
+#[path = "../../../../../abilities/Core/issue_reporting/tools/shared/issue_reporting.rs"]
+pub mod issue_reporting;
 #[path = "../../../../../abilities/Memory/managed_knowledge_files/tools/shared/knowledge_files.rs"]
 pub mod knowledge_files;
 #[path = "../../../../../abilities/Core/main_notes/tools/shared/main_notes.rs"]
@@ -524,6 +526,7 @@ pub fn argument_types(
         directory_decision::ARGUMENT_TYPES,
         human_escalation::ARGUMENT_TYPES,
         improvement_reports::ARGUMENT_TYPES,
+        issue_reporting::ARGUMENT_TYPES,
         knowledge_files::ARGUMENT_TYPES,
         mode::ARGUMENT_TYPES,
         orchestration::ARGUMENT_TYPES,

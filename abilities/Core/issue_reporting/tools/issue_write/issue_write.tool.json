@@ -1,0 +1,114 @@
+{
+  "name": "issue_write",
+  "description": "File a bug, improvement or friction in the shared issue tracker, record an occurrence or a comment; submit searches for duplicates first.",
+  "effect": "write",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "require_approval"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["submit", "occurrence", "comment"]
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["bug", "improvement", "friction"]
+      },
+      "feature": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "Feature area; an existing name is reused."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "One searchable line."
+      },
+      "symptom": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "bug: what went wrong."
+      },
+      "evidence": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "bug: error text, steps, expected result."
+      },
+      "proposed_change": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "improvement: what could change."
+      },
+      "benefit": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "improvement: what it is worth."
+      },
+      "awkward": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "friction: what made it awkward."
+      },
+      "cost": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "friction: what it cost."
+      },
+      "error_signature": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "Exact error text; the same signature is a duplicate."
+      },
+      "confirm_new": {
+        "type": "boolean",
+        "description": "submit: file anyway after reading the matches."
+      },
+      "add_to": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "submit: record an occurrence on entry #N."
+      },
+      "entry": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "occurrence or comment: entry number."
+      },
+      "note": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "occurrence: what was seen this time."
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "comment: text to append."
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "report a bug in the app",
+      "record that this happened again",
+      "suggest an improvement"
+    ],
+    "keywords": ["issue", "bug", "report", "feedback", "tracker", "improvement", "friction"]
+  }
+}

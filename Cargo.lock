@@ -2795,6 +2795,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-issue-reporting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-storage",
+]
+
+[[package]]
 name = "webagent-manager"
 version = "0.1.0"
 dependencies = [
@@ -2928,6 +2941,7 @@ dependencies = [
  "webagent-gate",
  "webagent-host-core",
  "webagent-improvement-reports",
+ "webagent-issue-reporting",
  "webagent-models",
 ]
 

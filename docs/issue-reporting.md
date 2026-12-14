@@ -1,0 +1,90 @@
+# Issue Reporting
+
+Status: living · Last updated: 2026-12-13
+
+The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
+shared tracker, and lets administrators search, resolve, merge and curate it. Entries
+outlive the session that filed them, so what one session notices is visible to whoever
+fixes it and to later sessions.
+
+## Storage
+
+All tracker records live in one SQLite database at `<state root>/db/issues.db`, next to
+`db/app.db` and `db/models.db`. It is shared by every session, agent and user of the
+installation: there is no per-user copy. The `webagent-issue-reporting` module crate
+(`crates/modules/issue_reporting`) owns the schema, the queries, the duplicate search and
+the field rules; the ability's tools only read checked arguments and shape results.
+
+The database is opened through `webagent_storage::pool::open_pool(path, false, false)` and
+its pool is reused per path for the life of the process, so repeat tool calls in a run do
+not rebuild it. `CREATE TABLE IF NOT EXISTS` statements are applied on open; there is no
+migration machinery, because the table set is the intended current model.
+
+## Tables
+
+- `features(id, name UNIQUE COLLATE NOCASE, created_at, updated_at)` — the areas entries
+  belong to. A feature is created by name on the first submit; the name comparison is
+  case-insensitive.
+- `entries(id, feature_id, kind, status, priority, title, body, detail, error_signature,
+  merged_into, claimed_by, claimed_task, claimed_at, resolution_commit, resolution_note,
+  created_by, created_at, updated_at, resolved_at)` —
+  one reported problem. `kind` is `bug`, `improvement` or `friction`. `status` is `open`,
+  `in_progress`, `resolved`, `wontfix` or `duplicate`, and a `duplicate` row carries
+  `merged_into` pointing at its canonical entry. `priority` is `high`, `normal` or `low`.
+- `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at)` —
+  one more time an existing entry happened, with the session that saw it and the exact error
+  text when there was one, so a later duplicate search can match on it.
+- `comments(id, entry_id, body, created_by, created_at)` — append-only notes. Nothing edits
+  or deletes a comment.
+
+Indexes cover `entries(feature_id, status, updated_at)`, `entries(error_signature)`,
+`occurrences(entry_id, created_at)` and `comments(entry_id, created_at)`.
+
+## Tools
+
+| Tool | Actions | Who |
+| --- | --- | --- |
+| `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
+| `issue_read` | `search`, `get` | administrator only |
+| `issue_manage` | `claim`, `resolve`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
+
+The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
+rechecks the caller's live access (`session_access(...).principal.administrator()`) before
+it opens the store, returning `{"status":"denied","no_effect":true,...}` otherwise. Write
+supervision is therefore not the only gate: an administrator-only route cannot be reached
+by a narrower account.
+
+Like Main Notes and Improvement Reports, the ability is off until an agent turns it on
+(`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
+never files or reads reports; once on, its tools follow their own modes.
+
+`submit` needs `kind`, `feature`, `title` and the kind's fields: a `bug` needs `symptom`
+and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `friction` needs
+`awkward` and `cost`. The body and detail columns store the kind's two fields in order.
+
+## Duplicate search
+
+Before writing a new entry, `submit` searches open and in-progress entries in the same
+feature for text overlap (token Jaccard similarity at or above 0.34) or the same
+`error_signature` (exact, case-insensitive). It returns up to five matches with
+`created: false`; the caller then either passes `add_to: <entry>` to record an occurrence
+on the entry that already covers it, or `confirm_new: true` — only after reading the
+matches — to file a separate entry. A new feature name also returns up to three
+`similar_features`, so a near-duplicate area can be reused instead of created.
+
+## Resolving
+
+`issue_read search` finds the related entries for a report and `issue_read get` shows the
+entry with its occurrences and comments. `issue_manage resolve` takes `entries` (one or
+many), `status` `resolved` or `wontfix`, the `commit` (commit hash or broker release id that
+delivered the fix) and a `note`; the commit and note are stored on every entry it changes
+(`resolution_commit`, `resolution_note`), so related entries are resolved together with the
+reason and the release that fixed them. `issue_manage claim` takes `entries` and the
+`broker_id` of the task doing the work, and records it in `claimed_task` beside
+`claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
+feature, and the duplicate keeps `merged_into` pointing at the canonical entry.
+
+## Related
+
+- Storage ownership and the record map: [workflow-foundation.md](workflow-foundation.md).
+- Document index: [index.md](index.md).

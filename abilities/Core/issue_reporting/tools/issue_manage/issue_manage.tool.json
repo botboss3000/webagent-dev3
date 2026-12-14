@@ -1,0 +1,89 @@
+{
+  "name": "issue_manage",
+  "description": "Claim, resolve, merge or curate entries in the shared issue tracker; administrators only.",
+  "effect": "write",
+  "task": "exempt",
+  "owner_tier": ["administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "require_approval"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["claim", "resolve", "merge", "feature_rename", "feature_merge", "set_priority"]
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minItems": 1,
+        "maxItems": 100,
+        "description": "claim, resolve, set_priority: entry numbers."
+      },
+      "broker_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "claim: the broker task doing the work."
+      },
+      "entry": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "merge: the duplicate entry."
+      },
+      "into": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "merge: the canonical entry in the same feature."
+      },
+      "feature": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "feature_rename, feature_merge: the existing name."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "feature_rename: the new name; feature_merge: the feature that takes the entries."
+      },
+      "priority": {
+        "type": "string",
+        "enum": ["high", "normal", "low"]
+      },
+      "status": {
+        "type": "string",
+        "enum": ["resolved", "wontfix"]
+      },
+      "commit": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "resolve: commit or broker release id that delivered the fix."
+      },
+      "note": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "resolve: the note stored on each entry."
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "claim these issues",
+      "resolve the reported bugs",
+      "mark this issue as a duplicate"
+    ],
+    "keywords": ["issue", "tracker", "resolve", "claim", "merge", "duplicate", "priority"]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "name": "issue_read",
+  "description": "Search the shared issue tracker or read one entry with its occurrences and comments; administrators only.",
+  "effect": "read",
+  "task": "exempt",
+  "owner_tier": ["administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "require_approval"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["search", "get"]
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "search: text in title, body or detail."
+      },
+      "feature": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "search: only this feature."
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["bug", "improvement", "friction"]
+      },
+      "status": {
+        "type": "string",
+        "enum": ["open", "in_progress", "resolved", "wontfix", "duplicate", "all"]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "description": "search: entries to return, 20 when omitted."
+      },
+      "entry": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "get: the entry number."
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "search the issue tracker",
+      "is this bug already reported",
+      "read issue number 12"
+    ],
+    "keywords": ["issue", "tracker", "search", "duplicate", "reported", "bug"]
+  }
+}

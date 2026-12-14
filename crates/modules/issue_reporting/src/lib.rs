@@ -1,0 +1,1510 @@
+//! Issue Reporting (docs/issue-reporting.md): the installation's shared issue tracker.
+//!
+//! One database at `<state root>/db/issues.db` holds every feature, entry, occurrence and
+//! comment, so what one session notices is visible to administrators and to later sessions.
+//! This crate owns the tables, the queries, the duplicate search and the field rules; the
+//! tools in `abilities/Core/issue_reporting` only read arguments and shape results.
+use anyhow::Result;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::{QueryBuilder, Row, SqlitePool};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use tokio::sync::Mutex;
+
+/// The tool that submits an entry, records another occurrence or adds a comment.
+pub const TOOL_WRITE: &str = "issue_write";
+/// The tool that searches entries and reads one with its history (administrator only).
+pub const TOOL_READ: &str = "issue_read";
+/// The tool that claims, resolves, merges and curates features (administrator only).
+pub const TOOL_MANAGE: &str = "issue_manage";
+
+/// The kinds an entry may use, each with its own required fields.
+pub const KINDS: &[&str] = &["bug", "improvement", "friction"];
+/// The statuses an entry may hold.
+pub const STATUSES: &[&str] = &["open", "in_progress", "resolved", "wontfix", "duplicate"];
+/// The priorities an entry may hold.
+pub const PRIORITIES: &[&str] = &["high", "normal", "low"];
+/// The status filters `issue_read` accepts; `all` is not a stored status.
+pub const STATUS_FILTERS: &[&str] = &[
+    "open",
+    "in_progress",
+    "resolved",
+    "wontfix",
+    "duplicate",
+    "all",
+];
+/// The actions `issue_write` accepts.
+pub const WRITE_ACTIONS: &[&str] = &["submit", "occurrence", "comment"];
+/// The actions `issue_read` accepts.
+pub const READ_ACTIONS: &[&str] = &["search", "get"];
+/// The actions `issue_manage` accepts.
+pub const MANAGE_ACTIONS: &[&str] = &[
+    "claim",
+    "resolve",
+    "merge",
+    "feature_rename",
+    "feature_merge",
+    "set_priority",
+];
+
+/// Longest accepted entry title, in bytes.
+pub const TITLE_LIMIT: usize = 200;
+/// Longest accepted body, detail, symptom, evidence or proposal text, in bytes.
+pub const TEXT_LIMIT: usize = 8 * 1024;
+/// Longest accepted feature name, in bytes.
+pub const FEATURE_LIMIT: usize = 120;
+/// Longest accepted error signature, in bytes.
+pub const SIGNATURE_LIMIT: usize = 200;
+/// Longest accepted comment, in bytes.
+pub const COMMENT_LIMIT: usize = 8 * 1024;
+/// Longest accepted occurrence or resolution note, in bytes.
+pub const NOTE_LIMIT: usize = 2_000;
+/// Longest accepted resolution commit hash, broker release id or claimed broker task id, in bytes.
+pub const COMMIT_LIMIT: usize = 200;
+/// Entries one `issue_read` search returns at most.
+pub const LIST_LIMIT: u64 = 50;
+/// Entries one search returns when it names no limit.
+pub const DEFAULT_LIST_LIMIT: u64 = 20;
+/// Duplicate candidates one submission reports at most.
+pub const MATCH_LIMIT: usize = 5;
+/// Text overlap at or above this score counts as a duplicate candidate.
+pub const MATCH_SCORE: f64 = 0.34;
+/// Feature-name overlap at or above this score is offered as a similar name.
+pub const FEATURE_SCORE: f64 = 0.5;
+
+/// The tables and indexes the issue database needs; applied once per opened database.
+const SCHEMA: &str = "\
+CREATE TABLE IF NOT EXISTS features(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS entries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  feature_id INTEGER NOT NULL REFERENCES features(id),
+  kind TEXT NOT NULL CHECK(kind IN ('bug','improvement','friction')),
+  status TEXT NOT NULL DEFAULT 'open'
+    CHECK(status IN ('open','in_progress','resolved','wontfix','duplicate')),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high','normal','low')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  error_signature TEXT NOT NULL DEFAULT '',
+  merged_into INTEGER REFERENCES entries(id),
+  claimed_by TEXT NOT NULL DEFAULT '',
+  claimed_task TEXT NOT NULL DEFAULT '',
+  claimed_at INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  resolution_commit TEXT NOT NULL DEFAULT '',
+  resolution_note TEXT NOT NULL DEFAULT '',
+  resolved_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS occurrences(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id INTEGER NOT NULL REFERENCES entries(id),
+  session_id TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  error_signature TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS comments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id INTEGER NOT NULL REFERENCES entries(id),
+  body TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS entries_feature_status ON entries(feature_id,status,updated_at);
+CREATE INDEX IF NOT EXISTS entries_signature ON entries(error_signature);
+CREATE INDEX IF NOT EXISTS occurrences_entry ON occurrences(entry_id,created_at);
+CREATE INDEX IF NOT EXISTS comments_entry ON comments(entry_id,created_at);";
+
+/// Databases this process has opened, keyed by their path, so repeat tool calls in a run
+/// reuse one pool instead of building a new one.
+static POOLS: LazyLock<Mutex<HashMap<PathBuf, SqlitePool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `issue_write` arguments; each action reads only the fields it needs.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteArgs {
+    /// One of [`WRITE_ACTIONS`].
+    pub action: String,
+    /// `submit`: one of [`KINDS`].
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// `submit`: the feature this belongs to; created by name when it is new.
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// `submit`: one line naming the entry.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// `submit` a bug: what went wrong.
+    #[serde(default)]
+    pub symptom: Option<String>,
+    /// `submit` a bug: how it shows, such as the error text or the steps.
+    #[serde(default)]
+    pub evidence: Option<String>,
+    /// `submit` an improvement: what could change.
+    #[serde(default)]
+    pub proposed_change: Option<String>,
+    /// `submit` an improvement: what the change is worth.
+    #[serde(default)]
+    pub benefit: Option<String>,
+    /// `submit` a friction: what made the work awkward.
+    #[serde(default)]
+    pub awkward: Option<String>,
+    /// `submit` a friction: what it cost.
+    #[serde(default)]
+    pub cost: Option<String>,
+    /// `submit` or `occurrence`: the error text that identifies this failure.
+    #[serde(default)]
+    pub error_signature: Option<String>,
+    /// `submit`: file the entry even when similar entries exist.
+    #[serde(default)]
+    pub confirm_new: Option<bool>,
+    /// `submit`: record another occurrence on entry `#N` instead of filing a new entry.
+    #[serde(default)]
+    pub add_to: Option<i64>,
+    /// `occurrence` or `comment`: the entry number.
+    #[serde(default)]
+    pub entry: Option<i64>,
+    /// `occurrence`: what was seen this time.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// `comment`: the text to append.
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+/// `issue_read` arguments.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadArgs {
+    /// One of [`READ_ACTIONS`].
+    pub action: String,
+    /// `search`: text to find in a title, body or detail.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// `search`: only this feature.
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// `search`: only this kind.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// `search`: one of [`STATUS_FILTERS`]; `all` when omitted.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// `search`: rows to return, 1 to [`LIST_LIMIT`].
+    #[serde(default)]
+    pub limit: Option<u64>,
+    /// `get`: the entry number.
+    #[serde(default)]
+    pub entry: Option<i64>,
+}
+
+/// `issue_manage` arguments; each action reads only the fields it needs.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManageArgs {
+    /// One of [`MANAGE_ACTIONS`].
+    pub action: String,
+    /// `claim`, `resolve`, `set_priority`: the entry numbers to change.
+    #[serde(default)]
+    pub entries: Option<Vec<i64>>,
+    /// `merge`: the duplicate entry number.
+    #[serde(default)]
+    pub entry: Option<i64>,
+    /// `merge`: the canonical entry number to point at.
+    #[serde(default)]
+    pub into: Option<i64>,
+    /// `feature_rename` and `feature_merge`: the feature to rename or fold in.
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// `feature_rename` and `feature_merge`: the new or target feature name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `set_priority`: one of [`PRIORITIES`].
+    #[serde(default)]
+    pub priority: Option<String>,
+    /// `resolve`: `resolved` (default) or `wontfix`.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// `resolve`: the resolution note stored on each entry.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// `resolve`: the commit hash or broker release id that delivered the fix.
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// `claim`: the broker task id doing the work, recorded with the claim.
+    #[serde(default)]
+    pub broker_id: Option<String>,
+}
+
+/// Why `args` cannot be written, or `None` when they can.
+#[must_use]
+pub fn check_write(args: &WriteArgs) -> Option<String> {
+    match args.action.trim() {
+        "submit" => {
+            if let Some(entry) = args.add_to {
+                if entry < 1 {
+                    return Some("add_to must be a positive entry number".to_owned());
+                }
+                return optional_bounded(
+                    args.error_signature.as_deref(),
+                    SIGNATURE_LIMIT,
+                    "error_signature",
+                )
+                .or_else(|| optional_bounded(args.note.as_deref(), NOTE_LIMIT, "note"));
+            }
+            let kind = match args.kind.as_deref().map(str::trim) {
+                Some(kind) if KINDS.contains(&kind) => kind,
+                Some(other) => {
+                    return Some(format!(
+                        "kind must be one of {}, not {other}",
+                        KINDS.join(", ")
+                    ))
+                }
+                None => return Some(format!("kind is required: one of {}", KINDS.join(", "))),
+            };
+            bounded(
+                args.feature.as_deref().unwrap_or(""),
+                FEATURE_LIMIT,
+                "feature",
+            )
+            .or_else(|| bounded(args.title.as_deref().unwrap_or(""), TITLE_LIMIT, "title"))
+            .or_else(|| match kind {
+                "bug" => bounded(args.symptom.as_deref().unwrap_or(""), TEXT_LIMIT, "symptom")
+                    .or_else(|| {
+                        bounded(
+                            args.evidence.as_deref().unwrap_or(""),
+                            TEXT_LIMIT,
+                            "evidence",
+                        )
+                    }),
+                "improvement" => bounded(
+                    args.proposed_change.as_deref().unwrap_or(""),
+                    TEXT_LIMIT,
+                    "proposed_change",
+                )
+                .or_else(|| bounded(args.benefit.as_deref().unwrap_or(""), TEXT_LIMIT, "benefit")),
+                _ => bounded(args.awkward.as_deref().unwrap_or(""), TEXT_LIMIT, "awkward")
+                    .or_else(|| bounded(args.cost.as_deref().unwrap_or(""), TEXT_LIMIT, "cost")),
+            })
+            .or_else(|| {
+                optional_bounded(
+                    args.error_signature.as_deref(),
+                    SIGNATURE_LIMIT,
+                    "error_signature",
+                )
+            })
+        }
+        "occurrence" => match args.entry {
+            Some(entry) if entry >= 1 => optional_bounded(args.note.as_deref(), NOTE_LIMIT, "note"),
+            Some(_) => Some("entry must be a positive entry number".to_owned()),
+            None => Some("entry is required: the entry number this happened to".to_owned()),
+        },
+        "comment" => match args.entry {
+            Some(entry) if entry >= 1 => {
+                bounded(args.body.as_deref().unwrap_or(""), COMMENT_LIMIT, "body")
+            }
+            Some(_) => Some("entry must be a positive entry number".to_owned()),
+            None => Some("entry is required: the entry number to comment on".to_owned()),
+        },
+        other => Some(format!(
+            "action must be one of {}, not {other}",
+            WRITE_ACTIONS.join(", ")
+        )),
+    }
+}
+
+/// Why `args` cannot be read, or `None` when they can.
+#[must_use]
+pub fn check_read(args: &ReadArgs) -> Option<String> {
+    match args.action.trim() {
+        "search" => {
+            if let Some(kind) = args.kind.as_deref().map(str::trim) {
+                if !KINDS.contains(&kind) {
+                    return Some(format!("kind must be one of {}", KINDS.join(", ")));
+                }
+            }
+            if let Some(status) = args.status.as_deref().map(str::trim) {
+                if !STATUS_FILTERS.contains(&status) {
+                    return Some(format!(
+                        "status must be one of {}",
+                        STATUS_FILTERS.join(", ")
+                    ));
+                }
+            }
+            if let Some(limit) = args.limit {
+                if limit < 1 || limit > LIST_LIMIT {
+                    return Some(format!("limit must be between 1 and {LIST_LIMIT}"));
+                }
+            }
+            optional_bounded(args.query.as_deref(), TEXT_LIMIT, "query")
+                .or_else(|| optional_bounded(args.feature.as_deref(), FEATURE_LIMIT, "feature"))
+        }
+        "get" => match args.entry {
+            Some(entry) if entry >= 1 => None,
+            _ => Some("entry must be a positive entry number".to_owned()),
+        },
+        other => Some(format!(
+            "action must be one of {}, not {other}",
+            READ_ACTIONS.join(", ")
+        )),
+    }
+}
+
+/// Why `args` cannot be managed, or `None` when they can.
+#[must_use]
+pub fn check_manage(args: &ManageArgs) -> Option<String> {
+    let entries = args.entries.as_deref().unwrap_or(&[]);
+    match args.action.trim() {
+        "claim" => required_entries(entries).or_else(|| {
+            bounded(
+                args.broker_id.as_deref().unwrap_or(""),
+                COMMIT_LIMIT,
+                "broker_id",
+            )
+        }),
+        "resolve" => required_entries(entries).or_else(|| {
+            match args.status.as_deref().unwrap_or("resolved").trim() {
+                "resolved" | "wontfix" => {
+                    bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")
+                        .or_else(|| bounded(args.note.as_deref().unwrap_or(""), NOTE_LIMIT, "note"))
+                }
+                other => Some(format!("status must be resolved or wontfix, not {other}")),
+            }
+        }),
+        "merge" => {
+            let entry = args.entry.unwrap_or(0);
+            let into = args.into.unwrap_or(0);
+            if entry < 1 || into < 1 {
+                return Some("entry and into must be positive entry numbers".to_owned());
+            }
+            if entry == into {
+                return Some("entry and into must be different entries".to_owned());
+            }
+            None
+        }
+        "feature_rename" | "feature_merge" => bounded(
+            args.feature.as_deref().unwrap_or(""),
+            FEATURE_LIMIT,
+            "feature",
+        )
+        .or_else(|| bounded(args.name.as_deref().unwrap_or(""), FEATURE_LIMIT, "name"))
+        .or_else(|| {
+            let feature = args.feature.as_deref().unwrap_or("").trim();
+            let name = args.name.as_deref().unwrap_or("").trim();
+            if feature.eq_ignore_ascii_case(name) {
+                Some("feature and name must be different feature names".to_owned())
+            } else {
+                None
+            }
+        }),
+        "set_priority" => required_entries(entries).or_else(|| {
+            match args.priority.as_deref().unwrap_or("").trim() {
+                priority if PRIORITIES.contains(&priority) => None,
+                other => Some(format!(
+                    "priority must be one of {}, not {other}",
+                    PRIORITIES.join(", ")
+                )),
+            }
+        }),
+        other => Some(format!(
+            "action must be one of {}, not {other}",
+            MANAGE_ACTIONS.join(", ")
+        )),
+    }
+}
+
+/// Why a non-administrator cannot use `issue_read` or `issue_manage`, or `None` for an
+/// administrator. The tool manifests narrow both tools to the administrator tier; this is
+/// the second check, made against the caller's live access.
+#[must_use]
+pub fn check_administrator(administrator: bool) -> Option<String> {
+    if administrator {
+        None
+    } else {
+        Some("Only an administrator can search, read or manage the issue tracker".to_owned())
+    }
+}
+
+/// Why `entries` is not a usable set, or `None` when it is.
+fn required_entries(entries: &[i64]) -> Option<String> {
+    if entries.is_empty() {
+        return Some("entries is required: one or more entry numbers".to_owned());
+    }
+    if entries.iter().any(|entry| *entry < 1) {
+        return Some("entries must be positive entry numbers".to_owned());
+    }
+    None
+}
+
+/// Why `value` cannot be used for `field`, or `None` when it can.
+fn bounded(value: &str, limit: usize, field: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Some(format!("{field} must not be empty"));
+    }
+    if value.len() > limit
+        || value
+            .chars()
+            .any(|character| character.is_control() && character != '\n' && character != '\t')
+    {
+        return Some(format!(
+            "{field} exceeds {limit} bytes or contains control characters"
+        ));
+    }
+    None
+}
+
+/// `bounded` for an optional field: absent is accepted.
+fn optional_bounded(value: Option<&str>, limit: usize, field: &str) -> Option<String> {
+    value.and_then(|text| bounded(text, limit, field))
+}
+
+/// The lowercase words of `text` that are at least three characters long.
+fn tokens(text: &str) -> BTreeSet<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 3)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Jaccard overlap of `a` and `b`'s words, from 0.0 to 1.0.
+#[must_use]
+pub fn similarity(a: &str, b: &str) -> f64 {
+    let a = tokens(a);
+    let b = tokens(b);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let shared = a.intersection(&b).count();
+    let union = a.union(&b).count();
+    if union == 0 {
+        return 0.0;
+    }
+    f64::from(u32::try_from(shared).unwrap_or(u32::MAX))
+        / f64::from(u32::try_from(union).unwrap_or(u32::MAX))
+}
+
+/// The shared issue tracker for one state root.
+#[derive(Clone)]
+pub struct Issues {
+    pool: SqlitePool,
+}
+
+impl Issues {
+    /// Open (or reuse) the issue database under `root` and create its tables.
+    pub async fn open(root: &Path) -> Result<Self> {
+        let directory = root.join("db");
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join("issues.db");
+        let mut pools = POOLS.lock().await;
+        if let Some(pool) = pools.get(&path) {
+            return Ok(Self { pool: pool.clone() });
+        }
+        let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
+        sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+        pools.insert(path, pool.clone());
+        Ok(Self { pool })
+    }
+
+    /// The feature `name` already stored, whatever its case.
+    async fn feature_id(&self, name: &str) -> Result<Option<i64>> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
+                .bind(name.trim())
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Every stored feature name.
+    async fn feature_names(&self) -> Result<Vec<String>> {
+        Ok(
+            sqlx::query_scalar::<_, String>("SELECT name FROM features ORDER BY name")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Stored feature names close to `name`, for the hint a new feature reports.
+    async fn similar_features(&self, name: &str) -> Result<Vec<String>> {
+        let name = name.trim();
+        let mut scored: Vec<(f64, String)> = self
+            .feature_names()
+            .await?
+            .into_iter()
+            .filter(|existing| !existing.eq_ignore_ascii_case(name))
+            .map(|existing| (similarity(name, &existing), existing))
+            .filter(|(score, _)| *score >= FEATURE_SCORE)
+            .collect();
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(scored.into_iter().take(3).map(|(_, name)| name).collect())
+    }
+
+    /// The id of feature `name`, creating it when it is new.
+    async fn ensure_feature(&self, name: &str) -> Result<i64> {
+        let name = name.trim();
+        let now = unix_now();
+        sqlx::query("INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)")
+            .bind(name)
+            .bind(now)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
+            .bind(name)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Open and in-progress entries in `feature_id` that read like `text` or carry the same
+    /// error signature, best first.
+    async fn duplicate_matches(
+        &self,
+        feature_id: i64,
+        text: &str,
+        signature: &str,
+    ) -> Result<Vec<Value>> {
+        let rows = sqlx::query(
+            "SELECT id,title,body,detail,error_signature,kind,status FROM entries
+             WHERE feature_id=? AND status IN ('open','in_progress') ORDER BY id",
+        )
+        .bind(feature_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let wanted = signature.trim().to_lowercase();
+        let mut matches: Vec<(f64, Value)> = Vec::new();
+        for row in &rows {
+            let stored: String = row.get("error_signature");
+            let by_signature = !wanted.is_empty() && wanted == stored.trim().to_lowercase();
+            let existing = format!(
+                "{} {} {}",
+                row.get::<String, _>("title"),
+                row.get::<String, _>("body"),
+                row.get::<String, _>("detail")
+            );
+            let score = if by_signature {
+                1.0
+            } else {
+                similarity(text, &existing)
+            };
+            if score >= MATCH_SCORE {
+                matches.push((
+                    score,
+                    json!({
+                        "entry": row.get::<i64, _>("id"),
+                        "title": row.get::<String, _>("title"),
+                        "kind": row.get::<String, _>("kind"),
+                        "status": row.get::<String, _>("status"),
+                        "score": score,
+                        "matched_on": if by_signature {"error_signature"} else {"text"},
+                    }),
+                ));
+            }
+        }
+        matches.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(matches
+            .into_iter()
+            .take(MATCH_LIMIT)
+            .map(|(_, candidate)| candidate)
+            .collect())
+    }
+
+    /// Submit `args` as a new entry, or record another occurrence on `add_to`.
+    /// `None` means `add_to` names no stored entry.
+    pub async fn submit(&self, args: &WriteArgs, sid: &str, user: &str) -> Result<Option<Value>> {
+        if let Some(entry) = args.add_to {
+            let note = args.note.as_deref().unwrap_or("");
+            let signature = args.error_signature.as_deref().unwrap_or("");
+            return Ok(self
+                .occurrence(entry, note, signature, sid, user)
+                .await?
+                .map(|occurrence| {
+                    json!({
+                        "created": false,
+                        "entry": entry,
+                        "occurrence": occurrence["occurrence"].clone(),
+                    })
+                }));
+        }
+        let feature = args.feature.as_deref().unwrap_or("").trim();
+        let kind = args.kind.as_deref().unwrap_or("").trim();
+        let title = args.title.as_deref().unwrap_or("").trim();
+        let (body, detail) = kind_text(args);
+        let body = body.trim();
+        let detail = detail.trim();
+        let signature = args.error_signature.as_deref().unwrap_or("").trim();
+        let similar = self.similar_features(feature).await?;
+        let feature_id = self.ensure_feature(feature).await?;
+        let text = format!("{title} {body} {detail}");
+        if args.confirm_new != Some(true) {
+            let matches = self.duplicate_matches(feature_id, &text, signature).await?;
+            if !matches.is_empty() {
+                return Ok(Some(json!({
+                    "created": false,
+                    "feature": feature,
+                    "matches": matches,
+                    "hint": "Add it to an existing entry with add_to=<entry>, or pass confirm_new=true to file a separate entry.",
+                })));
+            }
+        }
+        let now = unix_now();
+        let inserted = sqlx::query(
+            "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
+                 error_signature,created_by,created_at,updated_at)
+             VALUES(?,?,'open','normal',?,?,?,?,?,?,?)",
+        )
+        .bind(feature_id)
+        .bind(kind)
+        .bind(title)
+        .bind(body)
+        .bind(detail)
+        .bind(signature)
+        .bind(user)
+        .bind(now)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(Some(json!({
+            "created": true,
+            "entry": inserted.last_insert_rowid(),
+            "feature": feature,
+            "kind": kind,
+            "similar_features": similar,
+        })))
+    }
+
+    /// Record another occurrence of `entry`; `None` when no entry has that number.
+    pub async fn occurrence(
+        &self,
+        entry: i64,
+        note: &str,
+        signature: &str,
+        sid: &str,
+        user: &str,
+    ) -> Result<Option<Value>> {
+        let exists = sqlx::query_scalar::<_, i64>("SELECT id FROM entries WHERE id=?")
+            .bind(entry)
+            .fetch_optional(&self.pool)
+            .await?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        let now = unix_now();
+        let inserted = sqlx::query(
+            "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at)
+             VALUES(?,?,?,?,?,?)",
+        )
+        .bind(entry)
+        .bind(sid)
+        .bind(note.trim())
+        .bind(signature.trim())
+        .bind(user)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        touch(&self.pool, entry, now).await?;
+        Ok(Some(json!({
+            "entry": entry,
+            "occurrence": inserted.last_insert_rowid(),
+        })))
+    }
+
+    /// Append `body` as a comment on `entry`; `None` when no entry has that number.
+    pub async fn comment(&self, entry: i64, body: &str, user: &str) -> Result<Option<Value>> {
+        let exists = sqlx::query_scalar::<_, i64>("SELECT id FROM entries WHERE id=?")
+            .bind(entry)
+            .fetch_optional(&self.pool)
+            .await?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        let now = unix_now();
+        let inserted = sqlx::query(
+            "INSERT INTO comments(entry_id,body,created_by,created_at) VALUES(?,?,?,?)",
+        )
+        .bind(entry)
+        .bind(body.trim())
+        .bind(user)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        touch(&self.pool, entry, now).await?;
+        Ok(Some(json!({
+            "entry": entry,
+            "comment": inserted.last_insert_rowid(),
+        })))
+    }
+
+    /// Stored entries matching `args`, newest update first.
+    pub async fn search(&self, args: &ReadArgs) -> Result<Value> {
+        let status = args.status.as_deref().unwrap_or("all").trim();
+        let limit = i64::try_from(args.limit.unwrap_or(DEFAULT_LIST_LIMIT).min(LIST_LIMIT))
+            .unwrap_or(DEFAULT_LIST_LIMIT as i64);
+        let mut builder = QueryBuilder::new(
+            "SELECT e.id,e.title,e.kind,e.status,e.priority,e.error_signature,
+                 e.created_at,e.updated_at,f.name AS feature,
+                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences
+             FROM entries e JOIN features f ON f.id=e.feature_id WHERE 1=1",
+        );
+        if status != "all" {
+            builder.push(" AND e.status=").push_bind(status);
+        }
+        if let Some(feature) = args
+            .feature
+            .as_deref()
+            .map(str::trim)
+            .filter(|feature| !feature.is_empty())
+        {
+            builder.push(" AND f.name=").push_bind(feature);
+        }
+        if let Some(kind) = args
+            .kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+        {
+            builder.push(" AND e.kind=").push_bind(kind);
+        }
+        if let Some(query) = args
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|query| !query.is_empty())
+        {
+            let pattern = format!("%{query}%");
+            builder
+                .push(" AND (e.title LIKE ")
+                .push_bind(pattern.clone())
+                .push(" OR e.body LIKE ")
+                .push_bind(pattern.clone())
+                .push(" OR e.detail LIKE ")
+                .push_bind(pattern)
+                .push(")");
+        }
+        builder
+            .push(" ORDER BY e.updated_at DESC, e.id DESC LIMIT ")
+            .push_bind(limit);
+        let rows = builder.build().fetch_all(&self.pool).await?;
+        let entries: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "entry": row.get::<i64, _>("id"),
+                    "title": row.get::<String, _>("title"),
+                    "kind": row.get::<String, _>("kind"),
+                    "status": row.get::<String, _>("status"),
+                    "priority": row.get::<String, _>("priority"),
+                    "feature": row.get::<String, _>("feature"),
+                    "error_signature": row.get::<String, _>("error_signature"),
+                    "occurrences": row.get::<i64, _>("occurrences"),
+                    "updated_at": row.get::<i64, _>("updated_at"),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "filter": {
+                "status": status,
+                "feature": args.feature,
+                "kind": args.kind,
+                "query": args.query,
+            },
+            "count": entries.len(),
+            "entries": entries,
+        }))
+    }
+
+    /// Entry `entry` with its occurrences and comments, or `None` when it does not exist.
+    pub async fn get(&self, entry: i64) -> Result<Option<Value>> {
+        let row = sqlx::query(
+            "SELECT e.id,e.kind,e.status,e.priority,e.title,e.body,e.detail,
+                 e.error_signature,e.merged_into,e.claimed_by,e.claimed_task,e.claimed_at,
+                 e.resolution_commit,e.resolution_note,
+                 e.created_by,e.created_at,e.updated_at,e.resolved_at,f.name AS feature
+             FROM entries e JOIN features f ON f.id=e.feature_id WHERE e.id=?",
+        )
+        .bind(entry)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let occurrences = sqlx::query(
+            "SELECT id,session_id,note,error_signature,created_by,created_at FROM occurrences
+             WHERE entry_id=? ORDER BY id",
+        )
+        .bind(entry)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            json!({
+                "occurrence": row.get::<i64, _>("id"),
+                "session_id": row.get::<String, _>("session_id"),
+                "note": row.get::<String, _>("note"),
+                "error_signature": row.get::<String, _>("error_signature"),
+                "created_by": row.get::<String, _>("created_by"),
+                "created_at": row.get::<i64, _>("created_at"),
+            })
+        })
+        .collect::<Vec<_>>();
+        let comments = sqlx::query(
+            "SELECT id,body,created_by,created_at FROM comments WHERE entry_id=? ORDER BY id",
+        )
+        .bind(entry)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            json!({
+                "comment": row.get::<i64, _>("id"),
+                "body": row.get::<String, _>("body"),
+                "created_by": row.get::<String, _>("created_by"),
+                "created_at": row.get::<i64, _>("created_at"),
+            })
+        })
+        .collect::<Vec<_>>();
+        Ok(Some(json!({
+            "entry": {
+                "entry": row.get::<i64, _>("id"),
+                "feature": row.get::<String, _>("feature"),
+                "kind": row.get::<String, _>("kind"),
+                "status": row.get::<String, _>("status"),
+                "priority": row.get::<String, _>("priority"),
+                "title": row.get::<String, _>("title"),
+                "body": row.get::<String, _>("body"),
+                "detail": row.get::<String, _>("detail"),
+                "error_signature": row.get::<String, _>("error_signature"),
+                "merged_into": row.get::<Option<i64>, _>("merged_into"),
+                "claimed_by": row.get::<String, _>("claimed_by"),
+                "claimed_task": row.get::<String, _>("claimed_task"),
+                "claimed_at": row.get::<i64, _>("claimed_at"),
+                "created_by": row.get::<String, _>("created_by"),
+                "created_at": row.get::<i64, _>("created_at"),
+                "updated_at": row.get::<i64, _>("updated_at"),
+                "resolution_commit": row.get::<String, _>("resolution_commit"),
+                "resolution_note": row.get::<String, _>("resolution_note"),
+                "resolved_at": row.get::<i64, _>("resolved_at"),
+            },
+            "occurrences": occurrences,
+            "comments": comments,
+        })))
+    }
+
+    /// Claim the open entries in `entries` for `user`.
+    pub async fn claim(&self, entries: &[i64], task: &str, user: &str) -> Result<Value> {
+        let now = unix_now();
+        let mut claimed = Vec::new();
+        let mut skipped = Vec::new();
+        for entry in entries {
+            let changed = sqlx::query(
+                "UPDATE entries SET status='in_progress',claimed_by=?,claimed_task=?,
+                 claimed_at=?,updated_at=? WHERE id=? AND status='open'",
+            )
+            .bind(user)
+            .bind(task.trim())
+            .bind(now)
+            .bind(now)
+            .bind(entry)
+            .execute(&self.pool)
+            .await?;
+            if changed.rows_affected() > 0 {
+                claimed.push(*entry);
+            } else {
+                skipped.push(*entry);
+            }
+        }
+        Ok(json!({"action": "claim", "claimed": claimed, "skipped": skipped}))
+    }
+
+    /// Resolve the open or in-progress entries in `entries` with `status`, `commit` and `note`.
+    pub async fn resolve(
+        &self,
+        entries: &[i64],
+        status: &str,
+        commit: &str,
+        note: &str,
+    ) -> Result<Value> {
+        let now = unix_now();
+        let mut resolved = Vec::new();
+        let mut skipped = Vec::new();
+        for entry in entries {
+            let changed = sqlx::query(
+                "UPDATE entries SET status=?,resolution_commit=?,resolution_note=?,
+                 resolved_at=?,updated_at=? WHERE id=? AND status IN ('open','in_progress')",
+            )
+            .bind(status)
+            .bind(commit.trim())
+            .bind(note.trim())
+            .bind(now)
+            .bind(now)
+            .bind(entry)
+            .execute(&self.pool)
+            .await?;
+            if changed.rows_affected() > 0 {
+                resolved.push(*entry);
+            } else {
+                skipped.push(*entry);
+            }
+        }
+        Ok(json!({
+            "action": "resolve",
+            "status": status,
+            "resolved": resolved,
+            "skipped": skipped,
+        }))
+    }
+
+    /// Mark duplicate `entry` as merged into canonical `into`.
+    pub async fn merge(&self, entry: i64, into: i64, user: &str) -> Result<Value> {
+        let source = sqlx::query_scalar::<_, i64>("SELECT feature_id FROM entries WHERE id=?")
+            .bind(entry)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(source) = source else {
+            return Ok(json!({"action": "merge", "merged": false,
+                "reason": format!("No entry is numbered {entry}")}));
+        };
+        let target = sqlx::query_scalar::<_, i64>("SELECT feature_id FROM entries WHERE id=?")
+            .bind(into)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(target) = target else {
+            return Ok(json!({"action": "merge", "merged": false,
+                "reason": format!("No entry is numbered {into}")}));
+        };
+        if source != target {
+            return Ok(json!({"action": "merge", "merged": false,
+                "reason": "Entries must share a feature before one is merged into the other"}));
+        }
+        let now = unix_now();
+        sqlx::query("UPDATE entries SET status='duplicate',merged_into=?,updated_at=? WHERE id=?")
+            .bind(into)
+            .bind(now)
+            .bind(entry)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("INSERT INTO comments(entry_id,body,created_by,created_at) VALUES(?,?,?,?)")
+            .bind(entry)
+            .bind(format!("Merged into #{into}"))
+            .bind(user)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        Ok(json!({
+            "action": "merge",
+            "merged": true,
+            "entry": entry,
+            "into": into,
+        }))
+    }
+
+    /// Rename feature `feature` to `name`.
+    pub async fn feature_rename(&self, feature: &str, name: &str) -> Result<Value> {
+        let Some(id) = self.feature_id(feature).await? else {
+            return Ok(json!({"renamed": false,
+                "reason": format!("No feature is named {}", feature.trim())}));
+        };
+        if self.feature_id(name).await?.is_some() {
+            return Ok(json!({"renamed": false,
+                "reason": format!("A feature is already named {}", name.trim())}));
+        }
+        let now = unix_now();
+        sqlx::query("UPDATE features SET name=?,updated_at=? WHERE id=?")
+            .bind(name.trim())
+            .bind(now)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(json!({
+            "renamed": true,
+            "feature": feature.trim(),
+            "name": name.trim(),
+        }))
+    }
+
+    /// Fold feature `feature` into feature `name`, moving every entry.
+    pub async fn feature_merge(&self, feature: &str, name: &str) -> Result<Value> {
+        let Some(source) = self.feature_id(feature).await? else {
+            return Ok(json!({"feature_merged": false,
+                "reason": format!("No feature is named {}", feature.trim())}));
+        };
+        let Some(target) = self.feature_id(name).await? else {
+            return Ok(json!({"feature_merged": false,
+                "reason": format!("No feature is named {}", name.trim())}));
+        };
+        if source == target {
+            return Ok(json!({"feature_merged": false,
+                "reason": "feature and name must be different feature names"}));
+        }
+        let now = unix_now();
+        let moved = sqlx::query("UPDATE entries SET feature_id=?,updated_at=? WHERE feature_id=?")
+            .bind(target)
+            .bind(now)
+            .bind(source)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        sqlx::query("DELETE FROM features WHERE id=?")
+            .bind(source)
+            .execute(&self.pool)
+            .await?;
+        Ok(json!({
+            "feature_merged": true,
+            "from": feature.trim(),
+            "into": name.trim(),
+            "entries": moved,
+        }))
+    }
+
+    /// Set the priority of every stored entry in `entries`.
+    pub async fn set_priority(&self, entries: &[i64], priority: &str) -> Result<Value> {
+        let now = unix_now();
+        let mut updated = Vec::new();
+        let mut skipped = Vec::new();
+        for entry in entries {
+            let changed = sqlx::query("UPDATE entries SET priority=?,updated_at=? WHERE id=?")
+                .bind(priority)
+                .bind(now)
+                .bind(entry)
+                .execute(&self.pool)
+                .await?;
+            if changed.rows_affected() > 0 {
+                updated.push(*entry);
+            } else {
+                skipped.push(*entry);
+            }
+        }
+        Ok(json!({
+            "action": "set_priority",
+            "priority": priority,
+            "updated": updated,
+            "skipped": skipped,
+        }))
+    }
+}
+
+/// The body and detail columns for `args.kind`.
+fn kind_text(args: &WriteArgs) -> (&str, &str) {
+    match args.kind.as_deref().unwrap_or("") {
+        "improvement" => (
+            args.proposed_change.as_deref().unwrap_or(""),
+            args.benefit.as_deref().unwrap_or(""),
+        ),
+        "friction" => (
+            args.awkward.as_deref().unwrap_or(""),
+            args.cost.as_deref().unwrap_or(""),
+        ),
+        _ => (
+            args.symptom.as_deref().unwrap_or(""),
+            args.evidence.as_deref().unwrap_or(""),
+        ),
+    }
+}
+
+/// Note that entry `entry` changed at `now`.
+async fn touch(pool: &SqlitePool, entry: i64, now: i64) -> Result<()> {
+    sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
+        .bind(now)
+        .bind(entry)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Seconds since the Unix epoch, the form every timestamp column uses.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    async fn tracker() -> (tempfile::TempDir, Issues) {
+        let root = tempfile::tempdir().unwrap();
+        let issues = Issues::open(root.path()).await.unwrap();
+        (root, issues)
+    }
+
+    fn submission(kind: &str, title: &str, feature: &str) -> WriteArgs {
+        WriteArgs {
+            action: "submit".to_owned(),
+            kind: Some(kind.to_owned()),
+            feature: Some(feature.to_owned()),
+            title: Some(title.to_owned()),
+            symptom: Some("The chat opens halfway down the transcript".to_owned()),
+            evidence: Some("Opening a saved chat and reloading shows the same offset".to_owned()),
+            proposed_change: Some("Remember the last read position".to_owned()),
+            benefit: Some("A reader returns to where they left".to_owned()),
+            awkward: Some("Every reload needs a manual scroll".to_owned()),
+            cost: Some("Two extra calls per reload".to_owned()),
+            ..WriteArgs::default()
+        }
+    }
+
+    fn only_entry(value: &Value) -> i64 {
+        value["entry"].as_i64().unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_schema_has_the_features_entries_occurrences_and_comments_tables() {
+        let (_root, issues) = tracker().await;
+        let names: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table'")
+                .fetch_all(&issues.pool)
+                .await
+                .unwrap();
+        for table in ["features", "entries", "occurrences", "comments"] {
+            assert!(
+                names.iter().any(|name| name == table),
+                "{table} in {names:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_similar_bug_is_offered_as_a_duplicate_until_confirmed() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let first_id = only_entry(&first);
+        assert_eq!(first["created"], true);
+        let again = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load again", "Chat scrolling"),
+                "s2",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again["created"], false);
+        assert_eq!(again["matches"][0]["entry"], first_id);
+        assert_eq!(again["matches"][0]["matched_on"], "text");
+        let mut confirm = submission("bug", "Chat scroll jumps at load", "Chat scrolling");
+        confirm.confirm_new = Some(true);
+        let separate = issues
+            .submit(&confirm, "s3", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(separate["created"], true);
+        assert_ne!(separate["entry"], first_id);
+    }
+
+    #[tokio::test]
+    async fn a_shared_error_signature_is_a_duplicate_whatever_the_words() {
+        let (_root, issues) = tracker().await;
+        let mut first = submission("bug", "Settings crash on save", "Settings");
+        first.error_signature = Some("panic: index out of bounds".to_owned());
+        let filed = issues.submit(&first, "s1", "admin").await.unwrap().unwrap();
+        let mut second = submission("bug", "Save button throws", "Settings");
+        second.error_signature = Some("panic: index out of bounds".to_owned());
+        let matched = issues
+            .submit(&second, "s2", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(matched["created"], false);
+        assert_eq!(matched["matches"][0]["entry"], only_entry(&filed));
+        assert_eq!(matched["matches"][0]["matched_on"], "error_signature");
+    }
+
+    #[tokio::test]
+    async fn add_to_records_an_occurrence_instead_of_a_second_entry() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let added = issues
+            .submit(
+                &WriteArgs {
+                    action: "submit".to_owned(),
+                    add_to: Some(entry),
+                    note: Some("Seen again after opening two chats.".to_owned()),
+                    error_signature: Some("panic: index out of bounds".to_owned()),
+                    ..WriteArgs::default()
+                },
+                "s2",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(added["created"], false);
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(
+            read["occurrences"][0]["note"],
+            "Seen again after opening two chats."
+        );
+        assert_eq!(
+            read["occurrences"][0]["error_signature"],
+            "panic: index out of bounds"
+        );
+        assert_eq!(read["occurrences"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn comments_are_append_only() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        assert!(issues
+            .comment(entry, "First look.", "admin")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(issues
+            .comment(entry, "Second look.", "admin")
+            .await
+            .unwrap()
+            .is_some());
+        let read = issues.get(entry).await.unwrap().unwrap();
+        let comments = read["comments"].as_array().unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0]["body"], "First look.");
+        assert_eq!(comments[1]["body"], "Second look.");
+    }
+
+    #[tokio::test]
+    async fn features_are_created_by_name_with_similar_name_hints() {
+        let (_root, issues) = tracker().await;
+        issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap();
+        let mut second = submission(
+            "improvement",
+            "Chat could remember the place",
+            "Chat scrolling bugs",
+        );
+        second.confirm_new = Some(true);
+        let filed = issues
+            .submit(&second, "s2", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(filed["created"], true);
+        assert!(filed["similar_features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == "Chat scrolling"));
+        let features: Vec<String> = sqlx::query_scalar("SELECT name FROM features ORDER BY name")
+            .fetch_all(&issues.pool)
+            .await
+            .unwrap();
+        assert_eq!(features, ["Chat scrolling", "Chat scrolling bugs"]);
+    }
+
+    #[test]
+    fn only_an_administrator_may_search_or_manage() {
+        assert!(check_administrator(true).is_none());
+        assert!(check_administrator(false)
+            .unwrap()
+            .contains("Only an administrator"));
+    }
+
+    #[tokio::test]
+    async fn resolving_many_closes_only_the_named_entries() {
+        let (_root, issues) = tracker().await;
+        let mut first = submission("bug", "Chat scroll jumps at load", "Chat scrolling");
+        first.confirm_new = Some(true);
+        let mut second = submission("bug", "Composer hides the last line", "Composer");
+        second.confirm_new = Some(true);
+        let mut third = submission("friction", "Every save needs two clicks", "Settings");
+        third.confirm_new = Some(true);
+        let one = only_entry(&issues.submit(&first, "s1", "admin").await.unwrap().unwrap());
+        let two = only_entry(
+            &issues
+                .submit(&second, "s1", "admin")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let three = only_entry(&issues.submit(&third, "s1", "admin").await.unwrap().unwrap());
+        let resolved = issues
+            .resolve(
+                &[one, two],
+                "resolved",
+                "release-9ec59589",
+                "Fixed in the composer pass.",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved["resolved"], json!([one, two]));
+        let read = issues.get(one).await.unwrap().unwrap();
+        assert_eq!(read["entry"]["status"], "resolved");
+        assert_eq!(read["entry"]["resolution_commit"], "release-9ec59589");
+        assert_eq!(
+            read["entry"]["resolution_note"],
+            "Fixed in the composer pass."
+        );
+        assert_eq!(
+            issues.get(two).await.unwrap().unwrap()["entry"]["status"],
+            "resolved"
+        );
+        assert_eq!(
+            issues.get(three).await.unwrap().unwrap()["entry"]["status"],
+            "open"
+        );
+        let claimed = issues
+            .claim(&[three], "issue-reporting-task-1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(claimed["claimed"], json!([three]));
+        let read_three = issues.get(three).await.unwrap().unwrap();
+        assert_eq!(
+            read_three["entry"]["claimed_task"],
+            "issue-reporting-task-1"
+        );
+        assert_eq!(read_three["entry"]["claimed_by"], "admin");
+        let after = issues
+            .claim(&[one], "issue-reporting-task-1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(after["skipped"], json!([one]));
+    }
+
+    #[tokio::test]
+    async fn merging_marks_the_duplicate_and_points_at_the_canonical_entry() {
+        let (_root, issues) = tracker().await;
+        let mut first = submission("bug", "Chat scroll jumps at load", "Chat scrolling");
+        first.confirm_new = Some(true);
+        let mut second = submission("bug", "Chat scroll jumps at load again", "Chat scrolling");
+        second.confirm_new = Some(true);
+        let canonical = only_entry(&issues.submit(&first, "s1", "admin").await.unwrap().unwrap());
+        let duplicate = only_entry(
+            &issues
+                .submit(&second, "s2", "admin")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let merged = issues.merge(duplicate, canonical, "admin").await.unwrap();
+        assert_eq!(merged["merged"], true);
+        let read = issues.get(duplicate).await.unwrap().unwrap();
+        assert_eq!(read["entry"]["status"], "duplicate");
+        assert_eq!(read["entry"]["merged_into"], canonical);
+        assert!(read["comments"][0]["body"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("#{canonical}")));
+    }
+
+    #[tokio::test]
+    async fn feature_rename_and_feature_merge_move_the_entries() {
+        let (_root, issues) = tracker().await;
+        let mut first = submission("bug", "Chat scroll jumps at load", "Alpha");
+        first.confirm_new = Some(true);
+        let entry = only_entry(&issues.submit(&first, "s1", "admin").await.unwrap().unwrap());
+        let renamed = issues.feature_rename("Alpha", "Beta").await.unwrap();
+        assert_eq!(renamed["renamed"], true);
+        let beta = issues
+            .search(&ReadArgs {
+                action: "search".to_owned(),
+                feature: Some("Beta".to_owned()),
+                ..ReadArgs::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(beta["count"], 1);
+        let mut second = submission("bug", "Composer hides the last line", "Gamma");
+        second.confirm_new = Some(true);
+        let second_entry = only_entry(
+            &issues
+                .submit(&second, "s2", "admin")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let folded = issues.feature_merge("Gamma", "Beta").await.unwrap();
+        assert_eq!(folded["feature_merged"], true);
+        assert_eq!(folded["entries"], 1);
+        assert_eq!(
+            issues.get(second_entry).await.unwrap().unwrap()["entry"]["feature"],
+            "Beta"
+        );
+        assert_eq!(
+            issues.get(entry).await.unwrap().unwrap()["entry"]["feature"],
+            "Beta"
+        );
+    }
+
+    #[test]
+    fn checks_require_the_fields_each_kind_and_action_needs() {
+        assert!(check_write(&submission("bug", "A title", "Chat")).is_none());
+        assert!(check_write(&submission("improvement", "A title", "Chat")).is_none());
+        assert!(check_write(&submission("friction", "A title", "Chat")).is_none());
+        let mut no_evidence = submission("bug", "A title", "Chat");
+        no_evidence.evidence = None;
+        assert!(check_write(&no_evidence).is_some());
+        let mut no_benefit = submission("improvement", "A title", "Chat");
+        no_benefit.benefit = None;
+        assert!(check_write(&no_benefit).is_some());
+        let mut no_cost = submission("friction", "A title", "Chat");
+        no_cost.cost = None;
+        assert!(check_write(&no_cost).is_some());
+        let mut unknown = submission("message", "A title", "Chat");
+        unknown.kind = Some("message".to_owned());
+        assert!(check_write(&unknown).is_some());
+        assert!(check_write(&WriteArgs {
+            action: "occurrence".to_owned(),
+            ..WriteArgs::default()
+        })
+        .is_some());
+        assert!(check_manage(&ManageArgs {
+            action: "resolve".to_owned(),
+            entries: Some(vec![1]),
+            note: Some("Fixed".to_owned()),
+            ..ManageArgs::default()
+        })
+        .is_some());
+        assert!(check_manage(&ManageArgs {
+            action: "claim".to_owned(),
+            entries: Some(vec![1]),
+            ..ManageArgs::default()
+        })
+        .is_some());
+        assert!(similarity("chat scroll jumps", "chat scroll jumps again") > MATCH_SCORE);
+        assert!(similarity("chat", "settings") < MATCH_SCORE);
+    }
+}

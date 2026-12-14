@@ -147,6 +147,7 @@ indexes needed for lookup may remain clear. No v2 data or credentials are import
 | Agent definition, prompt slots, ability visibility, connections and gate configuration | Agent; `agent_data/<agent>/<agent>.db` | Private agent configuration | Revisioned; delete/disable after reference checks |
 | Conversation, public chat, run, private interaction, approval, receipt, context checkpoint, attachment, memory, user artifact | User; `user_data/<user>/<user>.db` and bounded workspace/upload storage | Private user content | Owned by one user; preserve ordering and encryption; apply explicit retention |
 | Operational events, diagnostics and measurements | Telemetry; existing app/user event streams and runtime logs | Redacted operational metadata | Bounded retention; no credentials, raw tool arguments, or provider payloads |
+| Issue tracker features, entries, occurrences and comments | Application; `db/issues.db` (see [issue-reporting.md](issue-reporting.md)) | Private operational content: the symptoms, evidence and error text a session reported | Append and revise while open; resolved, wontfix and duplicate entries retained with their comments; shared by every session, never per-user |
 
 Current schema declarations and document routing are mapped below. "Canonical"
 means the authoritative mutable record; "projection" can be rebuilt from it.
