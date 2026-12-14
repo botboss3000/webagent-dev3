@@ -43,7 +43,7 @@ Found during the open-registration visitor work (session "Open Registration Logi
 - **Proposed fix:** without `detail`, return status, deployed flag, `failure_line`, failing test
   names and the next step; keep the full record behind `detail`.
 - **Acceptance:** the default status result stays under 4 KB for a failed release.
-- **Release lane:** broker Python (`tests/test_*.py`). See also broker-queue-visibility.md.
+- **Release lane:** broker Python (`tests/test_*.py`). See also the issues tracker: the broker entries (starting #21, feature `broker`) now cover the retired spec docs.
 
 ## 4. browser_read refuses after a stale test sign-in
 
