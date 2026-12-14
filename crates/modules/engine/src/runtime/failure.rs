@@ -73,6 +73,25 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .unwrap_or_default();
     state.response_started |= failure.is_some_and(|e| e.response_started);
     state.uncertain_tool_effect |= run["uncertain"] == true;
+    // What the failed attempt was and how long it ran, for the chat's retry row. Captured before
+    // a backup switch replaces the provider selection.
+    let failed_model = run["provider_selection"]["model"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let failed_provider = run["provider_selection"]["provider"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let failed_route = plan
+        .as_ref()
+        .and_then(|plan| plan.candidates.get(state.candidate_index))
+        .and_then(|candidate| candidate.bridge_route.clone());
+    let elapsed = run
+        .get("attempt_started_at")
+        .and_then(Value::as_u64)
+        .map_or(0, |started| crate::now().saturating_sub(started));
+    let call = run["attempt"].as_u64().unwrap_or(0);
     let mut switched = None;
     let mut action = if let Some(plan) = &plan {
         let from = plan
@@ -136,7 +155,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     if action != NextAction::Terminal {
         let mut item = json!({"type":"retry_scheduled","attempt":state.retries,
             "of":policy.same_model_retries,"wait_seconds":wait,"error":detail,
-            "backup":action == NextAction::Backup,"auto_resume":auto_resume});
+            "backup":action == NextAction::Backup,"auto_resume":auto_resume,
+            "elapsed_seconds":elapsed,"model":failed_model,"provider":failed_provider,
+            "route":failed_route,"reason":kind,"call":call});
         if let Some(switch) = switched.as_ref().and_then(Value::as_object) {
             item.as_object_mut().unwrap().extend(switch.clone());
         }
@@ -778,5 +799,34 @@ mod tests {
         assert_eq!(operator_detail(&run, "Another error"), None);
         set_operator_detail(&mut run, None);
         assert!(run.get("error_detail").is_none());
+    }
+
+    /// A retry row names the model, provider and route that failed, the failure class, which
+    /// model call it was and how long it ran, beside the wait already recorded.
+    #[test]
+    fn a_retry_row_names_the_failed_model_route_and_duration() {
+        let mut run = json!({
+            "id":"r","session_id":"s","agent_id":"a","status":"running",
+            "attempt":1,"attempt_started_at":crate::now() - 700,
+            "provider_selection":{"provider":"opencode_bridge","model":"opencode-go/deepseek-v4.1-flash"},
+            "selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
+                    "connection_revision":1,"credential_ref":"cred","transport":"opencode_bridge",
+                    "upstream_model":"opencode-go/deepseek-v4.1-flash","bridge_route":"opencode"}]},
+            "failover_state":model_selection::FailoverState::default()});
+        let error = webagent_models::transport::typed_failure(
+            model_selection::FailureKind::Transient,
+            false,
+            "Model unavailable: opencode-go/deepseek-v4.1-flash",
+        );
+        model_failure(&mut run, &error).unwrap();
+        let item = &run["_activity_items"][0]["item"];
+        assert_eq!(item["type"], "retry_scheduled");
+        assert_eq!(item["model"], "opencode-go/deepseek-v4.1-flash");
+        assert_eq!(item["provider"], "opencode_bridge");
+        assert_eq!(item["route"], "opencode");
+        assert_eq!(item["reason"], "transient");
+        assert_eq!(item["call"], 1);
+        assert!(item["elapsed_seconds"].as_u64().unwrap() >= 700);
     }
 }

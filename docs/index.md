@@ -24,7 +24,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings | living | 2026-12-11 |
 | [docs/issue-reporting.md](issue-reporting.md) | Issue Reporting ability: the shared tracker at `db/issues.db`, its features/entries/occurrences/comments tables, the write/read/manage tools, administrator-only read and manage, duplicate search, resolve-many and merge; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes | living | 2026-12-14 |
 | [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
-| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-11 |
+| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-14 |
 | [docs/logging.md](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output | living | 2026-12-11 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
 | [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-12-11 |

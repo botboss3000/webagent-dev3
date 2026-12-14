@@ -74,6 +74,19 @@ test('a scheduled retry is its own counted row, labelled by attempt, model switc
   assert.equal(rows[0].text,'Bridge provider overloaded: busy');
 });
 
+test('a retry row adds how long the failed attempt took and what ran it',()=>{
+  const rows=activityRows([{kind:'retry_scheduled',event_id:'e1',run_id:'r1',seq:1,
+    payload:{attempt:1,of:2,wait_seconds:2,error:'Bridge provider error: model unavailable',
+      backup:false,auto_resume:false,elapsed_seconds:700,model:'opencode-go/deepseek-v4.1-flash',
+      provider:'opencode_bridge',route:'opencode',reason:'model_unavailable',call:1}}]);
+  assert.equal(rows[0].label,'Retrying connection in 2 s · attempt 1 of 2 · after 11m 40s');
+  assert.equal(rows[0].text,'opencode-go/deepseek-v4.1-flash · opencode_bridge · route opencode · model unavailable · call 1\n\nBridge provider error: model unavailable');
+  const legacy=activityRows([{kind:'retry_scheduled',event_id:'e2',run_id:'r1',seq:2,
+    payload:{attempt:1,of:2,wait_seconds:2,error:'busy',backup:false,auto_resume:false}}]);
+  assert.equal(legacy[0].label,'Retrying connection in 2 s · attempt 1 of 2');
+  assert.equal(legacy[0].text,'busy');
+});
+
 test('an unreachable model gets an operator row naming the model, provider and recovery',()=>{
   const rows=activityRows([{kind:'model_unreachable',event_id:'e1',run_id:'r1',seq:1,
     payload:{model:'model-a',provider:'bridge',detail:'Recovery tried: 2 of 2 same-model retries'}}]);

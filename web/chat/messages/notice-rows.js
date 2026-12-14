@@ -67,7 +67,7 @@ export function noticeRow(message, how, host = null) {
     const notice = message.content && typeof message.content === 'object' ? message.content : {};
     const card = document.createElement('div');
     card.className = 'notice-card';
-    const title = ({ failed: 'Run failed', paused: 'Paused' }[notice.status] || 'Stopped') + (notice.error ? ` — ${notice.error}` : '');
+    const title = ({ failed: 'Run failed', paused: 'Paused', stalled: 'Stalled' }[notice.status] || 'Stopped') + (notice.error ? ` — ${notice.error}` : '');
     card.append(Object.assign(document.createElement('strong'), { textContent: title }),
       typeof notice.guidance === 'string' && notice.guidance ? notice.guidance : 'To continue, write a new message in the chat.');
     // The server sends the full cause only to agent operators and installation administrators.

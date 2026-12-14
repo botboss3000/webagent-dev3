@@ -143,16 +143,22 @@ export function activityRows(events) {
     } else if (kind === 'retry_scheduled') {
       // A provider failure the run will retry, fail over, or resume later; not an agent tool call.
       const wait=p.wait_seconds>=120?Math.round(p.wait_seconds/60)+' min':(p.wait_seconds??0)+' s';
+      // How long the failed attempt ran (server clock); older rows carry no figure.
+      const took=p.elapsed_seconds>0?' · after '+(p.elapsed_seconds>=60
+        ?Math.floor(p.elapsed_seconds/60)+'m '+(p.elapsed_seconds%60)+'s':p.elapsed_seconds+' s'):'';
       // A switch names both models and why; older rows carry no model names.
       const reason={transient:'temporary error',quota_exhausted:'quota used up',invalid_credentials:'key rejected',
         model_unavailable:'model unavailable',backup_in_use:'backup still in use',
         first_model_again:'trying the first model again'}[p.reason]||'';
-      const label=p.auto_resume?'Retries used up · resuming automatically in '+wait
+      const label=(p.auto_resume?'Retries used up · resuming automatically in '+wait
         :p.backup&&p.to_model?'Switched from '+(p.from_model||'the model')+' to '+p.to_model+(reason?' ('+reason+')':'')+(p.wait_seconds?' · in '+wait:'')
         :p.backup?'Switching to the next model in '+wait
-        :'Retrying connection in '+wait+' · attempt '+p.attempt+' of '+p.of;
+        :'Retrying connection in '+wait+' · attempt '+p.attempt+' of '+p.of)+took;
+      // What failed and where it ran: model, provider, route and which model call of the step.
+      const meta=[p.model,p.provider,p.route?'route '+p.route:'',p.backup?'':reason,p.call?'call '+p.call:'']
+        .filter(Boolean).join(' · ');
       rows.push({id:event.event_id,category:'retries',retry:true,autoResume:!!p.auto_resume,label,
-        text:p.error||'',events:[event]});
+        text:[meta,p.error].filter(Boolean).join('\n\n'),events:[event]});
     } else if (kind === 'model_unreachable') {
       // Administrators only (run logs): the model, provider and recovery behind the chat's
       // plain "The model is unreachable" notice.

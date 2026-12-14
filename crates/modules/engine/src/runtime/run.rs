@@ -5257,6 +5257,8 @@ impl<
                 run["improvement_compacting"] = json!(compacting);
                 run["attempt"] =
                     json!(run["attempt"].as_u64().expect("run counters are numbers") + 1);
+                // When this model call began, so a retry row can say how long the failed attempt took.
+                run["attempt_started_at"] = json!(crate::now());
                 run["context_assembly_report"] = report;
                 // The context panel's split of the instructions (content-free kinds and sizes).
                 run["context_assembly_report"]["instruction_parts"] = json!(instruction_parts

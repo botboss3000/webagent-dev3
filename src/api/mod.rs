@@ -10,6 +10,7 @@ pub(crate) mod chat_sessions;
 pub(crate) mod conversation_history;
 pub(crate) mod credential_routes;
 pub(crate) mod embed;
+pub(crate) mod loop_stall;
 mod optional_auth;
 pub(crate) mod sessions;
 pub(crate) use conversation_history::*;

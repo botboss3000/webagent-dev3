@@ -44,6 +44,11 @@ The order of steps for one call:
 A call is never retried or switched once part of its reply has arrived, or while an earlier tool
 call's outcome is uncertain: the run fails instead, so nothing is done twice.
 
+Each retry row also names the failed attempt: the model, provider and bridge route, the failure
+class, which model call of the turn it was (`call`) and how long it ran (`elapsed_seconds`, from the
+call's start), beside the scheduled wait. The figure covers the whole attempt, including a client
+or loop that was slow to answer; rows written before this addition carry only the wait and error.
+
 Other limits on model calls:
 
 | Limit | Default | Where | Effect |
@@ -233,6 +238,16 @@ Docker restarts it. Before that, each per-account dispatch step that has waited 
 account, and keeps waiting ([logging.md](logging.md)). `/health/ready` and the loop container's health check fail unless every loop
 `0..n` has a serving row (written once its start-up recovery is done) younger than 10 seconds
 and all live rows agree on `n`.
+
+While no loop is serving, the API process applies the same rule every 10 seconds and, after 30
+seconds without a live loop, writes one stall notice to every chat with a running run: "Agent loop
+not responding — The agent loop is not responding", with the action to wait for the restart. The
+notice uses the engine's own chat row (`notice:<run>`, `status: "stalled"`): a run that later
+pauses has it replaced by the pause notice, a run that settles removes it, and the sweep deletes
+the stall notice it wrote as soon as a loop serves again (by its exact bytes, so a pause notice
+written in the meantime is kept), so no stale notice survives a recovery. A loop that starts but
+never reports a serving row also keeps the stall notice until its recovery finishes. `src/api/loop_stall.rs` holds the sweep; a restart or drain shorter than the
+30-second grace writes nothing.
 
 **Several loop processes.** Loop `k` of `n` (`V3_LOOP_INDEX`, `V3_LOOPS`; one loop by default)
 serves only the accounts whose id hashes to it (`webagent_engine::partition`; the administrator is
