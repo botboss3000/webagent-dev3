@@ -63,6 +63,24 @@ the second press submits. The warning is shown in sign-in mode only and does not
 - A guest that reached the daily guest cap is offered Create account instead of more messages
   (`chat/session/session.js`, `v3-guest-cap`), which is the upgrade path above.
 
+## Limits and retention (Planned, guest limits plan step 2+)
+
+**Planned (not enforced yet; guest limits plan step 2+).** The settings exist in
+`config/access/policy.json` (`request_limits` and the Free and Plus `owner_limits`) and parse and
+validate today, but guest creation does not read them yet; the 50 a day `new_accounts_per_day`
+cap still counts guests and the sign-in cookie is still the fixed 30 days. The values and what
+they will do are in `docs/person-limits.md` ("Guest limits and retention"); the agreed design is
+`work/guest-limits/design.md`. In short, once built:
+
+- Each agent admits `new_guests_per_agent_per_day` new guests a day (Free 10, Plus 200) for the
+  app and widgets alike; the app also caps guests per address (20), per browser id (5) and
+  in total (500) a day, and a refused visitor sees "This agent is busy, try later" with no
+  account created.
+- A guest account exists only after a first message. Guest chats are kept for the owner's
+  `guest_retention_days` (Free 30, Plus 365) rolling from last use; a guest with no chat follows
+  `default_guest_retention_days` (30), which also sets how long the guest stays signed in.
+- The guest creation log keeps detail for `guest_log_days` (90), then daily counts only.
+
 ## Tests
 
 `crates/modules/accounts/src/tests.rs` covers the seven server cases: a new guest id is plain and the

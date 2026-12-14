@@ -199,6 +199,20 @@ pub struct RequestLimits {
     pub widget_guests_per_agent_per_day: u32,
     /// Days a widget visitor's resume token stays valid after its last use.
     pub widget_resume_days: u32,
+    /// New guests one client address group may create per day, over all agents and the app
+    /// (planned: enforced from guest limits step 2).
+    pub guests_per_address_per_day: u32,
+    /// New guests one browser id may create per day (planned: enforced from step 2).
+    pub guests_per_browser_per_day: u32,
+    /// New guests per day across the app that are not on another owner's agent, so one busy
+    /// agent's own allowance never uses it up (planned: enforced from step 2).
+    pub app_guests_per_day: u32,
+    /// Days the guest creation log keeps its detail before only daily counts remain
+    /// (planned: used from step 6).
+    pub guest_log_days: u32,
+    /// Days a guest with no chat, or on an agent whose owner's plan sets no retention, is kept
+    /// after last use (planned: used from step 4).
+    pub default_guest_retention_days: u32,
 }
 impl Default for RequestLimits {
     fn default() -> Self {
@@ -210,6 +224,11 @@ impl Default for RequestLimits {
             widget_guests_per_address_per_day: 20,
             widget_guests_per_agent_per_day: 500,
             widget_resume_days: 30,
+            guests_per_address_per_day: 20,
+            guests_per_browser_per_day: 5,
+            app_guests_per_day: 500,
+            guest_log_days: 90,
+            default_guest_retention_days: 30,
         }
     }
 }
@@ -254,6 +273,20 @@ impl RequestLimits {
                 limits.widget_guests_per_agent_per_day,
             ),
             ("widget_resume_days", limits.widget_resume_days),
+            (
+                "guests_per_address_per_day",
+                limits.guests_per_address_per_day,
+            ),
+            (
+                "guests_per_browser_per_day",
+                limits.guests_per_browser_per_day,
+            ),
+            ("app_guests_per_day", limits.app_guests_per_day),
+            ("guest_log_days", limits.guest_log_days),
+            (
+                "default_guest_retention_days",
+                limits.default_guest_retention_days,
+            ),
         ] {
             if !(1..=100_000).contains(&value) {
                 bail!("request_limits.{name} must be 1..=100000");
@@ -1111,6 +1144,17 @@ mod tests {
         let defaults = RequestLimits::from_policy(&serde_json::json!({})).unwrap();
         assert_eq!(defaults.per_user_per_minute.chat_send, 20);
         assert_eq!(defaults.new_accounts_per_day, 50);
+        assert_eq!(defaults.guests_per_address_per_day, 20);
+        assert_eq!(defaults.guests_per_browser_per_day, 5);
+        assert_eq!(defaults.app_guests_per_day, 500);
+        assert_eq!(defaults.guest_log_days, 90);
+        assert_eq!(defaults.default_guest_retention_days, 30);
+        let guests = RequestLimits::from_policy(&serde_json::json!({"request_limits":{
+            "guests_per_browser_per_day":9,"default_guest_retention_days":7}}))
+        .unwrap();
+        assert_eq!(guests.guests_per_browser_per_day, 9);
+        assert_eq!(guests.default_guest_retention_days, 7);
+        assert_eq!(guests.app_guests_per_day, 500);
         let set = RequestLimits::from_policy(
             &serde_json::json!({"request_limits":{"per_user_per_minute":{"upload":7}}}),
         )
@@ -1121,6 +1165,10 @@ mod tests {
             serde_json::json!([]),
             serde_json::json!({"per_user_per_minute":{"chat_send":0}}),
             serde_json::json!({"new_accounts_per_day":100001}),
+            serde_json::json!({"guests_per_address_per_day":0}),
+            serde_json::json!({"app_guests_per_day":100001}),
+            serde_json::json!({"guest_log_days":0}),
+            serde_json::json!({"default_guest_retention_days":0}),
             serde_json::json!({"per_address_per_minute":{"unknown":1}}),
         ] {
             assert!(

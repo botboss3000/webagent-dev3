@@ -28,6 +28,11 @@
   },
   "registration": "open",
   "request_limits": {
+    "app_guests_per_day": 500,
+    "default_guest_retention_days": 30,
+    "guest_log_days": 90,
+    "guests_per_address_per_day": 20,
+    "guests_per_browser_per_day": 5,
     "new_accounts_per_day": 50,
     "pairing_failures_per_minute": 20,
     "per_address_per_minute": {
@@ -44,7 +49,7 @@
       "upload": 30
     }
   },
-  "revision": 76,
+  "revision": 77,
   "run_limits": {
     "agent_daily_turns": null,
     "command_cpu_seconds_per_run": 3600,
@@ -148,13 +153,16 @@
         "agent_users_at_once": 3,
         "automations": 3,
         "compute_seconds_per_day": 900,
-        "public_visitors": false,
+        "guest_retention_days": 30,
+        "new_guests_per_agent_per_day": 10,
+        "public_visitors": true,
         "runs_at_once": 2,
+        "visitor_daily_turns": 30,
         "widget_trial_days": 30,
         "widget_trial_notice_days": 7,
         "widgets": "trial"
       },
-      "revision": 12
+      "revision": 13
     },
     "plus": {
       "id": "plus",
@@ -166,11 +174,14 @@
         "agent_users_at_once": 9,
         "automations": 50,
         "compute_seconds_per_day": 18000,
+        "guest_retention_days": 365,
+        "new_guests_per_agent_per_day": 200,
         "public_visitors": true,
         "runs_at_once": 9,
+        "visitor_daily_turns": 100,
         "widgets": "yes"
       },
-      "revision": 12
+      "revision": 13
     }
   }
 }

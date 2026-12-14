@@ -392,6 +392,216 @@
       "notes": "Absent or 0: only the notice at the end."
     },
     {
+      "id": "access.tier.owner_limits.visitor_daily_turns",
+      "description": "Most messages one signed-out visitor (website widget guests included) may send one agent owned by an account at this level in 24 hours; an agent's own lower setting wins. Absent means no ceiling.",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/visitor_daily_turns",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "free visitors may send 30 messages a day",
+        "let plus agents' visitors send 100 messages daily",
+        "limit how much a guest can chat with an agent"
+      ],
+      "areas": [
+        "agents",
+        "visitors",
+        "limits"
+      ],
+      "unit": "messages",
+      "min": 1,
+      "max": 1000000,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "Applies to the Visitor level. Owners may set a lower number per agent. The administrator level has none."
+    },
+    {
+      "id": "access.tier.owner_limits.new_guests_per_agent_per_day",
+      "description": "Most new signed-out visitors (guests) one agent owned by an account at this level admits per day; beyond it visitors are told the agent is busy. Absent means no ceiling.",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/new_guests_per_agent_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "free agents admit 10 new guests a day",
+        "let plus agents take 200 new visitors daily",
+        "how many new guests can one agent have per day"
+      ],
+      "areas": [
+        "agents",
+        "guests",
+        "limits"
+      ],
+      "unit": "guests",
+      "min": 0,
+      "max": 1000000,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 2+). Owners may set a lower number per agent. The administrator level has none."
+    },
+    {
+      "id": "access.tier.owner_limits.guest_retention_days",
+      "description": "Days a guest's chats with agents owned by an account at this level are kept after the guest's last use. Absent means the app default (request_limits.default_guest_retention_days).",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/guest_retention_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep free guests' chats 30 days",
+        "plus visitors' chats last a year",
+        "how long are guest chats kept"
+      ],
+      "areas": [
+        "agents",
+        "guests",
+        "retention"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 3650,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 4+). Also sets how long a guest stays signed in."
+    },
+    {
+      "id": "access.request_limits.guests_per_address_per_day",
+      "description": "Most new guests one client address group may create per day, over all agents and the app.",
+      "type": "integer",
+      "pointer": "/request_limits/guests_per_address_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "20 new guests a day per address",
+        "stop one network from making so many guests",
+        "limit guest creation per IP address"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "security"
+      ],
+      "unit": "guests",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 2+). Replaces widget_guests_per_address_per_day once step 2 merges them."
+    },
+    {
+      "id": "access.request_limits.guests_per_browser_per_day",
+      "description": "Most new guests one browser may create per day.",
+      "type": "integer",
+      "pointer": "/request_limits/guests_per_browser_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "one browser gets 5 guests a day",
+        "limit guests per browser",
+        "raise the per-browser guest cap while testing"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "security"
+      ],
+      "unit": "guests",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 2+). Raise it during testing."
+    },
+    {
+      "id": "access.request_limits.app_guests_per_day",
+      "description": "Most new guests the whole app admits per day for guests that are not on another owner's agent, so one busy agent's own allowance never uses it up.",
+      "type": "integer",
+      "pointer": "/request_limits/app_guests_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "500 new guests a day in total",
+        "cap total guest sign-ups across the app",
+        "how many guests can the app take per day"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "app"
+      ],
+      "unit": "guests",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 2+). Guests of other owners' agents count against that agent only."
+    },
+    {
+      "id": "access.request_limits.guest_log_days",
+      "description": "Days the guest creation log keeps each entry's detail before only daily counts remain.",
+      "type": "integer",
+      "pointer": "/request_limits/guest_log_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep guest log detail 90 days",
+        "how long do you keep guest sign-up records",
+        "shorten the guest log"
+      ],
+      "areas": [
+        "guests",
+        "log",
+        "retention"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 6)."
+    },
+    {
+      "id": "access.request_limits.default_guest_retention_days",
+      "description": "Days a guest with no chat, or whose agent owner's plan sets no retention, is kept after last use; also how long such a guest stays signed in.",
+      "type": "integer",
+      "pointer": "/request_limits/default_guest_retention_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep guests 30 days by default",
+        "default guest retention",
+        "how long does a visitor stay signed in"
+      ],
+      "areas": [
+        "guests",
+        "retention",
+        "accounts"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Planned (not enforced yet; guest limits plan step 4+)."
+    },
+    {
       "id": "access.tier_names",
       "description": "Display name of an account level.",
       "type": "string",

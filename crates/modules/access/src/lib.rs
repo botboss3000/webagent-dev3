@@ -233,6 +233,14 @@ pub struct OwnerLimits {
     /// The same ceiling for members and custom levels (operators are never limited).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_daily_turns: Option<u32>,
+    /// New guests (signed-out visitors, widget guests included) one of the owner's agents
+    /// admits per day; the owner may set a lower number per agent (absent: no ceiling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_guests_per_agent_per_day: Option<u32>,
+    /// Days a guest's chats on the owner's agents are kept after last use (absent: the app's
+    /// `request_limits.default_guest_retention_days`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_retention_days: Option<u32>,
 }
 impl OwnerLimits {
     pub fn unlimited(&self) -> bool {
@@ -254,6 +262,12 @@ impl OwnerLimits {
             && self
                 .member_daily_turns
                 .is_none_or(|n| (1..=1_000_000).contains(&n))
+            && self
+                .new_guests_per_agent_per_day
+                .is_none_or(|n| n <= 1_000_000)
+            && self
+                .guest_retention_days
+                .is_none_or(|n| (1..=3650).contains(&n))
             && (self.widgets != Some(widget_trial::Widgets::Trial)
                 || self.widget_trial_days.is_some())
     }
@@ -302,6 +316,14 @@ impl OwnerLimits {
             member_daily_turns: run_limits::lower(
                 self.member_daily_turns,
                 upper.member_daily_turns,
+            ),
+            new_guests_per_agent_per_day: run_limits::lower(
+                self.new_guests_per_agent_per_day,
+                upper.new_guests_per_agent_per_day,
+            ),
+            guest_retention_days: run_limits::lower(
+                self.guest_retention_days,
+                upper.guest_retention_days,
             ),
         }
     }
@@ -781,6 +803,46 @@ mod tests {
         let mut value = serde_json::to_value(&tier).unwrap();
         value["daily_cost_usd"] = json!(1.0);
         assert!(serde_json::from_value::<Tier>(value).is_err());
+    }
+    #[test]
+    fn guest_limits_are_bounded_and_capped_by_the_tier_above() {
+        let limits = |guests, days| OwnerLimits {
+            new_guests_per_agent_per_day: guests,
+            guest_retention_days: days,
+            ..Default::default()
+        };
+        let tier = |owner_limits| Tier {
+            id: "free".into(),
+            revision: 1,
+            model_policy: None,
+            max_sessions: 10,
+            max_active_runs: 2,
+            daily_turns: None,
+            owner_limits,
+        };
+        tier(limits(Some(10), Some(30))).validate().unwrap();
+        tier(limits(Some(0), Some(3650))).validate().unwrap();
+        tier(limits(Some(1_000_000), Some(1))).validate().unwrap();
+        assert!(tier(limits(Some(1_000_001), None)).validate().is_err());
+        assert!(tier(limits(None, Some(0))).validate().is_err());
+        assert!(tier(limits(None, Some(3651))).validate().is_err());
+        // The lower value of a tier and the one above it applies; absent means no ceiling.
+        let plus = limits(Some(200), Some(365));
+        let free = limits(Some(10), Some(30));
+        assert_eq!(free.within(&plus), free);
+        let wide = limits(Some(500), Some(400)).within(&plus);
+        assert_eq!(wide, plus);
+        assert_eq!(OwnerLimits::default().within(&plus), plus);
+        assert_eq!(free.within(&OwnerLimits::default()), free);
+        // Both fields read from policy JSON and stay out of a tier that does not set them.
+        let read: OwnerLimits = serde_json::from_value(
+            json!({"new_guests_per_agent_per_day":10,"guest_retention_days":30}),
+        )
+        .unwrap();
+        assert_eq!(read, free);
+        assert!(
+            serde_json::to_value(OwnerLimits::default()).unwrap()["guest_retention_days"].is_null()
+        );
     }
     #[test]
     fn tiers_hold_no_tool_or_ability_grants() {
