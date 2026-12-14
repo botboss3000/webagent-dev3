@@ -12,7 +12,7 @@ use tower::ServiceExt;
 mod fixtures_tests;
 #[allow(unused_imports)]
 pub(crate) use fixtures_tests::{
-    ability_auth, ability_request, activate_codebase, background_execution_journey,
+    ability_auth, ability_request, activate_codebase, admin_agent, background_execution_journey,
     background_journey_envelopes, background_journey_final, background_journey_request,
     background_journey_task, checkpoint_pre_tool, conversation, copy_live_context_fixture,
     copy_native, default_subscription_roster, execute_fixture_journey, fixture, fixture_model,

@@ -23,6 +23,34 @@ A new guest id is a plain UUID like any account's (`create_guest`). Test persona
 `guest_access` and, in open mode, `onboarding_agent: "shared_default"` — the only onboarding agent
 offered. The share-link switch is unrelated and off by default.
 
+## One guest per website
+
+A visitor has one guest per website, shared by the agents on that website; unrelated websites never
+share a guest.
+
+- **The app is one website.** The app guest is the `v3_session` cookie on the app's own site, so
+  every agent the visitor chats with in the app (the onboarding agent, another agent's app link)
+  uses that one guest. `POST /auth/guest-login` from a browser whose cookie still names a guest
+  returns that guest whichever agent it names, creates nothing and is not counted ("Admission").
+- **A website with widgets.** A widget guest returns through its resume token
+  (`docs/chat-widget.md`, "Returning visitors"), which works only on its own website (the exact
+  origin). The widget keeps a guest's token for its agent and also for the website
+  (`webagent.widget.guest:<origin>` in its own storage, `web/embed/embed-app.js`), so another
+  agent's widget on that website reconnects the same guest: `POST /api/v3/embed/{agent}/resume`
+  takes a plain guest's token from another agent on the same origin when this agent takes widget
+  guests ("Allow guest chat", open mode), and gives the guest this agent's visitor membership if it
+  has no membership row (a row the visitor left or was removed from stays as it is;
+  `join_site_guest` in `src/api/embed.rs`). It creates no account, so no new-guest cap counts it,
+  as with an app guest opening another agent. A signed-in visitor's widget connection stays with
+  the agent they connected, since each agent needs its own Connect.
+- **Unrelated websites.** No cookie reaches a widget (it sends none), and a resume token is refused
+  on any other origin, so each website's first message makes its own guest. A widget placed on the
+  app's own site is therefore its own widget guest, not the app cookie's guest (**Open**).
+- **Agents of different owners** on one website share the guest by default (**Open**: revisit if
+  owners need their visitors kept apart).
+- Signing up upgrades the app guest in place (below), so the account keeps the guest's id and its
+  chats with every agent.
+
 ## Sign-up upgrades the guest in place
 
 A visitor who chatted as a guest keeps those chats when they sign up. `POST /auth/register` decides
@@ -157,6 +185,12 @@ account going only after its last chat and chatless guests; `crates/modules/acco
 `src/api/accounts/guest_retention.rs` runs the pass end to end (dry run, a chat expiring while a
 newer one keeps the guest, the guest and its sign-in going with its last chat, upgraded and test
 accounts untouched, the backfill, the health skip and a Plus owner's 365 days).
+
+One guest per website: `src/api/embed.rs` `one_guest_per_website_is_shared_by_its_agents` (another
+agent on the same website reconnects the same guest and creates nothing, another website gets a new
+guest, an agent without guest chat and a signed-in token are refused) and
+`src/api/accounts/registration.rs`
+`an_app_guest_is_one_guest_for_every_agent_and_sign_up_keeps_its_id`.
 
 Admission: `throttling.rs` tests each cap (agent, address, browser, app-wide) and that a refusal
 counts nothing; `src/api/accounts/registration.rs`

@@ -326,6 +326,70 @@ mod tests {
         .await
         .is_err());
     }
+    /// The app is one website: its guest is the visitor's guest for every agent chatted with in
+    /// the app, and signing up keeps that one id.
+    #[tokio::test]
+    async fn an_app_guest_is_one_guest_for_every_agent_and_sign_up_keeps_its_id() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::admin_agent(&app, "app-agent").await;
+        let cookie_of = |response: &Response| {
+            response.headers()["set-cookie"]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let user_of = |response: Response| async move {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let first = new_guest(&app, json!("shared_default"), None)
+            .await
+            .unwrap();
+        let cookie = cookie_of(&first);
+        let guest = user_of(first).await;
+        let before = accounts(&app).await;
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", HeaderValue::from_str(&cookie).unwrap());
+        let again = guest_login(
+            State(app.clone()),
+            None,
+            headers,
+            Json(json!({"agent":"app-agent"})),
+        )
+        .await
+        .unwrap();
+        let cookie = cookie_of(&again);
+        assert_eq!(user_of(again).await, guest);
+        assert_eq!(accounts(&app).await, before);
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", HeaderValue::from_str(&cookie).unwrap());
+        let _ = register(
+            State(app.clone()),
+            None,
+            headers,
+            Json(json!({"username":"site-visitor","password":"fixture-password"})),
+        )
+        .await
+        .unwrap();
+        let account = app
+            .store
+            .account_by_username("site-visitor")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(account["user_id"], guest.as_str());
+        assert_eq!(account["role"], "user");
+        assert_eq!(accounts(&app).await, before);
+    }
     #[tokio::test]
     async fn public_signup_uses_regular_cookie_and_joins_the_onboarding_agent() {
         let (_root, app) = crate::runtime_tests::fixture().await;

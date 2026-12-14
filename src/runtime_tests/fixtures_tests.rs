@@ -594,6 +594,22 @@ pub(crate) async fn ability_auth(app: &App) -> String {
     format!("v3_session={token}")
 }
 
+/// An active agent `id` owned by the administrator, besides `shared_default`.
+pub(crate) async fn admin_agent(app: &App, id: &str) {
+    let pool = crate::agent_storage::open_agent_pool(&app.store.root, id)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,'','openai_subscription','','active',?,1,1,1)")
+        .bind(id).bind(id).bind(app.store.seal(&json!({"owner_id":"admin"})).unwrap())
+        .execute(&pool).await.unwrap();
+    pool.close().await;
+    app.store.register_agent(id, "admin").await.unwrap();
+    app.store
+        .set_agent_membership("admin", id, crate::access::Relationship::Owner, 0)
+        .await
+        .unwrap();
+}
+
 // MODEL-SELECTION: agent-bound admission and dispatch safety, isolated fixtures only.
 pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
     use model_selection::*;

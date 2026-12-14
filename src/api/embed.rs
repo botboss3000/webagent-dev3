@@ -1088,8 +1088,9 @@ async fn prune_resume(app: &App) -> anyhow::Result<()> {
 }
 /// Reconnect a returning visitor from the resume token their widget kept: the same guest (or
 /// signed-in) account, its chats and history, without creating anything. Refused when the token
-/// is unknown, expired, for another agent or website, or the account changed; the widget then
-/// starts fresh. Saving widget settings does not end resume tokens, only live credentials.
+/// is unknown, expired, for another website, the account changed, or it is another agent's and
+/// [`join_site_guest`] refuses it; the widget then starts fresh. Saving widget settings does not
+/// end resume tokens, only live credentials.
 pub(super) async fn resume(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -1111,10 +1112,7 @@ pub(super) async fn resume(
     prune_resume(&app).await?;
     let key = format!("embed:resume:{}", digest(&json!(token)));
     let doc = app.store.get(&key).await?.ok_or_else(unauthorized)?;
-    if doc["agent_id"] != id.as_str()
-        || doc["origin"] != origin
-        || doc["expires"].as_u64().unwrap_or(0) <= now()
-    {
+    if doc["origin"] != origin || doc["expires"].as_u64().unwrap_or(0) <= now() {
         return Err(unauthorized());
     }
     let user = doc["user_id"].as_str().ok_or_else(unauthorized)?;
@@ -1126,12 +1124,46 @@ pub(super) async fn resume(
     if account["generation"] != doc["generation"] || !source_valid(&app, &doc).await {
         return Err(unauthorized());
     }
+    if doc["agent_id"] != id.as_str() {
+        join_site_guest(&app, &id, &config, &account).await?;
+    }
     issue(
         &app,
         &json!({"agent_id":id,"origin":origin,"revision":config["revision"],"auth_key":doc["auth_key"],"auth_expires":doc["auth_expires"],"resume_token":token}),
         &account,
     )
     .await
+}
+/// One guest per website (`docs/guest-accounts.md`, "One guest per website"): the guest a
+/// visitor already has on this website, from another agent's widget (the caller matched the
+/// origin), chats with agent `id` too. Only a plain guest moves between agents; a sign-in stays
+/// with the agent the visitor connected it to. `id` must take widget guests in open mode, as for
+/// a new guest, and a guest with no membership of it gets its visitor membership as a new guest
+/// does (a row the visitor left or was removed from stays). Nothing is created, so no new-guest
+/// cap counts it, like an app guest opening another agent's chat.
+async fn join_site_guest(
+    app: &App,
+    id: &str,
+    config: &Value,
+    account: &Value,
+) -> std::result::Result<(), ApiError> {
+    let principal = access::Principal::from_account(account)?;
+    if principal.role != access::Role::Guest
+        || webagent_accounts::is_test_account(account)
+        || config["config"]["guest_access"] != true
+        || registration::mode(app).await? != "public_registered"
+    {
+        return Err(unauthorized());
+    }
+    let user = account["user_id"].as_str().ok_or_else(unauthorized)?;
+    let scoped = admin_agent_view(app, id).await?;
+    let repository = scoped.store.access_repository();
+    if repository.agent_membership(user, id).await?.is_none() {
+        app.store
+            .set_agent_membership(user, id, access::Relationship::Caller, 0)
+            .await?;
+    }
+    Ok(())
 }
 pub(super) async fn redeem(
     State(app): State<App>,
@@ -2528,6 +2560,136 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
         assert!(app.store.get(&key).await.unwrap().is_none());
+    }
+    #[tokio::test]
+    async fn one_guest_per_website_is_shared_by_its_agents() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::admin_agent(&app, "site-agent").await;
+        let admin = json!({"_user_id":"admin"});
+        let both = json!(["https://example.com", "https://other.example"]);
+        for agent in ["shared_default", "site-agent"] {
+            let _ = config_put(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(agent.into()),
+                Json(
+                    json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,
+                    "allowed_origins":both}}),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+        let new_guest = |agent: &str, origin: &str| {
+            guest(
+                State(app.clone()),
+                Path(agent.into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":origin})),
+            )
+        };
+        let resume_with = |agent: &str, origin: &str, token: &str| {
+            resume(
+                State(app.clone()),
+                Path(agent.into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":origin,"resume_token":token})),
+            )
+        };
+        let accounts = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap()
+        };
+        let first = new_guest("shared_default", "https://example.com")
+            .await
+            .unwrap()
+            .0;
+        let token = first["resume_token"].as_str().unwrap().to_owned();
+        let user = first["user"]["user_id"].as_str().unwrap().to_owned();
+        // Same website, another agent: the same guest, now its visitor too; nothing created.
+        let before = accounts().await;
+        let visitor = app.store.live_access(&user, "site-agent").await;
+        assert!(!visitor.is_ok_and(|access| access.admitted()));
+        let joined = resume_with("site-agent", "https://example.com", &token)
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(joined["user"]["user_id"], user.as_str());
+        assert_eq!(joined["resume_token"], token.as_str());
+        assert_eq!(accounts().await, before);
+        assert!(app
+            .store
+            .live_access(&user, "site-agent")
+            .await
+            .unwrap()
+            .admitted());
+        // And back to the first agent with the same token.
+        let back = resume_with("shared_default", "https://example.com", &token)
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(back["user"]["user_id"], user.as_str());
+        // Another website never shares it: the token is refused there, and a guest made there
+        // is a different one.
+        let refused = resume_with("site-agent", "https://other.example", &token)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        let other = new_guest("site-agent", "https://other.example")
+            .await
+            .unwrap()
+            .0;
+        assert_ne!(other["user"]["user_id"], user.as_str());
+        // An agent that takes no widget guests does not take the website's guest either.
+        let _ = config_put(
+            State(app.clone()),
+            Extension(admin),
+            Path("site-agent".into()),
+            Json(
+                json!({"expected_revision":1,"config":{"enabled":true,"guest_access":false,
+                "allowed_origins":both}}),
+            ),
+        )
+        .await
+        .unwrap();
+        let refused = resume_with("site-agent", "https://example.com", &token)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        // A signed-in visitor's token stays with the agent it was connected to.
+        let member = widget_member(&app, "site-member").await;
+        let generation =
+            app.store.account_by_id(&member).await.unwrap().unwrap()["generation"].clone();
+        let signed_in = format!("{}{}", uuid(), uuid());
+        app.store
+            .put(
+                &format!("embed:resume:{}", digest(&json!(signed_in))),
+                &json!({"agent_id":"shared_default","origin":"https://example.com",
+                    "user_id":member,"generation":generation,"credentials":[],
+                    "expires":now()+3600}),
+            )
+            .await
+            .unwrap();
+        let _ = config_put(
+            State(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("site-agent".into()),
+            Json(
+                json!({"expected_revision":2,"config":{"enabled":true,"guest_access":true,
+                "allowed_origins":both}}),
+            ),
+        )
+        .await
+        .unwrap();
+        let refused = resume_with("site-agent", "https://example.com", &signed_in)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
     }
     #[tokio::test]
     async fn trigger_rules_validate_save_by_revision_and_reach_the_descriptor() {

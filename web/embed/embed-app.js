@@ -93,10 +93,15 @@ for (const type of ['input', 'submit']) document.addEventListener(type, () => { 
 
 // A returning visitor's resume token, kept in this widget's own storage (the browser keeps it
 // per website): reloads and other pages of the site reconnect the same guest or sign-in and its
-// chats instead of starting over. Storage can be unavailable; the widget then works per page.
+// chats instead of starting over. A guest's token is also kept for the whole website, so the
+// other agents' widgets on it reconnect the same guest (one guest per website); a sign-in stays
+// with the agent it connected. Storage can be unavailable; the widget then works per page.
 const RESUME_KEY = 'webagent.widget.resume:' + agentId;
-const storedResume = () => { try { return localStorage.getItem(RESUME_KEY) || ''; } catch { return ''; } };
-const keepResume = (token) => { try { if (token) localStorage.setItem(RESUME_KEY, token); else localStorage.removeItem(RESUME_KEY); } catch { /* storage blocked */ } };
+const SITE_GUEST_KEY = 'webagent.widget.guest:' + hostOrigin;
+const RESUME_KEYS = [RESUME_KEY, SITE_GUEST_KEY];
+const readKey = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
+const writeKey = (key, token) => { try { if (token) localStorage.setItem(key, token); else localStorage.removeItem(key); } catch { /* storage blocked */ } };
+const keepResume = (token, guest) => { writeKey(RESUME_KEY, token); if (guest) writeKey(SITE_GUEST_KEY, token); };
 // A random id for this browser on this website, so the server can cap new guests per browser a
 // day; it describes nothing about the device. Without storage no id is sent.
 function browserId() {
@@ -107,22 +112,23 @@ function browserId() {
   } catch { return undefined; }
 }
 
-/** Reconnects from the stored resume token; false (token dropped) when it is no longer valid.
- * Before a chat is open it opens one as `connected` does; later it only swaps the credential, so
- * the conversation on screen stays. */
+/** Reconnects from this agent's resume token, else the website's guest token; false (refused
+ * tokens dropped) when neither is valid. Before a chat is open it opens one as `connected` does;
+ * later it only swaps the credential, so the conversation on screen stays. */
 async function resume() {
-  const token = storedResume();
-  if (!token) return false;
-  try {
-    const value = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/resume', { origin: hostOrigin, resume_token: token });
-    if (root.chatControl) adopt(value);
-    else await connected(value);
-    return true;
-  } catch (error) {
-    // Only a refused token is dropped; a network or rate-limit failure keeps it for next time.
-    if (/authentication required/i.test(error.message)) keepResume('');
-    return false;
+  for (const token of new Set(RESUME_KEYS.map(readKey).filter(Boolean))) {
+    try {
+      const value = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/resume', { origin: hostOrigin, resume_token: token });
+      if (root.chatControl) adopt(value);
+      else await connected(value);
+      return true;
+    } catch (error) {
+      // Only a refused token is dropped; a network or rate-limit failure keeps it for next time.
+      if (!/authentication required/i.test(error.message)) return false;
+      for (const key of RESUME_KEYS) if (readKey(key) === token) writeKey(key, '');
+    }
   }
+  return false;
 }
 
 /** Bearer requests in the shape the chat client expects; a 401 drops the credential. */
@@ -313,7 +319,7 @@ void refresh();
 
 /** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */
 function adopt(value) {
-  if (value.resume_token) keepResume(value.resume_token);
+  if (value.resume_token) keepResume(value.resume_token, value.user?.is_guest === true);
   credential = value.token;
   expires = value.expires_at;
   identity = { ...value.user, is_admin: false };
