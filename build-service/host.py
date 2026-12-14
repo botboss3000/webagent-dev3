@@ -6141,6 +6141,9 @@ class Broker:
             reason="Existing plugin publication verified and source promoted; no effects replayed",
             synchronization=self._sync_report(candidate,candidate,()))
         self._save(job)
+        # A reconciled release closes like any other: commit its paths, then free its claims.
+        if self._closes_itself(job):
+            self._rebuild_closeout(job)
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False}
 
@@ -6361,6 +6364,9 @@ class Broker:
             synchronization=self._sync_report(candidate,candidate,()))
         job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
         self._save(job)
+        # A reconciled release closes like any other: commit its paths, then free its claims.
+        if self._closes_itself(job):
+            self._rebuild_closeout(job)
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False}
 
@@ -6407,6 +6413,9 @@ class Broker:
             synchronization=self._sync_report(candidate,candidate,()))
         job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
         self._save(job)
+        # A reconciled release closes like any other: commit its paths, then free its claims.
+        if self._closes_itself(job):
+            self._rebuild_closeout(job)
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False,"checkout_promotion":"promoted"}
 
@@ -6591,6 +6600,9 @@ class Broker:
                    synchronization=self._sync_report(candidate, candidate, ()))
         job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
         self._save(job)
+        # A reconciled release closes like any other: commit its paths, then free its claims.
+        if self._closes_itself(job):
+            self._rebuild_closeout(job)
         self._start_next()
         return {"job_id": job["job_id"], "status": "completed", "effects_replayed": False,
                 "checkout_promotion": "promoted"}
