@@ -449,7 +449,7 @@
         ]
       },
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 2+). Owners may set a lower number per agent. The administrator level has none."
+      "notes": "Owners may set a lower number per agent (New guests per day), counting app and widget guests. The administrator level has none."
     },
     {
       "id": "access.tier.owner_limits.guest_retention_days",
@@ -503,7 +503,7 @@
       "min": 1,
       "max": 100000,
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 2+). Replaces widget_guests_per_address_per_day once step 2 merges them."
+      "notes": "Counts app and widget guests together."
     },
     {
       "id": "access.request_limits.guests_per_browser_per_day",
@@ -527,7 +527,7 @@
       "min": 1,
       "max": 100000,
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 2+). Raise it during testing."
+      "notes": "A random first-party id (app cookie, widget storage), not a fingerprint. Raise it during testing."
     },
     {
       "id": "access.request_limits.app_guests_per_day",
@@ -551,7 +551,7 @@
       "min": 1,
       "max": 100000,
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 2+). Guests of other owners' agents count against that agent only."
+      "notes": "Counts guests of administrators' agents, the onboarding agent included; guests of other owners' agents count against that agent only."
     },
     {
       "id": "access.request_limits.guest_log_days",

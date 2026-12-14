@@ -364,6 +364,64 @@ async fn agent_owner_tier(
     };
     Ok((owner, tier))
 }
+/// The guest rules of `agent` for a new guest (`docs/person-limits.md`, "Guest limits"), shared
+/// by the app and its widgets: the owner's tier ceiling (none on an administrator's agent), the
+/// agent's own New guests per day, and whether it is an administrator's agent. `None` when the
+/// agent takes no new guests: unknown or not active, an unreadable owner tier, or (for an app
+/// link, `app_link`) Member access that does not open app chats to signed-out visitors.
+pub(crate) async fn guest_target(
+    app: &App,
+    agent: &str,
+    app_link: bool,
+) -> std::result::Result<Option<webagent_accounts::GuestTarget>, ApiError> {
+    let scoped = match admin_agent_view(app, agent).await {
+        Ok(scoped) => scoped,
+        Err(ApiError(StatusCode::NOT_FOUND, _)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_optional(&scoped.store.agent_pool)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if status.as_deref() != Some("active") {
+        return Ok(None);
+    }
+    let Some(tier) = agent_owner_tier(app, agent).await?.1 else {
+        return Ok(None);
+    };
+    if app_link {
+        // The rule `membership_from` applies to a signed-out visitor's app chat.
+        let policy = scoped
+            .store
+            .access_repository()
+            .member_access(agent)
+            .await?;
+        if !(policy.visitor_access
+            && (agent == "shared_default" || policy.share_link)
+            && tier.owner_limits.allows_public_visitors())
+        {
+            return Ok(None);
+        }
+    }
+    let administrator = tier.id == access::ADMINISTRATOR_TIER;
+    let own_cap = scoped
+        .store
+        .get(&format!("agent:{agent}:embed"))
+        .await?
+        .and_then(|value| value["config"]["new_guests_per_day"].as_u64())
+        .and_then(|cap| u32::try_from(cap).ok());
+    Ok(Some(webagent_accounts::GuestTarget {
+        agent: agent.to_owned(),
+        tier_ceiling: if administrator {
+            None
+        } else {
+            tier.owner_limits.new_guests_per_agent_per_day
+        },
+        own_cap,
+        app_wide: administrator,
+    }))
+}
 /// Refuses a public widget route while the agent owner's widgets are paused.
 async fn widget_serves(app: &App, agent: &str) -> std::result::Result<(), ApiError> {
     let (owner, tier) = agent_owner_tier(app, agent).await?;
@@ -1074,16 +1132,20 @@ pub(super) async fn guest(
     widget_serves(&app, &id).await?;
     let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
     rate(&app, &id, client, "guest").await?;
-    // Widget guests have their own daily caps (per address group, per agent), so a busy or
-    // abused widget never pauses the app's sign-up.
-    let agent_cap = config["config"]["new_guests_per_day"]
-        .as_u64()
-        .and_then(|cap| u32::try_from(cap).ok());
-    if !crate::request_limits::widget_guest_admitted(&app, &id, client, agent_cap).await {
-        return Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "This chat is not taking new guests right now; try again tomorrow".into(),
-        ));
+    // The same admission as the app's guests: the agent's daily cap, then the app's
+    // protections (per address group, per browser id the widget keeps, app-wide total).
+    let target = guest_target(&app, &id, false).await?.ok_or_else(denied)?;
+    let limits = webagent_accounts::RequestLimits::from_policy(&app.store.read_access_policy()?)?;
+    let browser = body["browser_id"]
+        .as_str()
+        .filter(|id| webagent_accounts::valid_browser_id(id));
+    if let Err(refusal) = app
+        .login_attempts
+        .admit_guest(&limits, &target, client, browser, now())
+        .await
+    {
+        let (status, message) = refusal.answer();
+        return Err(ApiError(status, message.into()));
     }
     let account = app.store.create_guest_account().await?;
     let user = account["user_id"].as_str().ok_or_else(denied)?;
@@ -1447,9 +1509,15 @@ mod tests {
     fn only_the_apps_own_origin_skips_the_widget_allow_list() {
         let public = "https://dev.webagent.live";
         assert!(is_app_origin("https://dev.webagent.live", public));
-        assert!(is_app_origin("https://dev.webagent.live", "https://dev.webagent.live/"));
+        assert!(is_app_origin(
+            "https://dev.webagent.live",
+            "https://dev.webagent.live/"
+        ));
         assert!(!is_app_origin("https://evil.example", public));
-        assert!(!is_app_origin("https://dev.webagent.live.evil.example", public));
+        assert!(!is_app_origin(
+            "https://dev.webagent.live.evil.example",
+            public
+        ));
         assert!(!is_app_origin("http://dev.webagent.live", public));
         assert!(!is_app_origin("", ""));
     }
@@ -2291,7 +2359,7 @@ mod tests {
         // A script that sends no Origin header gets no guest.
         let refused = new_guest(HeaderMap::new()).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
-        // The app's sign-up cap being used up does not stop widget guests.
+        // The app's sign-up cap being used up does not stop guests.
         let mut used = 0;
         while crate::request_limits::new_account_admitted(&app).await {
             used += 1;
@@ -2301,9 +2369,28 @@ mod tests {
         let token = first["resume_token"].as_str().unwrap().to_owned();
         assert_eq!(token.len(), 72);
         let _second = new_guest(widget_page()).await.unwrap();
-        // The agent's own cap of two new guests a day is used.
+        // The agent's own cap of two new guests a day is used, for its widget and its app
+        // visitors alike, and a refused visitor gets no account.
+        let accounts = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap()
+        };
+        let before = accounts().await;
         let refused = new_guest(widget_page()).await.unwrap_err();
-        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(refused.1, "This agent is busy, try later");
+        let refused = registration::guest_login(
+            State(app.clone()),
+            None,
+            HeaderMap::new(),
+            Json(json!({"agent":"shared_default"})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(accounts().await, before);
         // Saving the settings ends live credentials but not resume tokens.
         let _ = config_put(
             State(app.clone()),

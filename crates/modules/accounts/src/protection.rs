@@ -22,6 +22,30 @@ pub fn session_token(headers: &axum::http::HeaderMap) -> &str {
         .find_map(|v| v.trim().strip_prefix("v3_session="))
         .unwrap_or("")
 }
+/// Seconds the browser id cookie lasts: 400 days, the longest lifetime browsers keep.
+const BROWSER_COOKIE_SECONDS: u64 = 400 * 86_400;
+/// Whether `id` has the browser id's shape: a random UUID in its hyphenated form.
+pub fn valid_browser_id(id: &str) -> bool {
+    id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()
+}
+/// The browser id from the first-party `v3_browser` cookie, when it is well formed. The app sets
+/// it to a random id on a browser's first guest so the per-browser daily guest cap can count
+/// that browser; it says nothing about the device.
+pub fn browser_id(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())?
+        .split(';')
+        .find_map(|v| v.trim().strip_prefix("v3_browser="))
+        .filter(|id| valid_browser_id(id))
+}
+/// The `v3_browser` cookie that keeps `id` in this browser.
+pub fn browser_cookie(id: &str, secure: bool) -> String {
+    format!(
+        "v3_browser={id}; HttpOnly; SameSite=Lax; Path=/; Max-Age={BROWSER_COOKIE_SECONDS}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -37,6 +61,20 @@ mod tests {
         assert!(valid_csrf("POST", "csrf", Some("csrf")));
         assert!(session_cookie("token", 600, true).ends_with("; Secure"));
         assert!(session_cookie("token", 600, false).contains("HttpOnly; SameSite=Strict"));
+    }
+    #[test]
+    fn browser_id_reads_only_a_well_formed_cookie() {
+        let id = "0b6f7c1e-4d2a-4c8e-9f3b-2a1d5e6c7b80";
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "cookie",
+            format!("v3_session=x; v3_browser={id}").parse().unwrap(),
+        );
+        assert_eq!(browser_id(&headers), Some(id));
+        headers.insert("cookie", "v3_browser=not-an-id".parse().unwrap());
+        assert_eq!(browser_id(&headers), None);
+        assert!(browser_cookie(id, true).ends_with("; Secure"));
+        assert!(browser_cookie(id, false).starts_with(&format!("v3_browser={id}; HttpOnly")));
     }
     #[test]
     fn session_cookie_parser_keeps_first_exact_name_and_rejects_invalid_header_text() {

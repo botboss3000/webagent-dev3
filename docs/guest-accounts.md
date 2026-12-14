@@ -11,7 +11,9 @@ the app's guests; website widget guests have their own caps and Origin rules
 
 In open registration mode (`public_registered`) the app boots signed out and the chat shell creates
 the guest on the first message (`chat/session/session.js`, `crates/modules/accounts/src/repository.rs`
-`create_guest_account`). The app does not show a full-page sign-in in this mode; restricted mode
+`create_guest_account`). The sign-in (`POST /auth/guest-login`) names the agent the visitor is about to
+chat with (`{"agent": …}`, default `shared_default`), and the guest is admitted under that agent's
+rules before anything is created ("Admission" below). The app does not show a full-page sign-in in this mode; restricted mode
 (`admin_approval`) keeps the sign-in page and creates no guest.
 
 A new guest id is a plain UUID like any account's (`create_guest`). Test personas are the exception:
@@ -60,28 +62,54 @@ the second press submits. The warning is shown in sign-in mode only and does not
 
 - Upgrades never apply to test personas, to guests whose session generation is stale, or in
   restricted mode.
-- A guest that reached the daily guest cap is offered Create account instead of more messages
-  (`chat/session/session.js`, `v3-guest-cap`), which is the upgrade path above.
+- A visitor refused by the app's own daily guest caps (429) is offered Create account instead
+  (`chat/session/session.js`, `v3-guest-cap`), which is the upgrade path above. An agent at its own
+  cap (503) only says "This agent is busy, try later".
 
-## Limits and retention (Planned, guest limits plan step 2+)
+## Admission
 
-**Planned (not enforced yet; guest limits plan step 2+).** The settings exist in
-`config/access/policy.json` (`request_limits` and the Free and Plus `owner_limits`) and parse and
-validate today, but guest creation does not read them yet; the 50 a day `new_accounts_per_day`
-cap still counts guests and the sign-in cookie is still the fixed 30 days. The values and what
-they will do are in `docs/person-limits.md` ("Guest limits and retention"); the agreed design is
-`work/guest-limits/design.md`. In short, once built:
+App guests and website widget guests go through one admission (`LoginAttempts::admit_guest` in
+`crates/modules/accounts/src/throttling.rs`; the agent's rules come from `guest_target` in
+`src/api/embed.rs`). It runs before the account is created, so a refused visitor gets no account,
+and it spends nothing of the daily sign-up cap (`new_accounts_per_day` counts registered accounts
+only). A returning guest whose cookie still names it creates nothing and is not counted.
 
-- Each agent admits `new_guests_per_agent_per_day` new guests a day (Free 10, Plus 200) for the
-  app and widgets alike; the app also caps guests per address (20), per browser id (5) and
-  in total (500) a day, and a refused visitor sees "This agent is busy, try later" with no
-  account created.
+1. The existing per-minute limit (`per_address_per_minute.guest`, and the widget's 30 a minute).
+2. The agent must take guests: active, an owner tier that reads, and for an app link Member access
+   open to signed-out visitors (Visitor access on, and the onboarding agent or Share link); a
+   widget needs its own "Allow guest chat" and allowed website. Otherwise 403.
+3. The agent's daily cap (`docs/person-limits.md`, "Guest limits"). At it the visitor gets 503
+   "This agent is busy, try later", in the app chat and the widget, phone and desktop alike.
+4. App protection, all per day: the client address group (`guests_per_address_per_day`), the
+   browser id (`guests_per_browser_per_day`) and, for guests of an administrator's agent (the
+   onboarding agent included), the app-wide total (`app_guests_per_day`). Guests of another owner's
+   agent never count toward the app-wide total, so app protection never holds an agent below its
+   own allowance. A refusal is 429 with its own message.
+
+The browser id is random and first-party, never a fingerprint: the app keeps it in the `v3_browser`
+cookie (HttpOnly, 400 days, set with a browser's first guest), the widget in its own `localStorage`
+(`webagent.widget.browser`, sent as `browser_id`). Without one only the address counts. Counts live
+in process memory, like the other request limits, so a restart clears them.
+
+## Retention and creation log (Planned, guest limits plan steps 4–6)
+
+**Planned (not built yet).** The settings exist in `config/access/policy.json` and validate, but
+nothing reads them yet; the guest sign-in cookie is still the fixed 30 days. Design:
+`work/guest-limits/design.md`; values in `docs/person-limits.md`.
+
 - A guest account exists only after a first message. Guest chats are kept for the owner's
   `guest_retention_days` (Free 30, Plus 365) rolling from last use; a guest with no chat follows
   `default_guest_retention_days` (30), which also sets how long the guest stays signed in.
 - The guest creation log keeps detail for `guest_log_days` (90), then daily counts only.
 
 ## Tests
+
+Admission: `throttling.rs` tests each cap (agent, address, browser, app-wide) and that a refusal
+counts nothing; `src/api/accounts/registration.rs`
+`app_guests_follow_their_agents_rules_and_refused_visitors_get_no_account` and `src/api/embed.rs`
+`widget_guests_resume_and_have_their_own_daily_caps` check the routes, the shared agent count and
+that refused visitors get no account. `web/shell/signed-out-open.browser.test.mjs` shows the busy
+message at phone and desktop width.
 
 `crates/modules/accounts/src/tests.rs` covers the seven server cases: a new guest id is plain and the
 anonymous tier is the marker, an open-mode sign-up upgrades in place (same id, user role, Free tier,

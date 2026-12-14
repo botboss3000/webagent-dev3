@@ -1,8 +1,8 @@
 use super::*;
+use crate::api::Host;
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use serde_json::json;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use crate::api::Host;
 use std::sync::atomic::{AtomicU64, Ordering};
 struct Codec {
     cipher: Aes256Gcm,
@@ -271,7 +271,10 @@ async fn new_guest_ids_are_plain_and_the_anonymous_tier_marks_a_guest() {
         })
         .await
         .unwrap();
-    assert!(test_guest["user_id"].as_str().unwrap().starts_with("guest_"));
+    assert!(test_guest["user_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("guest_"));
     assert!(crate::is_test_account(&test_guest));
 }
 #[tokio::test]
@@ -280,7 +283,9 @@ async fn open_sign_up_upgrades_the_guest_in_place() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -323,7 +328,10 @@ async fn open_sign_up_upgrades_the_guest_in_place() {
     assert_eq!(account["role"], "user");
     assert_eq!(account["tier_id"], "free");
     assert_eq!(account["access_revision"], 2);
-    assert_ne!(account["generation"].as_str(), Some(guest_generation.as_str()));
+    assert_ne!(
+        account["generation"].as_str(),
+        Some(guest_generation.as_str())
+    );
     assert!(r
         .authenticate_session(&session.token, 100, RegistrationMode::Open)
         .await
@@ -336,7 +344,9 @@ async fn an_upgrade_does_not_spend_a_new_account_charge() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -366,7 +376,11 @@ async fn an_upgrade_does_not_spend_a_new_account_charge() {
     .await
     .unwrap();
     // The one daily new-account slot is still free: the upgrade did not use it.
-    assert!(attempts.hit_shared("new_accounts".into(), 1, 86_400, 100).await);
+    assert!(
+        attempts
+            .hit_shared("new_accounts".into(), 1, 86_400, 100)
+            .await
+    );
 }
 #[tokio::test]
 async fn a_taken_username_is_refused_with_conflict_and_the_guest_stays() {
@@ -376,7 +390,9 @@ async fn a_taken_username_is_refused_with_conflict_and_the_guest_stays() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -418,7 +434,9 @@ async fn a_stale_guest_session_is_not_upgraded() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -437,7 +455,14 @@ async fn a_stale_guest_session_is_not_upgraded() {
     let guest_id = guest["user_id"].as_str().unwrap().to_owned();
     let identity = crate::identity(&guest).unwrap();
     let stale = r
-        .issue_versioned_session(&identity, "stale-generation", 100, "Test browser", 86_400, None)
+        .issue_versioned_session(
+            &identity,
+            "stale-generation",
+            100,
+            "Test browser",
+            86_400,
+            None,
+        )
         .await
         .unwrap();
     crate::registration_api::register(
@@ -451,7 +476,11 @@ async fn a_stale_guest_session_is_not_upgraded() {
     )
     .await
     .unwrap();
-    let created = r.account_by_username("stale-member").await.unwrap().unwrap();
+    let created = r
+        .account_by_username("stale-member")
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(created["user_id"].as_str(), Some(guest_id.as_str()));
     let still = r.account_state(&guest_id).await.unwrap().unwrap();
     assert_eq!(still["role"], "guest");
@@ -462,7 +491,9 @@ async fn a_test_guest_is_never_upgraded() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -514,7 +545,9 @@ async fn restricted_sign_up_still_creates_a_pending_account() {
     let r = f.repo();
     let host = AuthHost::new(&f);
     let attempts = LoginAttempts::default();
-    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
     host.create_administrator("root", &hash, "initial")
         .await
         .unwrap();
@@ -996,6 +1029,15 @@ async fn invalid_duration_cannot_overflow_or_issue_a_session() {
     );
 }
 
+/// The onboarding agent's guest rules, as the app resolves them for a new guest.
+fn onboarding_target() -> crate::GuestTarget {
+    crate::GuestTarget {
+        agent: "shared_default".into(),
+        tier_ceiling: None,
+        own_cap: None,
+        app_wide: true,
+    }
+}
 fn fixture_user_access() -> InitialAccess<'static> {
     InitialAccess {
         role: "user",
@@ -1663,6 +1705,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             now: 100,
             client: std::net::IpAddr::from([127, 0, 0, 1]),
         },
+        Some(onboarding_target()),
     )
     .await
     .unwrap();
@@ -1683,6 +1726,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             now: 100,
             client: std::net::IpAddr::from([127, 0, 0, 1]),
         },
+        Some(onboarding_target()),
     )
     .await
     .unwrap();
@@ -1715,7 +1759,8 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             crate::AdmissionContext {
                 now: 100,
                 client: std::net::IpAddr::from([127, 0, 0, 1])
-            }
+            },
+            Some(onboarding_target())
         )
         .await,
         Err(Error::Public(StatusCode::CONFLICT, _))
@@ -1746,7 +1791,8 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             crate::AdmissionContext {
                 now: 100,
                 client: std::net::IpAddr::from([127, 0, 0, 1])
-            }
+            },
+            Some(onboarding_target())
         )
         .await,
         Err(Error::Public(StatusCode::FORBIDDEN, _))

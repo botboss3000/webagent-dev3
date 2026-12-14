@@ -46,18 +46,19 @@ function loadScript(src) {
 
 const OPEN_WAIT_MS = 8000;
 
-// Signs a signed-out visitor in as a guest before their first message (open registration only),
-// as the widget does; later sends skip it. The daily new-account cap answers with its own reason.
-async function signInAsGuest() {
+// Signs a signed-out visitor in as a guest of `agentId` before their first message (open
+// registration only), as the widget does; later sends skip it. Refusals carry the server's reason:
+// an agent at its own daily guest cap answers 503 ("This agent is busy, try later").
+async function signInAsGuest(agentId) {
   if (!window.__webagentSignedOut) return;
   const response = await fetch('/api/v3/auth/guest-login', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' }, body: '{}',
+    headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' }, body: JSON.stringify({ agent: agentId }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = data.error || data.message || `Could not start a guest chat (${response.status}).`;
-    // At the daily cap the shell opens the sidebar's account section on Create account.
+    // At the app's own daily guest caps the shell opens the sidebar's account section on Create account.
     if (response.status === 429) window.dispatchEvent(new CustomEvent('v3-guest-cap'));
     throw Error(response.status === 429 ? `${reason} Create an account in the sidebar to chat now.` : reason);
   }
@@ -99,7 +100,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     await Promise.all(LIBRARIES.map(loadScript));
     delete surface.dataset.session;
     transcript.showTranscript([]);
-    return armNewSession({ surface, composer, agentId, request, before: signInAsGuest,
+    return armNewSession({ surface, composer, agentId, request, before: () => signInAsGuest(agentId),
       attach: (item) => surface.attachChat(item), note: (message) => transcript.showStatus(message) });
   }
   await Promise.all(LIBRARIES.map(loadScript));

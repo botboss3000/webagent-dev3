@@ -79,6 +79,15 @@ for (const type of ['input', 'submit']) document.addEventListener(type, () => { 
 const RESUME_KEY = 'webagent.widget.resume:' + agentId;
 const storedResume = () => { try { return localStorage.getItem(RESUME_KEY) || ''; } catch { return ''; } };
 const keepResume = (token) => { try { if (token) localStorage.setItem(RESUME_KEY, token); else localStorage.removeItem(RESUME_KEY); } catch { /* storage blocked */ } };
+// A random id for this browser on this website, so the server can cap new guests per browser a
+// day; it describes nothing about the device. Without storage no id is sent.
+function browserId() {
+  try {
+    let id = localStorage.getItem('webagent.widget.browser');
+    if (!id) { id = crypto.randomUUID(); localStorage.setItem('webagent.widget.browser', id); }
+    return id;
+  } catch { return undefined; }
+}
 
 /** Reconnects from the stored resume token; false (token dropped) when it is no longer valid.
  * Before a chat is open it opens one as `connected` does; later it only swaps the credential, so
@@ -314,7 +323,7 @@ async function connected(value) {
 async function guest() {
   if (authBusy) throw Error('Connection is pending');
   authBusy = true;
-  try { await connected(await publicRequest('/embed/' + encodeURIComponent(agentId) + '/guest', { origin: hostOrigin })); }
+  try { await connected(await publicRequest('/embed/' + encodeURIComponent(agentId) + '/guest', { origin: hostOrigin, browser_id: browserId() })); }
   finally { authBusy = false; }
 }
 

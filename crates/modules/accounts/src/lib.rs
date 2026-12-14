@@ -161,7 +161,10 @@ pub use authentication::{
 pub use sessions::{session_key, AgentBrowserBinding, IssuedSession};
 pub use sessions::{AuthenticatedSession, RegistrationMode};
 mod protection;
-pub use protection::{session_cookie, session_token, valid_csrf, valid_origin};
+pub use protection::{
+    browser_cookie, browser_id, session_cookie, session_token, valid_browser_id, valid_csrf,
+    valid_origin,
+};
 
 mod bootstrap;
 
@@ -203,7 +206,8 @@ pub use proxy_trust::{trust_settings, LIVE_AUTHENTICATION, PROOF_HASH};
 mod throttling;
 pub use throttling::{
     client_group, client_ip, AccountSlowdown, AddressBackoff, AddressLimits, Admission,
-    AdmissionContext, LoginAttempts, LoginGate, LoginProtection, Recent, RequestLimits, UserLimits,
+    AdmissionContext, GuestRefusal, GuestTarget, LoginAttempts, LoginGate, LoginProtection, Recent,
+    RequestLimits, UserLimits,
 };
 
 /// Apply one minimum to every password-creation path; the byte cap bounds hashing input.

@@ -43,11 +43,20 @@ pub(crate) async fn register(
     .await
     .map_err(Into::into)
 }
+/// The app's guest sign-in. The body names the agent the visitor is about to chat with
+/// (`agent`, default the onboarding agent), whose guest rules a new guest is admitted under.
 pub(crate) async fn guest_login(
     State(app): State<App>,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
+    Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let agent = match &body["agent"] {
+        Value::Null => "shared_default",
+        Value::String(agent) if agent.len() <= 128 => agent.as_str(),
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
+    };
+    let target = crate::api::embed::guest_target(&app, agent, true).await?;
     webagent_accounts::registration_api::guest_login(
         &app.store.accounts_repository(),
         &app,
@@ -58,6 +67,7 @@ pub(crate) async fn guest_login(
             now: now(),
             client: crate::account_authentication::throttle_client(&app, peer, &headers)?,
         },
+        target,
     )
     .await
     .map_err(Into::into)
@@ -114,11 +124,13 @@ mod tests {
     #[tokio::test]
     async fn guest_cookie_rotates_and_policy_revokes_runtime_access() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        assert!(guest_login(State(app.clone()), None, HeaderMap::new())
-            .await
-            .is_err());
+        assert!(
+            guest_login(State(app.clone()), None, HeaderMap::new(), Json(json!({})))
+                .await
+                .is_err()
+        );
         app.store.set_registration_policy("open").unwrap();
-        let response = guest_login(State(app.clone()), None, HeaderMap::new())
+        let response = guest_login(State(app.clone()), None, HeaderMap::new(), Json(json!({})))
             .await
             .unwrap();
         let cookie = response.headers()["set-cookie"]
@@ -155,7 +167,7 @@ mod tests {
         .is_err());
         let mut headers = HeaderMap::new();
         headers.insert("cookie", HeaderValue::from_str(&cookie).unwrap());
-        let rotated = guest_login(State(app.clone()), None, headers)
+        let rotated = guest_login(State(app.clone()), None, headers, Json(json!({})))
             .await
             .unwrap();
         let next = rotated.headers()["set-cookie"]
@@ -178,6 +190,117 @@ mod tests {
         assert_eq!(next_doc["user_id"], id);
         app.store.set_registration_policy("restricted").unwrap();
         assert!(app.store.live_access(id, "shared_default").await.is_err());
+    }
+    /// Accounts stored, guests included.
+    async fn accounts(app: &App) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM user_accounts")
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap()
+    }
+    /// A guest sign-in from a browser without a guest, for `agent` with `browser`'s id cookie.
+    async fn new_guest(
+        app: &App,
+        agent: Value,
+        browser: Option<&str>,
+    ) -> std::result::Result<Response, ApiError> {
+        let mut headers = HeaderMap::new();
+        if let Some(id) = browser {
+            let cookie = HeaderValue::from_str(&format!("v3_browser={id}")).unwrap();
+            headers.insert("cookie", cookie);
+        }
+        guest_login(
+            State(app.clone()),
+            None,
+            headers,
+            Json(json!({"agent":agent})),
+        )
+        .await
+    }
+    #[tokio::test]
+    async fn app_guests_follow_their_agents_rules_and_refused_visitors_get_no_account() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        // Guests no longer spend the daily sign-up cap: fill it first.
+        let mut used = 0;
+        while crate::request_limits::new_account_admitted(&app).await {
+            used += 1;
+            assert!(used < 1000, "the daily new-account cap never filled");
+        }
+        let before = accounts(&app).await;
+        // An unknown agent takes no guests; a malformed one is refused outright.
+        let refused = new_guest(&app, json!("no-such-agent"), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        let refused = new_guest(&app, json!(7), None).await.err().unwrap();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert_eq!(accounts(&app).await, before);
+        // A new browser gets its id cookie with its guest; five guests a day per browser id.
+        let first = new_guest(&app, Value::Null, None).await.unwrap();
+        let cookies: Vec<_> = first.headers().get_all("set-cookie").iter().collect();
+        let browser = cookies
+            .iter()
+            .find_map(|c| c.to_str().unwrap().strip_prefix("v3_browser="))
+            .and_then(|c| c.split(';').next())
+            .unwrap()
+            .to_owned();
+        assert!(webagent_accounts::valid_browser_id(&browser));
+        for _ in 0..4 {
+            new_guest(&app, json!("shared_default"), Some(&browser))
+                .await
+                .unwrap();
+        }
+        let refused = new_guest(&app, json!("shared_default"), Some(&browser))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(accounts(&app).await, before + 5);
+        // The agent's own New guests per day applies to app visitors too: busy after 8.
+        // (Saved as the widget settings page does: the agent's own setting lives there.)
+        app.store
+            .for_agent("shared_default")
+            .await
+            .unwrap()
+            .put(
+                "agent:shared_default:embed",
+                &json!({"revision":1,"config":{"enabled":false,"guest_access":false,
+                    "allowed_origins":[],"new_guests_per_day":8}}),
+            )
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            new_guest(&app, json!("shared_default"), None)
+                .await
+                .unwrap();
+        }
+        let busy = new_guest(&app, json!("shared_default"), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(busy.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(busy.1, "This agent is busy, try later");
+        assert_eq!(accounts(&app).await, before + 8);
+        // Member access closed to visitors: no guest for that agent.
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+            .bind("shared_default")
+            .fetch_one(&store.agent_pool)
+            .await
+            .unwrap();
+        let mut metadata = store.unseal_agent(&raw).unwrap();
+        metadata["member_access"]["visitor_access"] = json!(false);
+        sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
+            .bind(store.seal_agent(&metadata).unwrap())
+            .bind("shared_default")
+            .execute(&store.agent_pool)
+            .await
+            .unwrap();
+        let refused = new_guest(&app, Value::Null, None).await.err().unwrap();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(accounts(&app).await, before + 8);
     }
     #[tokio::test]
     async fn registration_defaults_pending_and_never_grants_admin() {

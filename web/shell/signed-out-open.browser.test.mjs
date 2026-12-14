@@ -15,6 +15,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const apiCalls = [];
 let guest = false;
+const guestBodies = [];
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -23,7 +24,15 @@ const server = createServer(async (request, response) => {
     apiCalls.push(`${request.method} ${url.pathname}`);
     if (url.pathname === '/api/v3/auth/setup-status') return json(200, { initialized: true });
     if (url.pathname === '/api/v3/auth/access-mode') return json(200, { access_mode: 'public_registered', guest_access: true, onboarding_agent: 'shared_default' });
-    if (url.pathname === '/api/v3/auth/guest-login') { guest = true; return json(200, { ok: true }); }
+    if (url.pathname === '/api/v3/auth/guest-login') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      guestBodies.push(JSON.parse(body || '{}'));
+      // An agent at its own daily guest cap: the server's busy answer.
+      if (guestBodies.at(-1).agent === 'agent-busy') return json(503, { error: 'This agent is busy, try later' });
+      guest = true;
+      return json(200, { ok: true });
+    }
     if (url.pathname === '/api/v3/auth/me') return guest ? json(200, { user: 'guest-1', role: 'guest', csrf_token: 't' }) : json(401, { error: 'Sign in required' });
     return json(401, { error: 'Sign in required' });
   }
@@ -95,6 +104,29 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     // The sidebar refreshes for the new guest without a reload.
     await page.waitForFunction(() => document.getElementById('account-role')?.textContent === 'Guest account');
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/guest-login').length, 1, 'the first send makes one guest');
+    await page.close();
+  });
+}
+
+// An agent at its daily guest cap: the first send shows the server's busy message in the chat, makes
+// no guest and does not open Create account (that is for the app's own caps).
+for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
+  test(`a busy agent's first send says "This agent is busy, try later" at ${viewport.name} width`, async () => {
+    guest = false;
+    guestBodies.length = 0;
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(8000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-busy`);
+    await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    await page.evaluate(() => window.addEventListener('v3-guest-cap', () => { window.__guestCap = true; }));
+    const field = page.locator('.composer-input:visible').first();
+    await field.fill('Hello');
+    await page.locator('.composer-btn-send:visible').first().click();
+    await page.getByText('This agent is busy, try later').first().waitFor({ state: 'visible' });
+    assert.deepEqual(guestBodies, [{ agent: 'agent-busy' }], 'the guest sign-in names the agent');
+    assert.equal(await page.evaluate(() => window.__webagentSignedOut !== null), true, 'no guest was made');
+    assert.equal(await page.evaluate(() => window.__guestCap === true), false, 'Create account is not opened');
+    assert.equal(await field.inputValue(), 'Hello', 'the message stays in the composer');
     await page.close();
   });
 }

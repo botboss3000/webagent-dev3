@@ -237,6 +237,10 @@ pub async fn register<C: RecordCodec, H: Host>(
         .insert("cache-control", HeaderValue::from_static("no-store"));
     Ok(response)
 }
+/// Signs the browser in as a guest: the guest its cookie still names, or a new one for
+/// `target`, the agent the visitor is about to chat with (`None`: that agent takes no new
+/// guests). A new guest is admitted before anything is created, so a refused visitor gets no
+/// account; it spends none of the daily sign-up cap (`new_accounts_per_day`).
 pub async fn guest_login<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
     host: &H,
@@ -244,6 +248,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     headers: &HeaderMap,
     secure: bool,
     request: crate::AdmissionContext,
+    target: Option<crate::GuestTarget>,
 ) -> Result<Response, Error> {
     let crate::AdmissionContext { now, client } = request;
     origin(headers, secure)?;
@@ -259,6 +264,8 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     }
     let old_token = crate::session_token(headers);
     let mut recovered = None;
+    // A browser's first guest gets a random browser id, counted against the per-browser cap.
+    let mut new_browser = None;
     if old_token.len() == 36 {
         if let Some(doc) = repo.auth_document(old_token).await? {
             if doc["expires"].as_u64().unwrap_or(0) > now {
@@ -293,20 +300,22 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
                 "Try again in one minute".into(),
             ));
         }
-        if !attempts
-            .hit_shared(
-                "new_accounts".into(),
-                limits.new_accounts_per_day,
-                86_400,
-                now,
+        let target = target.ok_or_else(|| {
+            Error::Public(
+                StatusCode::FORBIDDEN,
+                "This agent does not take guests; sign in to chat".into(),
             )
+        })?;
+        let browser = crate::browser_id(headers)
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+        attempts
+            .admit_guest(&limits, &target, client, Some(&browser), now)
             .await
-        {
-            return Err(Error::Public(
-                StatusCode::TOO_MANY_REQUESTS,
-                "New accounts are paused for today; try again tomorrow".into(),
-            ));
-        }
+            .map_err(|refusal| {
+                let (status, message) = refusal.answer();
+                Error::Public(status, message.into())
+            })?;
+        new_browser = Some(browser);
         repo.create_guest_account(host.initial_guest_access())
             .await?
     };
@@ -329,5 +338,12 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
         HeaderValue::from_str(&crate::session_cookie(&session.token, duration, secure))
             .map_err(|_| bad("Guest session unavailable"))?,
     );
+    if let Some(browser) = new_browser {
+        response.headers_mut().append(
+            "set-cookie",
+            HeaderValue::from_str(&crate::browser_cookie(&browser, secure))
+                .map_err(|_| bad("Guest session unavailable"))?,
+        );
+    }
     Ok(response)
 }
