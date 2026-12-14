@@ -29,6 +29,10 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   element.append(content);
   // Pressing inside the panel must not pull focus from the field it was opened beside (a phone's keyboard stays up).
   element.addEventListener('mousedown', (event) => event.preventDefault());
+  // A menu at the pointer keeps to the element it was opened over: an embedded widget grows its
+  // frame for the panel (web/embed/embed-app.js) and the chat moves inside it.
+  const under = point ? document.elementFromPoint(point.x, point.y) : null;
+  const opened = under?.getBoundingClientRect();
   document.body.append(element);
 
   // Layout size, not the rendered box: the closed state is scaled to 96%, which would place a
@@ -38,8 +42,10 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   const place = () => {
   const box = { width: element.offsetWidth, height: element.offsetHeight };
   if (mode === 'point') {
-    element.style.left = `${clamp(point.x, box.width, window.innerWidth)}px`;
-    element.style.top = `${clamp(point.y, box.height, window.innerHeight)}px`;
+    const now = under?.isConnected ? under.getBoundingClientRect() : opened;
+    const x = point.x + (now ? now.left - opened.left : 0), y = point.y + (now ? now.top - opened.top : 0);
+    element.style.left = `${clamp(x, box.width, window.innerWidth)}px`;
+    element.style.top = `${clamp(y, box.height, window.innerHeight)}px`;
     element.style.transformOrigin = 'top left';
   } else {
     const rect = anchor.getBoundingClientRect();
