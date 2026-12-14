@@ -67,6 +67,8 @@
   },
   "widget": {
     "chat_is": "embed",
-    "narrow_follows_mobile": false
+    "narrow_follows_mobile": false,
+    "surface": { "radius_px": 33 },
+    "surround": { "clip": true }
   }
 }

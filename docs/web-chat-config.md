@@ -71,8 +71,7 @@ pill's corner arc sits 34 px from the edges and the two arcs are concentric to w
 composer's `margin_px` (`[0, 8, 8, 8]` in `chat-footer.json`) leaves the same 8 px below it. Both
 numbers are fixed in the config, so a mount with different control sizes keeps the configured card
 radius. The
-widget keeps the plain frame
-and no surround, so the widget window shows through. Agents override any of these per layout
+widget keeps the plain frame but now has a 33 px clipped corner radius, so its content is clipped to rounded corners; the widget window still shows through the transparent surround. Agents override any of these per layout
 (Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
 `frame.<layer>.surround.background` / `.clip`).
 The header and the composer sit on the card absolutely, so they would ignore its padding. The
