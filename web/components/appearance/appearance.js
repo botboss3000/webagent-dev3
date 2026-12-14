@@ -99,7 +99,7 @@ const HIGHLIGHTS = {
 };
 
 // A surface's own shadow list: hard offsets, soft drops and thin rings, drawn in order.
-function shadowList(shadows) {
+export function shadowList(shadows) {
   const num = (value) => (typeof value === 'number' ? value : 0);
   return shadows.slice(0, 4).map((shadow) => {
     const paint = colour(shadow?.colour);

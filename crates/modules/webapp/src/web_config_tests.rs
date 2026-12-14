@@ -166,6 +166,8 @@ fn valid_overlays_pass() {
             "tail_corner_px": 6, "tail_at": "top", "tail": true,
             "accent_line": {"width_px": 2, "colour": {"light": "#e8590c", "dark": "#ff8a3d"}, "gap_px": 14},
             "text": {"font": "nunito", "size_px": 15, "line_height": 1.42}}}}}),
+        json!({"appearance": {"common": {"appearance": {"theme": {"shape": {"border_width_px": 2}},
+            "misc": {"shadows": [{"x_px": 5, "y_px": 5, "colour": {"light": "#121212", "dark": "#ff3d7f"}}]}}}}}),
         json!({"composer": {"common": {"surface": {"fill": "hsl(210, 80%, 40%)"}}}}),
     ];
     // A single literal is refused in an overlay, so the corpus above uses pairs and tones; the

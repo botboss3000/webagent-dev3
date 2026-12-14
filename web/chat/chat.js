@@ -265,7 +265,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
   await paintFrame(host, config, agentStylesOf(config));
   applyChatTheme(host, config.theme);
-  applyChatLook(host, config.appearance);
+  applyChatLook(host, config.appearance, config.surface);
   if (!host._chatThemeObserver) {
     host._chatThemeObserver = new MutationObserver(() => { applyChatTheme(host, host._chatTheme); applyChatLook(host, host._chatLook); });
     host._chatThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });

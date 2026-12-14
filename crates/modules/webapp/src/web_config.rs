@@ -841,6 +841,8 @@ fn check_appearance_group(path: &str, value: &Value, common: bool, controls: boo
             "ink" => check_colour(&at, val, true)?,
             "shape" => check_appearance_shape(&at, val, false)?,
             "font" => check_appearance_font(&at, val)?,
+            // misc only: the pop-up shadow list, replacing the agent card's scaled shadows.
+            "shadows" if path.ends_with(".misc") => check_shadows(&at, val)?,
             "send" if controls => {
                 for (k, v) in object_at(&at, val)? {
                     match k.as_str() {
@@ -874,6 +876,9 @@ fn check_appearance_shape(path: &str, value: &Value, theme: bool) -> Check<()> {
             }
             "blur_px" => {
                 number_between(&at, val, 0.0, 64.0)?;
+            }
+            "border_width_px" => {
+                number_between(&at, val, 0.0, 16.0)?;
             }
             "saturate" => {
                 number_between(&at, val, 0.0, 4.0)?;
