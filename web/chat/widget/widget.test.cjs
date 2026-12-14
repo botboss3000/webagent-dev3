@@ -45,6 +45,8 @@ test('embedded window keeps its iframe mounted once across open, minimize and cl
  const {createFloatingChat}=await moduleAt('window.js',{document,window,innerWidth:1000,innerHeight:800,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:(f)=>f()});const shell=createFloatingChat({panel,embedded:true});assert.equal(attachments,1);shell.open();shell.minimize();shell.open();shell.close();shell.open();assert.equal(attachments,1);assert.equal(panel.parentNode.className,'wa-chat-window-content');
  // The first open waits, invisible, for the chat's card look; the look reveals it.
  const card=panel.parentNode.parentNode;assert.equal(card.style.visibility,'hidden');shell.handle({action:'look',radius:'24px',shadow:''});assert.equal(card.style.visibility,'');assert.equal(card.style.borderRadius,'24px');
+ // A framed chat's grip places a drag area on the window's own page; a new report replaces it.
+ shell.handle({action:'zones',rects:[{x:10,y:12,w:34,h:34}]});const zone=()=>panel.parentNode.children.filter(n=>n.className==='wa-chat-drag-zone');assert.equal(zone().length,1);assert.equal(zone()[0].style.left,'10px');shell.handle({action:'zones',rects:[]});assert.equal(zone().length,0);
  // No bar of its own: the chat header carries move, minimize and close.
  const win=panel.parentNode.parentNode;assert.ok(!win.children.some(n=>n.className==='wa-chat-window-bar'));assert.equal(win.children.filter(n=>n.className==='wa-chat-window-content').length,1);shell.destroy();
 });

@@ -34,6 +34,24 @@ const emit = (event, data = {}) => {
 // their chat:window events go to the website's loader, which moves, minimizes or closes it.
 document.documentElement.dataset.chatWindow = 'yes';
 root.addEventListener('chat:window', (event) => emit('window', event.detail || {}));
+// The grip buttons' places, for the website's window to lay its own drag areas over
+// (chat/widget/window.js): dragging there runs on the website's page. None while the frame is
+// grown for a panel, when the chat no longer fills the frame.
+let zoneKey = '';
+// Set once the frame-panel watch below exists.
+let framePanelsOpen = () => false;
+const sendZones = () => {
+  const rects = framePanelsOpen() ? [] : [...document.querySelectorAll('.chat-window-grip')]
+    .map((node) => node.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0)
+    .map((box) => ({ x: Math.round(box.left), y: Math.round(box.top), w: Math.round(box.width), h: Math.round(box.height) }));
+  const key = JSON.stringify(rects);
+  if (key === zoneKey) return;
+  zoneKey = key;
+  emit('window', { action: 'zones', rects });
+};
+new ResizeObserver(sendZones).observe(document.documentElement);
+new MutationObserver(() => requestAnimationFrame(sendZones)).observe(document.body, { childList: true, subtree: true });
 const note = (text) => { document.getElementById('notice').textContent = text || ''; };
 const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
 
@@ -585,6 +603,8 @@ renderSuggestions();
 // itself open through the resize while body.dataset.frameResizing is set.
 const BODY_PARTS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK']);
 let framePanels = false;
+framePanelsOpen = () => framePanels;
+requestAnimationFrame(sendZones);
 const panelOpen = () => [...document.body.children].some((node) => !BODY_PARTS.has(node.tagName)
   && !node.classList.contains('wa-embed-root') && !node.classList.contains('wa-wiki-reader')
   && node.id !== 'chat-panel' && !node.hidden && ((box) => box.width * box.height > 0)(node.getBoundingClientRect()));
@@ -595,6 +615,7 @@ new MutationObserver(() => {
   document.body.dataset.frameResizing = 'true';
   setTimeout(() => { delete document.body.dataset.frameResizing; }, 400);
   emit('frame', { grow: open });
+  sendZones();
 }).observe(document.body, { childList: true });
 // Only sanitized UI configuration crosses the bridge; each host tap requests its own local pulse.
 void vibrationConfigReady.then(() => emit('vibration-config', { config: getVibrationConfig() }));

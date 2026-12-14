@@ -69,21 +69,32 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
   if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow=''}else{shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''}
    // Shown on the next frame, once the card and the window have both painted their look.
    if(!looked)requestAnimationFrame(()=>requestAnimationFrame(reveal));return}
+  if(action==='zones'){setZones(detail.rects);return}
   if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
   else if(action==='move'&&profile.window?.movable!==false){
    if(detail.phase==='start')moveStart={...geometry};
    else if(detail.phase==='move'&&moveStart){const dx=Number(detail.dx)||0,dy=Number(detail.dy)||0;geometry={...moveStart,x:moveStart.x+dx,y:moveStart.y+dy};layout()}
    else moveStart=null}};
  content.addEventListener('chat:window',e=>{e.stopPropagation();api.handle(e.detail)});
+ // Drag areas: a chat inside an iframe (a website's embed) reports where its grip buttons are
+ // (`zones`, iframe pixels), and the window lays invisible areas over them, so a drag runs on
+ // this page like any window drag instead of through messages from a frame that is moving.
+ let zones=[];
+ function setZones(rects){for(const z of zones)z.remove();zones=[];
+  for(const r of (Array.isArray(rects)?rects:[]).slice(0,8)){const [x,y,w,h]=[r?.x,r?.y,r?.w,r?.h].map(Number);if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)continue;
+   const z=document.createElement('div');z.className='wa-chat-drag-zone';z.title='Move chat window';z.setAttribute('aria-hidden','true');
+   Object.assign(z.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});content.append(z);gesture(z,null);zones.push(z)}}
  // Purpose: Bind pointer resize gestures; layout clamps and persists resulting geometry.
+ // edge null moves the window (a drag area); an edge resizes it.
  function gesture(el,edge){el.addEventListener('pointerdown',e=>{
   if(e.button!==0)return;
-  if(profile.window?.resizable===false)return;
+  if(edge?profile.window?.resizable===false:profile.window?.movable===false)return;
   e.preventDefault();el.setPointerCapture(e.pointerId);const start={...geometry},x=e.clientX,y=e.clientY;
    // Purpose: Update geometry from pointer movement or resize delta while preserving the drag start.
   const move=ev=>{const dx=ev.clientX-x,dy=ev.clientY-y;geometry={...start};
-   if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
-   if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}
+   if(!edge){geometry.x+=dx;geometry.y+=dy}else{
+    if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
+    if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}}
    layout()};
   // Purpose: Detach gesture listeners after pointer release or cancellation.
   const end=()=>{el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
