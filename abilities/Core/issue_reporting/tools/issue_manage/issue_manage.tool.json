@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["claim", "revise", "resolve", "merge", "feature_rename", "feature_merge", "set_priority"]
+        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority"]
       },
       "entries": {
         "type": "array",
@@ -24,7 +24,7 @@
         },
         "minItems": 1,
         "maxItems": 100,
-        "description": "claim, resolve, set_priority: entry numbers."
+        "description": "claim, resolve, verify, set_priority, set_status: entry numbers."
       },
       "broker_id": {
         "type": "string",
@@ -40,7 +40,12 @@
       "into": {
         "type": "integer",
         "minimum": 1,
-        "description": "merge: the canonical entry in the same feature."
+        "description": "merge: the canonical entry in the same feature; relate, unlink: the entry to link to."
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["suggested", "same", "regards"],
+        "description": "relate: the relation; a dismissal is what unlink records."
       },
       "title": {
         "type": "string",
@@ -84,13 +89,14 @@
       },
       "status": {
         "type": "string",
-        "enum": ["resolved", "wontfix"]
+        "enum": ["resolved", "wontfix", "open", "in_progress", "deferred"],
+        "description": "resolve: resolved (default) or wontfix; set_status: open, in_progress or deferred."
       },
       "commit": {
         "type": "string",
         "minLength": 1,
         "maxLength": 200,
-        "description": "resolve: commit or broker release id that delivered the fix."
+        "description": "resolve: commit or release that delivered the fix; verify: the commit the premise was checked against."
       },
       "note": {
         "type": "string",

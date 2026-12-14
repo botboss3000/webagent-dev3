@@ -76,6 +76,8 @@ export async function mountIssues(host) {
       field('Claimed', entry.claimed_task ? entry.claimed_task + ' (' + entry.claimed_by + ')' : ''),
       field('Merged into', entry.merged_into ? '#' + entry.merged_into : ''),
       field('Fixed by', entry.resolution_commit), field('Resolution', entry.resolution_note), field('Resolved', date(entry.resolved_at)),
+      // Verification is evidence about the premise, so it shows only once one was stamped.
+      ...(entry.verified_commit ? [field('Verified by', entry.verified_by), field('Verified', date(entry.verified_at)), field('Verified at', entry.verified_commit)] : []),
     );
     const text = el('div', 'it-text');
     for (const [label, value] of [[entry.kind === 'improvement' ? 'Proposed change' : entry.kind === 'friction' ? 'What was awkward' : 'Symptom', entry.body], [entry.kind === 'improvement' ? 'Benefit' : entry.kind === 'friction' ? 'Cost' : 'Evidence', entry.detail]]) {
@@ -126,7 +128,17 @@ export async function mountIssues(host) {
     const comments = el('details'); comments.open = data.comments.length > 0;
     comments.append(el('summary', '', 'Comments (' + data.comments.length + ')'));
     for (const item of data.comments) comments.append(el('p', 'it-item', date(item.created_at) + ' · ' + item.created_by + ': ' + item.body));
-    lists.append(occurrences, comments);
+    // Relations in both directions, with the kind that records the verdict (a dismissed
+    // suggestion stays visible) and the score the machine offered.
+    const links = el('details'); links.open = data.links.length > 0;
+    links.append(el('summary', '', 'Related (' + data.links.length + ')'));
+    for (const item of data.links) {
+      const parts = [item.kind, '#' + item.other + ' ' + item.other_title, '(' + item.other_status.replace('_', ' ') + ')'];
+      if (item.direction === 'from') parts.push('points here');
+      if (item.score) parts.push(item.score.toFixed(2));
+      links.append(el('p', 'it-item', parts.join(' · ')));
+    }
+    lists.append(occurrences, comments, links);
     detail.replaceChildren(head, fields, text, actions, lists);
     detail.scrollIntoView({block: 'nearest'});
   }

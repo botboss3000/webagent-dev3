@@ -23,7 +23,9 @@ refreshes a rolling snapshot at `db/issues-backup.db` when it is missing or olde
 hour (`VACUUM INTO` staged beside the target, then renamed over it): the database is the
 system of record and nothing else keeps its history, so at most one hour of filings is at
 risk. The snapshot is best effort — a failure never fails the tracker — and the next open
-retries.
+retries. The 2026-12-14 schema change (relations table, verification columns, `deferred`
+status) was applied to the existing live database once by rebuilding `entries` and adding
+`links`; new installations get the same schema from the open-time statements.
 
 ## Tables
 
@@ -32,32 +34,48 @@ retries.
   case-insensitive.
 - `entries(id, feature_id, kind, status, priority, title, body, detail, error_signature,
   merged_into, claimed_by, claimed_task, claimed_at, resolution_commit, resolution_note,
-  created_by, created_at, updated_at, resolved_at)` —
+  verified_at, verified_by, verified_commit, created_by, created_at, updated_at,
+  resolved_at)` —
   one reported problem. `kind` is `bug`, `improvement` or `friction`. `status` is `open`,
-  `in_progress`, `resolved`, `wontfix` or `duplicate`, and a `duplicate` row carries
-  `merged_into` pointing at its canonical entry. `priority` is `high`, `normal` or `low`.
+  `in_progress`, `deferred`, `resolved`, `wontfix` or `duplicate`, validated by the module
+  rather than a table constraint (the status set is workflow state that grows by design),
+  and a `duplicate` row carries `merged_into` pointing at its canonical entry. `priority`
+  is `high`, `normal` or `low`. `verified_*` record the latest premise verification
+  (`verify`): who checked it, when, and against which commit; zero and empty mean never
+  verified.
 - `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at)` —
   one more time an existing entry happened, with the session that saw it and the exact error
   text when there was one, so a later duplicate search can match on it.
 - `comments(id, entry_id, body, created_by, created_at)` — append-only notes. Nothing edits
   or deletes a comment.
+- `links(id, entry_id, related_id, kind, score, created_by, created_at, UNIQUE(entry_id,
+  related_id))` — a relation between two entries, in either direction: `suggested` (the
+  machine's word-overlap guess, with its `score`), `same` (administrator-confirmed, both
+  rows kept), `regards` (points at a row without reopening it; a new report that resembles
+  a fix), or `dismissed` (a rejected suggestion, recorded rather than deleted so the
+  calibration sees both verdicts). Relating the same pair replaces its one row.
 
 Indexes cover `entries(feature_id, status, updated_at)`, `entries(error_signature)`,
-`occurrences(entry_id, created_at)` and `comments(entry_id, created_at)`.
+`occurrences(entry_id, created_at)`, `comments(entry_id, created_at)`, `links(entry_id,
+kind)` and `links(related_id, kind)`.
 
 ## Tools
 
 | Tool | Actions | Who |
 | --- | --- | --- |
 | `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
-| `issue_read` | `search`, `get` | administrator only |
-| `issue_manage` | `claim`, `revise`, `resolve`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
+| `issue_read` | `search`, `get`, `calibration` | administrator only |
+| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
 
 The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
 rechecks the caller's live access (`session_access(...).principal.administrator()`) before
 it opens the store, returning `{"status":"denied","no_effect":true,...}` otherwise. Write
 supervision is therefore not the only gate: an administrator-only route cannot be reached
-by a narrower account.
+by a narrower account. `issue_read` and `issue_manage` also each carry a tool skill
+(`tools/<tool>/<tool>.skill.md`) holding the audit workflow, with `owner_tier:
+[administrator]` and `minimum_access: administrator` in its frontmatter, mirroring the tool
+manifest's fields; skill-level enforcement of those declarations is planned with the
+tool-gating build (the fields are declarations until then).
 
 Like Main Notes and Improvement Reports, the ability is off until an agent turns it on
 (`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
@@ -67,20 +85,42 @@ never files or reads reports; once on, its tools follow their own modes.
 and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `friction` needs
 `awkward` and `cost`. The body and detail columns store the kind's two fields in order.
 
-## Duplicate search
+## Intake and relations
 
-Before writing a new entry, `submit` searches open and in-progress entries in the same
-feature for text overlap (token Jaccard similarity at or above 0.34) or the same
-`error_signature` (exact, case-insensitive). It returns up to five matches with
-`created: false`; the caller then either passes `add_to: <entry>` to record an occurrence
-on the entry that already covers it, or `confirm_new: true` — only after reading the
-matches — to file a separate entry. A new feature name also returns up to three
-`similar_features`, so a near-duplicate area can be reused instead of created.
+`submit` searches every entry in the same feature for the same `error_signature` (exact,
+case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_SCORE`,
+0.34), and the match's `status` decides what happens:
+
+- An exact signature match on a live row (`open` or `in_progress`) is the same failure,
+  whatever the title: `submit` appends an occurrence there and returns `created: false`
+  with that entry. A filer who really disagrees passes `confirm_new: true`; the separate
+  row is then filed with a `suggested` link to the row it duplicated, at score 1.0.
+- A word-overlap match never blocks the filing. The new row is created with `related`
+  links: `suggested` to rows still being worked (`open`, `in_progress`, `deferred`) and
+  `regards` to closed ones (`resolved`, `wontfix`, `duplicate`), each carrying the score
+  and the matched field. A report that resembles a fix is therefore told which one, and
+  the fixed row is never reopened.
+- A new feature name also returns up to three `similar_features`, so a near-duplicate area
+  can be reused instead of created.
+
+Administrators turn suggestions into verdicts with `relate` (`entry`, `into`, `kind`
+`suggested`, `same` or `regards`) and record rejections with `unlink` (the pair's link
+becomes `dismissed`). `issue_read calibration` reports each feature's links grouped by kind
+with counts and average scores beside `MATCH_SCORE`, so the threshold moves from evidence
+(confirmed verdicts above it, dismissed ones below it) instead of per row. A recurrence
+after a fix starts a new unresolved row linked `regards` to the fixed one; the auditor
+classifies it as a regression, a detection flaw or an unrelated report.
 
 ## Resolving
 
 `issue_read search` finds the related entries for a report and `issue_read get` shows the
-entry with its occurrences and comments. `issue_manage resolve` takes `entries` (one or
+entry with its occurrences, comments and relations (both directions, with the kind and
+score). `issue_manage verify` (`entries`, the `commit` the premise was checked against, an
+optional `note`) stamps `verified_at`, `verified_by` and `verified_commit` on each live
+entry and keeps the note as a comment; it is evidence about a premise, so the status never
+moves, and a closed row is skipped. `issue_manage set_status` (`entries`, `status` `open`,
+`in_progress` or `deferred`) parks and unparks work; the closed states stay with `resolve`
+and `merge`. `issue_manage resolve` takes `entries` (one or
 many), `status` `resolved` or `wontfix`, the `commit` (commit hash or broker release id that
 delivered the fix) and a `note`; the commit and note are stored on every entry it changes
 (`resolution_commit`, `resolution_note`), so related entries are resolved together with the
@@ -132,9 +172,11 @@ tick the values to show (a searchable checklist) or hide the column; a search bo
 any shown cell; filtered headers carry a dot; 50 rows a page. The table opens sorted by
 entry number with resolved rows hidden; a viewer's saved sort, value filters and hidden
 columns (per-viewer browser storage) still take precedence. Choosing a row shows the
-entry's fields and text, its occurrences and comments, and the actions: set priority,
-revise (open entries only; the form is prefilled with the entry's words and the replaced
-text is kept as a comment), and resolve or won't fix (with a note and an optional commit).
+entry's fields and text, its verification once one was stamped, its occurrences, comments
+and relations (kind, other entry and score, in both directions), and the actions: set
+priority, revise (open entries only; the form is prefilled with the entry's words and the
+replaced text is kept as a comment), and resolve or won't fix (with a note and an optional
+commit).
 The table code (`data-table.js`) is generic so other admin pages can reuse it.
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):

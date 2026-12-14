@@ -14,9 +14,11 @@ const rows=()=>[
 ];
 const entry52=()=>({entry:{entry:52,feature:'Agent tools',kind:'friction',status:'open',priority:'high',title:'Fixture entry',
  body:'The awkward part',detail:'The cost',error_signature:'fixture-sig',merged_into:null,claimed_by:'',claimed_task:'',claimed_at:0,
- created_by:'admin',created_at:1700000200,updated_at:1700000200,resolution_commit:'',resolution_note:'',resolved_at:0},
+ created_by:'admin',created_at:1700000200,updated_at:1700000200,resolution_commit:'',resolution_note:'',resolved_at:0,
+ verified_at:1700000600,verified_by:'admin',verified_commit:'abc123'},
  occurrences:[{occurrence:1,session_id:'s1',note:'Filed',error_signature:'fixture-sig',created_by:'admin',created_at:1700000200}],
- comments:[{comment:7,body:'Filed in this fixture',created_by:'admin',created_at:1700000200}]});
+ comments:[{comment:7,body:'Filed in this fixture',created_by:'admin',created_at:1700000200}],
+ links:[{kind:'suggested',score:0.51,direction:'to',other:53,other_title:'Third',other_status:'in_progress',created_by:'admin',created_at:1700000200}]});
 
 let revised=false;const posts=[];
 const server=http.createServer(async(req,res)=>{
@@ -62,6 +64,11 @@ try{
   assert.match(await page.locator('.it-detail h3').innerText(),/#52 Fixture entry/);
   assert.equal(await page.locator('[aria-label="Title"]').inputValue(),'Fixture entry');
   assert.equal(await page.locator('[aria-label="Body"]').inputValue(),'The awkward part');
+  // Verification and relations: the stamped premise and the suggestion with its score.
+  const detailText=await page.locator('.it-detail').innerText();
+  assert.match(detailText,/Verified at[\s\S]*abc123/);
+  assert.match(detailText,/Related \(1\)/);
+  assert.match(detailText,/suggested · #53 Third · \(in progress\) · 0\.51/);
   // Revise the title; the refusal-free store answer reloads the entry with the trail comment.
   await page.locator('[aria-label="Title"]').fill('Fixture entry revised');
   await page.getByRole('button',{name:'Revise'}).last().click();

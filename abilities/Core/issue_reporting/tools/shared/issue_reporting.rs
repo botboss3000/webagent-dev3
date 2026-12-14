@@ -86,6 +86,9 @@ pub async fn execute(
             }
             match request.action.trim() {
                 "search" => Ok(json!({"status":"success","output":store.search(&request).await?})),
+                "calibration" => {
+                    Ok(json!({"status":"success","output":store.calibration().await?}))
+                }
                 _ => match store.get(request.entry.unwrap_or_default()).await? {
                     Some(output) => Ok(json!({"status":"success","output":output})),
                     None => Ok(rejected(format!(

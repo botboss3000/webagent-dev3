@@ -1,0 +1,42 @@
+---
+id: issue_manage
+title: Audit and edit the shared issue tracker
+when_to_use: Triage tracker rows and their relations, verify premises against code, park deferred work, resolve entries with the delivering commit.
+default_mode: on_request
+owner_tier: [administrator]
+minimum_access: administrator
+keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred
+---
+
+# issue_manage: audit and edit the shared issue tracker
+
+Work the queue in this order, and write what you actually verified.
+
+- Start with `issue_read search` (a `status`, a `feature`, or `query` words). One report
+  usually has related rows: read a row with `issue_read get` before changing anything.
+- Verify before anything else: check the row's premise against current code and stamp it
+  with `verify` (`entries`, `commit` = the commit you checked, optional `note` for what
+  you read). A verification is evidence about a premise; it never changes a status.
+- Triage the relations a filing created: `suggested` is the machine's word-overlap guess.
+  Confirm with `relate` (`entry`, `into`, `kind: same`); reject with `unlink`, which
+  records the dismissal for the calibration instead of deleting it. `regards` points at a
+  row without reopening it — the kind a new report that resembles a fix gets.
+- A recurrence after a fix classifies three ways: the issue returned (keep the new row
+  open; its `regards` link names the old fix), a detection flaw (unlink it and note why
+  the signature is too broad), or a new issue that only resembles the old one (unlink,
+  work it alone).
+- Park work you are not doing now with `set_status` (`entries`, `status: deferred`), and
+  unpark the same way. `deferred` is a drawer, not a refusal: duplicate matching skips it
+  and detection never reopens it.
+- Resolve only what you verified: `resolve` (`entries`, `status` `resolved` or `wontfix`,
+  the `commit` that delivered the fix, a `note` for the reason). Both are stored on every
+  entry it changes.
+- Correct wording with `revise` (`entry` plus any of `title`, `body`, `detail`,
+  `error_signature`): the replaced text is kept as a comment, so a correction never
+  erases history. Closed rows are never revisable.
+- Duplicate rows in the same feature fold with `merge` (`entry` into `into`), which keeps
+  `merged_into` pointing at the canonical row. `claim` records the broker task doing the
+  work; `set_priority`, `feature_rename`, `feature_merge` curate.
+- Read the calibration with `issue_read` `calibration` before touching the threshold:
+  `same` verdicts above the `match_score` and `dismissed` ones below it mean it separates
+  the verdicts well; mixed bands mean it is too loose or too strict.

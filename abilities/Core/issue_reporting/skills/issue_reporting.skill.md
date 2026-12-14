@@ -18,25 +18,18 @@ Do not file what you can still correct in this call, and do not report the same 
 
 - A new `feature` name returns `similar_features`; when one is the same area, submit again
   with that exact name.
-- `error_signature` is the exact error text: the same signature in the same feature is
-  always a duplicate, whatever the title says.
-- `submit` returns `matches` with `created: false`; then `add_to: <entry>` to record another
-  occurrence, or `confirm_new: true` only when they really differ.
+- `error_signature` is the exact error text. An exact signature match on a live row is
+  always the same failure, whatever the title: the tracker appends an occurrence there
+  (`created: false`) instead of filing a second row. Pass `confirm_new: true` only when
+  they really differ; the separate row then keeps a suggested link to the one it matched.
+- Similar wording does not block a filing: the new row is filed with `related` links —
+  `suggested` to rows still being worked, `regards` to closed ones (a report that
+  resembles a fix is told which one, and the fixed row is never reopened).
 - `occurrence` (`entry`, `note`, optional `error_signature`) records it happening again.
 - `comment` (`entry`, `body`) appends; comments are never edited.
 
-## Reading and managing (administrators)
+Write what you actually saw, in words a later reader would search for.
 
-- `issue_read` `search` filters by `query`, `feature`, `kind`, `status`, `limit`; `get`
-  returns one entry with its occurrences and comments. Search before resolving: one report
-  usually has related entries that must be resolved together.
-- `claim`: `entries` plus the `broker_id` doing the work; stores who and which task.
-- `resolve`: `entries` (one or many), `status` `resolved` or `wontfix`, the `commit` that
-  delivered the fix and a `note`; both are stored on every entry changed.
-- `merge` (`entry` into `into`, same feature) keeps `merged_into`; `set_priority`,
-  `feature_rename`, `feature_merge` curate.
-- `revise` (`entry` plus any of `title`, `body`, `detail`, `error_signature`) rewords an open
-  entry; the replaced text is kept as a comment, so a correction never erases history.
-
-Write what you actually saw, in words a later reader would search for. Do not resolve an
-entry you have not verified.
+Administrators: `issue_read` and `issue_manage` carry their own tool skills with the
+audit workflow (relations, verification, resolving); load them with `load_skill` by tool
+name.

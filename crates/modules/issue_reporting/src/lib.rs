@@ -22,14 +22,23 @@ pub const TOOL_MANAGE: &str = "issue_manage";
 
 /// The kinds an entry may use, each with its own required fields.
 pub const KINDS: &[&str] = &["bug", "improvement", "friction"];
-/// The statuses an entry may hold.
-pub const STATUSES: &[&str] = &["open", "in_progress", "resolved", "wontfix", "duplicate"];
+/// The statuses an entry may hold. Validated here, not by the table: the set is workflow
+/// state that grows by design, and a table constraint would force a rebuild each time.
+pub const STATUSES: &[&str] = &[
+    "open",
+    "in_progress",
+    "deferred",
+    "resolved",
+    "wontfix",
+    "duplicate",
+];
 /// The priorities an entry may hold.
 pub const PRIORITIES: &[&str] = &["high", "normal", "low"];
 /// The status filters `issue_read` accepts; `all` is not a stored status.
 pub const STATUS_FILTERS: &[&str] = &[
     "open",
     "in_progress",
+    "deferred",
     "resolved",
     "wontfix",
     "duplicate",
@@ -38,12 +47,21 @@ pub const STATUS_FILTERS: &[&str] = &[
 /// The actions `issue_write` accepts.
 pub const WRITE_ACTIONS: &[&str] = &["submit", "occurrence", "comment"];
 /// The actions `issue_read` accepts.
-pub const READ_ACTIONS: &[&str] = &["search", "get"];
+pub const READ_ACTIONS: &[&str] = &["search", "get", "calibration"];
+/// The relations one entry may hold to another. `suggested` is the machine's word-overlap
+/// guess, `same` an administrator-confirmed duplicate that keeps both rows, `regards` points
+/// at a row without reopening it (a fix a new report resembles), and `dismissed` records a
+/// rejected suggestion so the calibration can see both verdicts.
+pub const LINK_KINDS: &[&str] = &["suggested", "same", "regards", "dismissed"];
 /// The actions `issue_manage` accepts.
 pub const MANAGE_ACTIONS: &[&str] = &[
     "claim",
     "revise",
     "resolve",
+    "relate",
+    "unlink",
+    "verify",
+    "set_status",
     "merge",
     "feature_rename",
     "feature_merge",
@@ -95,8 +113,7 @@ CREATE TABLE IF NOT EXISTS entries(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   feature_id INTEGER NOT NULL REFERENCES features(id),
   kind TEXT NOT NULL CHECK(kind IN ('bug','improvement','friction')),
-  status TEXT NOT NULL DEFAULT 'open'
-    CHECK(status IN ('open','in_progress','resolved','wontfix','duplicate')),
+  status TEXT NOT NULL DEFAULT 'open',
   priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high','normal','low')),
   title TEXT NOT NULL,
   body TEXT NOT NULL,
@@ -111,7 +128,10 @@ CREATE TABLE IF NOT EXISTS entries(
   updated_at INTEGER NOT NULL,
   resolution_commit TEXT NOT NULL DEFAULT '',
   resolution_note TEXT NOT NULL DEFAULT '',
-  resolved_at INTEGER NOT NULL DEFAULT 0);
+  resolved_at INTEGER NOT NULL DEFAULT 0,
+  verified_at INTEGER NOT NULL DEFAULT 0,
+  verified_by TEXT NOT NULL DEFAULT '',
+  verified_commit TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS occurrences(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   entry_id INTEGER NOT NULL REFERENCES entries(id),
@@ -126,10 +146,21 @@ CREATE TABLE IF NOT EXISTS comments(
   body TEXT NOT NULL,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS links(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id INTEGER NOT NULL REFERENCES entries(id),
+  related_id INTEGER NOT NULL REFERENCES entries(id),
+  kind TEXT NOT NULL CHECK(kind IN ('suggested','same','regards','dismissed')),
+  score REAL NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(entry_id,related_id));
 CREATE INDEX IF NOT EXISTS entries_feature_status ON entries(feature_id,status,updated_at);
 CREATE INDEX IF NOT EXISTS entries_signature ON entries(error_signature);
 CREATE INDEX IF NOT EXISTS occurrences_entry ON occurrences(entry_id,created_at);
-CREATE INDEX IF NOT EXISTS comments_entry ON comments(entry_id,created_at);";
+CREATE INDEX IF NOT EXISTS comments_entry ON comments(entry_id,created_at);
+CREATE INDEX IF NOT EXISTS links_entry ON links(entry_id,kind);
+CREATE INDEX IF NOT EXISTS links_related ON links(related_id,kind);";
 
 /// Databases this process has opened, keyed by their path, so repeat tool calls in a run
 /// reuse one pool instead of building a new one.
@@ -230,6 +261,10 @@ pub struct ManageArgs {
     /// `merge`: the canonical entry number to point at.
     #[serde(default)]
     pub into: Option<i64>,
+    /// `relate` and `unlink`: the relation kind, one of [`LINK_KINDS`] minus `dismissed`
+    /// for `relate` (a dismissal is what `unlink` records).
+    #[serde(default)]
+    pub kind: Option<String>,
     /// `feature_rename` and `feature_merge`: the feature to rename or fold in.
     #[serde(default)]
     pub feature: Option<String>,
@@ -372,6 +407,7 @@ pub fn check_read(args: &ReadArgs) -> Option<String> {
             Some(entry) if entry >= 1 => None,
             _ => Some("entry must be a positive entry number".to_owned()),
         },
+        "calibration" => None,
         other => Some(format!(
             "action must be one of {}, not {other}",
             READ_ACTIONS.join(", ")
@@ -437,6 +473,39 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
             Some(_) => Some("entry must be a positive entry number".to_owned()),
             None => Some("entry is required: the entry to revise".to_owned()),
         },
+        "relate" | "unlink" => {
+            let entry = args.entry.unwrap_or(0);
+            let into = args.into.unwrap_or(0);
+            if entry < 1 || into < 1 {
+                return Some("entry and into must be positive entry numbers".to_owned());
+            }
+            if entry == into {
+                return Some("entry and into must be different entries".to_owned());
+            }
+            if args.action.trim() == "unlink" {
+                return None;
+            }
+            match args.kind.as_deref().map(str::trim) {
+                Some(kind) if LINK_KINDS.contains(&kind) && kind != "dismissed" => None,
+                Some(_) => Some(format!(
+                    "kind must be one of {}, not dismissed (unlink records that)",
+                    LINK_KINDS.join(", ")
+                )),
+                None => Some("kind is required: suggested, same or regards".to_owned()),
+            }
+        }
+        "verify" => required_entries(entries)
+            .or_else(|| bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")),
+        "set_status" => {
+            required_entries(entries).or_else(|| match args.status.as_deref().map(str::trim) {
+                Some(status) if ["open", "in_progress", "deferred"].contains(&status) => None,
+                Some(other) => Some(format!(
+                    "set_status takes open, in_progress or deferred, not {other}; \
+                     resolve and merge own closed rows"
+                )),
+                None => Some("status is required: open, in_progress or deferred".to_owned()),
+            })
+        }
         "feature_rename" | "feature_merge" => bounded(
             args.feature.as_deref().unwrap_or(""),
             FEATURE_LIMIT,
@@ -664,9 +733,12 @@ impl Issues {
         text: &str,
         signature: &str,
     ) -> Result<Vec<Value>> {
+        // Every status is searched: open rows can take an occurrence, closed rows can only
+        // be pointed at, and a report that resembles a fixed row is the most useful intake
+        // hint there is. The caller decides by the match's `status` and `matched_on`.
         let rows = sqlx::query(
             "SELECT id,title,body,detail,error_signature,kind,status FROM entries
-             WHERE feature_id=? AND status IN ('open','in_progress') ORDER BY id",
+             WHERE feature_id=? ORDER BY id",
         )
         .bind(feature_id)
         .fetch_all(&self.pool)
@@ -736,14 +808,30 @@ impl Issues {
         let similar = self.similar_features(feature).await?;
         let feature_id = self.ensure_feature(feature).await?;
         let text = format!("{title} {body} {detail}");
+        let matches = self.duplicate_matches(feature_id, &text, signature).await?;
+        // Deterministic first: an exact signature match against a live row is the same
+        // failure, so it becomes an occurrence there and no second row is filed. A filer
+        // who disagrees passes confirm_new, which files a separate row linked to it.
+        let signature_hit = matches.iter().find(|hit| {
+            hit["matched_on"] == "error_signature"
+                && matches!(hit["status"].as_str().unwrap_or(""), "open" | "in_progress")
+        });
         if args.confirm_new != Some(true) {
-            let matches = self.duplicate_matches(feature_id, &text, signature).await?;
-            if !matches.is_empty() {
+            if let Some(hit) = signature_hit {
+                let entry = hit["entry"].as_i64().unwrap_or_default();
+                let occurrence = self
+                    .occurrence(
+                        entry,
+                        "Filed again with the same error signature",
+                        signature,
+                        sid,
+                        user,
+                    )
+                    .await?;
                 return Ok(Some(json!({
-                    "created": false,
-                    "feature": feature,
-                    "matches": matches,
-                    "hint": "Add it to an existing entry with add_to=<entry>, or pass confirm_new=true to file a separate entry.",
+                    "created": false, "entry": entry,
+                    "occurrence": occurrence.map(|found| found["occurrence"].clone()),
+                    "matched_on": "error_signature", "matched": hit.clone(),
                 })));
             }
         }
@@ -768,12 +856,61 @@ impl Issues {
         // The filing session is the first occurrence, so the chat's Issues panel lists it.
         self.occurrence(entry, "Filed", signature, sid, user)
             .await?;
+        // Every fuzzy match becomes a link on the new row: `suggested` for rows still
+        // being worked, `regards` for closed ones (a fix a new report resembles is the
+        // most useful intake hint there is, and it never reopens the fixed row).
+        let mut related: Vec<Value> = Vec::new();
+        for hit in &matches {
+            if Some(hit) == signature_hit {
+                // The confirmed separate row keeps a tie to the row it duplicated.
+                continue;
+            }
+            let status = hit["status"].as_str().unwrap_or("");
+            let kind = if matches!(status, "resolved" | "wontfix" | "duplicate") {
+                "regards"
+            } else {
+                "suggested"
+            };
+            let target = hit["entry"].as_i64().unwrap_or_default();
+            let score = hit["score"].as_f64().unwrap_or(0.0);
+            sqlx::query(
+                "INSERT INTO links(entry_id,related_id,kind,score,created_by,created_at)
+                 VALUES(?,?,?,?,?,?) ON CONFLICT(entry_id,related_id) DO NOTHING",
+            )
+            .bind(entry)
+            .bind(target)
+            .bind(kind)
+            .bind(score)
+            .bind(user)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+            related.push(json!({
+                "entry": target, "title": hit["title"].clone(), "status": status,
+                "kind": kind, "score": score, "matched_on": hit["matched_on"].clone(),
+            }));
+        }
+        if let Some(hit) = signature_hit {
+            let target = hit["entry"].as_i64().unwrap_or_default();
+            sqlx::query(
+                "INSERT INTO links(entry_id,related_id,kind,score,created_by,created_at)
+                 VALUES(?,?, 'suggested',1.0,?,?) ON CONFLICT(entry_id,related_id) DO NOTHING",
+            )
+            .bind(entry)
+            .bind(target)
+            .bind(user)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+            related.push(json!({
+                "entry": target, "title": hit["title"].clone(),
+                "status": hit["status"].clone(), "kind": "suggested",
+                "score": 1.0, "matched_on": "error_signature",
+            }));
+        }
         Ok(Some(json!({
-            "created": true,
-            "entry": entry,
-            "feature": feature,
-            "kind": kind,
-            "similar_features": similar,
+            "created": true, "entry": entry, "feature": feature, "kind": kind,
+            "related": related, "similar_features": similar,
         })))
     }
 
@@ -923,6 +1060,7 @@ impl Issues {
             "SELECT e.id,e.kind,e.status,e.priority,e.title,e.body,e.detail,
                  e.error_signature,e.merged_into,e.claimed_by,e.claimed_task,e.claimed_at,
                  e.resolution_commit,e.resolution_note,
+                 e.verified_at,e.verified_by,e.verified_commit,
                  e.created_by,e.created_at,e.updated_at,e.resolved_at,f.name AS feature
              FROM entries e JOIN features f ON f.id=e.feature_id WHERE e.id=?",
         )
@@ -967,6 +1105,37 @@ impl Issues {
             })
         })
         .collect::<Vec<_>>();
+        // Both directions: a row's cluster includes links pointing at it, not just the
+        // ones it points out with, and the direction tells which side filed last.
+        let links = sqlx::query(
+            "SELECT l.kind,l.score,l.created_by,l.created_at,
+                 CASE WHEN l.entry_id=? THEN 'to' ELSE 'from' END AS direction,
+                 o.id AS other,o.title AS other_title,o.status AS other_status
+             FROM links l
+             JOIN entries o
+               ON o.id = CASE WHEN l.entry_id=? THEN l.related_id ELSE l.entry_id END
+             WHERE l.entry_id=? OR l.related_id=? ORDER BY l.created_at",
+        )
+        .bind(entry)
+        .bind(entry)
+        .bind(entry)
+        .bind(entry)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            json!({
+                "kind": row.get::<String, _>("kind"),
+                "score": row.get::<f64, _>("score"),
+                "direction": row.get::<String, _>("direction"),
+                "other": row.get::<i64, _>("other"),
+                "other_title": row.get::<String, _>("other_title"),
+                "other_status": row.get::<String, _>("other_status"),
+                "created_by": row.get::<String, _>("created_by"),
+                "created_at": row.get::<i64, _>("created_at"),
+            })
+        })
+        .collect::<Vec<_>>();
         Ok(Some(json!({
             "entry": {
                 "entry": row.get::<i64, _>("id"),
@@ -988,10 +1157,40 @@ impl Issues {
                 "resolution_commit": row.get::<String, _>("resolution_commit"),
                 "resolution_note": row.get::<String, _>("resolution_note"),
                 "resolved_at": row.get::<i64, _>("resolved_at"),
+                "verified_at": row.get::<i64, _>("verified_at"),
+                "verified_by": row.get::<String, _>("verified_by"),
+                "verified_commit": row.get::<String, _>("verified_commit"),
             },
             "occurrences": occurrences,
             "comments": comments,
+            "links": links,
         })))
+    }
+
+    /// The calibration table for [`MATCH_SCORE`]: for each feature, its links grouped by
+    /// kind with counts and average similarity, so an administrator can see whether the
+    /// suggestion threshold separates confirmed from dismissed matches well.
+    pub async fn calibration(&self) -> Result<Value> {
+        let rows = sqlx::query(
+            "SELECT f.name AS feature,l.kind,COUNT(*) AS count,AVG(l.score) AS average
+             FROM links l JOIN entries e ON e.id=l.entry_id
+             JOIN features f ON f.id=e.feature_id
+             GROUP BY f.name,l.kind ORDER BY f.name,l.kind",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let features: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "feature": row.get::<String, _>("feature"),
+                    "kind": row.get::<String, _>("kind"),
+                    "count": row.get::<i64, _>("count"),
+                    "average_score": row.get::<f64, _>("average"),
+                })
+            })
+            .collect();
+        Ok(json!({"match_score": MATCH_SCORE, "features": features}))
     }
 
     /// Claim the open entries in `entries` for `user`.
@@ -1189,6 +1388,129 @@ impl Issues {
             "changed":names,"comment":inserted.last_insert_rowid()}))
     }
 
+    /// Link `entry` to `into` with `kind`, replacing the pair's existing link when there is
+    /// one so a verdict never forks into two rows. Cross-feature links are allowed: a
+    /// symptom may genuinely belong to another area. The score a suggestion carried is
+    /// kept, so the calibration still sees what the machine offered.
+    pub async fn relate(&self, entry: i64, into: i64, kind: &str, user: &str) -> Result<Value> {
+        let known = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entries WHERE id IN (?,?)")
+            .bind(entry)
+            .bind(into)
+            .fetch_one(&self.pool)
+            .await?;
+        if known < 2 {
+            return Ok(json!({"action":"relate","related":false,
+                "reason":format!("No entry is numbered {entry} or {into}")}));
+        }
+        let now = unix_now();
+        let replaced = sqlx::query(
+            "UPDATE links SET kind=?, created_by=?, created_at=?
+             WHERE (entry_id=? AND related_id=?) OR (entry_id=? AND related_id=?)",
+        )
+        .bind(kind)
+        .bind(user)
+        .bind(now)
+        .bind(entry)
+        .bind(into)
+        .bind(into)
+        .bind(entry)
+        .execute(&self.pool)
+        .await?;
+        if replaced.rows_affected() == 0 {
+            sqlx::query(
+                "INSERT INTO links(entry_id,related_id,kind,score,created_by,created_at)
+                 VALUES(?,?,?,0,?,?)",
+            )
+            .bind(entry)
+            .bind(into)
+            .bind(kind)
+            .bind(user)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(json!({"action":"relate","entry":entry,"into":into,"kind":kind,"related":true}))
+    }
+
+    /// Record the dismissal of the pair's link as `dismissed` instead of deleting it, so
+    /// the calibration sees both verdicts. `unlinked: false` when the pair had no link.
+    pub async fn unlink(&self, entry: i64, into: i64, user: &str) -> Result<Value> {
+        let now = unix_now();
+        let updated = sqlx::query(
+            "UPDATE links SET kind='dismissed', created_by=?, created_at=?
+             WHERE (entry_id=? AND related_id=?) OR (entry_id=? AND related_id=?)",
+        )
+        .bind(user)
+        .bind(now)
+        .bind(entry)
+        .bind(into)
+        .bind(into)
+        .bind(entry)
+        .execute(&self.pool)
+        .await?;
+        Ok(json!({"action":"unlink","entry":entry,"into":into,
+            "unlinked":updated.rows_affected()>0}))
+    }
+
+    /// Stamp each entry in `entries` with the latest verification: who checked the premise,
+    /// when, and against which commit. Evidence about a premise, so the status never moves;
+    /// a `note`, when given, becomes a comment on every verified entry.
+    pub async fn verify(
+        &self,
+        entries: &[i64],
+        commit: &str,
+        note: &str,
+        user: &str,
+    ) -> Result<Value> {
+        let now = unix_now();
+        let mut verified: Vec<i64> = Vec::new();
+        let mut skipped: Vec<i64> = Vec::new();
+        for entry in entries {
+            let result = sqlx::query(
+                "UPDATE entries SET verified_at=?, verified_by=?, verified_commit=?, updated_at=?
+                 WHERE id=? AND status IN ('open','in_progress','deferred')",
+            )
+            .bind(now)
+            .bind(user)
+            .bind(commit)
+            .bind(now)
+            .bind(entry)
+            .execute(&self.pool)
+            .await?;
+            if result.rows_affected() > 0 {
+                verified.push(*entry);
+                if !note.trim().is_empty() {
+                    self.comment(*entry, note, user).await?;
+                }
+            } else {
+                skipped.push(*entry);
+            }
+        }
+        Ok(json!({"action":"verify","commit":commit,"verified":verified,"skipped":skipped}))
+    }
+
+    /// Move each entry in `entries` to a workflow `status` an administrator parks and
+    /// unparks; resolve and merge own the closed states and their fields.
+    pub async fn set_status(&self, entries: &[i64], status: &str) -> Result<Value> {
+        let now = unix_now();
+        let mut moved: Vec<i64> = Vec::new();
+        let mut skipped: Vec<i64> = Vec::new();
+        for entry in entries {
+            let result = sqlx::query("UPDATE entries SET status=?, updated_at=? WHERE id=?")
+                .bind(status)
+                .bind(now)
+                .bind(entry)
+                .execute(&self.pool)
+                .await?;
+            if result.rows_affected() > 0 {
+                moved.push(*entry);
+            } else {
+                skipped.push(*entry);
+            }
+        }
+        Ok(json!({"action":"set_status","status":status,"moved":moved,"skipped":skipped}))
+    }
+
     /// Rename feature `feature` to `name`.
     pub async fn feature_rename(&self, feature: &str, name: &str) -> Result<Value> {
         let Some(id) = self.feature_id(feature).await? else {
@@ -1298,6 +1620,36 @@ impl Issues {
             }
             "revise" => {
                 self.revise(args.entry.unwrap_or_default(), args, user)
+                    .await
+            }
+            "relate" => {
+                self.relate(
+                    args.entry.unwrap_or_default(),
+                    args.into.unwrap_or_default(),
+                    args.kind.as_deref().unwrap_or("suggested"),
+                    user,
+                )
+                .await
+            }
+            "unlink" => {
+                self.unlink(
+                    args.entry.unwrap_or_default(),
+                    args.into.unwrap_or_default(),
+                    user,
+                )
+                .await
+            }
+            "verify" => {
+                self.verify(
+                    entries,
+                    args.commit.as_deref().unwrap_or(""),
+                    args.note.as_deref().unwrap_or(""),
+                    user,
+                )
+                .await
+            }
+            "set_status" => {
+                self.set_status(entries, args.status.as_deref().unwrap_or("open").trim())
                     .await
             }
             "feature_rename" => {
@@ -1543,7 +1895,7 @@ mod tests {
                 .fetch_all(&issues.pool)
                 .await
                 .unwrap();
-        for table in ["features", "entries", "occurrences", "comments"] {
+        for table in ["features", "entries", "occurrences", "comments", "links"] {
             assert!(
                 names.iter().any(|name| name == table),
                 "{table} in {names:?}"
@@ -1552,7 +1904,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_similar_bug_is_offered_as_a_duplicate_until_confirmed() {
+    async fn a_similar_bug_files_its_own_row_with_a_suggested_link() {
         let (_root, issues) = tracker().await;
         let first = issues
             .submit(
@@ -1574,18 +1926,76 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(again["created"], false);
-        assert_eq!(again["matches"][0]["entry"], first_id);
-        assert_eq!(again["matches"][0]["matched_on"], "text");
-        let mut confirm = submission("bug", "Chat scroll jumps at load", "Chat scrolling");
-        confirm.confirm_new = Some(true);
-        let separate = issues
-            .submit(&confirm, "s3", "admin")
+        // A word-overlap match no longer blocks the filing: the similar row is its own
+        // entry, related to the first by a suggested link that carries the score.
+        assert_eq!(again["created"], true);
+        assert_ne!(again["entry"], first_id);
+        assert_eq!(again["related"][0]["entry"], first_id);
+        assert_eq!(again["related"][0]["kind"], "suggested");
+        assert_eq!(again["related"][0]["matched_on"], "text");
+        assert!(
+            again["related"][0]["score"].as_f64().unwrap() >= MATCH_SCORE,
+            "the link keeps the similarity that suggested it"
+        );
+        let stored = issues
+            .get(again["entry"].as_i64().unwrap())
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(separate["created"], true);
-        assert_ne!(separate["entry"], first_id);
+        assert_eq!(stored["links"][0]["kind"], "suggested");
+        assert_eq!(stored["links"][0]["direction"], "to");
+        assert_eq!(stored["links"][0]["other"], first_id);
+        // The first row sees the same link from the other direction.
+        let first_view = issues.get(first_id).await.unwrap().unwrap();
+        assert_eq!(first_view["links"][0]["direction"], "from");
+        assert_eq!(first_view["links"][0]["other"], again["entry"]);
+    }
+
+    #[tokio::test]
+    async fn a_fuzzy_match_on_a_resolved_row_becomes_a_regards_link_without_reopening() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let first_id = only_entry(&first);
+        let resolved = issues
+            .manage(
+                &ManageArgs {
+                    action: "resolve".to_owned(),
+                    entries: Some(vec![first_id]),
+                    status: Some("resolved".to_owned()),
+                    commit: Some("abc123".to_owned()),
+                    note: Some("Fixed".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved["resolved"], json!([first_id]));
+        let later = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load again", "Chat scrolling"),
+                "s2",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        // A report that resembles a fixed row links regards to it; the fixed row stays
+        // resolved and the new report is its own open row.
+        assert_eq!(later["created"], true);
+        assert_eq!(later["related"][0]["entry"], first_id);
+        assert_eq!(later["related"][0]["kind"], "regards");
+        let fixed = issues.get(first_id).await.unwrap().unwrap();
+        assert_eq!(fixed["entry"]["status"], "resolved");
+        assert_eq!(fixed["entry"]["resolution_commit"], "abc123");
     }
 
     #[tokio::test]
@@ -1601,9 +2011,246 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        // The deterministic rule: an exact signature match on a live row appends its
+        // occurrence instead of filing a second row, whatever the title says.
         assert_eq!(matched["created"], false);
-        assert_eq!(matched["matches"][0]["entry"], only_entry(&filed));
-        assert_eq!(matched["matches"][0]["matched_on"], "error_signature");
+        assert_eq!(matched["entry"], only_entry(&filed));
+        assert_eq!(matched["matched_on"], "error_signature");
+        let stored = issues.get(only_entry(&filed)).await.unwrap().unwrap();
+        assert_eq!(stored["occurrences"].as_array().unwrap().len(), 2);
+        // A filer who disagrees passes confirm_new: the separate row keeps a suggested
+        // link to the row it duplicated, at the certainty the signature carries.
+        second.confirm_new = Some(true);
+        let separate = issues
+            .submit(&second, "s3", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(separate["created"], true);
+        assert_ne!(separate["entry"], only_entry(&filed));
+        assert_eq!(separate["related"][0]["entry"], only_entry(&filed));
+        assert_eq!(separate["related"][0]["kind"], "suggested");
+        assert_eq!(separate["related"][0]["score"], 1.0);
+    }
+
+    #[tokio::test]
+    async fn relate_and_unlink_turn_verdicts_into_link_kinds() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let second = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load again", "Chat scrolling"),
+                "s2",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let (first_id, second_id) = (only_entry(&first), only_entry(&second));
+        let related = issues
+            .manage(
+                &ManageArgs {
+                    action: "relate".to_owned(),
+                    entry: Some(second_id),
+                    into: Some(first_id),
+                    kind: Some("same".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(related["kind"], "same");
+        // The upgrade keeps the score the suggestion carried, for the calibration.
+        let stored = issues.get(second_id).await.unwrap().unwrap();
+        assert_eq!(stored["links"][0]["kind"], "same");
+        assert!(stored["links"][0]["score"].as_f64().unwrap() >= MATCH_SCORE);
+        // Relating the pair in the other direction replaces, never forks.
+        let reversed = issues
+            .manage(
+                &ManageArgs {
+                    action: "relate".to_owned(),
+                    entry: Some(first_id),
+                    into: Some(second_id),
+                    kind: Some("same".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(reversed["related"], true);
+        let after = issues.get(second_id).await.unwrap().unwrap();
+        assert_eq!(after["links"].as_array().unwrap().len(), 1);
+        // A dismissal is recorded, not deleted, so the calibration sees both verdicts.
+        let dismissed = issues
+            .manage(
+                &ManageArgs {
+                    action: "unlink".to_owned(),
+                    entry: Some(second_id),
+                    into: Some(first_id),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(dismissed["unlinked"], true);
+        let ended = issues.get(second_id).await.unwrap().unwrap();
+        assert_eq!(ended["links"][0]["kind"], "dismissed");
+        let calibration = issues.calibration().await.unwrap();
+        assert_eq!(calibration["match_score"], MATCH_SCORE);
+        assert!(
+            calibration["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["kind"] == "dismissed"),
+            "the dismissed verdict is visible in the calibration table"
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_stamps_open_entries_and_skips_closed_ones() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let stamped = issues
+            .manage(
+                &ManageArgs {
+                    action: "verify".to_owned(),
+                    entries: Some(vec![entry]),
+                    commit: Some("5d1b2b9".to_owned()),
+                    note: Some("Checked against scheduler.py settle()".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(stamped["verified"], json!([entry]));
+        let stored = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(stored["entry"]["verified_commit"], "5d1b2b9");
+        assert_eq!(stored["entry"]["verified_by"], "admin");
+        assert!(stored["entry"]["verified_at"].as_i64().unwrap() > 0);
+        assert!(
+            stored["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|comment| comment["body"]
+                    .as_str()
+                    .unwrap()
+                    .contains("scheduler.py settle()")),
+            "the verification note becomes a comment"
+        );
+        let resolved = issues
+            .manage(
+                &ManageArgs {
+                    action: "resolve".to_owned(),
+                    entries: Some(vec![entry]),
+                    status: Some("resolved".to_owned()),
+                    commit: Some("abc123".to_owned()),
+                    note: Some("Fixed".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved["resolved"], json!([entry]));
+        let again = issues
+            .manage(
+                &ManageArgs {
+                    action: "verify".to_owned(),
+                    entries: Some(vec![entry]),
+                    commit: Some("later".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        // A resolved row carries its own proof; verification is for unresolved premises.
+        assert_eq!(again["verified"], json!([]));
+        assert_eq!(again["skipped"], json!([entry]));
+    }
+
+    #[tokio::test]
+    async fn set_status_parks_and_unparks_entries() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission(
+                    "improvement",
+                    "Remember the read position",
+                    "Chat scrolling",
+                ),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let parked = issues
+            .manage(
+                &ManageArgs {
+                    action: "set_status".to_owned(),
+                    entries: Some(vec![entry]),
+                    status: Some("deferred".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(parked["moved"], json!([entry]));
+        assert_eq!(
+            issues.get(entry).await.unwrap().unwrap()["entry"]["status"],
+            "deferred"
+        );
+        let back = issues
+            .manage(
+                &ManageArgs {
+                    action: "set_status".to_owned(),
+                    entries: Some(vec![entry]),
+                    status: Some("open".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(back["moved"], json!([entry]));
+        assert_eq!(
+            issues.get(entry).await.unwrap().unwrap()["entry"]["status"],
+            "open"
+        );
+        // The closed states stay with resolve and merge.
+        assert!(check_manage(&ManageArgs {
+            action: "set_status".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("resolved".to_owned()),
+            ..ManageArgs::default()
+        })
+        .is_some());
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["search", "get"]
+        "enum": ["search", "get", "calibration"]
       },
       "query": {
         "type": "string",
