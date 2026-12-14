@@ -7,6 +7,7 @@
 //   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError })
 //
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
+// `rowAt(event)` may find the row by pointer position instead of `rowSelector`.
 // `leadFor(row)` may add rows above the session's own (the chat header's window rows); an item
 // with no id (no session open yet) then shows only those.
 
@@ -174,7 +175,9 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, le
 }
 
 /** Right-click or long-press on a row opens its menu; the press that opened it does not also click the row. */
-export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, leadFor = () => null, onError, signal }) {
+export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor, actionsFor, leadFor = () => null, onError, signal }) {
+  // rowAt(event) finds the row by position instead, for a row that lets the pointer through.
+  const rowOf = (event) => (rowAt ? rowAt(event) : event.target.closest(rowSelector));
   let timer = 0;
   let start = null;
   let opened = 0;
@@ -189,7 +192,7 @@ export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, l
   };
   const cancel = () => { clearTimeout(timer); timer = 0; start = null; };
   container.addEventListener('contextmenu', (event) => {
-    const row = event.target.closest(rowSelector);
+    const row = rowOf(event);
     if (!row || !itemFor(row)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -198,7 +201,7 @@ export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, l
   }, { signal });
   container.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' || event.button > 0) return;
-    const row = event.target.closest(rowSelector);
+    const row = rowOf(event);
     if (!row) return;
     start = { x: event.clientX, y: event.clientY };
     timer = setTimeout(() => { timer = 0; open(row, start); }, HOLD_MS);
@@ -209,7 +212,8 @@ export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, l
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) container.addEventListener(type, cancel, { signal, passive: true });
   // The release after a long press must not open the session under the finger.
   container.addEventListener('click', (event) => {
-    if (Date.now() - opened < 700 && event.target.closest(rowSelector)) { event.preventDefault(); event.stopPropagation(); }
+    if (Date.now() - opened < 700 && rowOf(event)) { event.preventDefault(); event.stopPropagation(); }
   }, { signal, capture: true });
-  container.classList.add('session-menu-host');
+  // No selection or callout over the rows; a position-found row's container (the whole chat) keeps them.
+  if (!rowAt) container.classList.add('session-menu-host');
 }

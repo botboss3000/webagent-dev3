@@ -374,8 +374,15 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     await fetchRow(item.id);
   };
   const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
-  bindSessionMenu(host.querySelector('.chat-panel-head'), {
-    rowSelector: '.chat-panel-head',
+  // The header lets the pointer through to the transcript under it, so the menu goes by position:
+  // any right-click or long press inside the header's area.
+  const head = host.querySelector('.chat-panel-head');
+  bindSessionMenu(host, {
+    rowAt: (event) => {
+      const box = head.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+      return inside ? head : null;
+    },
     itemFor: () => (row?.id ? row : {}),
     leadFor: (head) => windowMenuRows(head),
     actionsFor: (item, title) => ({
