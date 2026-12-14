@@ -11,7 +11,8 @@
 #   - Python 3.9+ (standard library only; nothing to pip install).
 #   - Claude Bridge: the `claude` CLI on PATH and signed in (`claude` once interactively, or
 #     `claude login`). Calls run as `claude -p` with no CLAUDE.md, settings, hooks or skills.
-#   - OpenCode Bridge: the `opencode` CLI installed and signed in.
+#   - OpenCode Bridge: the `opencode` CLI installed; free models need no sign-in, subscription models
+#     do (`opencode auth login`).
 #   - Codex Bridge (prototype): the `codex` CLI installed and signed in (`codex login`).
 #   - Antigravity Bridge (prototype): the `agy` CLI installed and signed in (run `agy` once). It keeps
 #     its sign-in in the system keyring, so the service needs a user session whose keyring is unlocked.
@@ -54,8 +55,9 @@
 #      listed WebAgent agents when --agent is given). Each route keeps its own chat folders and
 #      harness work folders, so two routes of one harness never share sessions; --home gives the
 #      harness its own sign-in home. `routes` lists them, `remove-route ID` deletes one.
-#   5. The human signs in to each harness themselves (`claude`, `opencode auth login`, `codex login`,
-#      ...; with --home: HOME=<that path> <cli> login). Never type, copy or print their credentials.
+#   5. The human signs in to each harness that needs an account for the models they use (`claude`,
+#      `opencode auth login` for subscription models, `codex login`, ...; with --home: HOME=<that path>
+#      <cli> login). OpenCode's free models need no sign-in. Never type, copy or print their credentials.
 #   6. Restart the service (or run `auto`), run `selftest`, then verify: send a message in WebAgent
 #      with the bridge model; the reply should arrive and `stats` should count the call.
 #
@@ -96,8 +98,9 @@
 #      "sandbox": "off-acknowledged". Tell the user this before adding one.
 #   f. A dedicated home per bridge keeps the harness store apart from your own sessions:
 #        add-route ID --provider ... --home ~/webagent-bridge-home
-#      then sign the harness in inside that home (the user types their own login; never copy or
-#      print credentials for them), e.g. HOME=~/webagent-bridge/home opencode auth login.
+#      then sign the harness in inside that home when it needs an account (the user types their own
+#      login; never copy or print credentials for them), e.g. for OpenCode's subscription models:
+#      HOME=~/webagent-bridge/home opencode auth login.
 #
 #   Agents setting this up: check on this computer and tell the user the result of each:
 #     - `python3 harness-bridge.py selftest` passes (it runs the real sandbox probe when bwrap exists).
@@ -134,7 +137,8 @@ harness (HARNESSES below).
     auto  [--session ID]          answer every call with its provider's harness, resumed per WebAgent chat:
                                   claude_bridge: headless `claude -p` (needs `claude` signed in);
                                   bare: no CLAUDE.md, settings, hooks, memory, skills.
-                                  opencode_bridge: `opencode run` (needs `opencode` signed in);
+                                  opencode_bridge: `opencode run` (needs `opencode` installed; free models
+                                  need no sign-in, subscription models do);
                                   its own tools stay listed but rejected for free models (they require them)
                                   and are hidden for paid ones.
                                   muse_bridge: hands each turn to a live Muse agent through files in the
@@ -3924,7 +3928,8 @@ def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
         if client not in known:
             sys.exit(f"no pairing {client}; `status` lists them")
     if cli_of(provider) is None:
-        sys.exit(f"the CLI for {provider} is not installed on this computer; install it and sign in first")
+        sys.exit(f"the CLI for {provider} is not installed on this computer; install it first "
+                 "(sign in only if its models need an account)")
     routes = load_routes()
     if any(r["id"] == rid for r in routes):
         sys.exit(f"route {rid} exists; `remove-route {rid}` first")
