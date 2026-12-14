@@ -42,6 +42,7 @@ pub const READ_ACTIONS: &[&str] = &["search", "get"];
 /// The actions `issue_manage` accepts.
 pub const MANAGE_ACTIONS: &[&str] = &[
     "claim",
+    "revise",
     "resolve",
     "merge",
     "feature_rename",
@@ -59,6 +60,11 @@ pub const FEATURE_LIMIT: usize = 120;
 pub const SIGNATURE_LIMIT: usize = 200;
 /// Longest accepted comment, in bytes.
 pub const COMMENT_LIMIT: usize = 8 * 1024;
+/// Longest stored copy of a revised field's previous text, so a revision trail with several
+/// large fields still fits the one comment that keeps it.
+const REVISE_EXCERPT_LIMIT: usize = 3_600;
+/// How often `Issues::open` refreshes the tracker's rolling backup beside the database.
+const BACKUP_INTERVAL_SECONDS: u64 = 3_600;
 /// Longest accepted occurrence or resolution note, in bytes.
 pub const NOTE_LIMIT: usize = 2_000;
 /// Longest accepted resolution commit hash, broker release id or claimed broker task id, in bytes.
@@ -242,6 +248,18 @@ pub struct ManageArgs {
     /// `resolve`: the commit hash or broker release id that delivered the fix.
     #[serde(default)]
     pub commit: Option<String>,
+    /// `revise`: the entry's new one-line title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// `revise`: the entry's new body text, the kind's first field.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// `revise`: the entry's new detail text, the kind's second field.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// `revise`: the entry's new error signature.
+    #[serde(default)]
+    pub error_signature: Option<String>,
     /// `claim`: the broker task id doing the work, recorded with the claim.
     #[serde(default)]
     pub broker_id: Option<String>,
@@ -393,6 +411,32 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
             }
             None
         }
+        "revise" => match args.entry {
+            Some(entry) if entry >= 1 => {
+                let fields = [
+                    ("title", args.title.as_deref(), TITLE_LIMIT),
+                    ("body", args.body.as_deref(), TEXT_LIMIT),
+                    ("detail", args.detail.as_deref(), TEXT_LIMIT),
+                    (
+                        "error_signature",
+                        args.error_signature.as_deref(),
+                        SIGNATURE_LIMIT,
+                    ),
+                ];
+                if fields.iter().all(|(_, value, _)| value.is_none()) {
+                    return Some(
+                        "revise needs at least one of title, body, detail, error_signature"
+                            .to_owned(),
+                    );
+                }
+                fields
+                    .iter()
+                    .filter_map(|(field, value, limit)| optional_bounded(*value, *limit, field))
+                    .next()
+            }
+            Some(_) => Some("entry must be a positive entry number".to_owned()),
+            None => Some("entry is required: the entry to revise".to_owned()),
+        },
         "feature_rename" | "feature_merge" => bounded(
             args.feature.as_deref().unwrap_or(""),
             FEATURE_LIMIT,
@@ -502,19 +546,63 @@ pub struct Issues {
 }
 
 impl Issues {
-    /// Open (or reuse) the issue database under `root` and create its tables.
+    /// Open (or reuse) the issue database under `root`, create its tables, and refresh the
+    /// rolling backup when it is stale.
     pub async fn open(root: &Path) -> Result<Self> {
         let directory = root.join("db");
         std::fs::create_dir_all(&directory)?;
         let path = directory.join("issues.db");
-        let mut pools = POOLS.lock().await;
-        if let Some(pool) = pools.get(&path) {
-            return Ok(Self { pool: pool.clone() });
+        let pool = {
+            let mut pools = POOLS.lock().await;
+            match pools.get(&path) {
+                Some(pool) => pool.clone(),
+                None => {
+                    let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
+                    sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+                    pools.insert(path.clone(), pool.clone());
+                    pool
+                }
+            }
+        };
+        let issues = Self { pool };
+        issues.snapshot_if_stale(&path).await;
+        Ok(issues)
+    }
+
+    /// Refresh `<db>/issues-backup.db` when it is missing or older than
+    /// [`BACKUP_INTERVAL_SECONDS`]. Best effort: a failed or skipped snapshot never fails
+    /// the tracker, and the next open retries.
+    ///
+    /// The database is the system of record and nothing else keeps its history, so this
+    /// bounds any loss to the filings of one hour. `VACUUM INTO` refuses to overwrite an
+    /// existing file, so the snapshot is staged beside the target and renamed over it; the
+    /// state root is the app's own directory, never request input.
+    async fn snapshot_if_stale(&self, path: &Path) {
+        let backup = path.with_file_name("issues-backup.db");
+        let stale = match std::fs::metadata(&backup) {
+            Ok(meta) => meta.modified().map_or(true, |at| {
+                at.elapsed()
+                    .map_or(true, |age| age.as_secs() >= BACKUP_INTERVAL_SECONDS)
+            }),
+            Err(_) => true,
+        };
+        if !stale {
+            return;
         }
-        let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
-        sqlx::raw_sql(SCHEMA).execute(&pool).await?;
-        pools.insert(path, pool.clone());
-        Ok(Self { pool })
+        let staged = path.with_file_name("issues-backup.staging.db");
+        let _ = std::fs::remove_file(&staged);
+        let statement = format!(
+            "VACUUM INTO '{}'",
+            staged.to_string_lossy().replace('\'', "''")
+        );
+        match sqlx::query(&statement).execute(&self.pool).await {
+            Ok(_) => {
+                let _ = std::fs::rename(&staged, &backup);
+            }
+            Err(_) => {
+                let _ = std::fs::remove_file(&staged);
+            }
+        }
     }
 
     /// The feature `name` already stored, whatever its case.
@@ -1014,6 +1102,93 @@ impl Issues {
         }))
     }
 
+    /// Replace an open entry's title, body, detail or error signature, keeping each replaced
+    /// text as a comment so a correction never erases what it changed.
+    ///
+    /// `revised: false` with a reason when the entry is missing, already closed, or every
+    /// given field already holds that value.
+    pub async fn revise(&self, entry: i64, args: &ManageArgs, user: &str) -> Result<Value> {
+        let row =
+            sqlx::query("SELECT title,body,detail,error_signature,status FROM entries WHERE id=?")
+                .bind(entry)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(row) = row else {
+            return Ok(json!({"action":"revise","revised":false,
+                "reason":format!("No entry is numbered {entry}")}));
+        };
+        let status: String = row.get("status");
+        if status != "open" && status != "in_progress" {
+            return Ok(json!({"action":"revise","revised":false,
+                "reason":"revise takes an open or in_progress entry; resolve and merge own closed rows"}));
+        }
+        let previous = [
+            ("title", row.get::<String, _>("title")),
+            ("body", row.get::<String, _>("body")),
+            ("detail", row.get::<String, _>("detail")),
+            ("error_signature", row.get::<String, _>("error_signature")),
+        ];
+        let next = [
+            ("title", args.title.as_deref()),
+            ("body", args.body.as_deref()),
+            ("detail", args.detail.as_deref()),
+            ("error_signature", args.error_signature.as_deref()),
+        ];
+        // Only fields whose value actually changes are stored, and each previous text is
+        // capped by excerpt() so a trail with several large fields still fits one comment.
+        let changed: Vec<(&str, &str, &str)> = previous
+            .iter()
+            .zip(next.iter())
+            .filter_map(|((field, was), (_, becomes))| {
+                (*becomes)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && *value != *was)
+                    .map(|value| (*field, was.as_str(), value))
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(json!({"action":"revise","revised":false,
+                "reason":"every given field already holds that value"}));
+        }
+        let names: Vec<&str> = changed.iter().map(|(field, _, _)| *field).collect();
+        let mut trail = format!("Revised {}.", names.join(", "));
+        for (field, was, _) in &changed {
+            trail.push_str(&format!(
+                "\nPrevious {field}: {}",
+                excerpt(was, REVISE_EXCERPT_LIMIT)
+            ));
+        }
+        let find = |field: &str| {
+            changed
+                .iter()
+                .find(|(name, _, _)| *name == field)
+                .map(|(_, _, value)| *value)
+        };
+        let now = unix_now();
+        sqlx::query(
+            "UPDATE entries SET title=?,body=?,detail=?,error_signature=?,updated_at=? WHERE id=?",
+        )
+        .bind(find("title").unwrap_or(previous[0].1.as_str()))
+        .bind(find("body").unwrap_or(previous[1].1.as_str()))
+        .bind(find("detail").unwrap_or(previous[2].1.as_str()))
+        .bind(find("error_signature").unwrap_or(previous[3].1.as_str()))
+        .bind(now)
+        .bind(entry)
+        .execute(&self.pool)
+        .await?;
+        let inserted = sqlx::query(
+            "INSERT INTO comments(entry_id,body,created_by,created_at) VALUES(?,?,?,?)",
+        )
+        .bind(entry)
+        .bind(trail)
+        .bind(user)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(json!({"action":"revise","entry":entry,"revised":true,
+            "changed":names,"comment":inserted.last_insert_rowid()}))
+    }
+
     /// Rename feature `feature` to `name`.
     pub async fn feature_rename(&self, feature: &str, name: &str) -> Result<Value> {
         let Some(id) = self.feature_id(feature).await? else {
@@ -1120,6 +1295,10 @@ impl Issues {
                     user,
                 )
                 .await
+            }
+            "revise" => {
+                self.revise(args.entry.unwrap_or_default(), args, user)
+                    .await
             }
             "feature_rename" => {
                 self.feature_rename(
@@ -1312,6 +1491,17 @@ fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+/// `text` whole when it is short enough to store, else its first `limit` characters with the
+/// full length named, so a revision trail always fits the comment that keeps it.
+fn excerpt(text: &str, limit: usize) -> String {
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(limit).collect();
+    format!("{cut} … ({count} characters, truncated)")
 }
 
 #[cfg(test)]
@@ -1737,6 +1927,179 @@ mod tests {
         assert_eq!(
             issues.get(entry).await.unwrap().unwrap()["entry"]["feature"],
             "Beta"
+        );
+    }
+
+    #[tokio::test]
+    async fn revise_replaces_the_text_and_keeps_the_previous_words_as_a_comment() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let revised = issues
+            .manage(
+                &ManageArgs {
+                    action: "revise".to_owned(),
+                    entry: Some(entry),
+                    title: Some("Chat scroll jumps at load and after compaction".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(revised["revised"], true);
+        assert_eq!(revised["changed"][0], "title");
+        let stored = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(
+            stored["entry"]["title"],
+            "Chat scroll jumps at load and after compaction"
+        );
+        // The body the kind needed is untouched: only the named field changed.
+        assert_eq!(
+            stored["entry"]["body"],
+            "The chat opens halfway down the transcript"
+        );
+        let comments = stored["comments"].as_array().unwrap();
+        assert_eq!(comments.len(), 1);
+        let trail = comments[0]["body"].as_str().unwrap();
+        assert!(trail.contains("Revised title."));
+        assert!(trail.contains("Previous title: Chat scroll jumps at load"));
+    }
+
+    #[tokio::test]
+    async fn revise_refuses_closed_entries_and_unchanged_values() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let same = issues
+            .manage(
+                &ManageArgs {
+                    action: "revise".to_owned(),
+                    entry: Some(entry),
+                    title: Some("Chat scroll jumps at load".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(same["revised"], false);
+        assert_eq!(same["reason"], "every given field already holds that value");
+        let resolved = issues
+            .manage(
+                &ManageArgs {
+                    action: "resolve".to_owned(),
+                    entries: Some(vec![entry]),
+                    status: Some("resolved".to_owned()),
+                    commit: Some("4d5e6f".to_owned()),
+                    note: Some("Fixed".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved["resolved"], json!([entry]));
+        let closed = issues
+            .manage(
+                &ManageArgs {
+                    action: "revise".to_owned(),
+                    entry: Some(entry),
+                    title: Some("A new title".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(closed["revised"], false);
+        assert_eq!(
+            closed["reason"],
+            "revise takes an open or in_progress entry; resolve and merge own closed rows"
+        );
+    }
+
+    #[test]
+    fn revise_needs_one_bounded_field_and_a_positive_entry() {
+        let nothing = check_manage(&ManageArgs {
+            action: "revise".to_owned(),
+            entry: Some(1),
+            ..ManageArgs::default()
+        });
+        assert_eq!(
+            nothing,
+            Some("revise needs at least one of title, body, detail, error_signature".to_owned())
+        );
+        assert!(check_manage(&ManageArgs {
+            action: "revise".to_owned(),
+            entry: Some(1),
+            title: Some("A corrected title".to_owned()),
+            ..ManageArgs::default()
+        })
+        .is_none());
+        assert_eq!(
+            check_manage(&ManageArgs {
+                action: "revise".to_owned(),
+                title: Some("A corrected title".to_owned()),
+                ..ManageArgs::default()
+            }),
+            Some("entry is required: the entry to revise".to_owned())
+        );
+        let oversized = "x".repeat(TITLE_LIMIT + 1);
+        assert!(check_manage(&ManageArgs {
+            action: "revise".to_owned(),
+            entry: Some(1),
+            title: Some(oversized),
+            ..ManageArgs::default()
+        })
+        .is_some());
+    }
+
+    #[tokio::test]
+    async fn open_refreshes_an_hourly_backup_beside_the_database() {
+        let root = tempfile::tempdir().unwrap();
+        let issues = Issues::open(root.path()).await.unwrap();
+        let backup = root.path().join("db/issues-backup.db");
+        assert!(backup.is_file(), "the first open takes a snapshot");
+        issues
+            .submit(
+                &submission("bug", "Backup runs on open", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap();
+        // A missing backup is stale, so the next open takes a snapshot with the entry.
+        std::fs::remove_file(&backup).unwrap();
+        Issues::open(root.path()).await.unwrap();
+        assert!(backup.is_file());
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&backup);
+        let snapshot = sqlx::SqlitePool::connect_with(options).await.unwrap();
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries")
+            .fetch_one(&snapshot)
+            .await
+            .unwrap();
+        snapshot.close().await;
+        assert_eq!(stored, 1, "the backup holds what the tracker held");
+        assert!(
+            !root.path().join("db/issues-backup.staging.db").is_file(),
+            "the staged snapshot was renamed away"
         );
     }
 

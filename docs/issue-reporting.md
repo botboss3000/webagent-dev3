@@ -18,7 +18,12 @@ the field rules; the ability's tools only read checked arguments and shape resul
 The database is opened through `webagent_storage::pool::open_pool(path, false, false)` and
 its pool is reused per path for the life of the process, so repeat tool calls in a run do
 not rebuild it. `CREATE TABLE IF NOT EXISTS` statements are applied on open; there is no
-migration machinery, because the table set is the intended current model.
+migration machinery, because the table set is the intended current model. Each open also
+refreshes a rolling snapshot at `db/issues-backup.db` when it is missing or older than an
+hour (`VACUUM INTO` staged beside the target, then renamed over it): the database is the
+system of record and nothing else keeps its history, so at most one hour of filings is at
+risk. The snapshot is best effort — a failure never fails the tracker — and the next open
+retries.
 
 ## Tables
 
@@ -46,7 +51,7 @@ Indexes cover `entries(feature_id, status, updated_at)`, `entries(error_signatur
 | --- | --- | --- |
 | `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
 | `issue_read` | `search`, `get` | administrator only |
-| `issue_manage` | `claim`, `resolve`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
+| `issue_manage` | `claim`, `revise`, `resolve`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
 
 The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
 rechecks the caller's live access (`session_access(...).principal.administrator()`) before
@@ -82,7 +87,12 @@ delivered the fix) and a `note`; the commit and note are stored on every entry i
 reason and the release that fixed them. `issue_manage claim` takes `entries` and the
 `broker_id` of the task doing the work, and records it in `claimed_task` beside
 `claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
-feature, and the duplicate keeps `merged_into` pointing at the canonical entry.
+feature, and the duplicate keeps `merged_into` pointing at the canonical entry. `revise`
+takes one open or in-progress entry plus any of `title`, `body`, `detail`,
+`error_signature`, replaces them, and stores each replaced text as an append-only comment
+(each previous value capped at 3,600 characters so a trail with several large fields still
+fits one comment), so correcting an entry never erases what it said before; a closed row is
+never revisable, because `resolve` and `merge` own it.
 
 ## Detected friction
 
@@ -127,9 +137,11 @@ resolve or won't fix (with a note and an optional commit). The table code
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):
 `GET /api/v3/admin/issues` (the table, `Issues::table`), `GET /api/v3/admin/issues/{id}`
-(one entry, `Issues::get`) and `POST /api/v3/admin/issues/manage` (an `issue_manage`
-argument object, checked by `check_manage` and run by `Issues::manage`, the same function
-the tool uses).
+(one entry, `Issues::get`), `POST /api/v3/admin/issues/write` (an `issue_write` argument
+object for an operator with no chat behind the call, so occurrences carry an empty session
+id, checked by `check_write` and run by the same store functions the tool uses) and
+`POST /api/v3/admin/issues/manage` (an `issue_manage` argument object, checked by
+`check_manage` and run by `Issues::manage`, the same function the tool uses).
 
 ## Related
 

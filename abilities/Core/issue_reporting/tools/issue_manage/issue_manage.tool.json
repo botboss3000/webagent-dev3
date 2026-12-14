@@ -1,6 +1,6 @@
 {
   "name": "issue_manage",
-  "description": "Claim, resolve, merge or curate entries in the shared issue tracker; administrators only.",
+  "description": "Claim, revise, resolve, merge or curate entries in the shared issue tracker; administrators only.",
   "effect": "write",
   "task": "exempt",
   "owner_tier": ["administrator"],
@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["claim", "resolve", "merge", "feature_rename", "feature_merge", "set_priority"]
+        "enum": ["claim", "revise", "resolve", "merge", "feature_rename", "feature_merge", "set_priority"]
       },
       "entries": {
         "type": "array",
@@ -35,12 +35,36 @@
       "entry": {
         "type": "integer",
         "minimum": 1,
-        "description": "merge: the duplicate entry."
+        "description": "merge: the duplicate entry; revise: the open entry to reword."
       },
       "into": {
         "type": "integer",
         "minimum": 1,
         "description": "merge: the canonical entry in the same feature."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "revise: the entry's new one-line title."
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "revise: the entry's new body text, the kind's first field."
+      },
+      "detail": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192,
+        "description": "revise: the entry's new detail text, the kind's second field."
+      },
+      "error_signature": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "revise: the entry's new error signature."
       },
       "feature": {
         "type": "string",
@@ -84,6 +108,6 @@
       "resolve the reported bugs",
       "mark this issue as a duplicate"
     ],
-    "keywords": ["issue", "tracker", "resolve", "claim", "merge", "duplicate", "priority"]
+    "keywords": ["issue", "tracker", "resolve", "claim", "revise", "merge", "duplicate", "priority"]
   }
 }

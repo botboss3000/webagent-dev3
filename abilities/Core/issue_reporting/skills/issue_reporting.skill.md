@@ -35,6 +35,8 @@ Do not file what you can still correct in this call, and do not report the same 
   delivered the fix and a `note`; both are stored on every entry changed.
 - `merge` (`entry` into `into`, same feature) keeps `merged_into`; `set_priority`,
   `feature_rename`, `feature_merge` curate.
+- `revise` (`entry` plus any of `title`, `body`, `detail`, `error_signature`) rewords an open
+  entry; the replaced text is kept as a comment, so a correction never erases history.
 
 Write what you actually saw, in words a later reader would search for. Do not resolve an
 entry you have not verified.
