@@ -8,6 +8,7 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod guest_retention;
 mod repository;
 mod sessions;
 #[cfg(test)]
@@ -199,6 +200,7 @@ pub const DIAGNOSTICS_BROWSER_AGENT: &str = "Diagnostics v3 development browser"
 pub const AGENT_BROWSER_KIND: &str = "agent_browser";
 pub mod registration_api;
 pub mod self_service;
+pub use repository::GuestDeletion;
 pub use sessions::SessionCandidate;
 
 mod proxy_trust;

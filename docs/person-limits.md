@@ -68,9 +68,9 @@ their own account limits as well.
 
 The settings below are in `config/access/policy.json` and on Administrator → User policy
 (descriptors in `config/access/policy.settings.json`). The admission limits are enforced for app
-and widget guests alike (`docs/guest-accounts.md`, "Admission"); retention and the creation log
-are **Planned (guest limits plan steps 4–6)** and nothing reads them yet. Design:
-`work/guest-limits/design.md`.
+and widget guests alike (`docs/guest-accounts.md`, "Admission"), and retention by the minute guest
+retention pass (`docs/guest-accounts.md`, "Retention"); the creation log is **Planned (guest
+limits plan step 6)**. Design: `work/guest-limits/design.md`.
 
 Per tier (`owner_limits`, capped by every tier ranked above it like the others; the administrator
 level has none):
@@ -79,7 +79,7 @@ level has none):
 | --- | --- | --- | --- |
 | `new_guests_per_agent_per_day` (0–1,000,000) | 10 | 200 | New guests one of the owner's agents admits per day; the owner may set a lower number per agent. Enforced. |
 | `visitor_daily_turns` | 30 | 100 | Enforced (above). |
-| `guest_retention_days` (1–3650) | 30 | 365 | Planned: days a guest's chats with the owner's agents are kept after last use, and how long the guest stays signed in. |
+| `guest_retention_days` (1–3650) | 30 | 365 | Days a guest's chats with the owner's agents are kept after last use, and how long the guest stays signed in (renewed with use). Enforced. |
 
 An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` and the agent's own
 **New guests per day** (Agents → Identity → Website chat widget, `config.new_guests_per_day`,
@@ -104,9 +104,11 @@ never used up by it):
 | `guests_per_browser_per_day` | 5 | New guests one browser id may create per day (raise during testing). Enforced. |
 | `app_guests_per_day` | 500 | New guests per day on administrators' agents (the onboarding agent included). Enforced. |
 | `guest_log_days` | 90 | Planned: days the guest creation log keeps its detail, then daily counts only. |
-| `default_guest_retention_days` | 30 | Planned: retention for a guest with no chat, or an owner whose plan sets none. |
+| `default_guest_retention_days` | 30 | Retention of guest chats with administrators' agents or under a plan that sets none, and of a guest with no chat (from its creation); also their sign-in length. Enforced. |
+| `guest_expiry_dry_run` | false | On: the retention pass only reports (API log, audit) what it would delete. Boolean. |
 
-These replace the former widget-only `widget_guests_per_address_per_day` (merged into
+`widget_resume_days` is gone: widget resume tokens follow the agent's guest retention. These
+replace the former widget-only `widget_guests_per_address_per_day` (merged into
 `guests_per_address_per_day`) and `widget_guests_per_agent_per_day` (now
 `default_guests_per_agent_per_day`). Guests no longer count toward `new_accounts_per_day`.
 

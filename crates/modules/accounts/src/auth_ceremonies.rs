@@ -37,6 +37,15 @@ pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+/// Remove every challenge bound to `user_id` (an expired guest's removal).
+pub(crate) async fn remove_user(conn: &mut SqliteConnection, user_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM auth_ceremonies WHERE user_id=?")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// What a challenge is bound to.
 pub(crate) struct Binding<'a> {
     pub purpose: &'a str,

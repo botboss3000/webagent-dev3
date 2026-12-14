@@ -479,7 +479,7 @@
         ]
       },
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 4+). Also sets how long a guest stays signed in."
+      "notes": "Also sets how long the guest stays signed in (the app cookie and widget resume tokens, renewed with use). The minute guest retention pass deletes expired chats and then the guest (docs/guest-accounts.md, Retention)."
     },
     {
       "id": "access.request_limits.guests_per_address_per_day",
@@ -579,7 +579,7 @@
     },
     {
       "id": "access.request_limits.default_guest_retention_days",
-      "description": "Days a guest with no chat, or whose agent owner's plan sets no retention, is kept after last use; also how long such a guest stays signed in.",
+      "description": "Days a guest's chats with an administrator's agent, or an agent whose owner's plan sets none, are kept after last use; also how long a guest with no chat is kept after it was created, and how long such guests stay signed in.",
       "type": "integer",
       "pointer": "/request_limits/default_guest_retention_days",
       "layers": [
@@ -599,7 +599,28 @@
       "min": 1,
       "max": 100000,
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 4+)."
+      "notes": "Read by the minute guest retention pass (docs/guest-accounts.md, Retention)."
+    },
+    {
+      "id": "access.request_limits.guest_expiry_dry_run",
+      "description": "When on, the guest retention pass only reports which expired guest chats and guests it would delete (API log and audit), and deletes nothing.",
+      "type": "boolean",
+      "pointer": "/request_limits/guest_expiry_dry_run",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "only report expired guests",
+        "stop deleting old guest chats",
+        "dry run guest cleanup"
+      ],
+      "areas": [
+        "guests",
+        "retention",
+        "accounts"
+      ],
+      "bounds": "validator",
+      "notes": "Absent or false: expired guest chats and guests are deleted. A dry run reports at most hourly."
     },
     {
       "id": "access.tier_names",

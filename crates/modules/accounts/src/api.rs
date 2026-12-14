@@ -50,6 +50,15 @@ pub trait Host: Sync {
         id: &'a str,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     fn gate(&self) -> &webagent_gate::Gate;
+    /// A new guest `id` was created at `now`: the host schedules its retention visit.
+    fn guest_created<'a>(
+        &'a self,
+        id: &'a str,
+        now: u64,
+    ) -> impl Future<Output = Result<()>> + Send + 'a {
+        let _ = (id, now);
+        async { Ok(()) }
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -454,8 +454,9 @@ async fn set_account_tier(
     webagent_engine::due::set(pool, id, TIER_END_DUE, tier_until).await?;
     Ok(account)
 }
-/// Return accounts whose tier has ended to Free, every minute until the API stops. Each pass
-/// reads only the `account_due` rows that are due, never every account.
+/// Return accounts whose tier has ended to Free, deliver owner alerts, resume limited runs and
+/// expire guests, every minute until the API stops. Each pass reads only the `account_due` rows
+/// that are due, never every account.
 pub(crate) async fn tier_end_service(app: App) {
     loop {
         tokio::select! {
@@ -470,6 +471,9 @@ pub(crate) async fn tier_end_service(app: App) {
         }
         if let Err(error) = resume_limited_runs(&app, crate::now()).await {
             tracing::warn!(%error, "Limit resume pass failed");
+        }
+        if let Err(error) = crate::guest_retention::pass(&app, crate::now()).await {
+            tracing::warn!(%error, "Guest expiry pass failed");
         }
     }
 }

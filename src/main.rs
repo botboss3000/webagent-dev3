@@ -86,6 +86,8 @@ mod owner_dashboard;
 #[cfg(all(unix, feature = "server-bins"))]
 #[path = "../crates/modules/access/host/billing.rs"]
 mod billing;
+#[path = "api/accounts/guest_retention.rs"]
+mod guest_retention;
 #[path = "api/accounts/registration.rs"]
 mod registration;
 #[path = "api/accounts/request_limits.rs"]

@@ -364,6 +364,36 @@ async fn agent_owner_tier(
     };
     Ok((owner, tier))
 }
+/// Days a guest's chats with `agent` are kept after last use, and how long its guests stay
+/// signed in: the owner's tier `guest_retention_days`, or
+/// `request_limits.default_guest_retention_days` on an administrator's agent, under a plan
+/// that sets none, or once the agent or its owner is gone. An owner tier that cannot be read is
+/// an error, never the default, so a longer plan's chats are not removed early.
+pub(crate) async fn guest_retention_days(app: &App, agent: &str) -> anyhow::Result<u32> {
+    let default = crate::request_limits::limits(app).default_guest_retention_days;
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&app.store.app_pool)
+            .await?;
+    let Some(account) = (match owner {
+        Some(owner) => app.store.account_by_id(&owner).await?,
+        None => None,
+    }) else {
+        return Ok(default);
+    };
+    let tier_id = access::Principal::from_account(&account)?.tier_id;
+    let tier = app
+        .store
+        .entitlement_tier(&tier_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Agent owner's tier unavailable"))?;
+    Ok(webagent_accounts::guest_retention::retention_days(
+        tier.owner_limits.guest_retention_days,
+        tier.id == access::ADMINISTRATOR_TIER,
+        default,
+    ))
+}
 /// The guest rules of `agent` for a new guest (`docs/person-limits.md`, "Guest limits"), shared
 /// by the app and its widgets: the owner's tier ceiling (none on an administrator's agent), the
 /// agent's own New guests per day, and whether it is an administrator's agent. `None` when the
@@ -420,6 +450,11 @@ pub(crate) async fn guest_target(
         },
         own_cap,
         app_wide: administrator,
+        retention_days: webagent_accounts::guest_retention::retention_days(
+            tier.owner_limits.guest_retention_days,
+            administrator,
+            crate::request_limits::limits(app).default_guest_retention_days,
+        ),
     }))
 }
 /// Refuses a public widget route while the agent owner's widgets are paused.
@@ -962,9 +997,9 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
 /// issuing another removes the oldest, so browsing many pages does not fill the per-address cap.
 const RESUME_CREDENTIALS: usize = 4;
 /// Store (or renew) the visitor's resume token for this agent and website, with `credential`
-/// just issued. `doc` carries the resume token being renewed (`resume_token`), if any. A
-/// guest's token lasts the policy's days from its last use; a signed-in visitor's never outlives
-/// the sign-in it came from. Returns the token and its expiry.
+/// just issued. `doc` carries the resume token being renewed (`resume_token`), if any. A token
+/// lasts the agent's guest retention ([`guest_retention_days`]) from its last use; a signed-in
+/// visitor's never outlives the sign-in it came from. Returns the token and its expiry.
 async fn keep_resume(
     app: &App,
     doc: &Value,
@@ -975,7 +1010,8 @@ async fn keep_resume(
         None => format!("{}{}", uuid(), uuid()),
     };
     let key = format!("embed:resume:{}", digest(&json!(token)));
-    let days = u64::from(crate::request_limits::widget_resume_days(app));
+    let agent = credential["agent_id"].as_str().ok_or_else(denied)?;
+    let days = u64::from(guest_retention_days(app, agent).await?);
     let expires = (now() + days * 86_400).min(doc["auth_expires"].as_u64().unwrap_or(u64::MAX));
     let old = app.store.get(&key).await?;
     let mut credentials: Vec<Value> = old
@@ -1009,6 +1045,29 @@ async fn keep_resume(
         .map_err(anyhow::Error::from)?;
     app.store.put(&key, &record).await?;
     Ok((token, expires))
+}
+/// Removes a deleted guest's widget resume tokens and the credentials each keeps (found by the
+/// plain `embed_resume` index). Returns how many tokens went.
+pub(crate) async fn forget_visitor(app: &App, user: &str) -> anyhow::Result<u64> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM embed_resume WHERE user_id=?")
+        .bind(user)
+        .fetch_all(&app.store.app_pool)
+        .await?;
+    for key in &keys {
+        if let Some(record) = app.store.get(key).await? {
+            for credential in record["credentials"].as_array().into_iter().flatten() {
+                if let Some(credential) = credential.as_str() {
+                    app.store.delete(credential).await?;
+                }
+            }
+        }
+        app.store.delete(key).await?;
+        sqlx::query("DELETE FROM embed_resume WHERE key=?")
+            .bind(key)
+            .execute(&app.store.app_pool)
+            .await?;
+    }
+    Ok(keys.len() as u64)
 }
 /// Remove up to a batch of expired resume tokens (each a cheap indexed read); runs before each
 /// resume, so the table holds only live tokens plus at most what one quiet day leaves.
@@ -1149,6 +1208,7 @@ pub(super) async fn guest(
     }
     let account = app.store.create_guest_account().await?;
     let user = account["user_id"].as_str().ok_or_else(denied)?;
+    crate::guest_retention::guest_created(&app, user, now()).await?;
     // Owner opt-in admits only a fresh guest as Caller. This does not change
     // account tiers, capability ceilings, tools, or agent ability permissions.
     app.store

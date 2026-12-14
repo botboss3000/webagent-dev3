@@ -86,6 +86,17 @@ pub(crate) async fn widget_trial_started(pool: &SqlitePool, user_id: &str) -> Re
     Ok(value.flatten())
 }
 
+/// Removes an account's row (an expired guest's); any remembered sign-in of it then finds no
+/// row and ends. Returns whether a row was removed.
+pub(crate) async fn delete(conn: &mut SqliteConnection, user_id: &str) -> Result<bool> {
+    let changed = sqlx::query("DELETE FROM user_accounts WHERE user_id=?")
+        .bind(user_id)
+        .execute(conn)
+        .await?
+        .rows_affected();
+    Ok(changed == 1)
+}
+
 /// Replaces an existing row's record (and username when given) and raises its `auth_epoch`.
 pub(crate) async fn update(
     conn: &mut SqliteConnection,

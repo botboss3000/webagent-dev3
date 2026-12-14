@@ -91,18 +91,72 @@ cookie (HttpOnly, 400 days, set with a browser's first guest), the widget in its
 (`webagent.widget.browser`, sent as `browser_id`). Without one only the address counts. Counts live
 in process memory, like the other request limits, so a restart clears them.
 
-## Retention and creation log (Planned, guest limits plan steps 4–6)
+## Retention
 
-**Planned (not built yet).** The settings exist in `config/access/policy.json` and validate, but
-nothing reads them yet; the guest sign-in cookie is still the fixed 30 days. Design:
-`work/guest-limits/design.md`; values in `docs/person-limits.md`.
+Each guest chat is kept for its agent's retention, counted from the chat's last use (its newest
+message, or its creation when it has none): the agent owner's tier `owner_limits.guest_retention_days`
+(Free 30, Plus 365), or `request_limits.default_guest_retention_days` (30) for an administrator's
+agent (`shared_default` included), an owner whose plan sets none, or an agent that is gone
+(`guest_retention_days` in `src/api/embed.rs`; rules in `crates/modules/accounts/src/guest_retention.rs`).
+An owner tier that cannot be read is an error and the guest is tried again later, never the
+shorter default. A guest with no chat left is deleted once `default_guest_retention_days` have
+passed since it was created (`created_at` in its record), so a visitor whose first message was
+refused, or who never sent one, goes 30 days after creation.
 
-- A guest account exists only after a first message. Guest chats are kept for the owner's
-  `guest_retention_days` (Free 30, Plus 365) rolling from last use; a guest with no chat follows
-  `default_guest_retention_days` (30), which also sets how long the guest stays signed in.
-- The guest creation log keeps detail for `guest_log_days` (90), then daily counts only.
+**Sign-in lasts as long and rolls.** The app guest cookie (`POST /auth/guest-login`) lasts the
+retention of the agent the visitor signs in for (the default when that agent takes no guests). Its
+sign-in record keeps the length as `rolling`, and the authentication middleware moves its end and
+the cookie's `Max-Age` forward by that length after a successful request, at most once a day
+(`extend_rolling_session` in `crates/modules/accounts/src/sessions.rs`, `roll_guest_sign_in` in
+`src/api/auth.rs`); the write replaces the record only while it still holds the bytes the request
+read. Website widget resume tokens follow the same agent retention from their last use
+(`docs/chat-widget.md`). Other sign-ins never roll.
+
+**The retention pass.** Every guest has one `account_due` row of kind `guest_expiry`
+(`docs/build-protocol.md` B1): written a day after creation (both the app and the widget), and
+on the first pass after each API start for any plain guest without one (candidates by plain
+columns: username equal to the id, not a test account). The API's minute scheduler
+(`tier_end_service` in `crates/modules/access/host/api.rs`) runs `pass` in
+`src/api/accounts/guest_retention.rs`:
+
+- It skips the pass while the app is not healthy (not serving, or a loop not live, as
+  `/health/ready` also requires) and stops between batches when that changes.
+- It visits at most 25 due guests per pass. A visit reads the record again, and anything but a
+  plain guest (an upgraded account, a test account, a gone account, the administrator) only loses
+  its row. It deletes each expired chat the way the Sessions page does: archive, then delete with
+  its sub-agents, runs, automations and browser folder (`delete_session` in
+  `crates/modules/files/host/api/storage_cleanup.rs`). It then deletes the guest once none is
+  left, or moves the row to the earliest remaining expiry, so a chat in use keeps moving its
+  guest's visit forward. A failed visit is tried again an hour later.
+- Deleting a guest removes its memberships in every agent (through the access repository's
+  writer, which raises the agent's revision and keeps an audit receipt) and the legacy
+  application-database copy, its `agent_users` rows, its widget resume tokens with their live
+  credentials, then in one transaction its profile, sign-in tokens, second factors, passkeys,
+  passkey challenges and account row (`Repository::delete_guest`, which re-checks it is a plain
+  guest), then its folder `user_data/<id>` and every `account_due` row. The pass then deletes the
+  removed guests' sign-in records in one sweep over them. Usage ledger rows stay: they are the
+  owner's counts and follow their own retention.
+- Audit (application `events`, encrypted): `guest_chats_expired` (guest id, chat count, session
+  ids) and `guest_expired` (guest id, chat count and ids, memberships and widget tokens removed)
+  for each deletion; each pass that visited anyone also logs one `Guest expiry pass` line in the
+  API log (counts and ids).
+- **Dry run.** `request_limits.guest_expiry_dry_run: true` makes the pass report only, at most
+  hourly, over up to 2,000 due guests: the same log line plus a `guest_expiry_dry_run` audit event
+  with the counts and ids it would delete. It deletes nothing and moves no row; it does record a
+  missing `created_at` (guests from before 2026-12-14 start their clock at their first visit).
+  Absent or false means delete.
+
+The guest creation log (`guest_log_days`, 90) is still **Planned (guest limits plan step 6)**.
 
 ## Tests
+
+Retention: `crates/modules/accounts/src/guest_retention.rs` tests expiry by tier, rolling use, the
+account going only after its last chat and chatless guests; `crates/modules/accounts/src/tests.rs`
+`a_guest_sign_in_rolls_forward_once_a_day_of_it_is_used` and
+`only_plain_guests_can_be_deleted_and_upgraded_or_test_accounts_never`;
+`src/api/accounts/guest_retention.rs` runs the pass end to end (dry run, a chat expiring while a
+newer one keeps the guest, the guest and its sign-in going with its last chat, upgraded and test
+accounts untouched, the backfill, the health skip and a Plus owner's 365 days).
 
 Admission: `throttling.rs` tests each cap (agent, address, browser, app-wide) and that a refusal
 counts nothing; `src/api/accounts/registration.rs`

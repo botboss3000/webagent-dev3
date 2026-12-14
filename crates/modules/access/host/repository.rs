@@ -169,6 +169,27 @@ impl Store {
             .set_agent_membership(user_id, agent_id, relationship, expected_revision)
             .await
     }
+    /// Removes a deleted guest from every agent: each agent database's membership, through the
+    /// access repository's writer, and the legacy application-database copy (it references the
+    /// account row, so it goes before the row). Returns how many agent memberships went.
+    pub async fn remove_account_memberships(&self, user_id: &str) -> Result<u64> {
+        let mut removed = 0;
+        for agent in self.agent_ids().await? {
+            let view = self.for_agent(&agent).await?;
+            if view
+                .access_repository()
+                .remove_agent_membership(user_id, &agent)
+                .await?
+            {
+                removed += 1;
+            }
+        }
+        sqlx::query("DELETE FROM agent_memberships WHERE user_id=?")
+            .bind(user_id)
+            .execute(&self.app_pool)
+            .await?;
+        Ok(removed)
+    }
     // MEMBERSHIP-TRANSACTION: authorize and rotate account access in the same app-plane write.
 }
 

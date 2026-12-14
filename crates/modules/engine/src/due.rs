@@ -50,6 +50,15 @@ pub async fn set(pool: &SqlitePool, user: &str, kind: &str, at: Option<u64>) -> 
     Ok(())
 }
 
+/// Remove every deadline of an account that no longer exists.
+pub async fn remove_account(pool: &SqlitePool, user: &str) -> Result<()> {
+    sqlx::query("DELETE FROM account_due WHERE user_id=?")
+        .bind(user)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Bring one account's deadline of `kind` forward to `at` (never later): for writers that add
 /// work, so a deadline another session of the account already holds is kept.
 pub async fn earlier(pool: &SqlitePool, user: &str, kind: &str, at: u64) -> Result<()> {
@@ -178,6 +187,13 @@ mod tests {
         super::set(&pool, "u2", super::AUTOMATION, Some(5))
             .await
             .unwrap();
+        super::set(&pool, "u3", super::APPROVAL, Some(5))
+            .await
+            .unwrap();
+        super::set(&pool, "u3", super::AUTOMATION, Some(5))
+            .await
+            .unwrap();
+        super::remove_account(&pool, "u3").await.unwrap();
         let written = super::Written::default();
         written
             .set(&pool, "u1", super::APPROVAL, None)

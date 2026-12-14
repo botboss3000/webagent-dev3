@@ -334,6 +334,32 @@ impl Store {
         }
         self.open_user(user_id).await
     }
+    /// Removes a deleted account's own files (`user_data/<id>`: its database, attachments and
+    /// model settings) after closing the handles this process keeps. Refused while the account
+    /// row exists, so nothing reopens it afterwards (`for_user` refuses a missing row).
+    pub async fn remove_account_files(&self, user_id: &str) -> Result<()> {
+        if user_id == "admin" || !access::valid_id(user_id) {
+            return Err(anyhow!("Invalid account identity"));
+        }
+        if self.accounts_repository().account_exists(user_id).await? {
+            return Err(anyhow!("Account still exists"));
+        }
+        // A handle still held elsewhere (an open stream) must not stall the caller: closing
+        // waits a bounded time, and an open file outlives its removed name.
+        let wait = std::time::Duration::from_secs(10);
+        let state = self.user_states.write().await.remove(user_id);
+        if let Some(state) = state {
+            let _ = tokio::time::timeout(wait, state.pool.close()).await;
+        }
+        let models = self.user_models.write().await.remove(user_id);
+        if let Some((pool, _)) = models {
+            let _ = tokio::time::timeout(wait, pool.close()).await;
+        }
+        match std::fs::remove_dir_all(self.root.join("user_data").join(user_id)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
     /// One connected-account slot (API-SLOT-WAIT): take a free one; otherwise one eviction
     /// pass, then a first-come wait on the slot queue, where another pass runs only when an
     /// account's last handle drops; refuse with [`webagent_storage::pool::Busy`] at `deadline`.

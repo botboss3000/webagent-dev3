@@ -193,7 +193,7 @@ async fn plan(app: &App, actions: &[Action], now: u64) -> Result<Plan, ApiError>
 }
 
 /// Archive (when active) then delete one session, as the Sessions page's lifecycle does.
-async fn delete_session(app: &App, sid: &str) -> Result<(), ApiError> {
+pub(crate) async fn delete_session(app: &App, sid: &str) -> Result<(), ApiError> {
     use crate::store::session::SessionLifecycle;
     let read = |app: App| async move {
         app.store

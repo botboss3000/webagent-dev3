@@ -196,8 +196,6 @@ pub struct RequestLimits {
     /// New guests one agent admits per day when neither its owner's tier nor the agent itself
     /// sets a number ([`GuestTarget::daily_cap`]).
     pub default_guests_per_agent_per_day: u32,
-    /// Days a widget visitor's resume token stays valid after its last use.
-    pub widget_resume_days: u32,
     /// New guests one client address group may create per day, over all agents and the app.
     pub guests_per_address_per_day: u32,
     /// New guests one browser id may create per day.
@@ -208,9 +206,13 @@ pub struct RequestLimits {
     /// Days the guest creation log keeps its detail before only daily counts remain
     /// (planned: used from step 6).
     pub guest_log_days: u32,
-    /// Days a guest with no chat, or on an agent whose owner's plan sets no retention, is kept
-    /// after last use (planned: used from step 4).
+    /// Days a guest's chats with an administrator's agent, or an agent whose owner's plan sets
+    /// no retention, are kept after last use; also how long a guest with no chat is kept after
+    /// it was created. Guest sign-ins (the app cookie, widget resume tokens) last as long.
     pub default_guest_retention_days: u32,
+    /// The guest retention pass only reports what it would delete (in the API log and the
+    /// `guest_expiry_dry_run` audit event) and deletes nothing.
+    pub guest_expiry_dry_run: bool,
 }
 impl Default for RequestLimits {
     fn default() -> Self {
@@ -220,12 +222,12 @@ impl Default for RequestLimits {
             pairing_failures_per_minute: 20,
             new_accounts_per_day: 50,
             default_guests_per_agent_per_day: 500,
-            widget_resume_days: 30,
             guests_per_address_per_day: 20,
             guests_per_browser_per_day: 5,
             app_guests_per_day: 500,
             guest_log_days: 90,
             default_guest_retention_days: 30,
+            guest_expiry_dry_run: false,
         }
     }
 }
@@ -265,7 +267,6 @@ impl RequestLimits {
                 "default_guests_per_agent_per_day",
                 limits.default_guests_per_agent_per_day,
             ),
-            ("widget_resume_days", limits.widget_resume_days),
             (
                 "guests_per_address_per_day",
                 limits.guests_per_address_per_day,
@@ -301,6 +302,9 @@ pub struct GuestTarget {
     /// An administrator's agent (the onboarding agent included): its guests also count
     /// toward `request_limits.app_guests_per_day`.
     pub app_wide: bool,
+    /// Days the agent keeps a guest's chats after last use, which is also how long the guest
+    /// stays signed in (`crate::guest_retention::retention_days`).
+    pub retention_days: u32,
 }
 impl GuestTarget {
     /// New guests the agent admits per day: the lower of its owner's tier ceiling and its own
@@ -1254,6 +1258,7 @@ mod tests {
             tier_ceiling,
             own_cap,
             app_wide: false,
+            retention_days: 30,
         }
     }
     #[test]
@@ -1353,9 +1358,12 @@ mod tests {
         assert_eq!(defaults.app_guests_per_day, 500);
         assert_eq!(defaults.guest_log_days, 90);
         assert_eq!(defaults.default_guest_retention_days, 30);
+        assert!(!defaults.guest_expiry_dry_run);
         let guests = RequestLimits::from_policy(&serde_json::json!({"request_limits":{
-            "guests_per_browser_per_day":9,"default_guest_retention_days":7}}))
+            "guests_per_browser_per_day":9,"default_guest_retention_days":7,
+            "guest_expiry_dry_run":true}}))
         .unwrap();
+        assert!(guests.guest_expiry_dry_run);
         assert_eq!(guests.guests_per_browser_per_day, 9);
         assert_eq!(guests.default_guest_retention_days, 7);
         assert_eq!(guests.app_guests_per_day, 500);
@@ -1373,6 +1381,8 @@ mod tests {
             serde_json::json!({"app_guests_per_day":100001}),
             serde_json::json!({"guest_log_days":0}),
             serde_json::json!({"default_guest_retention_days":0}),
+            serde_json::json!({"guest_expiry_dry_run":1}),
+            serde_json::json!({"widget_resume_days":30}),
             serde_json::json!({"per_address_per_minute":{"unknown":1}}),
         ] {
             assert!(

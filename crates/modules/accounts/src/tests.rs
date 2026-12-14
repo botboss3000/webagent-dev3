@@ -1036,6 +1036,7 @@ fn onboarding_target() -> crate::GuestTarget {
         tier_ceiling: None,
         own_cap: None,
         app_wide: true,
+        retention_days: 30,
     }
 }
 fn fixture_user_access() -> InitialAccess<'static> {
@@ -4068,5 +4069,150 @@ fn hmac_sha256_matches_rfc_4231_test_case_one() {
     assert_eq!(
         actual,
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+}
+/// A sign-in record's sealed bytes and its document.
+async fn sign_in_record(repo: &Repository<'_, &Codec>, key: &str) -> (Vec<u8>, Value) {
+    let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_one(repo.app_pool)
+        .await
+        .unwrap();
+    let doc = repo.unseal(&blob).unwrap();
+    (blob, doc)
+}
+#[tokio::test]
+async fn a_guest_sign_in_rolls_forward_once_a_day_of_it_is_used() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let guest = repo
+        .create_guest_account(crate::InitialAccess {
+            role: "guest",
+            tier_id: "anonymous",
+            profile_is_admin: false,
+        })
+        .await
+        .unwrap();
+    let account = repo
+        .account_by_id(guest["user_id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let identity = crate::identity(&account).unwrap();
+    let length = 30 * 86_400;
+    let session = repo
+        .issue_record(
+            &identity,
+            account["generation"].as_str().unwrap(),
+            100,
+            "Guest browser",
+            length,
+            json!({"rolling": length}),
+        )
+        .await
+        .unwrap();
+    let key = crate::sessions::auth_key(&session.token);
+    let (blob, doc) = sign_in_record(&repo, &key).await;
+    // Within a day of being issued nothing is written.
+    assert_eq!(
+        repo.extend_rolling_session(&key, &blob, &doc, 100 + 3_600)
+            .await
+            .unwrap(),
+        None
+    );
+    // Two days later the end moves to now plus the length, and the cookie gets the length.
+    let later = 100 + 2 * 86_400;
+    assert_eq!(
+        repo.extend_rolling_session(&key, &blob, &doc, later)
+            .await
+            .unwrap(),
+        Some(length)
+    );
+    let (renewed_blob, renewed) = sign_in_record(&repo, &key).await;
+    assert_eq!(renewed["expires"], later + length);
+    // A record that changed since it was read (the stale bytes) is never overwritten.
+    assert_eq!(
+        repo.extend_rolling_session(&key, &blob, &doc, later + 5 * 86_400)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(sign_in_record(&repo, &key).await.0, renewed_blob);
+    // An ordinary sign-in (no `rolling`) never moves.
+    let user = f.active("fixed-sign-in").await;
+    let fixed = repo.fixture_session(&user, 100, "browser").await.unwrap();
+    let fixed_key = crate::sessions::auth_key(&fixed.token);
+    let (blob, doc) = sign_in_record(&repo, &fixed_key).await;
+    assert_eq!(
+        repo.extend_rolling_session(&fixed_key, &blob, &doc, later)
+            .await
+            .unwrap(),
+        None
+    );
+}
+#[tokio::test]
+async fn only_plain_guests_can_be_deleted_and_upgraded_or_test_accounts_never() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let access = || crate::InitialAccess {
+        role: "guest",
+        tier_id: "anonymous",
+        profile_is_admin: false,
+    };
+    let guest = repo.create_guest_account(access()).await.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tester = repo.create_test_guest_account(access()).await.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let upgraded = repo.create_guest_account(access()).await.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let generation = repo.account_by_id(&upgraded).await.unwrap().unwrap()["generation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    repo.upgrade_guest(
+        &upgraded,
+        &generation,
+        "upgraded-member",
+        &"h".repeat(40),
+        "Member",
+        fixture_user_access(),
+    )
+    .await
+    .unwrap();
+    let member = f.active("registered-member").await;
+    // A new guest records when it was created; the others are not guests to this pass.
+    assert!(repo.guest_created_at(&guest, 5).await.unwrap().is_some());
+    for other in [&tester, &upgraded, &member, &"admin".to_owned()] {
+        assert_eq!(repo.guest_created_at(other, 5).await.unwrap(), None);
+        assert_eq!(
+            repo.delete_guest(other, &json!({})).await.unwrap(),
+            crate::GuestDeletion::NotGuest
+        );
+        if other != "admin" {
+            assert!(repo.account_exists(other).await.unwrap());
+        }
+    }
+    assert_eq!(
+        repo.delete_guest(&guest, &json!({"chats":0}))
+            .await
+            .unwrap(),
+        crate::GuestDeletion::Deleted
+    );
+    assert!(!repo.account_exists(&guest).await.unwrap());
+    let profiles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_profiles WHERE user_id=?")
+        .bind(&guest)
+        .fetch_one(repo.app_pool)
+        .await
+        .unwrap();
+    assert_eq!(profiles, 0);
+    assert_eq!(
+        repo.delete_guest(&guest, &json!({})).await.unwrap(),
+        crate::GuestDeletion::NotGuest
     );
 }

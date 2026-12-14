@@ -240,11 +240,39 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
         *request.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
     if mutation && response.status().is_success() {
         crate::wake::notify(&app).await;
     }
+    if signed.identity.principal.role == access::Role::Guest && response.status().is_success() {
+        roll_guest_sign_in(&app, &signed, token, &mut response).await;
+    }
     response
+}
+/// A guest stays signed in as long as its chats are kept, counted from its last use: at most
+/// once a day a successful request moves its sign-in's end (and the cookie's) forward by the
+/// length it was issued with (`docs/guest-accounts.md`, "Retention").
+async fn roll_guest_sign_in(app: &App, signed: &Remembered, token: &str, response: &mut Response) {
+    let renewed = app
+        .store
+        .accounts_repository()
+        .extend_rolling_session(
+            &signed.identity.credential_key,
+            &signed.identity.credential_record,
+            &signed.document,
+            now(),
+        )
+        .await;
+    match renewed {
+        Ok(Some(length)) => {
+            let cookie = webagent_accounts::session_cookie(token, length, app.secure);
+            if let Ok(value) = HeaderValue::from_str(&cookie) {
+                response.headers_mut().append("set-cookie", value);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "Guest sign-in not renewed"),
+    }
 }
 /// Whether a test-persona sign-in's creating run is still going: one indexed status read in
 /// the creator's store, no decryption. Fails closed (missing creator, run or status = ended).

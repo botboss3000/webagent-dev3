@@ -19,6 +19,38 @@ pub(crate) async fn audit(
         .await?;
     Ok(())
 }
+/// What [`Repository::delete_guest`] did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuestDeletion {
+    Deleted,
+    /// Gone already, or no longer a plain guest (upgraded, a test account): left as it is.
+    NotGuest,
+}
+/// The account record of `id` when it is a plain guest: role guest, not a test account and
+/// never upgraded (its username is still its id); read inside the caller's write transaction.
+async fn plain_guest(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    store: &Repository<'_, impl RecordCodec>,
+    id: &str,
+) -> Result<Option<Value>> {
+    if id == ADMIN_ID {
+        return Ok(None);
+    }
+    let Some(row) =
+        sqlx::query("SELECT username,value,is_test_account FROM user_accounts WHERE user_id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let account = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
+    let plain = row.get::<String, _>("username") == id
+        && row.get::<i64, _>("is_test_account") == 0
+        && account["role"] == "guest"
+        && !crate::is_test_account(&account);
+    Ok(plain.then_some(account))
+}
 impl<C: RecordCodec> Repository<'_, C> {
     pub async fn has_admin_account(&self) -> Result<bool> {
         let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM user_accounts WHERE user_id=?")
@@ -305,10 +337,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         } else {
             uuid::Uuid::new_v4().simple().to_string()
         };
+        // `created_at` starts a chatless guest's retention (`crate::guest_retention`).
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
         let mut account = json!({"user_id":id,"username":id,"password_hash":null,
             "generation":uuid::Uuid::new_v4().to_string(),"is_approved":true,
             "status":"active","role":initial.role,"tier_id":initial.tier_id,
-            "access_revision":1});
+            "access_revision":1,"created_at":created_at});
         let mut profile = json!({"user_id":id,"display_name":"Guest","is_admin":initial.profile_is_admin,
             "default_agent_id":null,"last_login_at":null,"source_channel":"web_public"});
         if test {
@@ -337,6 +373,61 @@ impl<C: RecordCodec> Repository<'_, C> {
         tx.commit().await?;
         Ok(crate::access_records::state(&account))
     }
+    /// When a plain guest was created (`created_at`), for its retention visit; `None` when `id` is
+    /// not a plain guest: gone, a test account, upgraded (its username is no longer its id) or
+    /// any other role. A guest from before `created_at` was recorded gets `now` stored, so its
+    /// clock starts at its first visit.
+    pub async fn guest_created_at(&self, id: &str, now: u64) -> Result<Option<u64>> {
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let Some(mut account) = plain_guest(&mut tx, self, id).await? else {
+            return Ok(None);
+        };
+        if let Some(at) = account["created_at"].as_u64() {
+            return Ok(Some(at));
+        }
+        account["created_at"] = json!(now);
+        crate::account_rows::update(&mut tx, id, None, &self.seal(&account)?).await?;
+        tx.commit().await?;
+        Ok(Some(now))
+    }
+
+    /// Permanently removes an expired guest in one write transaction that re-checks it is still
+    /// a plain guest ([`Self::guest_created_at`]): its profile, sign-in tokens, second factors,
+    /// passkeys, passkey challenges and account row, audited as `guest_expired` with `details`
+    /// (counts and ids). Its sign-in records, widget tokens, memberships, chats and database
+    /// are the caller's, removed before (memberships, chats) or after (the rest).
+    pub async fn delete_guest(&self, id: &str, details: &Value) -> Result<GuestDeletion> {
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        if plain_guest(&mut tx, self, id).await?.is_none() {
+            return Ok(GuestDeletion::NotGuest);
+        }
+        sqlx::query("DELETE FROM user_profiles WHERE user_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        crate::account_tokens::remove_all(&mut tx, id).await?;
+        crate::account_factors::remove(&mut tx, id).await?;
+        crate::account_passkeys::remove_all(&mut tx, id).await?;
+        crate::auth_ceremonies::remove_user(&mut tx, id).await?;
+        if !crate::account_rows::delete(&mut tx, id).await? {
+            return Ok(GuestDeletion::NotGuest);
+        }
+        let mut payload = details.clone();
+        payload["user_id"] = json!(id);
+        audit(&mut tx, self, "guest_expired", &payload).await?;
+        tx.commit().await?;
+        Ok(GuestDeletion::Deleted)
+    }
+
+    /// Records a guest retention event (`guest_chats_expired`, `guest_expiry_dry_run`) in the
+    /// account audit log; `payload` holds only counts and ids.
+    pub async fn audit_guest_retention(&self, kind: &str, payload: &Value) -> Result<()> {
+        let mut tx = self.app_pool.begin().await?;
+        audit(&mut tx, self, kind, payload).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Turns an active, approved, non-test guest into a password account in one write transaction.
     /// The guest must still hold `expected_generation`; the row takes the initial user role and tier,
     /// a new generation and one more access revision, and the upgrade is audited.

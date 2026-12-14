@@ -217,9 +217,9 @@ pub(crate) async fn new_account_admitted(app: &App) -> bool {
         .await
 }
 
-/// Days a widget visitor's resume token stays valid after its last use.
-pub(crate) fn widget_resume_days(app: &App) -> u32 {
-    current(app).0.widget_resume_days
+/// The current request limits (cached for a few seconds, defaults when unreadable).
+pub(crate) fn limits(app: &App) -> webagent_accounts::RequestLimits {
+    current(app).0
 }
 
 /// Record one wrong pairing code against the client's cap and the shared ceiling.

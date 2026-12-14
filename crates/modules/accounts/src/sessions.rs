@@ -23,6 +23,9 @@ pub struct AuthenticatedSession {
     pub key: String,
 }
 // Preserve the existing digest(json!(token)) key representation.
+/// A rolling sign-in moves its end forward at most this often (seconds), so a guest's use
+/// writes its sign-in record at most once a day.
+pub(crate) const ROLL_EVERY: u64 = 86_400;
 pub(crate) fn auth_key(token: &str) -> String {
     format!("auth:{}", webagent_configuration::digest(&json!(token)))
 }
@@ -158,6 +161,60 @@ impl<C: RecordCodec> Repository<'_, C> {
             expires,
             id,
         })
+    }
+    /// Moves a rolling sign-in's end (a guest's, which records its length as `rolling` when
+    /// issued) to `now` plus that length, at most once per [`ROLL_EVERY`], replacing the record
+    /// only while it still holds exactly `record` (the bytes the caller read). Returns the length
+    /// to give the cookie when it moved.
+    pub async fn extend_rolling_session(
+        &self,
+        key: &str,
+        record: &[u8],
+        document: &Value,
+        now: u64,
+    ) -> Result<Option<u64>> {
+        let Some(length) = document["rolling"].as_u64().filter(|length| *length > 0) else {
+            return Ok(None);
+        };
+        let renewed = now.saturating_add(length);
+        let expires = document["expires"].as_u64().unwrap_or(0);
+        if !key.starts_with("auth:") || renewed < expires.saturating_add(ROLL_EVERY) {
+            return Ok(None);
+        }
+        let mut doc = document.clone();
+        doc["expires"] = json!(renewed);
+        let changed = sqlx::query("UPDATE docs SET value=? WHERE key=? AND value=?")
+            .bind(self.seal(&doc)?)
+            .bind(key)
+            .bind(record)
+            .execute(self.app_pool)
+            .await?
+            .rows_affected();
+        Ok((changed == 1).then_some(length))
+    }
+    /// Deletes every sign-in record of the accounts in `users` (removed guests): one pass over
+    /// the sign-in records, each decrypted to read its owner. Returns how many went.
+    pub async fn delete_sign_ins(&self, users: &std::collections::HashSet<String>) -> Result<u64> {
+        if users.is_empty() {
+            return Ok(0);
+        }
+        let rows: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT key,value FROM docs WHERE key>='auth:' AND key<'auth;'")
+                .fetch_all(self.app_pool)
+                .await?;
+        let mut deleted = 0;
+        for (key, blob) in rows {
+            let owner = self.unseal(&blob)?["user_id"].as_str().map(str::to_owned);
+            if owner.is_some_and(|owner| users.contains(&owner)) {
+                deleted += sqlx::query("DELETE FROM docs WHERE key=? AND value=?")
+                    .bind(&key)
+                    .bind(&blob)
+                    .execute(self.app_pool)
+                    .await?
+                    .rows_affected();
+            }
+        }
+        Ok(deleted)
     }
     pub async fn logout(&self, token: &str) -> Result<()> {
         if token.len() == 36 {

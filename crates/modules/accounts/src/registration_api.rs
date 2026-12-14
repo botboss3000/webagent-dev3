@@ -263,6 +263,15 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
         return Err(conflict("Complete administrator setup first"));
     }
     let old_token = crate::session_token(headers);
+    let limits = crate::RequestLimits::from_policy(&host.registration_policy()?)?;
+    // The guest stays signed in as long as its chats with this agent are kept, renewed with use.
+    let duration = u64::from(
+        target
+            .as_ref()
+            .map_or(limits.default_guest_retention_days, |target| {
+                target.retention_days
+            }),
+    ) * 86_400;
     let mut recovered = None;
     // A browser's first guest gets a random browser id, counted against the per-browser cap.
     let mut new_browser = None;
@@ -290,7 +299,6 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     let account = if let Some(account) = recovered {
         account
     } else {
-        let limits = crate::RequestLimits::from_policy(&host.registration_policy()?)?;
         if !attempts
             .admit_with(&limits, crate::Admission::Guest, client, "", now)
             .await
@@ -316,16 +324,27 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
                 Error::Public(status, message.into())
             })?;
         new_browser = Some(browser);
-        repo.create_guest_account(host.initial_guest_access())
-            .await?
+        let account = repo
+            .create_guest_account(host.initial_guest_access())
+            .await?;
+        if let Some(id) = account["user_id"].as_str() {
+            host.guest_created(id, now).await?;
+        }
+        account
     };
     let identity = crate::identity(&account)?;
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| bad("Account unavailable"))?;
-    let duration = 30 * 86400;
     let session = repo
-        .issue_versioned_session(&identity, generation, now, "Guest browser", duration, None)
+        .issue_record(
+            &identity,
+            generation,
+            now,
+            "Guest browser",
+            duration,
+            json!({"rolling": duration}),
+        )
         .await?;
     if old_token.len() == 36 {
         repo.logout(old_token).await?;

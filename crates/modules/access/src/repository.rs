@@ -638,6 +638,37 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await
     }
+    /// Removes a removed account's membership of `agent` (an expired guest's), raising the
+    /// agent's revision and keeping an audit receipt like every membership write. Returns
+    /// whether a row went.
+    pub async fn remove_agent_membership(&self, user: &str, agent: &str) -> Result<bool> {
+        let mut tx = self.agent_pool.begin().await?;
+        let removed = sqlx::query("DELETE FROM agent_memberships WHERE user_id=? AND agent_id=?")
+            .bind(user)
+            .bind(agent)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            > 0;
+        if removed {
+            sqlx::query("UPDATE agents SET revision=revision+1 WHERE id=?")
+                .bind(agent)
+                .execute(&mut *tx)
+                .await?;
+            let receipt = json!({"agent_id":agent,"user_id":user,"removed":true,
+                "reason":"guest_expired"});
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                .bind(format!(
+                    "agent:{agent}:membership_audit:{}",
+                    uuid::Uuid::new_v4()
+                ))
+                .bind(self.seal_agent(&receipt)?)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(removed)
+    }
     pub async fn manage_agent_member(
         &self,
         actor: &str,

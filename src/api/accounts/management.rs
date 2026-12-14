@@ -32,6 +32,13 @@ impl webagent_accounts::api::Host for App {
             .create_admin_account(username, hash, generation)
             .await?)
     }
+    async fn guest_created<'a>(
+        &'a self,
+        id: &'a str,
+        now: u64,
+    ) -> webagent_accounts::api::Result<()> {
+        Ok(crate::guest_retention::guest_created(self, id, now).await?)
+    }
     async fn activate_registered_user<'a>(
         &'a self,
         id: &'a str,

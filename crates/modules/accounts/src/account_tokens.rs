@@ -275,6 +275,15 @@ pub(crate) async fn retire_all(conn: &mut SqliteConnection, user_id: &str, now: 
     Ok(())
 }
 
+/// Remove every token of `user_id`, used or not (an expired guest's removal).
+pub(crate) async fn remove_all(conn: &mut SqliteConnection, user_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM account_tokens WHERE user_id=?")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Retention: rows used or expired more than 7 days ago, at most [`PRUNE_ROWS`] per call.
 async fn prune(conn: &mut SqliteConnection, now: i64) -> Result<()> {
     sqlx::query(
