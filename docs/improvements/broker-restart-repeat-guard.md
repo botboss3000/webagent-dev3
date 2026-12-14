@@ -28,4 +28,16 @@ Found in session 18730e5f ("Chat Message Bottom Position"), reports r15 and r16.
 - **Release lane:** Rust app build.
 - **Pitfalls:** Keep holding repeats after genuinely uncertain writes; see `roadmap/schema-aware-repeat-normalization.md`.
 
+## 3. An expired, non-repeat approval is reported as `repeat_declined`
+
+- **Status:** open
+- **Category:** diagnosability
+- **Symptom:** The first call of `request_site` for `example.com` (`_action` id `accept-site-1`) returned `{"status":"denied","error_kind":"repeat_declined","output":"The approval request expired without a decision; treat it as declined. Do not retry this action; continue without it or ask the user."}`, and an identical second call returned the same. No earlier identical call had run, so no repeat-guard hold existed, yet the kind sent the agent looking at the repeat guard instead of the approval path.
+- **Evidence:** Session 194ec7be, 2026-12-13, report r1. Both results carry the `expired == true` text, while the declined-repeat branch reads "The user declined repeating this action." `declined()` returns `error_kind: "repeat_declined"` for either branch.
+- **Root cause:** `declined()` in `crates/modules/engine/src/tools/retry_guard.rs` (near line 264) accepts `pending["expired"] == true` without a `repeat_of` but always labels the result `repeat_declined`.
+- **Proposed fix:** return `error_kind: "approval_expired"` when `pending["expired"] == true`, keeping `repeat_declined` for a declined repeat and `status: "denied"` for both. In the expired text, say the action needs the user's own approval and that Auto mode does not convert it. Alternative: keep one kind and name the cause in a separate field.
+- **Acceptance:** a Rust test where a pending call with `expired: true` and no `repeat_of` yields `approval_expired`, and an expired repeat still yields `repeat_declined`.
+- **Release lane:** Rust app build (`build_deploy`).
+- **Pitfalls:** keep `status: "denied"` so `record()` does not treat the refusal as an outcome; do not change the hold or declined-repeat path.
+
 Back to the [improvement specs](README.md).

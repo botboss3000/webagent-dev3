@@ -27,8 +27,8 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Status:** open
 - **Category:** workflow friction
 - **Symptom:** finding whether any page calls `/models/agents/{id}/remove`, `/unarchive`, `DELETE /models/agents/{id}` or `?archived=true` took ~15 calls of guessed literals, three empty in a row, because the client builds URLs by concatenation.
-- **Proposed fix:** after two consecutive empty searches, suggest a `find: true` query and likely files; optionally match route segments split across string concatenation.
-- **Acceptance:** a second empty search shows a concrete `Next:` call.
+- **Proposed fix:** after two consecutive empty searches, suggest a `find: true` query and likely files; optionally match route segments split across string concatenation. Also return an explicit `No matches in <path>` line with a zero count: a hitless search currently returns an empty string, which reads like a failed call (session 194ec7be, report r2).
+- **Acceptance:** a second empty search shows a concrete `Next:` call; a hitless search returns `No matches in <path>` and a zero count.
 
 ## 4. Improvements README exceeds one read page
 
