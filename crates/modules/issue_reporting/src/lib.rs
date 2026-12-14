@@ -67,6 +67,8 @@ pub const COMMIT_LIMIT: usize = 200;
 pub const LIST_LIMIT: u64 = 50;
 /// Entries one search returns when it names no limit.
 pub const DEFAULT_LIST_LIMIT: u64 = 20;
+/// Entries the tracker page loads at most.
+pub const TABLE_LIMIT: i64 = 5_000;
 /// Duplicate candidates one submission reports at most.
 pub const MATCH_LIMIT: usize = 5;
 /// Text overlap at or above this score counts as a duplicate candidate.
@@ -1096,6 +1098,93 @@ impl Issues {
         }))
     }
 
+    /// Run `issue_manage` action `args` (already checked with [`check_manage`]) as `user`:
+    /// the one place the tool and the tracker page change entries.
+    pub async fn manage(&self, args: &ManageArgs, user: &str) -> Result<Value> {
+        let entries = args.entries.as_deref().unwrap_or(&[]);
+        match args.action.trim() {
+            "claim" => {
+                self.claim(entries, args.broker_id.as_deref().unwrap_or(""), user)
+                    .await
+            }
+            "resolve" => {
+                let status = args.status.as_deref().map(str::trim).unwrap_or("resolved");
+                let commit = args.commit.as_deref().unwrap_or("");
+                let note = args.note.as_deref().unwrap_or("");
+                self.resolve(entries, status, commit, note).await
+            }
+            "merge" => {
+                self.merge(
+                    args.entry.unwrap_or_default(),
+                    args.into.unwrap_or_default(),
+                    user,
+                )
+                .await
+            }
+            "feature_rename" => {
+                self.feature_rename(
+                    args.feature.as_deref().unwrap_or(""),
+                    args.name.as_deref().unwrap_or(""),
+                )
+                .await
+            }
+            "feature_merge" => {
+                self.feature_merge(
+                    args.feature.as_deref().unwrap_or(""),
+                    args.name.as_deref().unwrap_or(""),
+                )
+                .await
+            }
+            "set_priority" => {
+                self.set_priority(entries, args.priority.as_deref().unwrap_or("normal").trim())
+                    .await
+            }
+            other => Err(anyhow::anyhow!("Unknown issue_manage action {other}")),
+        }
+    }
+
+    /// Every entry with its feature, occurrence and comment counts, latest activity first
+    /// (at most [`TABLE_LIMIT`]), for the tracker page; the page sorts and filters them.
+    pub async fn table(&self) -> Result<Value> {
+        let rows = sqlx::query(
+            "SELECT e.id,e.kind,e.status,e.priority,e.title,e.error_signature,e.merged_into,
+                 e.claimed_by,e.claimed_task,e.resolution_commit,e.created_by,e.created_at,
+                 e.updated_at,e.resolved_at,f.name AS feature,
+                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences,
+                 (SELECT COUNT(*) FROM comments c WHERE c.entry_id=e.id) AS comments
+             FROM entries e JOIN features f ON f.id=e.feature_id
+             ORDER BY e.updated_at DESC, e.id DESC LIMIT ?",
+        )
+        .bind(TABLE_LIMIT)
+        .fetch_all(&self.pool)
+        .await?;
+        let entries: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "entry": row.get::<i64, _>("id"),
+                    "feature": row.get::<String, _>("feature"),
+                    "kind": row.get::<String, _>("kind"),
+                    "status": row.get::<String, _>("status"),
+                    "priority": row.get::<String, _>("priority"),
+                    "title": row.get::<String, _>("title"),
+                    "error_signature": row.get::<String, _>("error_signature"),
+                    "merged_into": row.get::<Option<i64>, _>("merged_into"),
+                    "claimed_by": row.get::<String, _>("claimed_by"),
+                    "claimed_task": row.get::<String, _>("claimed_task"),
+                    "resolution_commit": row.get::<String, _>("resolution_commit"),
+                    "created_by": row.get::<String, _>("created_by"),
+                    "created_at": row.get::<i64, _>("created_at"),
+                    "updated_at": row.get::<i64, _>("updated_at"),
+                    "resolved_at": row.get::<i64, _>("resolved_at"),
+                    "occurrences": row.get::<i64, _>("occurrences"),
+                    "comments": row.get::<i64, _>("comments"),
+                })
+            })
+            .collect();
+        Ok(json!({"entries": entries, "limit": TABLE_LIMIT}))
+    }
+
     /// File friction the app detected in session `sid` (an administrator's run): the open
     /// or in-progress entry with the same signature `key` gets another occurrence; otherwise
     /// a new friction entry under [`DETECTED_FEATURE`] opens with this first occurrence.
@@ -1407,6 +1496,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(later["created"], true);
+    }
+
+    #[tokio::test]
+    async fn the_table_lists_every_entry_and_manage_runs_the_tool_actions() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .file_detected(
+                "file_read: one result paged 3+ times",
+                "pages 3",
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap();
+        issues
+            .file_detected("build failed", "notice", "s1", "admin")
+            .await
+            .unwrap();
+        let table = issues.table().await.unwrap();
+        assert_eq!(table["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(table["entries"][1]["occurrences"], 1);
+        assert_eq!(table["entries"][1]["feature"], DETECTED_FEATURE);
+        let args = ManageArgs {
+            action: "set_priority".to_owned(),
+            entries: Some(vec![only_entry(&first)]),
+            priority: Some("high".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&args).is_none());
+        issues.manage(&args, "admin").await.unwrap();
+        let resolve = ManageArgs {
+            action: "resolve".to_owned(),
+            entries: Some(vec![only_entry(&first)]),
+            status: Some("wontfix".to_owned()),
+            note: Some("Paging is expected here".to_owned()),
+            commit: Some("none".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&resolve).is_none());
+        issues.manage(&resolve, "admin").await.unwrap();
+        let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
+        assert_eq!(entry["entry"]["priority"], "high");
+        assert_eq!(entry["entry"]["status"], "wontfix");
     }
 
     #[tokio::test]

@@ -104,62 +104,7 @@ pub async fn execute(
             if let Some(reason) = issues::check_manage(&request) {
                 return Ok(rejected(reason));
             }
-            let entries = request.entries.as_deref().unwrap_or(&[]);
-            let output = match request.action.trim() {
-                "claim" => {
-                    store
-                        .claim(
-                            entries,
-                            request.broker_id.as_deref().unwrap_or(""),
-                            host.actor(),
-                        )
-                        .await?
-                }
-                "resolve" => {
-                    let status = request
-                        .status
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or("resolved");
-                    let commit = request.commit.as_deref().unwrap_or("");
-                    let note = request.note.as_deref().unwrap_or("");
-                    store.resolve(entries, status, commit, note).await?
-                }
-                "merge" => {
-                    store
-                        .merge(
-                            request.entry.unwrap_or_default(),
-                            request.into.unwrap_or_default(),
-                            host.actor(),
-                        )
-                        .await?
-                }
-                "feature_rename" => {
-                    store
-                        .feature_rename(
-                            request.feature.as_deref().unwrap_or(""),
-                            request.name.as_deref().unwrap_or(""),
-                        )
-                        .await?
-                }
-                "feature_merge" => {
-                    store
-                        .feature_merge(
-                            request.feature.as_deref().unwrap_or(""),
-                            request.name.as_deref().unwrap_or(""),
-                        )
-                        .await?
-                }
-                "set_priority" => {
-                    store
-                        .set_priority(
-                            entries,
-                            request.priority.as_deref().unwrap_or("normal").trim(),
-                        )
-                        .await?
-                }
-                other => bail!("Unknown issue_manage action {other}"),
-            };
+            let output = store.manage(&request, host.actor()).await?;
             Ok(json!({"status":"success","output":output}))
         }
         _ => bail!("Unknown issue reporting tool"),

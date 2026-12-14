@@ -22,12 +22,12 @@ mod administrator;
 pub(crate) mod agent_members;
 #[path = "../../crates/modules/webapp/host/agent_pages.rs"]
 mod agent_pages;
+#[path = "../../crates/modules/webapp/host/agent_sidebar.rs"]
+mod agent_sidebar;
 #[cfg(feature = "administrator")]
 mod app_defaults;
 #[path = "../../crates/modules/webapp/host/app_pages.rs"]
 mod app_pages;
-#[path = "../../crates/modules/webapp/host/agent_sidebar.rs"]
-mod agent_sidebar;
 #[path = "../../crates/modules/configuration/host/app_settings.rs"]
 mod app_settings;
 #[cfg(feature = "administrator")]
@@ -88,6 +88,8 @@ mod feedback;
 pub(crate) mod host_admin;
 #[path = "../../crates/modules/inference/host/service.rs"]
 pub(crate) mod inference;
+#[path = "../../crates/modules/issue_reporting/host/api.rs"]
+mod issues_admin;
 #[path = "../../crates/modules/configuration/host/api.rs"]
 pub(crate) mod live_configuration;
 mod loop_settings;
@@ -270,6 +272,7 @@ pub(super) fn router(app: App) -> Router {
         )
         .nest("/admin/services", service_admin::router())
         .nest("/admin/models/catalog", model_catalog::router())
+        .nest("/admin/issues", issues_admin::router())
         .route(
             "/admin/usage/models/analytics",
             get(model_usage::admin_analytics).delete(model_usage::admin_clear),

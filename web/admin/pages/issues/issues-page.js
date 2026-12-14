@@ -1,0 +1,117 @@
+// App → Issues: the shared issue tracker (docs/issue-reporting.md) as a table to search,
+// sort and filter by any column, with one entry's detail and the administrator actions
+// (priority, resolve, won't fix) below it. Data: GET /admin/issues, GET /admin/issues/{id},
+// POST /admin/issues/manage (the issue_manage rules).
+import { el, request, button } from '../users/support.js';
+import { createDataTable } from './data-table.js';
+
+const date = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '');
+const day = (seconds) => (seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '');
+
+/** The table's columns, in order. Dates filter by day and sort by time. */
+export const COLUMNS = [
+  {key: 'entry', label: '#', sortValue: (row) => row.entry},
+  {key: 'title', label: 'Title'},
+  {key: 'feature', label: 'Feature'},
+  {key: 'kind', label: 'Kind'},
+  {key: 'status', label: 'Status', value: (row) => row.status.replace('_', ' ')},
+  {key: 'priority', label: 'Priority', sortValue: (row) => ({high: 0, normal: 1, low: 2})[row.priority] ?? 3},
+  {key: 'occurrences', label: 'Seen', sortValue: (row) => row.occurrences},
+  {key: 'comments', label: 'Comments', sortValue: (row) => row.comments},
+  {key: 'created_by', label: 'Filed by'},
+  {key: 'created_at', label: 'Filed', value: (row) => day(row.created_at), sortValue: (row) => row.created_at},
+  {key: 'updated_at', label: 'Updated', value: (row) => day(row.updated_at), sortValue: (row) => row.updated_at},
+  {key: 'claimed_task', label: 'Claimed task'},
+  {key: 'resolution_commit', label: 'Fixed by'},
+];
+
+function field(label, value) {
+  const row = el('div', 'it-field');
+  row.append(el('span', 'it-label', label), el('span', 'it-value', value == null || value === '' ? '—' : String(value)));
+  return row;
+}
+
+/** Mount the page in `host`. */
+export async function mountIssues(host) {
+  host.replaceChildren(el('h2', '', 'Issues'), el('p', 'ac-hint', 'Bugs, improvements and friction recorded by agents and detected by the app. Open a column’s menu to sort, filter its values or hide it; choose a row for its detail and actions.'));
+  const status = el('p', 'members-loading', 'Loading issues…');
+  status.setAttribute('role', 'status');
+  const tableHost = el('div', 'it-table');
+  const detail = el('section', 'it-detail');
+  detail.hidden = true;
+  host.append(status, tableHost, detail);
+  const table = createDataTable({
+    host: tableHost,
+    columns: COLUMNS,
+    storageKey: 'webagent.issues-tracker.v1',
+    defaults: {sort: {key: 'updated_at', dir: 'desc'}, hidden: ['comments', 'created_by', 'created_at', 'claimed_task', 'resolution_commit']},
+    onRow: (row) => void openEntry(row.entry),
+  });
+  async function reload() {
+    try {
+      const data = await request('/admin/issues');
+      table.setRows(data.entries || []);
+      status.textContent = (data.entries || []).length >= data.limit ? 'Showing the ' + data.limit + ' most recently updated entries.' : '';
+    } catch (error) { status.textContent = 'Issues unavailable: ' + error.message; }
+  }
+  async function manage(body, done) {
+    try { await request('/admin/issues/manage', 'POST', body); await reload(); await openEntry(body.entries?.[0] ?? body.entry); done?.(); }
+    catch (error) { status.textContent = error.message; }
+  }
+  async function openEntry(id) {
+    if (id == null) return;
+    detail.hidden = false;
+    detail.replaceChildren(el('p', 'members-loading', 'Loading #' + id + '…'));
+    let data;
+    try { data = await request('/admin/issues/' + encodeURIComponent(id)); }
+    catch (error) { detail.replaceChildren(el('p', 'members-loading', error.message)); return; }
+    const entry = data.entry;
+    const head = el('div', 'it-detail-head');
+    head.append(el('h3', '', '#' + entry.entry + ' ' + entry.title), button('Close', () => { detail.hidden = true; }));
+    const fields = el('div', 'it-fields');
+    fields.append(
+      field('Feature', entry.feature), field('Kind', entry.kind), field('Status', entry.status.replace('_', ' ')),
+      field('Priority', entry.priority), field('Error text', entry.error_signature), field('Filed by', entry.created_by),
+      field('Filed', date(entry.created_at)), field('Updated', date(entry.updated_at)),
+      field('Claimed', entry.claimed_task ? entry.claimed_task + ' (' + entry.claimed_by + ')' : ''),
+      field('Merged into', entry.merged_into ? '#' + entry.merged_into : ''),
+      field('Fixed by', entry.resolution_commit), field('Resolution', entry.resolution_note), field('Resolved', date(entry.resolved_at)),
+    );
+    const text = el('div', 'it-text');
+    for (const [label, value] of [[entry.kind === 'improvement' ? 'Proposed change' : entry.kind === 'friction' ? 'What was awkward' : 'Symptom', entry.body], [entry.kind === 'improvement' ? 'Benefit' : entry.kind === 'friction' ? 'Cost' : 'Evidence', entry.detail]]) {
+      if (!value) continue;
+      text.append(el('div', 'it-label', label), el('p', 'it-body', value));
+    }
+    // Actions: one row each, stacked under its heading on narrow screens.
+    const actions = el('div', 'it-actions');
+    const priority = el('select', 'ac-input'); priority.setAttribute('aria-label', 'Priority');
+    for (const value of ['high', 'normal', 'low']) { const option = el('option', '', value); option.value = value; priority.append(option); }
+    priority.value = entry.priority;
+    const setPriority = button('Set priority', () => manage({action: 'set_priority', entries: [entry.entry], priority: priority.value}));
+    const priorityRow = el('div', 'it-action'); priorityRow.append(el('span', 'it-label', 'Priority'), priority, setPriority);
+    actions.append(priorityRow);
+    if (['open', 'in_progress'].includes(entry.status)) {
+      // The issue_manage rules need both: the note says why, the commit or release what fixed
+      // it ("none" when nothing did).
+      const note = el('input', 'ac-input'); note.placeholder = 'Resolution note'; note.setAttribute('aria-label', 'Resolution note'); note.maxLength = 2000;
+      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Commit or release'); commit.maxLength = 200;
+      const resolve = (state) => manage({action: 'resolve', entries: [entry.entry], status: state, note: note.value.trim(), commit: commit.value.trim()});
+      const close = [button('Resolve', () => resolve('resolved')), button('Won’t fix', () => resolve('wontfix'))];
+      const ready = () => { for (const b of close) b.disabled = !note.value.trim() || !commit.value.trim(); };
+      note.oninput = commit.oninput = ready; ready();
+      const resolveRow = el('div', 'it-action'); resolveRow.append(el('span', 'it-label', 'Close'), note, commit, ...close);
+      actions.append(resolveRow);
+    }
+    const lists = el('div', 'it-lists');
+    const occurrences = el('details'); occurrences.open = true;
+    occurrences.append(el('summary', '', 'Occurrences (' + data.occurrences.length + ')'));
+    for (const item of data.occurrences) occurrences.append(el('p', 'it-item', date(item.created_at) + ' · ' + (item.session_id || 'no chat') + ' · ' + (item.note || '')));
+    const comments = el('details'); comments.open = data.comments.length > 0;
+    comments.append(el('summary', '', 'Comments (' + data.comments.length + ')'));
+    for (const item of data.comments) comments.append(el('p', 'it-item', date(item.created_at) + ' · ' + item.created_by + ': ' + item.body));
+    lists.append(occurrences, comments);
+    detail.replaceChildren(head, fields, text, actions, lists);
+    detail.scrollIntoView({block: 'nearest'});
+  }
+  await reload();
+}

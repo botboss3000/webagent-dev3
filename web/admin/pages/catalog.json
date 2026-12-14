@@ -63,6 +63,15 @@
       "type": "app_configuration"
     },
     {
+      "id": "issues",
+      "title": "Issues",
+      "description": "Search, filter and resolve the shared issue tracker.",
+      "panelId": "app-issues-page",
+      "order": 25,
+      "admin": true,
+      "type": "app_configuration"
+    },
+    {
       "id": "user-policies",
       "title": "User Policies",
       "description": "Global registration and entitlement policies.",

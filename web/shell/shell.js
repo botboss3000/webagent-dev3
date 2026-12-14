@@ -298,6 +298,7 @@ function renderNav() {
         { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
         { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
+        { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
         { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },

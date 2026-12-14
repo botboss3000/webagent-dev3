@@ -113,6 +113,24 @@ chat (`GET /api/v3/sessions/{sid}/tracker`, administrators only): entries the ag
 there (a new entry's first occurrence is its filing session) and friction detected in its
 runs, with status, kind, feature and counts, and a link to the tracker page.
 
+## Tracker page
+
+Administrator → **Issues** (`#/admin/issues`, `web/admin/pages/issues/`) shows every entry
+(at most `TABLE_LIMIT`, 5,000, latest activity first) in a table to search, sort and filter
+by any column, modelled on the v2 database viewer: each column header opens a menu to sort
+either way, tick the values to show (a searchable checklist) or hide the column; a search
+box matches any shown cell; filtered headers carry a dot; 50 rows a page. The sort, value
+filters and hidden columns are kept per viewer in browser storage. Choosing a row shows the
+entry's fields and text, its occurrences and comments, and the actions: set priority,
+resolve or won't fix (with a note and an optional commit). The table code
+(`data-table.js`) is generic so other admin pages can reuse it.
+
+Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):
+`GET /api/v3/admin/issues` (the table, `Issues::table`), `GET /api/v3/admin/issues/{id}`
+(one entry, `Issues::get`) and `POST /api/v3/admin/issues/manage` (an `issue_manage`
+argument object, checked by `check_manage` and run by `Issues::manage`, the same function
+the tool uses).
+
 ## Related
 
 - Storage ownership and the record map: [workflow-foundation.md](workflow-foundation.md).
