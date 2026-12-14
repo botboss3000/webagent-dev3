@@ -7,6 +7,8 @@
 //   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError })
 //
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
+// `leadFor(row)` may add rows above the session's own (the chat header's window rows); an item
+// with no id (no session open yet) then shows only those.
 
 import { openPopover } from '../popover/popover.js';
 import { flagToggle } from '../../chat/controls/session-dropdown/row.js';
@@ -18,6 +20,8 @@ const SLOP_PX = 8;
 const glyph = (name) => `<i data-lucide="${name}" style="width:16px;height:16px" aria-hidden="true"></i>`;
 
 function entries(item, actions) {
+  // A header with no session open yet shows only its window rows.
+  if (!item.id) return [];
   const archived = item.status === 'archived' || item._origin === 'archived';
   const protectedSession = item.main_chat === true || item.can_delete === false;
   if (archived) {
@@ -99,7 +103,7 @@ export function renameInline(label, item, save) {
 }
 
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
-export function openSessionMenu({ item, anchor = null, point = null, actions, onError = () => {} }) {
+export function openSessionMenu({ item, anchor = null, point = null, actions, lead = null, onError = () => {} }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const list = document.createElement('div');
   list.className = 'session-menu';
@@ -136,10 +140,18 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, on
     }
     list.append(button);
   };
+  const separate = () => {
+    const sep = document.createElement('div');
+    sep.className = 'session-menu-sep';
+    list.append(sep);
+  };
+  // Leading rows (a corner window's move, minimize and close) come first, set apart.
+  if (lead?.length) {
+    for (const [key, title, icon, fn] of lead) add(key, title, icon, fn);
+    if (item.id) separate();
+  }
   for (const [key, title, icon, fn, confirm] of entries(item, actions)) add(key, title, icon, fn, confirm);
-  const sep = document.createElement('div');
-  sep.className = 'session-menu-sep';
-  list.append(sep);
+  if (item.id) separate();
   for (const [title, value] of [['Agent', item.agent_id], ['Session', item.id]]) {
     if (!value) continue;
     const button = document.createElement('button');
@@ -162,15 +174,17 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, on
 }
 
 /** Right-click or long-press on a row opens its menu; the press that opened it does not also click the row. */
-export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError, signal }) {
+export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, leadFor = () => null, onError, signal }) {
   let timer = 0;
   let start = null;
   let opened = 0;
   const open = (row, point) => {
     const item = itemFor(row);
     if (!item) return false;
+    const lead = leadFor(row);
+    if (!item.id && !lead?.length) return false;
     opened = Date.now();
-    openSessionMenu({ item, point, actions: actionsFor(item, row), onError });
+    openSessionMenu({ item, point, actions: actionsFor(item, row), lead, onError });
     return true;
   };
   const cancel = () => { clearTimeout(timer); timer = 0; start = null; };

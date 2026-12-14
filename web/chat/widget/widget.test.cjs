@@ -42,7 +42,9 @@ test('embedded window keeps its iframe mounted once across open, minimize and cl
  remove(){if(this.parentNode){const a=this.parentNode.children;a.splice(a.indexOf(this),1);this.parentNode=null;}}
  setAttribute(){}addEventListener(){}focus(){} }
  const body=new Node();panel=new Node();const document={body,activeElement:body,createElement:()=>new Node(),createComment:()=>new Node()};const window={innerWidth:1000,innerHeight:800,addEventListener(){},removeEventListener(){}};
- const {createFloatingChat}=await moduleAt('window.js',{document,window,innerWidth:1000,innerHeight:800,localStorage:{getItem:()=>null,setItem(){}}});const shell=createFloatingChat({panel,embedded:true});assert.equal(attachments,1);shell.open();shell.minimize();shell.open();shell.close();shell.open();assert.equal(attachments,1);assert.equal(panel.parentNode.className,'wa-chat-window-content');shell.destroy();
+ const {createFloatingChat}=await moduleAt('window.js',{document,window,innerWidth:1000,innerHeight:800,localStorage:{getItem:()=>null,setItem(){}}});const shell=createFloatingChat({panel,embedded:true});assert.equal(attachments,1);shell.open();shell.minimize();shell.open();shell.close();shell.open();assert.equal(attachments,1);assert.equal(panel.parentNode.className,'wa-chat-window-content');
+ // No bar of its own: the chat header carries move, minimize and close.
+ const win=panel.parentNode.parentNode;assert.ok(!win.children.some(n=>n.className==='wa-chat-window-bar'));assert.equal(win.children.filter(n=>n.className==='wa-chat-window-content').length,1);shell.destroy();
 });
 
 test('lost popup notification recovers with one in-flight redemption',async()=>{

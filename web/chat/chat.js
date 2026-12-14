@@ -11,6 +11,7 @@ import { cachedFirstPage, refreshFirstPage } from './session/shelf-pages.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
+import { windowMenuRows } from './controls/window/window.js';
 import { paintFrame } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, isLightTheme, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
@@ -366,15 +367,17 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     // With no session open yet there is no title row to redraw.
     if (row) showRow();
   }, { signal });
-  // Right-click or long-press on the title: the session list's options for the open session.
+  // Right-click or long-press anywhere in the header: the session list's options for the open
+  // session, after move, minimize and close when the chat is in a corner window.
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
     await fetchRow(item.id);
   };
   const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
   bindSessionMenu(host.querySelector('.chat-panel-head'), {
-    rowSelector: '.chat-session-title',
-    itemFor: () => row?.id && row,
+    rowSelector: '.chat-panel-head',
+    itemFor: () => (row?.id ? row : {}),
+    leadFor: (head) => windowMenuRows(head),
     actionsFor: (item, title) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
       rename: () => {

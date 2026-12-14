@@ -62,3 +62,60 @@ export function createWindowControl(action) {
   });
   return button;
 }
+
+/** The window rows a header's session menu shows first inside a corner window (null elsewhere):
+ * move, minimize, close, and dock in the app's own corner chat (a website's embed cannot dock).
+ * Each row is [key, title, lucide icon, action], the session menu's own row shape. */
+export function windowMenuRows(element) {
+  const appWindow = element.closest('.wa-chat-window');
+  if (!appWindow && document.documentElement.dataset.chatWindow !== 'yes') return null;
+  const act = (action) => () => send(element, { action });
+  return [
+    ['window-move', 'Move window', 'move', () => moveWindow(element)],
+    ['window-minimize', 'Minimize', 'minus', act('minimize')],
+    ['window-close', 'Close', 'x', act('close')],
+    ...(appWindow ? [['window-dock', 'Dock chat', 'panel-right', act('dock')]] : []),
+  ];
+}
+
+/** Move mode from the menu: the window follows the pointer (by screen position, so it works from
+ * inside the embed's iframe) or the arrow keys until a click, Enter or Escape places it. */
+function moveWindow(element) {
+  let origin = null;
+  send(element, { action: 'move', phase: 'start' });
+  let dx = 0, dy = 0;
+  const move = (event) => {
+    origin ??= { x: event.screenX, y: event.screenY };
+    dx = event.screenX - origin.x;
+    dy = event.screenY - origin.y;
+    send(element, { action: 'move', phase: 'move', dx, dy });
+  };
+  const keys = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
+  const key = (event) => {
+    if (keys[event.key]) {
+      event.preventDefault();
+      dx += keys[event.key][0];
+      dy += keys[event.key][1];
+      send(element, { action: 'move', phase: 'move', dx, dy });
+    } else if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      end();
+    }
+  };
+  // The click that places the window does nothing else.
+  const place = (event) => { event.preventDefault(); event.stopPropagation(); end(); };
+  const end = () => {
+    document.removeEventListener('pointermove', move, true);
+    document.removeEventListener('keydown', key, true);
+    document.removeEventListener('click', place, true);
+    document.documentElement.style.cursor = '';
+    send(element, { action: 'move', phase: 'end' });
+  };
+  document.documentElement.style.cursor = 'move';
+  // Added after the menu row's own click has finished.
+  setTimeout(() => {
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('keydown', key, true);
+    document.addEventListener('click', place, true);
+  }, 0);
+}

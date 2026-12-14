@@ -22,9 +22,10 @@ export function applyWindowStyle(shell,profile={}){
 export function createFloatingChat({panel,profile={},storageKey='webagent.widget.geometry',onMinimize=()=>{},onClose=()=>{},onDock=()=>{},embedded=false,container=document.body,feedback}){
  const anchor=document.createComment('chat dock position');panel.before(anchor);
  const shell=document.createElement('section');shell.className='wa-chat-window';shell.hidden=true;shell.setAttribute('aria-label','Chat window');
- const bar=document.createElement('div'),disposeFeedback=mountControlFeedback(shell,{vibrate:feedback});bar.className='wa-chat-window-bar';bar.tabIndex=0;bar.setAttribute('aria-label','Move chat window with arrow keys; hold Shift to resize');
- const grip=document.createElement('span');grip.textContent='⋮⋮';grip.setAttribute('aria-hidden','true');bar.append(grip);
- const content=document.createElement('div');content.className='wa-chat-window-content';shell.append(bar,content);container.append(shell);
+ // No bar of its own: the chat header carries move, minimize and close (its window buttons, or its
+ // right-click session menu), sent here as chat:window events.
+ const disposeFeedback=mountControlFeedback(shell,{vibrate:feedback});shell.tabIndex=-1;
+ const content=document.createElement('div');content.className='wa-chat-window-content';shell.append(content);container.append(shell);
  // Reparenting a live iframe reloads its document and loses in-memory authentication.
  if(embedded)content.append(panel);
  let mode='closed',geometry={},savedFocus=null,disposed=false,extra=0;
@@ -43,11 +44,9 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  const visible=()=>{const v=globalThis.visualViewport;return v&&Math.abs(v.scale-1)<0.01?{width:innerWidth,height:Math.min(innerHeight,v.height),top:v.offsetTop}:{width:innerWidth,height:innerHeight,top:0}};
  const layout=(commit=true)=>{const view=visible(),fitted=clampGeometry(geometry,profile,view);if(commit){geometry=fitted;save()}const roomy=fitted.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...fitted,width:fitted.width+extra,x:fitted.x-extra},profile,view):fitted;Object.assign(shell.style,{left:shown.x+'px',top:shown.y+view.top+'px',width:shown.width+'px',height:shown.height+'px'})};
  const fit=()=>layout(false);
- // Purpose: Add an accessible action button to the window bar.
- const button=(label,text,action)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.title=label;b.setAttribute('aria-label',label);b.addEventListener('click',action);bar.append(b);return b};
  // Window lifecycle API preserves focus and restores the panel at its dock anchor.
  /** Methods: open displays and focuses the window; minimize/close hide it and restore prior focus; dock restores the panel; setProfile reclamps; setExtraWidth widens it for a side pane (0 restores); isOpen/state expose mode; destroy removes the window. */
- const api={open(){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';layout();bar.focus({preventScroll:true})},
+ const api={open(){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';layout();shell.focus({preventScroll:true})},
  minimize(){shell.hidden=true;mode='minimized';onMinimize();savedFocus?.focus?.({preventScroll:true})},
  close(){shell.hidden=true;mode='closed';onClose();savedFocus?.focus?.({preventScroll:true})},
  dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';onDock()},
@@ -55,11 +54,10 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));fit()},
  isOpen(){return mode==='open'},get state(){return mode},
  destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('scroll',fit);shell.remove();anchor.remove()}};
- // The chat header's window buttons (chat/controls/window) arrive as chat:window events, from the
- // panel here or forwarded by a website's loader; a header that has them hides this bar.
+ // The chat header's window buttons and menu rows (chat/controls/window) arrive as chat:window
+ // events, from the panel here or forwarded by a website's loader.
  let moveStart=null;
  api.handle=(detail={})=>{const action=detail.action;
-  if(action==='controls'){bar.hidden=detail.present===true;shell.dataset.headerControls=String(detail.present===true);fit();return}
   // The chat card's corners and outer shadow (appearance.js announceLook): the window clips to the
   // card's corners and casts its shadow; without a usable look the stylesheet defaults stay.
   if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow='';return}shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:'';return}
@@ -69,26 +67,21 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
    else if(detail.phase==='move'&&moveStart){const dx=Number(detail.dx)||0,dy=Number(detail.dy)||0;geometry={...moveStart,x:moveStart.x+dx,y:moveStart.y+dy};layout()}
    else moveStart=null}};
  content.addEventListener('chat:window',e=>{e.stopPropagation();api.handle(e.detail)});
- if(!embedded)button('Dock chat','↗',()=>api.dock());button('Minimize chat','−',()=>api.minimize());button('Close chat','×',()=>api.close());
- // Purpose: Bind pointer move/resize gestures; layout clamps and persists resulting geometry.
+ // Purpose: Bind pointer resize gestures; layout clamps and persists resulting geometry.
  function gesture(el,edge){el.addEventListener('pointerdown',e=>{
-  if(e.button!==0||e.target.closest('button'))return;
-  if(edge?profile.window?.resizable===false:profile.window?.movable===false)return;
+  if(e.button!==0)return;
+  if(profile.window?.resizable===false)return;
   e.preventDefault();el.setPointerCapture(e.pointerId);const start={...geometry},x=e.clientX,y=e.clientY;
    // Purpose: Update geometry from pointer movement or resize delta while preserving the drag start.
   const move=ev=>{const dx=ev.clientX-x,dy=ev.clientY-y;geometry={...start};
-   if(!edge){geometry.x+=dx;geometry.y+=dy}else{
-    if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
-    if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}}
+   if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
+   if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}
    layout()};
   // Purpose: Detach gesture listeners after pointer release or cancellation.
   const end=()=>{el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
   el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
  })}
- gesture(bar,null);
  for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge)}
- bar.addEventListener('keydown',e=>{const keys={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};if(e.target!==bar||!keys[e.key])return;
- if(e.shiftKey?profile.window?.resizable===false:profile.window?.movable===false)return;e.preventDefault();const [x,y]=keys[e.key];if(e.shiftKey){geometry.width+=x;geometry.height+=y}else{geometry.x+=x;geometry.y+=y}layout()});
  window.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('scroll',fit);api.setProfile(profile);return api;
 }
 // Page triggers (docs/widget-triggers.md), shared by the website loader (embed/loader.js) and the

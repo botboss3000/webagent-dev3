@@ -137,8 +137,5 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '')
     void paintSurface(element, shared || profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);
   }
   host.dataset.mounted = 'yes';
-  // A header carrying window buttons replaces the corner window's own bar (chat/widget/window.js).
-  const windowControls = !!grid.querySelector('.chat-window-btn');
-  host.dispatchEvent(new CustomEvent('chat:window', { bubbles: true, detail: { action: 'controls', present: windowControls } }));
   return host;
 }
