@@ -2,6 +2,7 @@ use super::*;
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use serde_json::json;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use crate::api::Host;
 use std::sync::atomic::{AtomicU64, Ordering};
 struct Codec {
     cipher: Aes256Gcm,
@@ -217,6 +218,291 @@ async fn guest_policy_and_no_password_identity() {
         .await
         .unwrap()
         .is_none());
+}
+fn guest_cookie_headers(token: &str) -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cookie", format!("v3_session={token}").parse().unwrap());
+    headers
+}
+fn guest_sign_up_body(username: &str) -> Value {
+    json!({"username":username,"password":concat!("fixture-mem", "ber-password"),"display_name":"Visitor"})
+}
+fn guest_sign_up_admission() -> crate::AdmissionContext {
+    crate::AdmissionContext {
+        now: 100,
+        client: std::net::IpAddr::from([127, 0, 0, 1]),
+    }
+}
+#[tokio::test]
+async fn new_guest_ids_are_plain_and_the_anonymous_tier_marks_a_guest() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let guest = r.fixture_guest().await.unwrap();
+    let id = guest["user_id"].as_str().unwrap();
+    assert!(!id.starts_with("guest_"));
+    assert_eq!(guest["role"], "guest");
+    assert_eq!(guest["tier_id"], "anonymous");
+    let test_guest = r
+        .create_test_guest_account(InitialAccess {
+            role: "guest",
+            tier_id: "anonymous",
+            profile_is_admin: false,
+        })
+        .await
+        .unwrap();
+    assert!(test_guest["user_id"].as_str().unwrap().starts_with("guest_"));
+    assert!(crate::is_test_account(&test_guest));
+}
+#[tokio::test]
+async fn open_sign_up_upgrades_the_guest_in_place() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    crate::registration_api::set_mode(
+        &host,
+        &json!({"_user_id":"admin"}),
+        &json!({"access_mode":"public_registered","expected_revision":1}),
+    )
+    .await
+    .unwrap();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let guest_generation = guest["generation"].as_str().unwrap().to_owned();
+    let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
+    let response = crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&session.token),
+        &guest_sign_up_body("upgraded-member"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await
+    .unwrap();
+    let (headers, _) = controller_response(response).await;
+    let token = controller_token(&headers);
+    let signed_in = r
+        .authenticate_session(&token, 100, RegistrationMode::Open)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(signed_in.identity.user_id, guest_id);
+    let account = r.account_state(&guest_id).await.unwrap().unwrap();
+    assert_eq!(account["username"], "upgraded-member");
+    assert_eq!(account["role"], "user");
+    assert_eq!(account["tier_id"], "free");
+    assert_eq!(account["access_revision"], 2);
+    assert_ne!(account["generation"].as_str(), Some(guest_generation.as_str()));
+    assert!(r
+        .authenticate_session(&session.token, 100, RegistrationMode::Open)
+        .await
+        .unwrap()
+        .is_none());
+}
+#[tokio::test]
+async fn an_upgrade_does_not_spend_a_new_account_charge() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    crate::registration_api::set_mode(
+        &host,
+        &json!({"_user_id":"admin"}),
+        &json!({"access_mode":"public_registered","expected_revision":1}),
+    )
+    .await
+    .unwrap();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
+    crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&session.token),
+        &guest_sign_up_body("charged-later"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await
+    .unwrap();
+    // The one daily new-account slot is still free: the upgrade did not use it.
+    assert!(attempts.hit_shared("new_accounts".into(), 1, 86_400, 100).await);
+}
+#[tokio::test]
+async fn a_taken_username_is_refused_with_conflict_and_the_guest_stays() {
+    use crate::api::Error;
+    use axum::http::StatusCode;
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    crate::registration_api::set_mode(
+        &host,
+        &json!({"_user_id":"admin"}),
+        &json!({"access_mode":"public_registered","expected_revision":1}),
+    )
+    .await
+    .unwrap();
+    r.fixture_user("taken-name", &hash).await.unwrap();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
+    let result = crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&session.token),
+        &guest_sign_up_body("taken-name"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Public(StatusCode::CONFLICT, _))
+    ));
+    let still = r.account_state(&guest_id).await.unwrap().unwrap();
+    assert_eq!(still["role"], "guest");
+}
+#[tokio::test]
+async fn a_stale_guest_session_is_not_upgraded() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    crate::registration_api::set_mode(
+        &host,
+        &json!({"_user_id":"admin"}),
+        &json!({"access_mode":"public_registered","expected_revision":1}),
+    )
+    .await
+    .unwrap();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let identity = crate::identity(&guest).unwrap();
+    let stale = r
+        .issue_versioned_session(&identity, "stale-generation", 100, "Test browser", 86_400, None)
+        .await
+        .unwrap();
+    crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&stale.token),
+        &guest_sign_up_body("stale-member"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await
+    .unwrap();
+    let created = r.account_by_username("stale-member").await.unwrap().unwrap();
+    assert_ne!(created["user_id"].as_str(), Some(guest_id.as_str()));
+    let still = r.account_state(&guest_id).await.unwrap().unwrap();
+    assert_eq!(still["role"], "guest");
+}
+#[tokio::test]
+async fn a_test_guest_is_never_upgraded() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    crate::registration_api::set_mode(
+        &host,
+        &json!({"_user_id":"admin"}),
+        &json!({"access_mode":"public_registered","expected_revision":1}),
+    )
+    .await
+    .unwrap();
+    let test_guest = r
+        .create_test_guest_account(InitialAccess {
+            role: "guest",
+            tier_id: "anonymous",
+            profile_is_admin: false,
+        })
+        .await
+        .unwrap();
+    let guest_id = test_guest["user_id"].as_str().unwrap().to_owned();
+    let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
+    crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&session.token),
+        &guest_sign_up_body("visitor-member"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await
+    .unwrap();
+    let created = r
+        .account_by_username("visitor-member")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(created["user_id"].as_str(), Some(guest_id.as_str()));
+    let still = r.account_state(&guest_id).await.unwrap().unwrap();
+    assert_eq!(still["role"], "guest");
+    assert!(crate::is_test_account(&still));
+}
+#[tokio::test]
+async fn restricted_sign_up_still_creates_a_pending_account() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let host = AuthHost::new(&f);
+    let attempts = LoginAttempts::default();
+    let hash = hash_password("fixture-admin-password".into()).await.unwrap();
+    host.create_administrator("root", &hash, "initial")
+        .await
+        .unwrap();
+    let guest = r.fixture_guest().await.unwrap();
+    let guest_id = guest["user_id"].as_str().unwrap().to_owned();
+    let session = r.fixture_session(&guest_id, 100, "guest").await.unwrap();
+    let response = crate::registration_api::register(
+        &r,
+        &host,
+        &attempts,
+        &guest_cookie_headers(&session.token),
+        &guest_sign_up_body("pending-visitor"),
+        true,
+        guest_sign_up_admission(),
+    )
+    .await
+    .unwrap();
+    let (headers, body) = controller_response(response).await;
+    assert!(!headers.contains_key("set-cookie"));
+    assert_eq!(body["pending_approval"], true);
+    let created = r
+        .account_by_username("pending-visitor")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(created["user_id"].as_str(), Some(guest_id.as_str()));
+    assert_eq!(created["status"], "pending");
+    let still = r.account_state(&guest_id).await.unwrap().unwrap();
+    assert_eq!(still["role"], "guest");
 }
 #[tokio::test]
 async fn credential_verification_rejects_pending_and_wrong_password() {

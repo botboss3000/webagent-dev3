@@ -904,7 +904,7 @@ async fn test_login_signs_the_browser_in_without_showing_the_cookie() {
             .await
             .unwrap();
     let id = visitor["user_id"].as_str().unwrap();
-    assert!(id.starts_with("guest_"));
+    assert_eq!(visitor["tier"], "anonymous");
     assert!(app
         .store
         .accounts_repository()

@@ -52,6 +52,37 @@ pub async fn set_mode<H: Host>(host: &H, identity: &Value, body: &Value) -> Api 
         json!({"access_mode":mode,"guest_access":mode=="public_registered"}),
     ))
 }
+/// The guest a sign-up upgrades: the one the request's own cookie names, when it is still an active,
+/// approved, non-test guest at the generation the cookie carries.
+async fn guest_for_upgrade<C: RecordCodec>(
+    repo: &Repository<'_, C>,
+    headers: &HeaderMap,
+    now: u64,
+) -> Result<Option<Value>, Error> {
+    let token = crate::session_token(headers);
+    if token.len() != 36 {
+        return Ok(None);
+    }
+    let Some(doc) = repo.auth_document(token).await? else {
+        return Ok(None);
+    };
+    if doc["expires"].as_u64().unwrap_or(0) <= now {
+        return Ok(None);
+    }
+    let Some(id) = doc["user_id"].as_str() else {
+        return Ok(None);
+    };
+    let Some(account) = repo.account_by_id(id).await? else {
+        return Ok(None);
+    };
+    let upgradable = account["role"] == "guest"
+        && !crate::is_test_account(&account)
+        && account["status"] == "active"
+        && account["is_approved"] == true
+        && account["generation"] == doc["generation"];
+    Ok(upgradable.then_some(account))
+}
+
 pub async fn register<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
     host: &H,
@@ -94,14 +125,20 @@ pub async fn register<C: RecordCodec, H: Host>(
             "Try again in one minute".into(),
         ));
     }
-    if !attempts
-        .hit_shared(
-            "new_accounts".into(),
-            limits.new_accounts_per_day,
-            86_400,
-            now,
-        )
-        .await
+    let upgrading = if policy_mode(host)? == RegistrationMode::Open {
+        guest_for_upgrade(repo, headers, now).await?
+    } else {
+        None
+    };
+    if upgrading.is_none()
+        && !attempts
+            .hit_shared(
+                "new_accounts".into(),
+                limits.new_accounts_per_day,
+                86_400,
+                now,
+            )
+            .await
     {
         return Err(Error::Public(
             StatusCode::TOO_MANY_REQUESTS,
@@ -124,6 +161,44 @@ pub async fn register<C: RecordCodec, H: Host>(
         })?;
     let guard = host.gate().lock().await;
     let public = policy_mode(host)? == RegistrationMode::Open;
+    if let (true, Some(guest)) = (public, upgrading) {
+        let guest_id = guest["user_id"]
+            .as_str()
+            .ok_or_else(|| bad("Account unavailable"))?;
+        let generation = guest["generation"]
+            .as_str()
+            .ok_or_else(|| bad("Account unavailable"))?;
+        let taken = conflict("Account creation rejected; username may already be registered");
+        if repo.account_by_username(&username).await?.is_some() {
+            return Err(taken);
+        }
+        repo.upgrade_guest(
+            guest_id,
+            generation,
+            &username,
+            &hash,
+            &display,
+            host.initial_user_access(),
+        )
+        .await
+        .map_err(|_| taken)?;
+        drop(guard);
+        repo.logout(crate::session_token(headers)).await?;
+        let mut response = login_admitted(
+            repo,
+            host,
+            attempts,
+            headers,
+            &json!({"username":username,"password":password}),
+            secure,
+            request,
+        )
+        .await?;
+        response
+            .headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-store"));
+        return Ok(response);
+    }
     let created = repo
         .create_user_account(&username, &hash, host.initial_user_access())
         .await

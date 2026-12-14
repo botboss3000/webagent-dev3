@@ -298,7 +298,11 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     async fn create_guest(&self, initial: crate::InitialAccess<'_>, test: bool) -> Result<Value> {
         initial.validate()?;
-        let id = format!("guest_{}", uuid::Uuid::new_v4().simple());
+        let id = if test {
+            format!("guest_{}", uuid::Uuid::new_v4().simple())
+        } else {
+            uuid::Uuid::new_v4().simple().to_string()
+        };
         let mut account = json!({"user_id":id,"username":id,"password_hash":null,
             "generation":uuid::Uuid::new_v4().to_string(),"is_approved":true,
             "status":"active","role":initial.role,"tier_id":initial.tier_id,
@@ -331,6 +335,71 @@ impl<C: RecordCodec> Repository<'_, C> {
         tx.commit().await?;
         Ok(crate::access_records::state(&account))
     }
+    /// Turns an active, approved, non-test guest into a password account in one write transaction.
+    /// The guest must still hold `expected_generation`; the row takes the initial user role and tier,
+    /// a new generation and one more access revision, and the upgrade is audited.
+    pub async fn upgrade_guest(
+        &self,
+        guest_id: &str,
+        expected_generation: &str,
+        username: &str,
+        password_hash: &str,
+        display_name: &str,
+        initial: crate::InitialAccess<'_>,
+    ) -> Result<Value> {
+        initial.validate()?;
+        if !crate::username_ok(username)
+            || crate::reserved_username(username)
+            || password_hash.len() < 20
+            || password_hash.len() > 1024
+        {
+            bail!("Invalid account input");
+        }
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
+            .bind(guest_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut account = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        if account["role"] != "guest"
+            || crate::is_test_account(&account)
+            || account["status"] != "active"
+            || account["is_approved"] != true
+            || account["generation"] != expected_generation
+        {
+            bail!("Account changed; sign in again");
+        }
+        let revision = account["access_revision"].as_u64().unwrap_or(0) + 1;
+        account["username"] = json!(username);
+        account["password_hash"] = json!(password_hash);
+        account["generation"] = json!(uuid::Uuid::new_v4().to_string());
+        account["role"] = json!(initial.role);
+        account["tier_id"] = json!(initial.tier_id);
+        account["access_revision"] = json!(revision);
+        crate::account_rows::update(&mut tx, guest_id, Some(username), &self.seal(&account)?)
+            .await?;
+        let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
+            .bind(guest_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut profile = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        profile["display_name"] = json!(display_name);
+        sqlx::query("UPDATE user_profiles SET value=? WHERE user_id=?")
+            .bind(self.seal(&profile)?)
+            .bind(guest_id)
+            .execute(&mut *tx)
+            .await?;
+        audit(
+            &mut tx,
+            self,
+            "account_upgraded",
+            &json!({"user_id":guest_id}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(crate::access_records::state(&account))
+    }
+
     pub async fn create_user_account(
         &self,
         username: &str,

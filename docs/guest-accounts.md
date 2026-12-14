@@ -15,8 +15,7 @@ the guest on the first message (`chat/session/session.js`, `crates/modules/accou
 (`admin_approval`) keeps the sign-in page and creates no guest.
 
 A new guest id is a plain UUID like any account's (`create_guest`). Test personas are the exception:
-`create_test_guest_account` still produces `guest_…` ids and sets `is_test_account`, because the
-test sign-in asserts that prefix.
+`create_test_guest_account` produces `guest_…` ids and sets `is_test_account`.
 
 `GET /access-mode` reports the mode: `access_mode` (`public_registered` | `admin_approval`),
 `guest_access` and, in open mode, `onboarding_agent: "shared_default"` — the only onboarding agent
@@ -67,12 +66,9 @@ the second press submits. The warning is shown in sign-in mode only and does not
 ## Tests
 
 `crates/modules/accounts/src/tests.rs` covers the seven server cases: a new guest id is plain and the
-anonymous tier is the marker, an open-mode sign-up upgrades in place (same id, chats, user role, Free
-tier, new generation) and skips the new-account charge, a taken username and a stale or test guest
-are refused, and restricted mode still creates a pending account. The browser behaviour is covered by
-`web/shell/signed-out-open.browser.test.mjs`.
-
-Open item: `src/api/accounts/acceptance_tests.rs` still asserts that a new account id starts with
-`guest_`; it should check the role and tier instead (queued behind the task that owns that file).
+anonymous tier is the marker, an open-mode sign-up upgrades in place (same id, user role, Free tier,
+new generation) and skips the new-account charge, a taken username is refused with 409, a stale or
+test guest is not upgraded, and restricted mode still creates a pending account. The browser behaviour
+is covered by `web/shell/signed-out-open.browser.test.mjs`.
 
 Index: docs/index.md — update this doc's row there whenever you change it.
