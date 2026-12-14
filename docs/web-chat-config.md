@@ -323,7 +323,7 @@ is set (the app defaults are today's tokens).
 
 | Part | Keys |
 | --- | --- |
-| `theme` | `base`, `accent` (colour or `{light, dark}`), `border_shift` (0–0.3, default 0.08 when a fill is set), `shape` (`radius_px`, `elevation` 0–4, `blur_px`, `saturate`, `fill_alpha`, `border` none/hairline/line/strong, `border_width_px` 0–16, `inner_scale` 0–1), `font` (`family` from the font list, `size_px` 8–40), `states` (`hover.shift`, `pressed.shift`, `active.accent_mix`) |
+| `theme` | `base`, `accent` (colour or `{light, dark}`), `border_shift` (0–0.3, default 0.08 when a fill is set), `shape` (`radius_px`, `elevation` 0–4, `blur_px`, `saturate`, `fill_alpha`, `border` none/hairline/line/strong, `border_width_px` 0–16, `border_tone` derived/ink/colour, `inner_scale` 0–1), `font` (`family` from the font list, `size_px` 8–40), `states` (`hover.shift`, `pressed.shift`, `active.accent_mix`) |
 | `composer` | the composer bar |
 | `composer_controls` | every button inside the composer; `send` {`color`, `ink`} |
 | `misc` | everything else: header and footer frames, chips band, popovers and the chat-options panels, action and notification panels, chip popups, dialogs, drawer, transcript cards |
@@ -333,7 +333,9 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
 
 - **Panels.** Once `theme.base` (or `misc.color`) is set, the panels the chat opens take the
   `misc` paint: floating pop-ups (`.popover`, chip menus, the session dropdown, confirm panels) get
-  the fill, ink, a `border_width_px` border in the border colour, the `misc` radius and the pop-up
+  the fill, ink, a `border_width_px` border in the border colour (`shape.border_tone`: `derived`,
+  the default, shades the fill by `border_shift`; `ink` uses the panel's text colour, black or white;
+  or a colour / `{light, dark}` pair), the `misc` radius and the pop-up
   shadow; sheets on a screen edge (the session shelf, full message view, sharing panel) get the fill,
   ink and a line on their open side, no shadow. Without its own `tone.shift`, `misc` is one small
   step (0.04) from the base. The pop-up shadow is `misc.shadows` (a surface shadow list) when set,

@@ -163,6 +163,10 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
   }
   const borderShift = num(theme.border_shift) ?? DEFAULT_BORDER_SHIFT;
   if (miscShape.border === 'none') set('--ap-misc-border', 'transparent');
+  // border_tone: 'ink' draws the border in the panel's text colour (black or white), a colour draws
+  // that colour, and 'derived' (the default) shades the fill by border_shift.
+  else if (miscShape.border_tone === 'ink' && miscPaint.ink) set('--ap-misc-border', miscPaint.ink);
+  else if (miscShape.border_tone !== 'derived' && colour(miscShape.border_tone, dark)) set('--ap-misc-border', colour(miscShape.border_tone, dark));
   else if (miscPaint.fill) set('--ap-misc-border', shifted(miscPaint.fill, borderShift, dark));
   set('--ap-misc-shadow', panelShadow(misc, frame) ?? shadowOf(miscShape.elevation));
   if (num(miscShape.border_width_px) !== null) set('--ap-misc-border-width', `${miscShape.border_width_px}px`);

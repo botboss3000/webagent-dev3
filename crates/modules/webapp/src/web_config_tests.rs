@@ -821,6 +821,14 @@ fn appearance_overlay_accepts_grouped_settings() {
         "messages": {"user": {"color": {"light": "#dbeafe", "dark": "#1e3a5f"}}}
     }}, "mobile": {"appearance": {"misc": {"shape": {"radius_px": 20}}}}}});
     check(&real_base(), &overlay).expect("grouped appearance accepted");
+    for tone in [
+        json!("ink"),
+        json!("derived"),
+        json!({"light": "#121212", "dark": "#f2f2f2"}),
+    ] {
+        let overlay = json!({"appearance": {"common": {"appearance": {"misc": {"shape": {"border_tone": tone}}}}}});
+        check(&real_base(), &overlay).unwrap_or_else(|error| panic!("{overlay}: {error}"));
+    }
 }
 
 #[test]
@@ -833,6 +841,10 @@ fn appearance_overlay_refuses_bad_values() {
         (
             json!({"appearance": {"common": {"appearance": {"misc": {"color": "#ff0000"}}}}}),
             "{light, dark} pair",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"misc": {"shape": {"border_tone": "inky"}}}}}}),
+            "not a valid colour",
         ),
         (
             json!({"appearance": {"common": {"appearance": {"popover": {}}}}}),

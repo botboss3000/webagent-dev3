@@ -890,6 +890,12 @@ fn check_appearance_shape(path: &str, value: &Value, theme: bool) -> Check<()> {
                 number_between(&at, val, 0.0, 1.0)?;
             }
             "border" => word_of(&at, val, &APPEARANCE_BORDERS)?,
+            // The border colour: shaded from the fill (derived), the text colour (ink) or a colour.
+            "border_tone"
+                if val
+                    .as_str()
+                    .is_some_and(|word| word == "derived" || word == "ink") => {}
+            "border_tone" => check_colour(&at, val, false)?,
             _ => return Err(Invalid::new(format!("{at} is not a shape setting"))),
         }
     }
