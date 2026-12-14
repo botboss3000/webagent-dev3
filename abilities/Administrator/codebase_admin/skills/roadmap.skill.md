@@ -607,3 +607,32 @@ and iOS's edge swipe can still take it first; a web page cannot override either.
   middle of the screen) and keep back working everywhere else, plus the app's own back button.
 - **iOS:** no web or wrapper override is planned; Safari's edge back stays.
 - **Waits for:** the APK work.
+
+## Guest limits: parked follow-ups (2026-12-14)
+
+From the guest-limits design (`docs/guest-accounts.md`, `docs/person-limits.md`). None is built.
+
+- **Archive expired guest data instead of deleting it.** The retention pass (`docs/guest-accounts.md`,
+  "Retention") deletes an expired guest's chats and folder for good.
+  - Options: heavy compression, a secondary server, remote storage, or the owner's own storage or
+    an export they download.
+  - Waits for: the user choosing where archives live and who may read them.
+- **Account scope: per agent or per owner, with explicit linking.** Accounts are app-wide, so one
+  sign-up links a person across unrelated websites that happen to use the app.
+  - Direction: accounts belong to an agent or an owner; linking two is an explicit act by the person.
+  - Waits for: a decision on how upgrade-in-place ("Sign-up upgrades the guest in place") behaves
+    per scope.
+- **Waiting-line position for the `agent_users_at_once` queue.** Show a visitor in the line "3rd in
+  queue, your run will start soon", counting down as the line moves.
+  - Waits for: the queue exposing each waiter's position cheaply to the chat and the widget.
+- **Refine what counts as an active agent user.** Widget-trigger auto-runs can count visitors who
+  never typed a message against `agent_users_at_once`.
+  - Direction: count only a visitor who sent a message, not one whose page event started a run.
+  - Waits for: the widget-trigger design (`work/widget-triggers/design.md`) settling which runs
+    are visitor-started.
+- **Cloudflare client-proof header.** Public visitors currently all arrive as address `0.0.0.0`
+  because `x-webagent-client-proof` is not added at the edge, so the per-address guest caps
+  (`guests_per_address_per_day`) are shared app-wide on the public origin.
+  - Direction: add the header in a Cloudflare rule for `dev.webagent.live` (and production later),
+    then prove one visitor's address reaches the admission step.
+  - Waits for: the Cloudflare change; the app side already reads the header.
