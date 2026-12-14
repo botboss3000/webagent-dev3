@@ -47,10 +47,20 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
   body.append(node('h4','User limits'),node('p','People in the last 30 days: new people are refused at this limit; people already using the agent keep working.','ac-hint'),
     node('p','People at once: when this many people have replies going, anyone else waits in line and their reply starts when a place frees, so they feel it as a delayed reply. Waiting messages never expire. Higher plans allow more people at once, so waits are shorter.','ac-hint'),
     node('p','A number above the owner\'s plan counts as the plan\'s limit.','ac-hint'),people);
-  // New guests: the agent's daily cap (owner's plan and the widget's New guests per day) and its recent count.
+  // Visitors and guests: the agent's guest rules and the last day's count (managers only; counts, no visitor detail).
   const guests=agent.new_guests;
-  if(guests)body.append(node('h4','New guests'),node('p','New guests per day: '+guests.per_day+'. In the last 24 hours: '+guests.last_24_hours+'.','member-new-guests'),
-    node('p','Signed-out visitors become guests with their first message, through the app link and the website widget together. At this limit new visitors see "This agent is busy, try later". Set the agent\'s own number under Website chat widget; the owner\'s plan caps it.','ac-hint'));
+  if(guests){
+    const visitorTurns=[agent.capability_levels?.levels?.visitor?.daily_turns,plan.visitor_daily_turns].filter(n=>n!=null);
+    const capSource=guests.plan_limit!=null&&guests.own_limit!=null?'the lower of the owner\'s plan ('+guests.plan_limit+') and this agent\'s own number ('+guests.own_limit+')'
+      :guests.plan_limit!=null?'the owner\'s plan; this agent sets no lower number'
+      :guests.own_limit!=null?'this agent\'s own number; the owner\'s plan sets no limit'
+      :'the app\'s default; neither the owner\'s plan nor this agent sets a number';
+    const facts=node('div','','member-new-guests');
+    for(const text of ['New guests per day: '+guests.per_day+' ('+capSource+').','New guests in the last 24 hours: '+guests.last_24_hours+'.',
+      'Messages per visitor per 24 hours: '+(visitorTurns.length?Math.min(...visitorTurns)+' (the Visitor level below'+(plan.visitor_daily_turns!=null?', capped by the owner\'s plan at '+plan.visitor_daily_turns:'')+')':'no limit from this agent (set one on the Visitor level below)')+'.',
+      'Guest chats are kept '+guests.retention_days+' days after their last use, then deleted ('+(plan.guest_retention_days!=null?'the owner\'s plan':'the app\'s default')+').'])facts.append(node('p',text));
+    body.append(node('h4','Visitors and guests'),facts,node('p','Signed-out visitors become guests with their first message, through the app link and the website widget together; the Access policy above allows or refuses them. When the day\'s new guests are used up, new visitors see "This agent is busy, try later" until the last 24 hours\' count drops. Set the agent\'s own number under Website chat widget; the owner\'s plan caps it.','ac-hint'));
+  }
   createSelectRow(createConfigList(body,{label:'Conversation privacy setting'}),{title:'Conversation privacy',value:settings.conversation_privacy,disabled:!agent.can_manage,
     hint:'Applies to new conversations. Existing conversations keep their privacy mode. Reviewable conversations disclose that Operators can read and join.',
     options:[['private','Private'],['operator_reviewable','Operator-reviewable']],onSave:value=>save1({conversation_privacy:value})});

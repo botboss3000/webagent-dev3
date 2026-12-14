@@ -192,9 +192,12 @@ pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [
     "member_access",
     "message_visibility",
 ];
-/// The agent's new guests per day and how many it admitted in the last 24 hours, for its
-/// managers on Member access (`docs/person-limits.md`, "Guest limits"), counted from the guest
-/// creation log; null when the agent takes no guests or its rules or the log are unreadable.
+/// The agent's guest rules for its managers on Member access (`docs/person-limits.md`, "Guest
+/// limits"): new guests per day with the owner's plan ceiling (`plan_limit`, none on an
+/// administrator's agent) and the agent's own number (`own_limit`), how many it admitted in the
+/// last 24 hours (counted from the guest creation log; counts only, no visitor detail) and the
+/// days its guest chats are kept; null when the agent takes no guests or its rules or the log
+/// are unreadable.
 async fn new_guests(app: &App, agent: &str) -> Value {
     let Ok(Some(target)) = crate::api::embed::guest_target(app, agent, false).await else {
         return Value::Null;
@@ -215,7 +218,8 @@ async fn new_guests(app: &App, agent: &str) -> Value {
     else {
         return Value::Null;
     };
-    json!({"per_day":target.daily_cap(&limits),"last_24_hours":today})
+    json!({"per_day":target.daily_cap(&limits),"plan_limit":target.tier_ceiling,"own_limit":target.own_cap,
+        "last_24_hours":today,"retention_days":target.retention_days})
 }
 /// The agent owner's tier limits on people and visitors, read through `caller`'s access
 /// (`None`: owner or tier unreadable).

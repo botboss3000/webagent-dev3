@@ -1,6 +1,7 @@
 // Member access tells owners what happens at the agent's people-at-once limit (visitors wait in
-// line, never refused) and shows its new-guests limit, the last day's count and the busy message
-// visitors see, readable at phone and desktop widths.
+// line, never refused) and shows its new-guests limit with the plan ceiling and own number, the
+// last day's count, messages per visitor, guest chat retention and the busy message visitors see,
+// readable at phone and desktop widths.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +27,7 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
    const {renderIdentity}=await import('/web/pages/agent/identity/page.js');
-   const agent={name:'Fixture',description:'',revision:3,can_manage:true,owner_limits:{agent_users_at_once:3,agent_users:50},new_guests:{per_day:10,last_24_hours:4},member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
+   const agent={name:'Fixture',description:'',revision:3,can_manage:true,owner_limits:{agent_users_at_once:3,agent_users:50,visitor_daily_turns:30,guest_retention_days:365},new_guests:{per_day:10,plan_limit:10,own_limit:25,last_24_hours:4,retention_days:365},member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,...(id==='visitor'?{daily_turns:50}:{}),ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
    const widget={revision:5,config:{enabled:false,guest_access:false,allowed_origins:[]}};
    const request=async(url,method='GET')=>{
     if(method!=='GET')throw Error('No writes in this test');
@@ -43,7 +44,10 @@ try{
   assert.match(text,/People at once: when this many people have replies going, anyone else waits in line/);
   assert.match(text,/feel it as a delayed reply/);
   assert.match(text,/Higher plans allow more people at once/);
-  assert.match(text,/New guests per day: 10\. In the last 24 hours: 4\./);
+  assert.match(text,/New guests per day: 10 \(the lower of the owner's plan \(10\) and this agent's own number \(25\)\)\./);
+  assert.match(text,/New guests in the last 24 hours: 4\./);
+  assert.match(text,/Messages per visitor per 24 hours: 30 \(the Visitor level below, capped by the owner's plan at 30\)\./);
+  assert.match(text,/Guest chats are kept 365 days after their last use, then deleted \(the owner's plan\)\./);
   assert.match(text,/This agent is busy, try later/);
   assert.equal(await page.getByLabel('People at once',{exact:true}).getAttribute('placeholder'),'Plan limit: 3');
   // Nothing spills sideways: the page never scrolls horizontally and the new text stays on screen.

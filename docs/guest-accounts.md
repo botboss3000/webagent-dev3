@@ -151,7 +151,8 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   result over the chosen window (daily counts included once detail is gone), the newest entries
   with their detail, and the networks and browser ids behind more than one entry (attempts,
   admitted, distinct addresses, browser ids or networks, agents, last time, newest entry's detail).
-- Agents → Identity → Member access shows the agent's guests in the last 24 hours from the same log.
+- Agents → Identity → Member access shows the agent's managers its guests in the last 24 hours from
+  the same log (a count only), with its guest limits and retention (`docs/person-limits.md`).
 
 ## Retention
 

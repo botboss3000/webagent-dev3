@@ -88,9 +88,14 @@ An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` 
 (`shared_default` included) there is no tier ceiling and the agent's own setting decides, even above
 the default. With neither, `request_limits.default_guests_per_agent_per_day` (500, not in the
 shipped policy file) applies. At the cap visitors see "This agent is busy, try later". Its
-managers see the agent's cap, the guests it admitted in the last 24 hours and that message on
-Agents → Identity → Member access (`new_guests` in `GET /models/agents/{id}/identity`); the count
-comes from the guest creation log, so restarts and deploys keep it.
+managers (only they get `new_guests` in `GET /models/agents/{id}/identity`; it holds counts and
+limits, never addresses or browser ids) see under Agents → Identity → Member access, "Visitors and
+guests": the agent's cap with where it comes from (`plan_limit`, the tier ceiling, null on an
+administrator's agent; `own_limit`, the agent's own number), the guests it admitted in the last 24
+hours (`last_24_hours`, from the guest creation log, so restarts and deploys keep it), messages per
+visitor per 24 hours (the Visitor level's `daily_turns` capped by `visitor_daily_turns`), the days
+its guest chats are kept (`retention_days`, see "Retention" in `docs/guest-accounts.md`) and that
+busy message. Visitors themselves are allowed or refused by the same page's Access policy.
 
 `public_visitors` is now on for Free (each agent's Member access still allows or denies visitors).
 The tier only sets amounts.
