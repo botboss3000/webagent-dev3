@@ -707,3 +707,16 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
   border-color: rgba(var(--brand-rgb),0.4);
 }
 .members-btn.make-admin:hover { background: rgba(var(--brand-rgb),0.12); }
+
+/* Guest creations: filters stack under the heading on phones; tables scroll in their wrapper. */
+.guest-log-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 8px; }
+.guest-log-control { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); }
+.guest-log-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.guest-log-chip { font-size: 11px; padding: 2px 8px; }
+.guest-log-heading { font-size: 12px; font-weight: 600; color: var(--fg-1); margin: 14px 0 6px; }
+.guest-log-table td { vertical-align: top; }
+.guest-log-table td:first-child { white-space: nowrap; }
+@media (max-width: 600px) {
+  .guest-log-controls { flex-direction: column; align-items: stretch; }
+  .guest-log-control { justify-content: space-between; }
+}

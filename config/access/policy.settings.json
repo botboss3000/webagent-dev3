@@ -575,7 +575,7 @@
       "min": 1,
       "max": 100000,
       "bounds": "validator",
-      "notes": "Planned (not enforced yet; guest limits plan step 6)."
+      "notes": "Older entries are folded into daily counts per agent and result by the minute guest retention pass, at most 500 a pass; the counts are kept request_limits.guest_log_count_days (730 when unset)."
     },
     {
       "id": "access.request_limits.default_guest_retention_days",

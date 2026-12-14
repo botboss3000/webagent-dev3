@@ -216,6 +216,49 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         Ok(deleted)
     }
+    /// One bounded step of the sweep that removes ended sign-in records: up to `batch` records
+    /// after the key `after`, in key order, each decrypted to read its end; those that ended
+    /// before `now` go (only while unchanged, so a sign-in renewed meanwhile stays). Returns
+    /// how many went and the key to continue after, or `None` once the sweep reached the end.
+    pub async fn prune_ended_sign_ins(
+        &self,
+        after: &str,
+        batch: u32,
+        now: u64,
+    ) -> Result<(u64, Option<String>)> {
+        let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+            "SELECT key,value FROM docs WHERE key>? AND key<'auth;' ORDER BY key LIMIT ?",
+        )
+        .bind(after.max("auth:"))
+        .bind(i64::from(batch.max(1)))
+        .fetch_all(self.app_pool)
+        .await?;
+        let next = (rows.len() == batch.max(1) as usize)
+            .then(|| rows.last().map(|(key, _)| key.clone()))
+            .flatten();
+        let mut deleted = 0;
+        for (key, blob) in rows {
+            // Sign-in records only: `auth:` and a token digest, never another `auth:` document.
+            let digest = &key["auth:".len()..];
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
+            // An unreadable record is left for the request path to refuse, never a reason to
+            // stop the sweep.
+            let ended = self
+                .unseal(&blob)
+                .is_ok_and(|doc| doc["expires"].as_u64().is_some_and(|end| end <= now));
+            if ended {
+                deleted += sqlx::query("DELETE FROM docs WHERE key=? AND value=?")
+                    .bind(&key)
+                    .bind(&blob)
+                    .execute(self.app_pool)
+                    .await?
+                    .rows_affected();
+            }
+        }
+        Ok((deleted, next))
+    }
     pub async fn logout(&self, token: &str) -> Result<()> {
         if token.len() == 36 {
             sqlx::query("DELETE FROM docs WHERE key=?")

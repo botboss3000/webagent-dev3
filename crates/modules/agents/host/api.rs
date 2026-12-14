@@ -193,8 +193,8 @@ pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [
     "message_visibility",
 ];
 /// The agent's new guests per day and how many it admitted in the last 24 hours, for its
-/// managers on Member access (`docs/person-limits.md`, "Guest limits"); null when the agent
-/// takes no guests or its rules are unreadable.
+/// managers on Member access (`docs/person-limits.md`, "Guest limits"), counted from the guest
+/// creation log; null when the agent takes no guests or its rules or the log are unreadable.
 async fn new_guests(app: &App, agent: &str) -> Value {
     let Ok(Some(target)) = crate::api::embed::guest_target(app, agent, false).await else {
         return Value::Null;
@@ -207,10 +207,14 @@ async fn new_guests(app: &App, agent: &str) -> Value {
     else {
         return Value::Null;
     };
-    let today = app
-        .login_attempts
+    let Ok(today) = app
+        .store
+        .accounts_repository()
         .guests_admitted(agent, crate::now())
-        .await;
+        .await
+    else {
+        return Value::Null;
+    };
     json!({"per_day":target.daily_cap(&limits),"last_24_hours":today})
 }
 /// The agent owner's tier limits on people and visitors, read through `caller`'s access

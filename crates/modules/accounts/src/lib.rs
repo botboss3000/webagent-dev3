@@ -8,6 +8,7 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod guest_log;
 pub mod guest_retention;
 mod repository;
 mod sessions;
@@ -94,6 +95,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         account_factors::schema(self.app_pool).await?;
         account_passkeys::schema(self.app_pool).await?;
         auth_ceremonies::schema(self.app_pool).await?;
+        guest_log::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or
@@ -207,9 +209,9 @@ mod proxy_trust;
 pub use proxy_trust::{trust_settings, LIVE_AUTHENTICATION, PROOF_HASH};
 mod throttling;
 pub use throttling::{
-    client_group, client_ip, AccountSlowdown, AddressBackoff, AddressLimits, Admission,
-    AdmissionContext, GuestRefusal, GuestTarget, LoginAttempts, LoginGate, LoginProtection, Recent,
-    RequestLimits, UserLimits,
+    client_group, client_ip, client_source, AccountSlowdown, AddressBackoff, AddressLimits,
+    Admission, AdmissionContext, GuestRefusal, GuestTarget, LoginAttempts, LoginGate,
+    LoginProtection, Recent, RequestLimits, UserLimits,
 };
 
 /// Apply one minimum to every password-creation path; the byte cap bounds hashing input.

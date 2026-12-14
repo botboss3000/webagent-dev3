@@ -240,7 +240,10 @@ pub async fn register<C: RecordCodec, H: Host>(
 /// Signs the browser in as a guest: the guest its cookie still names, or a new one for
 /// `target`, the agent the visitor is about to chat with (`None`: that agent takes no new
 /// guests). A new guest is admitted before anything is created, so a refused visitor gets no
-/// account; it spends none of the daily sign-up cap (`new_accounts_per_day`).
+/// account; it spends none of the daily sign-up cap (`new_accounts_per_day`). Each new-guest
+/// attempt past the per-minute limit is recorded in the guest creation log (`crate::guest_log`),
+/// with location headers only when `via_edge` (the edge proved the client address).
+#[allow(clippy::too_many_arguments)]
 pub async fn guest_login<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
     host: &H,
@@ -248,6 +251,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     headers: &HeaderMap,
     secure: bool,
     request: crate::AdmissionContext,
+    via_edge: bool,
     target: Option<crate::GuestTarget>,
 ) -> Result<Response, Error> {
     let crate::AdmissionContext { now, client } = request;
@@ -316,9 +320,17 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
         })?;
         let browser = crate::browser_id(headers)
             .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-        attempts
-            .admit_guest(&limits, &target, client, Some(&browser), now)
-            .await
+        let attempt = crate::guest_log::GuestAttempt {
+            client,
+            via_edge,
+            browser: Some(&browser),
+            via: "app",
+            site: None,
+            headers,
+        };
+        let entry = repo
+            .admit_guest(&limits, &target, &attempt, now)
+            .await?
             .map_err(|refusal| {
                 let (status, message) = refusal.answer();
                 Error::Public(status, message.into())
@@ -328,6 +340,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
             .create_guest_account(host.initial_guest_access())
             .await?;
         if let Some(id) = account["user_id"].as_str() {
+            repo.guest_entry_created(entry, id).await?;
             host.guest_created(id, now).await?;
         }
         account

@@ -57,16 +57,15 @@ pub(crate) async fn guest_login(
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
     };
     let target = crate::api::embed::guest_target(&app, agent, true).await?;
+    let (client, via_edge) = crate::account_authentication::throttle_source(&app, peer, &headers)?;
     webagent_accounts::registration_api::guest_login(
         &app.store.accounts_repository(),
         &app,
         &app.login_attempts,
         &headers,
         app.secure,
-        webagent_accounts::AdmissionContext {
-            now: now(),
-            client: crate::account_authentication::throttle_client(&app, peer, &headers)?,
-        },
+        webagent_accounts::AdmissionContext { now: now(), client },
+        via_edge,
         target,
     )
     .await

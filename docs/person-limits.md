@@ -69,8 +69,9 @@ their own account limits as well.
 The settings below are in `config/access/policy.json` and on Administrator → User policy
 (descriptors in `config/access/policy.settings.json`). The admission limits are enforced for app
 and widget guests alike (`docs/guest-accounts.md`, "Admission"), and retention by the minute guest
-retention pass (`docs/guest-accounts.md`, "Retention"); the creation log is **Planned (guest
-limits plan step 6)**. Design: `work/guest-limits/design.md`.
+retention pass (`docs/guest-accounts.md`, "Retention"); every new-guest attempt is recorded in the
+guest creation log (`docs/guest-accounts.md`, "Creation log"), which the daily caps count. Design:
+`work/guest-limits/design.md`.
 
 Per tier (`owner_limits`, capped by every tier ranked above it like the others; the administrator
 level has none):
@@ -89,8 +90,7 @@ the default. With neither, `request_limits.default_guests_per_agent_per_day` (50
 shipped policy file) applies. At the cap visitors see "This agent is busy, try later". Its
 managers see the agent's cap, the guests it admitted in the last 24 hours and that message on
 Agents → Identity → Member access (`new_guests` in `GET /models/agents/{id}/identity`); the count
-is kept in the API process's memory, so a restart starts it again (step 6 moves it to the
-creation log).
+comes from the guest creation log, so restarts and deploys keep it.
 
 `public_visitors` is now on for Free (each agent's Member access still allows or denies visitors).
 The tier only sets amounts.
@@ -103,7 +103,8 @@ never used up by it):
 | `guests_per_address_per_day` | 20 | New guests one client address group may create per day, app and widgets together. Enforced. |
 | `guests_per_browser_per_day` | 5 | New guests one browser id may create per day (raise during testing). Enforced. |
 | `app_guests_per_day` | 500 | New guests per day on administrators' agents (the onboarding agent included). Enforced. |
-| `guest_log_days` | 90 | Planned: days the guest creation log keeps its detail, then daily counts only. |
+| `guest_log_days` | 90 | Days the guest creation log keeps each entry's detail, then daily counts only. Enforced. |
+| `guest_log_count_days` | 730 | Days those daily counts are kept (not in the shipped policy file). Enforced. |
 | `default_guest_retention_days` | 30 | Retention of guest chats with administrators' agents or under a plan that sets none, and of a guest with no chat (from its creation); also their sign-in length. Enforced. |
 | `guest_expiry_dry_run` | false | On: the retention pass only reports (API log, audit) what it would delete. Boolean. |
 

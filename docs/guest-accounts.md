@@ -96,8 +96,8 @@ the second press submits. The warning is shown in sign-in mode only and does not
 
 ## Admission
 
-App guests and website widget guests go through one admission (`LoginAttempts::admit_guest` in
-`crates/modules/accounts/src/throttling.rs`; the agent's rules come from `guest_target` in
+App guests and website widget guests go through one admission (`Repository::admit_guest` in
+`crates/modules/accounts/src/guest_log.rs`; the agent's rules come from `guest_target` in
 `src/api/embed.rs`). It runs before the account is created, so a refused visitor gets no account,
 and it spends nothing of the daily sign-up cap (`new_accounts_per_day` counts registered accounts
 only). A returning guest whose cookie still names it creates nothing and is not counted.
@@ -116,8 +116,42 @@ only). A returning guest whose cookie still names it creates nothing and is not 
 
 The browser id is random and first-party, never a fingerprint: the app keeps it in the `v3_browser`
 cookie (HttpOnly, 400 days, set with a browser's first guest), the widget in its own `localStorage`
-(`webagent.widget.browser`, sent as `browser_id`). Without one only the address counts. Counts live
-in process memory, like the other request limits, so a restart clears them.
+(`webagent.widget.browser`, sent as `browser_id`). Without one only the address counts. The daily
+caps (steps 3 and 4) count the guest creation log below over the last 24 hours, checked and
+recorded in one write transaction, so restarts and deploys keep them; the per-minute limit (step 1)
+stays in process memory like the other request limits.
+
+## Creation log
+
+Every new-guest attempt that reaches the daily caps (steps 3 and 4 above) is one entry in the
+`guest_creations` table of the application database (`crates/modules/accounts/src/guest_log.rs`):
+admitted, or refused with the limit that refused it (`agent_busy`, `address`, `browser`,
+`app_wide`). Attempts refused earlier (the per-minute limit, an agent that takes no guests, a
+paused widget) are not logged. A refusal repeated within an hour from the same address group and
+browser id, for the same agent and limit, raises that entry's `repeats` and `last_at` instead of
+adding a row, so a client retrying past its cap adds at most one row an hour.
+
+- **Plain columns** (`docs/build-protocol.md` B4): entry id, time, last time, repeats, agent id,
+  whether it counts app-wide, the result, the created guest's id, and keyed lookup values (HMAC
+  under the installation's lookup key, `address_lookup.rs`) of the address group, its network and
+  the browser id, which the caps and pattern views count without decrypting.
+- **Sealed detail**: the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
+  /48), app or widget, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
+  `sec-ch-ua-mobile`, `accept-language`, `referer` and `origin` (each cut to a fixed length), and,
+  only when the edge proved the client address (`client_source` in `throttling.rs`), Cloudflare's
+  `cf-ipcountry`, `cf-ipcity` and `cf-region` and an `x-webagent-asn` header. Cloudflare sends no
+  network number (ASN) by default; a Cloudflare request header rule adding `ip.src.asnum` as
+  `x-webagent-asn` fills it, and city and region need Cloudflare's visitor location headers.
+- **Retention.** Entries older than `request_limits.guest_log_days` (90) are added to
+  `guest_creation_days` (attempts per day, agent and result, repeats included) and deleted, at most
+  500 a pass, by the minute guest retention pass below; daily counts go after
+  `request_limits.guest_log_count_days` (730, not in the shipped policy file).
+- **Administrator view**: Administrator → Users → Guest creations
+  (`GET /admin/access/guest-creations?days=&limit=&refused=`, administrators only): attempts per
+  result over the chosen window (daily counts included once detail is gone), the newest entries
+  with their detail, and the networks and browser ids behind more than one entry (attempts,
+  admitted, distinct addresses, browser ids or networks, agents, last time, newest entry's detail).
+- Agents → Identity → Member access shows the agent's guests in the last 24 hours from the same log.
 
 ## Retention
 
@@ -168,13 +202,16 @@ columns: username equal to the id, not a test account). The API's minute schedul
   ids) and `guest_expired` (guest id, chat count and ids, memberships and widget tokens removed)
   for each deletion; each pass that visited anyone also logs one `Guest expiry pass` line in the
   API log (counts and ids).
+- **Clean-up.** Each pass (dry run or not) also prunes one batch of the creation log (above) and,
+  every 10 minutes, takes one step of the ended sign-in sweep: up to 500 sign-in records (`auth:`
+  and a token digest) in key order, each decrypted to read its end; those that ended go, only while
+  unchanged. Nothing else removed ended sign-ins before, so every guest deletion's sweep decrypted
+  them all.
 - **Dry run.** `request_limits.guest_expiry_dry_run: true` makes the pass report only, at most
   hourly, over up to 2,000 due guests: the same log line plus a `guest_expiry_dry_run` audit event
   with the counts and ids it would delete. It deletes nothing and moves no row; it does record a
   missing `created_at` (guests from before 2026-12-14 start their clock at their first visit).
   Absent or false means delete.
-
-The guest creation log (`guest_log_days`, 90) is still **Planned (guest limits plan step 6)**.
 
 ## Tests
 
@@ -192,8 +229,11 @@ guest, an agent without guest chat and a signed-in token are refused) and
 `src/api/accounts/registration.rs`
 `an_app_guest_is_one_guest_for_every_agent_and_sign_up_keeps_its_id`.
 
-Admission: `throttling.rs` tests each cap (agent, address, browser, app-wide) and that a refusal
-counts nothing; `src/api/accounts/registration.rs`
+Admission and the creation log: `crates/modules/accounts/src/tests/guest_log_flows.rs` tests each
+cap (agent, address, browser, app-wide), that a refusal counts nothing and the counts survive a new
+repository (a restart), repeated refusals sharing one entry, no address or browser id in plain
+columns, the administrator view and its pattern groups, pruning to daily counts in batches, and the
+ended sign-in sweep; `guest_log.rs` tests that location headers are kept only from the edge; `src/api/accounts/registration.rs`
 `app_guests_follow_their_agents_rules_and_refused_visitors_get_no_account` and `src/api/embed.rs`
 `widget_guests_resume_and_have_their_own_daily_caps` check the routes, the shared agent count and
 that refused visitors get no account. `web/shell/signed-out-open.browser.test.mjs` shows the busy

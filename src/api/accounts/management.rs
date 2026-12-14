@@ -99,6 +99,21 @@ pub(crate) async fn accounts(State(app): State<App>, Extension(identity): Extens
         .await
         .map_err(Into::into)
 }
+pub(crate) async fn guest_creations(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Query(query): axum::extract::Query<webagent_accounts::api::GuestCreationsQuery>,
+) -> Api {
+    webagent_accounts::api::guest_creations(
+        &app.store.accounts_repository(),
+        &app,
+        &identity,
+        query,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
 pub(crate) async fn create_account(
     State(app): State<App>,
     Extension(identity): Extension<Value>,

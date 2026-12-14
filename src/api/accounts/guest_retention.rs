@@ -17,6 +17,13 @@ const DRY_RUN_EVERY: u64 = 3_600;
 const RETRY: u64 = 3_600;
 const DAY: u64 = 86_400;
 
+/// Sign-in records one step of the ended sign-in sweep reads at most, and the seconds between
+/// steps: at most 500 decrypts every 10 minutes, a full sweep of a few thousand records an hour.
+const SIGN_IN_BATCH: u32 = 500;
+const SIGN_IN_EVERY: u64 = 600;
+/// When the sweep last stepped, and the key it continues after (empty: from the start).
+static SIGN_IN_SWEEP: std::sync::Mutex<(u64, String)> = std::sync::Mutex::new((0, String::new()));
+
 /// Whether this process gave the guests without a row one (once per process start).
 static BACKFILLED: AtomicBool = AtomicBool::new(false);
 /// When this process last wrote a dry-run report.
@@ -80,6 +87,7 @@ pub(crate) async fn pass(app: &App, now: u64) -> anyhow::Result<()> {
             }
         }
     }
+    prune(app, now).await;
     let dry_run = crate::request_limits::limits(app).guest_expiry_dry_run;
     if dry_run {
         if now
@@ -92,6 +100,43 @@ pub(crate) async fn pass(app: &App, now: u64) -> anyhow::Result<()> {
         LAST_DRY_RUN.store(now, Ordering::Release);
     }
     run(app, now, dry_run, true).await.map(|_| ())
+}
+
+/// The pass's bounded clean-up (`docs/guest-accounts.md`, "Creation log"): one batch of the
+/// guest creation log past `request_limits.guest_log_days` folded into daily counts, and every
+/// [`SIGN_IN_EVERY`] one step of the sweep that removes ended sign-in records. Failures are
+/// logged and tried again on a later pass.
+async fn prune(app: &App, now: u64) {
+    let limits = crate::request_limits::limits(app);
+    let accounts = app.store.accounts_repository();
+    match accounts
+        .prune_guest_log(limits.guest_log_days, limits.guest_log_count_days, now)
+        .await
+    {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!(removed, "Guest creation log pruned"),
+        Err(error) => tracing::warn!(%error, "Guest creation log prune failed"),
+    }
+    let after = {
+        let mut sweep = SIGN_IN_SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+        if now < sweep.0.saturating_add(SIGN_IN_EVERY) {
+            return;
+        }
+        sweep.0 = now;
+        sweep.1.clone()
+    };
+    match accounts
+        .prune_ended_sign_ins(&after, SIGN_IN_BATCH, now)
+        .await
+    {
+        Ok((deleted, next)) => {
+            SIGN_IN_SWEEP.lock().unwrap_or_else(|e| e.into_inner()).1 = next.unwrap_or_default();
+            if deleted > 0 {
+                tracing::info!(deleted, "Ended sign-in records removed");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "Ended sign-in sweep failed"),
+    }
 }
 
 /// Visit the due guests (stopping between batches when `watch_health` finds the app

@@ -195,3 +195,40 @@ pub(crate) fn password_error(error: anyhow::Error, message: &str) -> Error {
         Error::Public(StatusCode::BAD_REQUEST, message.into())
     }
 }
+
+/// `GET /admin/access/guest-creations` query: the window in days (default 7), entries listed
+/// (default 50, at most 200) and refusals only.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestCreationsQuery {
+    pub days: Option<u32>,
+    pub limit: Option<u32>,
+    pub refused: Option<bool>,
+}
+/// `GET /admin/access/guest-creations`: the guest creation log for an administrator
+/// (`crate::guest_log`), with the detail and count retention it is kept under.
+pub async fn guest_creations<C: RecordCodec, H: Host>(
+    repo: &Repository<'_, C>,
+    host: &H,
+    identity: &Value,
+    query: GuestCreationsQuery,
+    now: u64,
+) -> Api {
+    host.administrator(identity).await?;
+    let days = query.days.unwrap_or(7);
+    if !(1..=3650).contains(&days) {
+        return Err(invalid("days must be 1..=3650"));
+    }
+    let limits = crate::RequestLimits::from_policy(&host.registration_policy()?)?;
+    let mut view = repo
+        .guest_creations(
+            days,
+            query.limit.unwrap_or(50),
+            query.refused.unwrap_or(false),
+            now,
+        )
+        .await?;
+    view["detail_days"] = json!(limits.guest_log_days);
+    view["count_days"] = json!(limits.guest_log_count_days);
+    Ok(Json(view))
+}

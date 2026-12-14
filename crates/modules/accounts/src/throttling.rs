@@ -1,6 +1,8 @@
 //! Bounded, independent admission windows; proxy identity is trusted only by socket peer.
 //!
-//! All counters, blocks and slowdowns live in process memory: a restart clears them.
+//! All counters, blocks and slowdowns live in process memory: a restart clears them. The daily
+//! new-guest caps are the exception: they count the persistent guest creation log
+//! (`crate::guest_log`).
 //!
 //! The client address is `0.0.0.0` when it is unknown: no socket peer, or a trusted proxy
 //! (one peer address shared by many visitors) whose request lacks the edge's proof. Per-address
@@ -203,9 +205,11 @@ pub struct RequestLimits {
     /// New guests per day across the app that are not on another owner's agent, so one busy
     /// agent's own allowance never uses it up.
     pub app_guests_per_day: u32,
-    /// Days the guest creation log keeps its detail before only daily counts remain
-    /// (planned: used from step 6).
+    /// Days the guest creation log keeps each entry's detail before only daily counts remain
+    /// (`crate::guest_log`).
     pub guest_log_days: u32,
+    /// Days the guest creation log's daily counts are kept after that.
+    pub guest_log_count_days: u32,
     /// Days a guest's chats with an administrator's agent, or an agent whose owner's plan sets
     /// no retention, are kept after last use; also how long a guest with no chat is kept after
     /// it was created. Guest sign-ins (the app cookie, widget resume tokens) last as long.
@@ -226,6 +230,7 @@ impl Default for RequestLimits {
             guests_per_browser_per_day: 5,
             app_guests_per_day: 500,
             guest_log_days: 90,
+            guest_log_count_days: 730,
             default_guest_retention_days: 30,
             guest_expiry_dry_run: false,
         }
@@ -277,6 +282,7 @@ impl RequestLimits {
             ),
             ("app_guests_per_day", limits.app_guests_per_day),
             ("guest_log_days", limits.guest_log_days),
+            ("guest_log_count_days", limits.guest_log_count_days),
             (
                 "default_guest_retention_days",
                 limits.default_guest_retention_days,
@@ -317,17 +323,31 @@ impl GuestTarget {
         }
     }
 }
-/// Why a new guest was refused ([`LoginAttempts::admit_guest`]).
+/// Why a new guest was refused (`Repository::admit_guest`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GuestRefusal {
     /// The agent's own daily cap is used.
     AgentBusy,
-    /// This address group or browser reached its daily cap.
-    Source,
+    /// This client address group reached its daily cap.
+    Address,
+    /// This browser id reached its daily cap.
+    Browser,
     /// The app-wide daily total for administrators' agents is used.
     AppWide,
 }
 impl GuestRefusal {
+    /// Every refusal, in the order admission checks them.
+    pub const ALL: [Self; 4] = [Self::AgentBusy, Self::Address, Self::Browser, Self::AppWide];
+    /// The limit's name in the guest creation log (its `outcome`).
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AgentBusy => "agent_busy",
+            Self::Address => "address",
+            Self::Browser => "browser",
+            Self::AppWide => "app_wide",
+        }
+    }
     /// What the visitor is told: a busy agent (503) reads differently from the app's own
     /// protections (429), where creating an account still lets them chat.
     pub fn answer(self) -> (axum::http::StatusCode, &'static str) {
@@ -337,7 +357,7 @@ impl GuestRefusal {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "This agent is busy, try later",
             ),
-            Self::Source => (
+            Self::Address | Self::Browser => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many new guest chats from this connection today; try again tomorrow",
             ),
@@ -625,66 +645,6 @@ impl LoginAttempts {
         let mut state = self.0.lock().await;
         state.counters.hit_pinned(key, cap as usize, window, now)
     }
-    /// Counts one new guest for `target` against the agent's daily cap and the app's
-    /// protections: per client address group, per browser id (when known) and, on an
-    /// administrator's agent, the app-wide total. A refusal counts nothing.
-    pub async fn admit_guest(
-        &self,
-        limits: &RequestLimits,
-        target: &GuestTarget,
-        client: IpAddr,
-        browser: Option<&str>,
-        now: u64,
-    ) -> std::result::Result<(), GuestRefusal> {
-        const DAY: u64 = 86_400;
-        let agent = (
-            format!("guests_agent:{}", target.agent),
-            target.daily_cap(limits),
-        );
-        let address = (
-            format!("guests_address:{}", client_group(client)),
-            limits.guests_per_address_per_day,
-        );
-        let browser = browser.map(|id| {
-            (
-                format!("guests_browser:{id}"),
-                limits.guests_per_browser_per_day,
-            )
-        });
-        let app = target
-            .app_wide
-            .then(|| ("guests_app".to_owned(), limits.app_guests_per_day));
-        let mut state = self.0.lock().await;
-        let counters = &mut state.counters;
-        let used = |counters: &Recent<String>, (key, cap): &(String, u32)| {
-            *cap == 0 || counters.retry_after(key, *cap as usize, now) > 0
-        };
-        if used(counters, &agent) {
-            return Err(GuestRefusal::AgentBusy);
-        }
-        if used(counters, &address) || browser.as_ref().is_some_and(|b| used(counters, b)) {
-            return Err(GuestRefusal::Source);
-        }
-        if app.as_ref().is_some_and(|a| used(counters, a)) {
-            return Err(GuestRefusal::AppWide);
-        }
-        // Every cap was checked under this same lock, so each count below passes.
-        counters.hit_pinned(agent.0, agent.1 as usize, DAY, now);
-        counters.hit(address.0, address.1 as usize, DAY, now);
-        if let Some((key, cap)) = browser {
-            counters.hit(key, cap as usize, DAY, now);
-        }
-        if let Some((key, cap)) = app {
-            counters.hit_pinned(key, cap as usize, DAY, now);
-        }
-        Ok(())
-    }
-    /// New guests `agent` admitted in the last 24 hours ([`Self::admit_guest`]'s daily count,
-    /// kept in this process's memory).
-    pub async fn guests_admitted(&self, agent: &str, now: u64) -> usize {
-        let mut state = self.0.lock().await;
-        state.counters.count(&format!("guests_agent:{agent}"), now)
-    }
     /// Seconds until a `hit` on `key` could pass again; zero when it would pass now.
     pub async fn retry_after(&self, key: &str, cap: u32, now: u64) -> u64 {
         let state = self.0.lock().await;
@@ -808,6 +768,16 @@ pub fn client_ip(
     headers: &HeaderMap,
     settings: &Value,
 ) -> Result<IpAddr> {
+    client_source(peer, headers, settings).map(|(client, _)| client)
+}
+/// [`client_ip`], and whether the edge proved it: the request came from a trusted proxy with
+/// the edge's proof, so the edge's own headers (its `cf-ipcountry` and the like) are the edge's
+/// and not the visitor's.
+pub fn client_source(
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    settings: &Value,
+) -> Result<(IpAddr, bool)> {
     let configured = &settings["authentication"]["trusted_proxy_ips"];
     let mut trusted = Vec::new();
     if !configured.is_null() {
@@ -827,7 +797,7 @@ pub fn client_ip(
         }
     }
     let Some(peer) = peer else {
-        return Ok(Ipv4Addr::UNSPECIFIED.into());
+        return Ok((Ipv4Addr::UNSPECIFIED.into(), false));
     };
     let peer = normalize(peer.ip());
     if trusted.into_iter().map(normalize).any(|ip| ip == peer) {
@@ -842,17 +812,17 @@ pub fn client_ip(
             .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(str::to_ascii_lowercase)
         else {
-            return Ok(unknown);
+            return Ok((unknown, false));
         };
         let mut proofs = headers.get_all("x-webagent-client-proof").iter();
         let Some(proof) = proofs
             .next()
             .filter(|v| (32..=256).contains(&v.as_bytes().len()))
         else {
-            return Ok(unknown);
+            return Ok((unknown, false));
         };
         if proofs.next().is_some() {
-            return Ok(unknown);
+            return Ok((unknown, false));
         }
         let actual = format!("{:x}", Sha256::digest(proof.as_bytes()));
         if actual
@@ -861,7 +831,7 @@ pub fn client_ip(
             .fold(0u8, |diff, (a, b)| diff | (a ^ b))
             != 0
         {
-            return Ok(unknown);
+            return Ok((unknown, false));
         }
 
         let mut values = headers.get_all("cf-connecting-ip").iter();
@@ -871,9 +841,9 @@ pub fn client_ip(
         if values.next().is_some() {
             bail!("Multiple client addresses");
         }
-        return Ok(normalize(first.to_str()?.parse()?));
+        return Ok((normalize(first.to_str()?.parse()?), true));
     }
-    Ok(peer)
+    Ok((peer, false))
 }
 /// The address a throttle counts a client under: IPv4 as it is, IPv6 by its /64 network,
 /// which one subscriber or server usually holds whole, so rotating addresses inside it gains
@@ -1271,83 +1241,6 @@ mod tests {
         assert_eq!(target("a", None, Some(1000)).daily_cap(&limits), 1000);
         assert_eq!(target("a", None, None).daily_cap(&limits), 500);
     }
-    #[tokio::test]
-    async fn new_guests_count_per_agent_address_browser_and_app_and_refusals_count_nothing() {
-        let limits = RequestLimits {
-            guests_per_address_per_day: 4,
-            guests_per_browser_per_day: 2,
-            app_guests_per_day: 3,
-            ..RequestLimits::default()
-        };
-        let b = LoginAttempts::default();
-        let here = IpAddr::from([192, 0, 2, 1]);
-        let elsewhere = |n: u8| IpAddr::from([198, 51, 100, n]);
-        // The agent's own cap: the third guest finds it busy, whoever asks.
-        let small = target("small", Some(2), None);
-        for n in 1..=2 {
-            assert_eq!(
-                b.admit_guest(&limits, &small, elsewhere(n), None, 10).await,
-                Ok(())
-            );
-        }
-        let busy = b.admit_guest(&limits, &small, elsewhere(3), None, 10).await;
-        assert_eq!(busy, Err(GuestRefusal::AgentBusy));
-        assert_eq!(
-            busy.unwrap_err().answer().1,
-            "This agent is busy, try later"
-        );
-        // A cap of zero takes no guests at all.
-        let closed = target("closed", Some(0), None);
-        let refused = b
-            .admit_guest(&limits, &closed, elsewhere(4), None, 10)
-            .await;
-        assert_eq!(refused, Err(GuestRefusal::AgentBusy));
-        // Per browser: two a day; the busy refusal above spent nothing of the address's four.
-        let open = target("open", None, Some(100));
-        for _ in 0..2 {
-            assert_eq!(
-                b.admit_guest(&limits, &open, here, Some("b1"), 10).await,
-                Ok(())
-            );
-        }
-        let refused = b.admit_guest(&limits, &open, here, Some("b1"), 10).await;
-        assert_eq!(refused, Err(GuestRefusal::Source));
-        // Per address: four a day over all agents and browsers.
-        for _ in 0..2 {
-            assert_eq!(
-                b.admit_guest(&limits, &open, here, Some("b2"), 10).await,
-                Ok(())
-            );
-        }
-        let refused = b.admit_guest(&limits, &small, here, Some("b3"), 10).await;
-        assert_eq!(refused, Err(GuestRefusal::AgentBusy));
-        let refused = b.admit_guest(&limits, &open, here, Some("b3"), 10).await;
-        assert_eq!(refused, Err(GuestRefusal::Source));
-        assert_eq!(refused.unwrap_err().answer().0.as_u16(), 429);
-        // The app-wide total counts only administrators' agents; other owners' agents go on.
-        let onboarding = GuestTarget {
-            app_wide: true,
-            ..target("shared_default", None, None)
-        };
-        for n in 10..13 {
-            let admitted = b
-                .admit_guest(&limits, &onboarding, elsewhere(n), None, 10)
-                .await;
-            assert_eq!(admitted, Ok(()));
-        }
-        let refused = b
-            .admit_guest(&limits, &onboarding, elsewhere(20), None, 10)
-            .await;
-        assert_eq!(refused, Err(GuestRefusal::AppWide));
-        let other = b.admit_guest(&limits, &open, elsewhere(20), None, 10).await;
-        assert_eq!(other, Ok(()));
-        // A day later every count is fresh.
-        let next_day = 10 + 86_400;
-        let admitted = b
-            .admit_guest(&limits, &small, here, Some("b1"), next_day)
-            .await;
-        assert_eq!(admitted, Ok(()));
-    }
     #[test]
     fn request_limits_default_and_reject_out_of_range_values() {
         let defaults = RequestLimits::from_policy(&serde_json::json!({})).unwrap();
@@ -1357,6 +1250,7 @@ mod tests {
         assert_eq!(defaults.guests_per_browser_per_day, 5);
         assert_eq!(defaults.app_guests_per_day, 500);
         assert_eq!(defaults.guest_log_days, 90);
+        assert_eq!(defaults.guest_log_count_days, 730);
         assert_eq!(defaults.default_guest_retention_days, 30);
         assert!(!defaults.guest_expiry_dry_run);
         let guests = RequestLimits::from_policy(&serde_json::json!({"request_limits":{
@@ -1380,6 +1274,7 @@ mod tests {
             serde_json::json!({"guests_per_address_per_day":0}),
             serde_json::json!({"app_guests_per_day":100001}),
             serde_json::json!({"guest_log_days":0}),
+            serde_json::json!({"guest_log_count_days":0}),
             serde_json::json!({"default_guest_retention_days":0}),
             serde_json::json!({"guest_expiry_dry_run":1}),
             serde_json::json!({"widget_resume_days":30}),

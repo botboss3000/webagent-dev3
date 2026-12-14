@@ -1706,6 +1706,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             now: 100,
             client: std::net::IpAddr::from([127, 0, 0, 1]),
         },
+        false,
         Some(onboarding_target()),
     )
     .await
@@ -1727,6 +1728,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             now: 100,
             client: std::net::IpAddr::from([127, 0, 0, 1]),
         },
+        false,
         Some(onboarding_target()),
     )
     .await
@@ -1761,6 +1763,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
                 now: 100,
                 client: std::net::IpAddr::from([127, 0, 0, 1])
             },
+            false,
             Some(onboarding_target())
         )
         .await,
@@ -1793,6 +1796,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
                 now: 100,
                 client: std::net::IpAddr::from([127, 0, 0, 1])
             },
+            false,
             Some(onboarding_target())
         )
         .await,
@@ -2677,6 +2681,8 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
         .await
         .unwrap();
 }
+
+mod guest_log_flows;
 
 mod email_verification {
     use super::*;

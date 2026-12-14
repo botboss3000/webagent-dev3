@@ -393,13 +393,21 @@ pub(crate) fn throttle_client(
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: &HeaderMap,
 ) -> std::result::Result<std::net::IpAddr, ApiError> {
+    throttle_source(app, peer, headers).map(|(client, _)| client)
+}
+/// [`throttle_client`], and whether the edge proved that address (`webagent_accounts::client_source`).
+pub(crate) fn throttle_source(
+    app: &App,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: &HeaderMap,
+) -> std::result::Result<(std::net::IpAddr, bool), ApiError> {
     let settings = webagent_accounts::trust_settings(&app.store.root).map_err(|_| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "Authentication configuration unavailable".into(),
         )
     })?;
-    webagent_accounts::client_ip(peer.map(|p| p.0 .0), headers, &settings).map_err(|_| {
+    webagent_accounts::client_source(peer.map(|p| p.0 .0), headers, &settings).map_err(|_| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "Client identity unavailable".into(),

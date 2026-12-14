@@ -40,7 +40,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |
 | [docs/widget-triggers.md](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec | 2026-12-11 |
 | [docs/chat-widget.md](chat-widget.md) | Website chat widget config, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec | 2026-12-14 |
-| [docs/guest-accounts.md](guest-accounts.md) | Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit) and the planned creation log | spec; creation log planned | 2026-12-14 |
+| [docs/guest-accounts.md](guest-accounts.md) | Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view) | spec | 2026-12-14 |
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
 | [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |
 | [docs/public-pages.md](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living | 2026-12-12 |
@@ -58,7 +58,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/diagnostics-background-issues.md](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design | 2026-11-24 |
 | [docs/diagnostics-parity.md](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap | 2026-10-18 |
 | [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
-| [docs/person-limits.md](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the planned creation log setting | spec; creation log planned | 2026-12-14 |
+| [docs/person-limits.md](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec | 2026-12-14 |
 | [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec | 2026-12-13 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-12-10 |

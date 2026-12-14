@@ -1,4 +1,5 @@
 import { el, request, button, openAccountManager } from './support.js';
+import { guestLogSection } from './guest-log.js';
 export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
@@ -29,6 +30,7 @@ export async function mountUsers(host){
       }
       wrap.append(table);section.append(wrap);host.append(section);
     }
+    host.append(guestLogSection());
   }catch(e){status.textContent='Users unavailable: '+e.message;}
 }
 // Whether a tier can be given an end date: ranked above Free and below Administrator (the

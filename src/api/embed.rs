@@ -1221,25 +1221,38 @@ pub(super) async fn guest(
     }
     // A paused widget creates no guest account.
     widget_serves(&app, &id).await?;
-    let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
+    let (client, via_edge) = crate::account_authentication::throttle_source(&app, peer, &headers)?;
     rate(&app, &id, client, "guest").await?;
     // The same admission as the app's guests: the agent's daily cap, then the app's
-    // protections (per address group, per browser id the widget keeps, app-wide total).
+    // protections (per address group, per browser id the widget keeps, app-wide total),
+    // counted and recorded in the guest creation log.
     let target = guest_target(&app, &id, false).await?.ok_or_else(denied)?;
     let limits = webagent_accounts::RequestLimits::from_policy(&app.store.read_access_policy()?)?;
     let browser = body["browser_id"]
         .as_str()
         .filter(|id| webagent_accounts::valid_browser_id(id));
-    if let Err(refusal) = app
-        .login_attempts
-        .admit_guest(&limits, &target, client, browser, now())
-        .await
+    let attempt = webagent_accounts::guest_log::GuestAttempt {
+        client,
+        via_edge,
+        browser,
+        via: "widget",
+        site: Some(origin),
+        headers: &headers,
+    };
+    let accounts = app.store.accounts_repository();
+    let entry = match accounts
+        .admit_guest(&limits, &target, &attempt, now())
+        .await?
     {
-        let (status, message) = refusal.answer();
-        return Err(ApiError(status, message.into()));
-    }
+        Ok(entry) => entry,
+        Err(refusal) => {
+            let (status, message) = refusal.answer();
+            return Err(ApiError(status, message.into()));
+        }
+    };
     let account = app.store.create_guest_account().await?;
     let user = account["user_id"].as_str().ok_or_else(denied)?;
+    accounts.guest_entry_created(entry, user).await?;
     crate::guest_retention::guest_created(&app, user, now()).await?;
     // Owner opt-in admits only a fresh guest as Caller. This does not change
     // account tiers, capability ceilings, tools, or agent ability permissions.
