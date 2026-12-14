@@ -176,7 +176,9 @@ entry's fields and text, its verification once one was stamped, its occurrences,
 and relations (kind, other entry and score, in both directions), and the actions: set
 priority, revise (open entries only; the form is prefilled with the entry's words and the
 replaced text is kept as a comment), and resolve or won't fix (with a note and an optional
-commit).
+commit). A deferred row shows Reopen (`set_status` back to `open`), because resolve only
+covers open and in-progress rows: a parked row is taken out of the drawer before it is
+worked or closed.
 The table code (`data-table.js`) is generic so other admin pages can reuse it.
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):

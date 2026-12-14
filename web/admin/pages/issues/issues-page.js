@@ -92,6 +92,13 @@ export async function mountIssues(host) {
     const setPriority = button('Set priority', () => manage({action: 'set_priority', entries: [entry.entry], priority: priority.value}));
     const priorityRow = el('div', 'it-action'); priorityRow.append(el('span', 'it-label', 'Priority'), priority, setPriority);
     actions.append(priorityRow);
+    // A deferred row is a drawer, not a closed one: unpark it before revising or closing it.
+    // Resolve only covers open and in-progress rows, so a parked row has no other control.
+    if (entry.status === 'deferred') {
+      const reopenRow = el('div', 'it-action');
+      reopenRow.append(el('span', 'it-label', 'Deferred'), button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
+      actions.append(reopenRow);
+    }
     if (['open', 'in_progress'].includes(entry.status)) {
       // Revise: prefilled copies of the entry's words. The store keeps each replaced text
       // as a comment and refuses when nothing differs, so the page only sends non-empty
