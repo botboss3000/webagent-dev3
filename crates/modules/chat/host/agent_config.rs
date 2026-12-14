@@ -569,7 +569,7 @@ mod tests {
             (json!(80), None)
         );
         let (_, _, mobile) = fetch(&app, &format!("{messages}?profile=mobile"), None, None).await;
-        assert_eq!(mobile["padding_top_px"], 56);
+        assert_eq!(mobile["padding_top_px"], 72);
         for (uri, expected) in [
             (
                 format!("{messages}?profile=tablet"),

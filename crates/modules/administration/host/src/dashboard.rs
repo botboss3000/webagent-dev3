@@ -9,7 +9,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use webagent_administration::dashboard::{
-    reply_complete, valid_job_id, CancelRequest, SchedulerRequest, DASHBOARD_SESSION,
+    reply_complete, valid_job_id, CancelRequest, ReconcileRequest, SchedulerRequest,
+    DASHBOARD_SESSION,
 };
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
@@ -33,7 +34,10 @@ async fn broker(
             CancellationToken::new(),
         )
         .await?;
-    if name == "v3_build_scheduler" && response["status"] != "success" {
+    // Scheduler controls and reconciles answer a refusal with the broker's own next step.
+    if matches!(name, "v3_build_scheduler" | "v3_build_reconcile")
+        && response["status"] != "success"
+    {
         let message = response["output"]
             .as_str()
             .unwrap_or("Scheduler conflict; refresh ownership and job status");
@@ -229,6 +233,18 @@ pub async fn cancel(
         .ok_or_else(|| bad("Invalid cancellation identifier"))?;
     let value = broker(host, "v3_build_cancel", arguments).await?;
     job_not_found(&value).map_or(Ok(value), Err)
+}
+
+/// Reconcile the uncertain release holding the queue (adopt or mark it not installed).
+pub async fn reconcile(
+    host: &dyn AdministrationHost,
+    job_id: &str,
+    request: &ReconcileRequest,
+) -> Result<Value, ApiError> {
+    let arguments = request
+        .arguments(job_id)
+        .ok_or_else(|| bad("Invalid reconcile request"))?;
+    broker(host, "v3_build_reconcile", arguments).await
 }
 
 /// One scheduler control.

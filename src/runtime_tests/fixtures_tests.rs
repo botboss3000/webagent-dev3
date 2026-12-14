@@ -142,7 +142,9 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
     // A per-test runtime file (absolute path) that handlers may save directly.
     let runtime_path = root.path().join("config/loop-runtime.json");
     std::fs::create_dir_all(runtime_path.parent().unwrap()).unwrap();
-    let runtime = loop_runtime::Config::default();
+    // Match the shipped config/engine/loop-runtime.json context ceiling (4 MiB).
+    let mut runtime = loop_runtime::Config::default();
+    runtime.context.max_context_bytes = 4_194_304;
     runtime.persist(&runtime_path).unwrap();
     // Isolate fixture edits; production imports legacy JSON only if data authority is absent.
     // COMPACTION FIXTURE: isolate JSON edits per test while exercising the same

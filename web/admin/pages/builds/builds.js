@@ -1,6 +1,7 @@
 'use strict';
 import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
+import {queueHoldBanner} from './queue-hold.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 
 // Operator tasks carry their provenance at the end of the summary:
@@ -318,7 +319,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const more = document.createElement('div');
   more.className = 'bq-more';
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers);
-  panel.append(toolbar, resources, loopStrip, status, synchronization, list, scheduler.root, more);
+  const hold = queueHoldBanner(() => { void load(); });
+  panel.append(toolbar, hold.root, resources, loopStrip, status, synchronization, list, scheduler.root, more);
 
   // Draws the scheduler mode, free memory, reserve, pressure and disk use as small tiles at the top.
   function renderResources() {
@@ -601,10 +603,11 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const sourceStatus = document.createElement('div');
     showSynchronization(sourceStatus, main.synchronization);
     advanced.append(sourceStatus);
-    if (main.reason) {
+    // A queued job has no failure reason; it shows why it waits instead.
+    if (main.reason || main.waiting_reason) {
       const reason = document.createElement('p');
       reason.className = 'build-reason';
-      reason.textContent = main.reason;
+      reason.textContent = main.reason || 'Waiting: ' + main.waiting_reason;
       advanced.append(reason);
     }
     if (main.queue_preflight) advanced.append(preflightSection(main.queue_preflight));
@@ -843,6 +846,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   function render() {
     scheduler.update(snapshot);
+    hold.update(snapshot);
     renderResources();
     // Keep the disclosure node intact so polling never resets its open state.
     leftoverList.replaceChildren();

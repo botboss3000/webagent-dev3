@@ -44,6 +44,35 @@ impl CancelRequest {
     }
 }
 
+/// The Builds page's reconcile of an uncertain release holding the queue.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileRequest {
+    reconcile: String,
+    reason: String,
+    request_id: String,
+}
+
+impl ReconcileRequest {
+    /// Broker arguments to reconcile `job_id`, or `None` when a field is invalid.
+    #[must_use]
+    pub fn arguments(&self, job_id: &str) -> Option<Value> {
+        let reason = self.reason.trim();
+        let valid = canonical_uuid(job_id)
+            && matches!(self.reconcile.as_str(), "adopt" | "mark_not_installed")
+            && (3..=500).contains(&reason.chars().count())
+            && (8..=64).contains(&self.request_id.len())
+            && self
+                .request_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+        valid.then(|| {
+            json!({"job_id": job_id, "reconcile": self.reconcile, "reason": reason,
+                "request_id": self.request_id})
+        })
+    }
+}
+
 /// One scheduler control: reservations, ownership, handoff, priority and the like.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +205,31 @@ mod tests {
             .is_none());
         let extra = json!({"request_id":"x","expected_job_ids":[job],"owner":"admin"});
         assert!(serde_json::from_value::<CancelRequest>(extra).is_err());
+    }
+
+    #[test]
+    fn reconcile_requests_are_closed_and_bounded() {
+        let job = "11111111-1111-4111-8111-111111111111";
+        let request = |value: Value| -> ReconcileRequest {
+            serde_json::from_value(value).expect("reconcile request")
+        };
+        let valid = request(
+            json!({"reconcile":"adopt","reason":" serving now ","request_id":"reconcile-1"}),
+        );
+        assert_eq!(
+            valid.arguments(job),
+            Some(
+                json!({"job_id":job,"reconcile":"adopt","reason":"serving now","request_id":"reconcile-1"})
+            )
+        );
+        assert!(valid.arguments("invalid").is_none());
+        let rollback = json!({"reconcile":"rollback","reason":"undo","request_id":"reconcile-1"});
+        assert!(request(rollback).arguments(job).is_none());
+        let short = json!({"reconcile":"adopt","reason":"ok","request_id":"reconcile-1"});
+        assert!(request(short).arguments(job).is_none());
+        let extra =
+            json!({"reconcile":"adopt","reason":"serving","request_id":"reconcile-1","force":true});
+        assert!(serde_json::from_value::<ReconcileRequest>(extra).is_err());
     }
 
     #[test]

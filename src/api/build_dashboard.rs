@@ -3,7 +3,7 @@
 //! administrator authentication and CSRF first.
 use super::*;
 use crate::tools::administrator::Host;
-use webagent_administration::dashboard::{CancelRequest, SchedulerRequest};
+use webagent_administration::dashboard::{CancelRequest, ReconcileRequest, SchedulerRequest};
 use webagent_administration_host::dashboard;
 
 /// The administrator Builds page routes; the caller adds administrator authentication.
@@ -13,6 +13,7 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/scheduler", post(scheduler))
         .route("/admin/builds/{job_id}/result", get(result))
         .route("/admin/builds/{job_id}/cancel", post(cancel))
+        .route("/admin/builds/{job_id}/reconcile", post(reconcile))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
         .route("/admin/production", get(production))
         .route(
@@ -47,6 +48,16 @@ pub(crate) async fn cancel(
 ) -> Api {
     Ok(Json(
         dashboard::cancel(&Host(&app), &job_id, &request).await?,
+    ))
+}
+
+pub(crate) async fn reconcile(
+    State(app): State<App>,
+    Path(job_id): Path<String>,
+    Json(request): Json<ReconcileRequest>,
+) -> Api {
+    Ok(Json(
+        dashboard::reconcile(&Host(&app), &job_id, &request).await?,
     ))
 }
 
@@ -297,6 +308,62 @@ mod tests {
                 .unwrap()
                 .status(),
             StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_route_requires_auth_csrf_and_valid_fields() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let token = uuid();
+        let auth_key = format!("auth:{}", digest(&json!(token)));
+        app.store
+            .put(
+                &auth_key,
+                &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
+            )
+            .await
+            .unwrap();
+        let send = |job: &str, cookie: bool, csrf: &str, body: Value| {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri(format!("/api/v3/admin/builds/{job}/reconcile"))
+                .header("content-type", "application/json")
+                .header("x-csrf-token", csrf);
+            if cookie {
+                builder = builder.header("cookie", format!("v3_session={token}"));
+            }
+            builder.body(Body::from(body.to_string())).unwrap()
+        };
+        let job = uuid();
+        let body = json!({"reconcile":"adopt","reason":"release is serving","request_id":"reconcile-test"});
+        let status = |request: Request<Body>| {
+            let app = app.clone();
+            async move {
+                crate::api::router(app)
+                    .oneshot(request)
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        assert_eq!(
+            status(send(&job, false, "expected", body.clone())).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(send(&job, true, "wrong", body.clone())).await,
+            StatusCode::FORBIDDEN
+        );
+        // Validation fails before contacting any host broker.
+        assert_eq!(
+            status(send("invalid", true, "expected", body)).await,
+            StatusCode::BAD_REQUEST
+        );
+        let rollback =
+            json!({"reconcile":"rollback","reason":"undo it","request_id":"reconcile-test"});
+        assert_eq!(
+            status(send(&job, true, "expected", rollback)).await,
+            StatusCode::BAD_REQUEST
         );
     }
 }

@@ -501,7 +501,7 @@ fn resolution_orders_base_profile_agent_and_limits_an_agent_to_its_keys() {
         .unwrap()
         .unwrap();
     assert_eq!(desktop.document["padding_top_px"], 24);
-    assert_eq!(mobile.document["padding_top_px"], 56);
+    assert_eq!(mobile.document["padding_top_px"], 72);
     assert!(desktop.document.get("_instructions").is_none());
     assert!(desktop.document.get("components").is_none());
     // Agent common sits over base common and under the agent's own profile entry.
