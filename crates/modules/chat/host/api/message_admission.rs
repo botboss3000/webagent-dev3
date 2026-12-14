@@ -72,8 +72,11 @@ fn blocked_message(summary: &str, contact: Option<&str>, reason: Option<&str>) -
 /// Rewrite a setup or limit refusal from the chat send button for its reader. Agents and
 /// extensions that admit through `prepare_message` keep the original reason.
 async fn explain_blocked(app: &App, sid: &str, error: ApiError) -> ApiError {
-    let Some(summary) = blocked_summary(&error.1) else {
-        return error;
+    let summary = match blocked_summary(&error.1) {
+        Some(summary) => summary.to_owned(),
+        // A primary model removed from the Model Catalog is named to every reader.
+        None if error.1.starts_with("Model \"") => format!("{}.", error.1),
+        None => return error,
     };
     let Ok(agent) = session_agent_id(app, sid).await else {
         return error;
@@ -89,7 +92,7 @@ async fn explain_blocked(app: &App, sid: &str, error: ApiError) -> ApiError {
     let reason = admin.then_some(error.1.as_str());
     ApiError(
         error.0,
-        blocked_message(summary, contact.as_deref(), reason),
+        blocked_message(&summary, contact.as_deref(), reason),
     )
 }
 
@@ -741,9 +744,15 @@ async fn prepare_message_inner(
         }
     }
     for plan in plan.iter_mut().chain(system_plan.iter_mut()) {
-        app.pin_model_plan(plan)
-            .await
-            .map_err(|_| conflict("Assigned model is no longer entitled or configured"))?;
+        // A removed primary model is named; other pin failures keep the generic text.
+        app.pin_model_plan(plan).await.map_err(|error| {
+            let message = error.to_string();
+            conflict(if message.starts_with("Model \"") {
+                &message
+            } else {
+                "Assigned model is no longer entitled or configured"
+            })
+        })?;
     }
     // Compaction is pinned beside System, keeping only the models this caller may use. Without
     // a usable one the run still starts; it pauses only when a fold needs the Compaction model.

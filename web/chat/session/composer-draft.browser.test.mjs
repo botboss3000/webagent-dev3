@@ -78,6 +78,8 @@ const request = async (url, method = 'GET', body) => {
     const id = decodeURIComponent(url.slice('/sessions/'.length).split('?')[0]);
     if (!id.includes('/')) return { session: { id }, messages: [], runs: [], last_seq: 0 };
   }
+  // A send refused at admission (its model was removed from the Model Catalog).
+  if (method === 'POST' && url.startsWith('/sessions/refused/')) throw Object.assign(new Error('Model "Gone" is no longer available in the Model Catalog.'), { status: 409 });
   return {};
 };
 const transport = { request, me: { user_id: 'u1' }, connect: false, createStream: () => ({ addEventListener() {}, removeEventListener() {}, close() {} }) };
@@ -158,6 +160,21 @@ test('an embedded chat focuses its composer only for a session opened from insid
     await open(page, 'p2');
     assert.equal(await focused(), true, 'a session opened from inside the chat focuses its composer');
     assert.deepEqual(errors, []);
+  });
+});
+
+test('a refused send keeps the text and shows the reason', async () => {
+  await withPage(async (page) => {
+    await open(page, 'refused');
+    // As chat-footer.json places it: a progress slot, and Enter set to send.
+    await page.evaluate(() => {
+      document.querySelector('#composer').append(Object.assign(document.createElement('div'), { className: 'composer-progress-slot' }));
+      document.querySelector('#composer .composer-input').dataset.enter = 'send';
+    });
+    await page.fill(field, 'hello');
+    await page.press(field, 'Enter');
+    await page.waitForFunction(() => document.body.innerText.includes('Model "Gone" is no longer available'));
+    assert.equal(await value(page), 'hello', 'the unsent text goes back to the composer');
   });
 });
 

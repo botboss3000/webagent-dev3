@@ -262,26 +262,37 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         session: Option<&str>,
         authority: &A,
     ) -> Result<()> {
-        for candidate in &mut plan.candidates {
-            if let Some(previous) = &candidate.platform {
+        let capability = match plan.role {
+            model_selection::ModelRole::Image => "image",
+            model_selection::ModelRole::Voice => "voice",
+            model_selection::ModelRole::Decision => "decision",
+            model_selection::ModelRole::Dictation => "transcription",
+            _ => "text",
+        };
+        let mut kept = Vec::with_capacity(plan.candidates.len());
+        for (index, mut candidate) in std::mem::take(&mut plan.candidates).into_iter().enumerate() {
+            if let Some(previous) = candidate.platform.clone() {
                 let source = account_catalog::Source {
                     origin: account_catalog::Origin::Platform,
                     entry_id: account_catalog::platform_id(&previous.entry.id),
                 };
-                let pin = self.store.pin_platform_source(actor, &source).await?;
-                if pin.entry.transport != candidate.transport {
-                    return Err(anyhow!("Adopted platform transport changed"));
-                }
-                let capability = match plan.role {
-                    model_selection::ModelRole::Image => "image",
-                    model_selection::ModelRole::Voice => "voice",
-                    model_selection::ModelRole::Decision => "decision",
-                    model_selection::ModelRole::Dictation => "transcription",
-                    _ => "text",
+                let pin = match self.store.pin_platform_source(actor, &source).await {
+                    Ok(pin)
+                        if pin.entry.transport == candidate.transport
+                            && pin.entry.capabilities.contains(capability) =>
+                    {
+                        pin
+                    }
+                    // A backup removed from (or changed in) the published catalog is dropped,
+                    // as selection drops unusable aliases; only a gone primary fails the plan.
+                    _ if index > 0 => continue,
+                    _ => {
+                        return Err(anyhow!(
+                            "Model \"{}\" is no longer available in the Model Catalog",
+                            previous.entry.display_name
+                        ))
+                    }
                 };
-                if !pin.entry.capabilities.contains(capability) {
-                    return Err(anyhow!("Published model lacks role capability"));
-                }
                 candidate.upstream_model = pin.entry.upstream_model.clone();
                 // The Model Catalog's effort when the agent sets none for this model.
                 if candidate.default_effort.is_none() {
@@ -300,7 +311,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             {
                 return Err(anyhow!("BYO model outside tier"));
             }
+            kept.push(candidate);
         }
+        plan.candidates = kept;
         plan.backup_policy = Some(self.backup_policy(&plan.agent_id).await);
         Ok(())
     }

@@ -109,7 +109,11 @@ execution epoch; each call rechecks the epoch.
 - Bridge entries carry `bridge_clients` and `bridge_route`; running a bridge outside its
   sandbox is limited to the link owner's own chat (`owner_chat`).
 - `pin_model_plan` (`models/src/runtime.rs`) restores platform pins, checks the role's
-  capability and tier, and pins the backup policy into the plan.
+  capability and tier, and pins the backup policy into the plan. A backup platform entry
+  that no longer pins (removed from the published catalog, or its transport or capability
+  changed) is dropped from the plan, as selection drops unusable aliases; only a primary
+  that no longer pins fails, with `Model "<name>" is no longer available in the Model
+  Catalog`, which message admission returns as its 409 text.
 - `authorize_candidate`: ordinary roster edits do not reroute a pinned plan; deleting the
   entry, replacing its credential, revoking its connection or removing the agent's grant
   blocks it.

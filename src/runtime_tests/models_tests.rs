@@ -1152,6 +1152,20 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
     assert!(!serde_json::to_string(&run)
         .unwrap()
         .contains("platform-fixture-key"));
+    // A backup removed from the published catalog is dropped; a removed primary is named.
+    let mut removed = plan.candidates[0].clone();
+    let pin = removed.platform.as_mut().unwrap();
+    pin.entry.id = "removed".into();
+    pin.entry.display_name = "Removed model".into();
+    let mut with_backup = catalog
+        .resolve_role("shared_default", model_selection::ModelRole::Standard)
+        .unwrap();
+    with_backup.candidates.push(removed.clone());
+    caller.pin_model_plan(&mut with_backup).await.unwrap();
+    assert_eq!(with_backup.candidates.len(), 1);
+    with_backup.candidates = vec![removed];
+    let error = caller.pin_model_plan(&mut with_backup).await.unwrap_err();
+    assert!(error.to_string().contains("\"Removed model\""));
     app.store
         .platform_credential_set("model", 3, None, "admin")
         .await

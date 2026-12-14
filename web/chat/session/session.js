@@ -349,8 +349,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       void notices.refresh();
       return sent;
     } catch (error) {
-      // Nothing was sent: the text goes back so it is not lost.
-      progress.note('');
+      // Nothing was sent: the text goes back so it is not lost, and the reason is shown.
+      progress.note(error?.message || 'Message not sent.');
       field.value = typed;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       console.warn('chat: send failed', error);
