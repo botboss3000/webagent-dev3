@@ -14,11 +14,14 @@ VERDICTS = ("pass", "revise", "ask", "stop")
 CRITERION_VERDICTS = ("met", "partly", "not met", "unclear", "out of scope")
 STATES = (
     "intent_draft", "intent_frozen", "building", "prebuild_passed", "revising",
-    "awaiting_user", "prebuild_hold", "stopped", "deployed", "postbuilding", "complete",
+    "awaiting_user", "prebuild_hold", "stopped", "deployed", "postbuilding",
+    "second_review", "complete",
 )
 MAX_FIX_ROUNDS = 3
-AUDITOR_ROLES = ("prebuild", "postbuild")
-AUDITOR_ABILITIES = {"prebuild": "prebuild_audit", "postbuild": "postbuild_audit"}
+AUDITOR_ROLES = ("prebuild", "postbuild", "second")
+AUDITOR_ABILITIES = {
+    "prebuild": "prebuild_audit", "postbuild": "postbuild_audit", "second": "postbuild_audit",
+}
 FEEDBACK_CAUSES = (
     "unclear intent", "missing guidance", "missing or weak tool",
     "model limitation", "auditor false positive",
@@ -47,6 +50,18 @@ POSTBUILD_AUDITOR_INSTRUCTIONS = (
     "criterion id and gives its verdict (met, partly, not met, unclear or out of scope), evidence, "
     "required_change and user_input_needed. Never talk to the builder and never relay card "
     "wording; the broker routes audit cards to the user."
+)
+SECOND_AUDITOR_INSTRUCTIONS = (
+    "You are the second auditor for WebAgent v3, used only on high-tier builds. You read and "
+    "judge only: never edit source, tests, prompts, task lists or files, and never run write "
+    "commands. Check the running deployed result black-box: exercise the running app or staging "
+    "with read-only checks and judge what a user would observe, not the diff. Judge every "
+    "criterion in the frozen intent record independently; the raw user request wins over the "
+    "builder's summary and the first auditor's findings. Call postbuild_audit_verdict with the "
+    "criteria, your verdict (pass, revise, ask or stop) and findings. Each finding names one "
+    "criterion id and gives its verdict (met, partly, not met, unclear or out of scope), "
+    "evidence, required_change and user_input_needed. Never talk to the builder and never "
+    "relay card wording; the broker routes audit cards to the user."
 )
 
 
@@ -534,6 +549,12 @@ class AuditStore:
             raise AuditError("post-build audit starts after deployment, from deployed only")
         if not any(item["role"] == "postbuild" for item in self.auditors(audit_id)):
             raise AuditError("register the postbuild auditor before starting post-build audit")
+        if row["tier"] == "high" and not any(
+            item["role"] == "second" for item in self.auditors(audit_id)
+        ):
+            raise AuditError(
+                "register the second auditor for the high tier before starting post-build audit"
+            )
         criteria = [item["id"] for item in self._version(audit_id)]
         have = {item["criterion"] for item in self.evidence(audit_id)}
         missing = [cid for cid in criteria if cid not in have]
@@ -545,10 +566,81 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
+    def plan_second_auditor(self, audit_id, candidates):
+        """Pick the high tier's second auditor model from another family, or fall back with a warning."""
+        row = self._audit(audit_id)
+        if row["tier"] != "high":
+            raise AuditError("the second auditor is required only for the high tier")
+        if not isinstance(candidates, list) or not candidates:
+            raise AuditError("second auditor planning needs frontier model candidates")
+        checked = []
+        for item in candidates:
+            if not isinstance(item, dict):
+                raise AuditError("each second auditor candidate must be an object")
+            model = item.get("model")
+            family = item.get("family")
+            if not isinstance(model, str) or not model.strip():
+                raise AuditError("a second auditor candidate needs a model")
+            if not isinstance(family, str) or not family.strip():
+                raise AuditError("a second auditor candidate needs a model family")
+            checked.append({"model": model.strip(), "family": family.strip()})
+        primary = None
+        for role in ("postbuild", "prebuild"):
+            found = self.db.execute(
+                "SELECT * FROM auditors WHERE audit_id=? AND role=?", (audit_id, role)
+            ).fetchone()
+            if found is not None:
+                primary = _auditor_view(found)
+                break
+        primary_family = primary["family"] if primary and primary["family"] else None
+        if primary_family is None:
+            chosen = checked[0]
+            same_family = False
+            warning = None
+        else:
+            other = next((c for c in checked if c["family"] != primary_family), None)
+            if other is not None:
+                chosen = other
+                same_family = False
+                warning = None
+            else:
+                chosen = next(
+                    (c for c in checked if primary is None or c["model"] != primary["model"]),
+                    checked[0],
+                )
+                same_family = True
+                warning = (
+                    "only one frontier model family is connected (" + primary_family
+                    + "); the second auditor falls back to " + chosen["model"]
+                    + " in the same family"
+                )
+        plan = {
+            "id": "plan-" + uuid.uuid4().hex[:12], "audit_id": audit_id,
+            "model": chosen["model"], "family": chosen["family"],
+            "same_family": same_family, "warning": warning, "created_at": _now(),
+        }
+        with self.db:
+            self.db.execute(
+                "INSERT INTO second_auditor_plans(id,audit_id,model,family,same_family,"
+                "warning,created_at) VALUES(?,?,?,?,?,?,?)",
+                (plan["id"], audit_id, plan["model"], plan["family"],
+                 int(same_family), warning, plan["created_at"]),
+            )
+        return plan
+
+    def second_auditor_plan(self, audit_id):
+        """The latest recorded second auditor model choice and any fallback warning."""
+        self._audit(audit_id)
+        row = self.db.execute(
+            "SELECT * FROM second_auditor_plans WHERE audit_id=? "
+            "ORDER BY created_at DESC,id DESC LIMIT 1", (audit_id,)
+        ).fetchone()
+        return _second_plan_view(row) if row is not None else None
+
     def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False):
-        """Apply a pre-build or post-build verdict mapped to frozen criteria."""
-        if stage not in ("pre", "post"):
-            raise AuditError("stage must be pre or post")
+        """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria."""
+        if stage not in ("pre", "post", "second"):
+            raise AuditError("stage must be pre, post or second")
         if verdict not in VERDICTS:
             raise AuditError("verdict must be pass, revise, ask or stop")
         if not isinstance(auditor, str) or not auditor.strip():
@@ -561,6 +653,10 @@ class AuditStore:
             raise AuditError("pre-build verdict is not valid in state " + row["state"])
         if stage == "post" and row["state"] not in ("deployed", "postbuilding", "revising"):
             raise AuditError("post-build verdict is not valid in state " + row["state"])
+        if stage == "second" and row["state"] != "second_review":
+            raise AuditError(
+                "second auditor verdict is valid only after the post-build auditor passes on the high tier"
+            )
         if timed_out:
             if row["tier"] == "low":
                 verdict = "pass"
@@ -574,7 +670,12 @@ class AuditStore:
         opened_cards = []
         state = row["state"]
         if verdict == "pass":
-            state = "prebuild_passed" if stage == "pre" else "complete"
+            if stage == "pre":
+                state = "prebuild_passed"
+            elif stage == "post" and row["tier"] == "high":
+                state = "second_review"
+            else:
+                state = "complete"
         elif verdict == "stop":
             state = "stopped"
         elif verdict == "ask":
@@ -601,8 +702,10 @@ class AuditStore:
                 "postbuild_verdict END WHERE id=?",
                 (state, _canonical(round_counts), now, stage, verdict, stage, verdict, audit_id),
             )
+        card_stage = "post" if stage == "second" else stage
         for cid in opened_cards:
-            self.open_card(audit_id, cid, stage, "Maximum fix rounds reached; decide how to continue.",
+            self.open_card(audit_id, cid, card_stage,
+                           "Maximum fix rounds reached; decide how to continue.",
                            ["Proceed on best guess", "Stop this change"])
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards}
 
@@ -909,6 +1012,13 @@ class AuditStore:
             "pass_accuracy": None if not passes else round(max(0, passes - bugs) / passes, 4),
         }
 
+    def _latest_verdict(self, audit_id, stage):
+        row = self.db.execute(
+            "SELECT verdict FROM verdicts WHERE audit_id=? AND stage=? "
+            "ORDER BY created_at DESC,id DESC LIMIT 1", (audit_id, stage)
+        ).fetchone()
+        return row["verdict"] if row is not None else None
+
     def snapshot(self, audit_id):
         """Return the builder-visible audit record without auditor wording for cards."""
         row = self._audit(audit_id)
@@ -928,6 +1038,8 @@ class AuditStore:
             "auditors": self.auditors(audit_id), "evidence": self.evidence(audit_id),
             "intent_versions": self.intent_versions(audit_id), "amendments": self.amendments(audit_id),
             "tier_decisions": self.tier_log(audit_id), "accuracy": self.accuracy(audit_id),
+            "second_verdict": self._latest_verdict(audit_id, "second"),
+            "second_auditor_plan": self.second_auditor_plan(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
@@ -978,6 +1090,14 @@ def _evidence_view(row):
     }
 
 
+def _second_plan_view(row):
+    return {
+        "id": row["id"], "audit_id": row["audit_id"], "model": row["model"],
+        "family": row["family"], "same_family": bool(row["same_family"]),
+        "warning": row["warning"], "created_at": row["created_at"],
+    }
+
+
 _AUDITOR_DETAILS = {
     "prebuild": {
         "name": "Pre-build Auditor",
@@ -989,6 +1109,12 @@ _AUDITOR_DETAILS = {
         "name": "Post-build Auditor",
         "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
         "instructions": POSTBUILD_AUDITOR_INSTRUCTIONS,
+        "tools": ["postbuild_audit_verdict"],
+    },
+    "second": {
+        "name": "Second Auditor",
+        "description": "Second read-only auditor for high-tier builds that judges the running result black-box.",
+        "instructions": SECOND_AUDITOR_INSTRUCTIONS,
         "tools": ["postbuild_audit_verdict"],
     },
 }
@@ -1138,4 +1264,14 @@ CREATE TABLE IF NOT EXISTS accuracy (
 CREATE INDEX IF NOT EXISTS evidence_audit ON evidence(audit_id,criterion);
 CREATE INDEX IF NOT EXISTS feedback_occurrences_feedback ON feedback_occurrences(feedback_id);
 CREATE INDEX IF NOT EXISTS accuracy_audit ON accuracy(audit_id);
+CREATE TABLE IF NOT EXISTS second_auditor_plans (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  model TEXT NOT NULL,
+  family TEXT NOT NULL,
+  same_family INTEGER NOT NULL,
+  warning TEXT,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS second_auditor_plans_audit ON second_auditor_plans(audit_id);
 """

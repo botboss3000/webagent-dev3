@@ -187,7 +187,7 @@ class PostBuildTests(unittest.TestCase):
 
     def test_register_auditor_checks_role_ability_model_and_replaces(self):
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
-            self.store.register_auditor(self.aid, "second", "agent-1", "postbuild_audit", "model-x")
+            self.store.register_auditor(self.aid, "third", "agent-1", "postbuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "must use the postbuild_audit ability"):
             self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "model is required"):
@@ -473,7 +473,7 @@ class PrebuildTests(unittest.TestCase):
         self.assertEqual(post["ability"], "postbuild_audit")
         self.assertEqual(post["tools"], ["postbuild_audit_verdict"])
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
-            audit.auditor_spec("second")
+            audit.auditor_spec("third")
 
     def test_prebuild_revise_holds_deploy_and_keeps_the_build_running_in_place(self):
         self.store.start_build(self.aid)
@@ -734,6 +734,181 @@ class TierLogTests(unittest.TestCase):
             self.store.raise_tier(aid, "normal", "try lowering")
         with self.assertRaisesRegex(audit.AuditError, "unknown audit"):
             self.store.tier_log("aud-nope")
+
+
+class SecondAuditorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def high_audit(self, task):
+        created = self.store.create_audit(
+            task, "session-1", None, ["config/access/policy.json"], task
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "high")
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Gate the change"}],
+                                   {"sections": [{"title": "Access"}]})
+        self.store.freeze_intent(aid, [{"id": "gate", "text": "Gate the change"}],
+                                 "prebuild-auditor", "raw request")
+        return aid
+
+    def test_second_role_uses_postbuild_ability_with_a_read_only_black_box_spec(self):
+        aid = self.high_audit("task-1")
+        with self.assertRaisesRegex(
+            audit.AuditError, "second auditor must use the postbuild_audit ability"
+        ):
+            self.store.register_auditor(
+                aid, "second", "agent-2", "prebuild_audit", "model-b"
+            )
+        spec = audit.auditor_spec("second", "model-b", "family-b")
+        self.assertEqual(spec["name"], "Second Auditor")
+        self.assertEqual(spec["ability"], "postbuild_audit")
+        self.assertEqual(spec["tools"], ["postbuild_audit_verdict"])
+        self.assertEqual(spec["write_tools"], [])
+        self.assertTrue(spec["read_only"])
+        self.assertIn("black-box", spec["instructions"])
+        self.assertEqual((spec["model"], spec["family"]), ("model-b", "family-b"))
+
+    def test_plan_prefers_another_model_family(self):
+        aid = self.high_audit("task-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        plan = self.store.plan_second_auditor(aid, [
+            {"model": "model-a2", "family": "family-a"},
+            {"model": "model-b", "family": "family-b"},
+        ])
+        self.assertEqual((plan["model"], plan["family"]), ("model-b", "family-b"))
+        self.assertFalse(plan["same_family"])
+        self.assertIsNone(plan["warning"])
+        self.assertEqual(self.store.snapshot(aid)["second_auditor_plan"]["id"], plan["id"])
+
+    def test_single_family_falls_back_with_a_warning(self):
+        aid = self.high_audit("task-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        plan = self.store.plan_second_auditor(aid, [
+            {"model": "model-a", "family": "family-a"},
+            {"model": "model-a2", "family": "family-a"},
+        ])
+        self.assertTrue(plan["same_family"])
+        self.assertEqual(plan["model"], "model-a2")
+        self.assertIn("only one frontier model family is connected (family-a)", plan["warning"])
+        self.assertIn("falls back to model-a2", plan["warning"])
+        self.assertEqual(self.store.second_auditor_plan(aid)["warning"], plan["warning"])
+
+    def test_plan_is_only_for_the_high_tier_and_validates_candidates(self):
+        low = self.store.create_audit("task-low", "session-1", None, ["docs/a.md"], "docs")
+        with self.assertRaisesRegex(audit.AuditError, "required only for the high tier"):
+            self.store.plan_second_auditor(low["id"], [{"model": "m", "family": "f"}])
+        aid = self.high_audit("task-1")
+        with self.assertRaisesRegex(audit.AuditError, "needs frontier model candidates"):
+            self.store.plan_second_auditor(aid, [])
+        with self.assertRaisesRegex(audit.AuditError, "needs a model family"):
+            self.store.plan_second_auditor(aid, [{"model": "m"}])
+
+    def test_high_tier_postbuild_waits_for_the_second_auditor_and_review(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        with self.assertRaisesRegex(audit.AuditError, "register the second auditor for the high tier"):
+            self.store.start_postbuild(aid)
+        self.assertEqual(self.store.snapshot(aid)["state"], "deployed")
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        passed = self.store.record_verdict(
+            aid, "post", "postbuild-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(passed["audit"]["state"], "second_review")
+        self.assertEqual(passed["audit"]["postbuild_verdict"], "pass")
+        self.assertIsNone(passed["audit"]["second_verdict"])
+        done = self.store.record_verdict(
+            aid, "second", "second-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(done["audit"]["state"], "complete")
+        self.assertEqual(done["audit"]["second_verdict"], "pass")
+
+    def test_second_verdict_needs_second_review_and_revise_returns_to_revising(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        with self.assertRaisesRegex(audit.AuditError, "second auditor verdict is valid only after"):
+            self.store.record_verdict(
+                aid, "second", "second-auditor", "pass", [finding("gate")]
+            )
+        self.store.record_verdict(aid, "post", "postbuild-auditor", "pass", [finding("gate")])
+        revised = self.store.record_verdict(
+            aid, "second", "second-auditor", "revise", [finding("gate", "not met", "Fix the gate")]
+        )
+        self.assertEqual(revised["audit"]["state"], "revising")
+        self.assertEqual(revised["audit"]["second_verdict"], "revise")
+        with self.assertRaisesRegex(audit.AuditError, "stage must be pre, post or second"):
+            self.store.record_verdict(
+                aid, "third", "second-auditor", "pass", [finding("gate")]
+            )
+
+    def test_second_timeout_holds_the_high_tier(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        self.store.record_verdict(aid, "post", "postbuild-auditor", "pass", [finding("gate")])
+        result = self.store.record_timeout(aid, "second", "second-auditor")
+        self.assertEqual(result["audit"]["state"], "awaiting_user")
+        self.assertEqual(result["audit"]["second_verdict"], "ask")
+
+    def test_normal_tier_postbuild_pass_completes_without_a_second_auditor(self):
+        created = self.store.create_audit(
+            "task-normal", "session-1", None, ["build-service/audit.py"], "code"
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "normal")
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Gate the change"}],
+                                   {"sections": []})
+        self.store.freeze_intent(aid, [{"id": "gate", "text": "Gate the change"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", None)
+        self.store.start_postbuild(aid)
+        result = self.store.record_verdict(
+            aid, "post", "postbuild-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(result["audit"]["state"], "complete")
 
 
 if __name__ == "__main__":

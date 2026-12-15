@@ -18,7 +18,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 3 | Intent record snapshot, freeze and amendment versions | Current (released in task build-audit-phase3-intent-amendments) |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current (released in task build-audit-phase4-prebuild-auditor) |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
-| 6 | Second auditor for the high tier, with same-family fallback warning | Planned |
+| 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Planned |
 
 ## Roles
@@ -250,3 +250,38 @@ passes; `null` when there is no pass). The builder-visible snapshot includes the
 audit's accuracy events.
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`, `TierLogTests`).
+
+## Phase 6 implementation
+
+The high tier adds a second auditor role that reuses the separate
+`postbuild_audit` ability and its `postbuild_audit_verdict` tool. The role
+registers only as `second` with the `postbuild_audit` ability;
+`auditor_spec("second", model, family)` returns the Second Auditor agent
+profile, prompt and read-only tool list (`write_tools: []`, `read_only: true`).
+The prompt makes the second auditor a black-box checker of the running
+deployed result: it judges what a user would observe, not the diff, and never
+relays card wording.
+
+`plan_second_auditor(audit_id, candidates)` picks the second auditor model for
+a high-tier audit. Each candidate is `{model, family}`. The planner prefers a
+family different from the primary auditor registered for the audit
+(`postbuild`, falling back to `prebuild`). When every connected candidate is in
+the primary family it falls back to a candidate with a different model in the
+same family, sets `same_family: true` and records a warning naming both the
+single family and the fallback model. It refuses non-high tiers ("the second
+auditor is required only for the high tier") and validates candidates.
+`second_auditor_plan(audit_id)` returns the latest plan and the
+builder-visible snapshot exposes it as `second_auditor_plan`.
+
+High-tier post-build audit is gated on the second auditor:
+`start_postbuild` refuses until the `second` auditor is registered
+("register the second auditor for the high tier before starting post-build
+audit"). On the high tier a post-build `pass` moves the audit to
+`second_review` instead of `complete`; a `second`-stage verdict is valid only in
+that state. A second-auditor `pass` completes the audit, `revise`, `ask` and
+`stop` follow the ordinary verdict states, `record_timeout` applies the same
+tier timeout policy, and maximum-fix-round cards from the second stage use the
+`post` card stage. The snapshot exposes `second_verdict`. Normal and low tiers
+complete on a post-build pass without a second auditor.
+
+Tests: `tests/test_build_audit.py` (`SecondAuditorTests`).
