@@ -78,11 +78,12 @@ impl webagent_accounts::api::Host for App {
     {
         async move {
             let view = self.store.for_user(user).await?;
-            let sessions =
-                sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE 'session:%'")
-                    .fetch_one(&view.pool)
-                    .await
-                    .map_err(anyhow::Error::from)?;
+            let sessions = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
+            )
+            .fetch_one(&view.pool)
+            .await
+            .map_err(anyhow::Error::from)?;
             let messages = sqlx::query_scalar("SELECT COUNT(*) FROM chat")
                 .fetch_one(&view.pool)
                 .await

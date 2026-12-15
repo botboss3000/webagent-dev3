@@ -662,7 +662,8 @@ pub(crate) async fn command(
             if !matches!(status(&run), "stopped" | "paused" | "failed") {
                 return Err(conflict("Run cannot be resumed"));
             }
-            if app.store.active_runs().await?.iter().any(|r| {
+            let run_sid = run["session_id"].as_str().unwrap_or_default();
+            if app.store.active_runs_for(run_sid).await?.iter().any(|r| {
                 r["id"] != id && r["session_id"] == run["session_id"] && !terminal(status(r))
             }) {
                 return Err(conflict("Another run owns this conversation"));

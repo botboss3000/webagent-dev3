@@ -1538,7 +1538,13 @@ impl Store {
     pub async fn active_runs(&self) -> Result<Vec<Value>> {
         self.engine_repository().active_runs().await
     }
-    /// [`Self::active_runs`]'s length and whether it holds a run of `sid`, without decrypting.
+    /// Session `sid`'s nonterminal run views in admission order, read through the session
+    /// index: other conversations' runs are not decrypted and cannot crowd this one out.
+    pub async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
+        self.engine_repository().active_runs_for(sid).await
+    }
+    /// [`Self::active_runs`]'s length and whether `sid` has any unfinished run, without
+    /// decrypting.
     pub async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
         self.engine_repository().active_runs_window(sid).await
     }

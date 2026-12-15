@@ -149,10 +149,11 @@ impl Store {
         let result;
         let mut touched = vec![session_key.clone()];
         if let Some((mut child, mode, max_sessions)) = fork {
-            let count: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE 'session:%'")
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
             if count as usize >= max_sessions {
                 return Ok(Conflict("Session limit reached"));
             }

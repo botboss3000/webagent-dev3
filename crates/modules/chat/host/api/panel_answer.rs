@@ -26,7 +26,7 @@ fn only_fields(body: &Value, allowed: &[&str]) -> std::result::Result<(), ApiErr
 async fn busy(app: &App, sid: &str) -> Result<bool> {
     Ok(app
         .store
-        .active_runs()
+        .active_runs_for(sid)
         .await?
         .iter()
         .any(|run| run["session_id"] == sid && !terminal(status(run))))

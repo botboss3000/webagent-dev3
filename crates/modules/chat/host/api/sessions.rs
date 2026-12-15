@@ -1054,7 +1054,7 @@ async fn change_session_mode_authorized(
         docs.push((receipt_key, json!({"request_hash":hash,"result":next})));
     }
 
-    for view in app.store.active_runs().await? {
+    for view in app.store.active_runs_for(id).await? {
         if view["session_id"] != id || view["status"] != "waiting_approval" {
             continue;
         }

@@ -718,16 +718,75 @@ pub(super) fn router(app: App) -> Router {
             let path=request.uri().path();
             let static_code=path.starts_with("/web/")
                 &&[".js",".css",".svg",".png",".woff2"].iter().any(|ext|path.ends_with(ext));
+            // A file named with the release stamp (`?v=`, see web/shell/version.js) never
+            // changes under that URL, so the browser keeps it without asking again; a new
+            // release bumps the stamp in index.html. Draft previews and live UI editing serve
+            // other bytes under the same URL, so they keep revalidating.
+            let stamped=static_code
+                &&release_stamped(request.uri().query())
+                &&ui_pages::release_files(request.headers());
             let mut response=next.run(request).await;
             if public_widget_module {response.headers_mut().insert("access-control-allow-origin",HeaderValue::from_static("*"));}
-            // Generated JSON that carries an ETag (/auth/ui-config) revalidates the same way.
-            let revalidate=(static_code||response.headers().contains_key("etag"))&&matches!(response.status(),StatusCode::OK|StatusCode::NOT_MODIFIED);
-            response.headers_mut().insert("cache-control",HeaderValue::from_static(if revalidate {"private, no-cache"} else {"no-store"}));
+            let policy=cache_policy(static_code,stamped,response.headers().contains_key("etag"),response.status());
+            response.headers_mut().insert("cache-control",HeaderValue::from_static(policy));
             response.headers_mut().insert("x-content-type-options",HeaderValue::from_static("nosniff"));
             response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));
             if !response.headers().contains_key("content-security-policy") {response.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));}
             response
         })).with_state(app)
+}
+
+/// Whether a UI file URL carries the release stamp (a non-empty `v=` query parameter).
+fn release_stamped(query: Option<&str>) -> bool {
+    query.is_some_and(|query| {
+        query
+            .split('&')
+            .any(|pair| pair.strip_prefix("v=").is_some_and(|v| !v.is_empty()))
+    })
+}
+
+/// The `cache-control` of a response. A stamped release UI file is kept for a year without
+/// revalidation; other static UI code, and generated JSON that carries an ETag
+/// (/auth/ui-config), is kept but revalidated on each use; everything else, errors included,
+/// is never stored.
+fn cache_policy(static_code: bool, stamped: bool, etag: bool, status: StatusCode) -> &'static str {
+    let cacheable = matches!(status, StatusCode::OK | StatusCode::NOT_MODIFIED);
+    if stamped && cacheable {
+        "private, max-age=31536000, immutable"
+    } else if (static_code || etag) && cacheable {
+        "private, no-cache"
+    } else {
+        "no-store"
+    }
+}
+
+#[cfg(test)]
+mod cache_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_stamped_release_files_are_immutable() {
+        assert!(release_stamped(Some("v=2026-12-13a")));
+        assert!(release_stamped(Some("x=1&v=2026-12-13a")));
+        assert!(!release_stamped(None));
+        assert!(!release_stamped(Some("v=")));
+        assert!(!release_stamped(Some("version=1")));
+        assert!(!release_stamped(Some("xv=1")));
+        let ok = StatusCode::OK;
+        assert_eq!(
+            cache_policy(true, true, false, ok),
+            "private, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            cache_policy(true, true, false, StatusCode::NOT_MODIFIED),
+            "private, max-age=31536000, immutable"
+        );
+        // A missing stamped file is not kept, so a later release can serve it.
+        assert_eq!(cache_policy(true, true, false, StatusCode::NOT_FOUND), "no-store");
+        assert_eq!(cache_policy(true, false, false, ok), "private, no-cache");
+        assert_eq!(cache_policy(false, false, true, ok), "private, no-cache");
+        assert_eq!(cache_policy(false, false, false, ok), "no-store");
+    }
 }
 
 // Native Core tools arrive after persisted tool-policy/approval checks. Domain handlers still own tenant and revision admission.
