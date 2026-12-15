@@ -66,8 +66,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   if(managed){
     rowCompaction=createRowCompaction(bridge.draft);
     // Save, Reset and each undo replace the setup the page shows.
-    shelf=mountDraftShelf(group,bridge.draft,{onChanged:()=>{card.refresh();return table.reload();},
-      onSaved:()=>showNotification({key:'model-published',title:'Model changes saved',message:'Each chat uses them from its next model call.'})});
+    shelf=mountDraftShelf(group,bridge.draft,{onChanged:()=>{card.refresh();return table.reload();}});
     card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true});
   }
   const modes=(identity.value?.execution_modes||[]).map(m=>['mode',m.id,m.label||m.id,m.description||'','text']);
