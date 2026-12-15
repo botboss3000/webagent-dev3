@@ -316,3 +316,23 @@ audit state and never gate deployment: `deployment_allowed`, `before_deploy` and
 builder-visible snapshot includes them as `shadow_controls`.
 
 Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
+
+## End-to-end demo audit
+
+`tests/test_build_audit_demo.py` runs one complete audit of a trivial docs change
+(fixing a typo in this document) through the released pipeline:
+
+- The audit starts at the deterministic `low` tier with paths `docs/build-audit.md`,
+  snapshots the raw user request and builder task list, and freezes intent version 1
+  with the single criterion `typo-fixed`.
+- The `prebuild` auditor is registered with the read-only `prebuild_audit` ability.
+  Its verdict is produced by the real isolated `abilities/Core/prebuild_audit/runner.py`
+  and recorded through `record_verdict`; the audit reaches `prebuild_passed` and
+  `deploy_gate` returns `allow`.
+- After `mark_deployed`, the `postbuild` auditor is registered with
+  `postbuild_audit`, builder evidence is submitted for `typo-fixed`, and
+  `start_postbuild` admits the post-build stage. The real
+  `abilities/Core/postbuild_audit/runner.py` produces the passing verdict and the audit
+  completes.
+- Shadow deterministic controls are then recorded for the change: all four controls
+  stay untriggered and agree with the `pass` verdict.
