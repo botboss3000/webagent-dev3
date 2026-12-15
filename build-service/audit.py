@@ -17,6 +17,19 @@ STATES = (
     "awaiting_user", "prebuild_hold", "stopped", "deployed", "postbuilding", "complete",
 )
 MAX_FIX_ROUNDS = 3
+AUDITOR_ROLES = ("postbuild",)
+AUDITOR_ABILITIES = {"postbuild": "postbuild_audit"}
+POSTBUILD_AUDITOR_INSTRUCTIONS = (
+    "You are the post-build auditor for WebAgent v3. You read and judge only: never edit source, "
+    "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
+    "frozen intent criteria, the builder's evidence and the deployed change. Judge every criterion "
+    "independently; the raw user request wins over the builder's summary. When the builder's "
+    "evidence is weak, run your own read-only checks. Call postbuild_audit_verdict with the "
+    "criteria, your verdict (pass, revise, ask or stop) and findings. Each finding names one "
+    "criterion id and gives its verdict (met, partly, not met, unclear or out of scope), evidence, "
+    "required_change and user_input_needed. Never talk to the builder and never relay card "
+    "wording; the broker routes audit cards to the user."
+)
 
 
 class AuditError(ValueError):
@@ -294,6 +307,99 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
+    def register_auditor(self, audit_id, role, agent_id, ability, model, family=None):
+        """Bind a separate auditor agent to one audit role with its ability and model."""
+        if role not in AUDITOR_ROLES:
+            raise AuditError("unknown auditor role: " + str(role))
+        expected = AUDITOR_ABILITIES[role]
+        if ability != expected:
+            raise AuditError(role + " auditor must use the " + expected + " ability")
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise AuditError("auditor agent_id is required")
+        if not isinstance(model, str) or not model.strip():
+            raise AuditError("auditor model is required")
+        if family is not None and (not isinstance(family, str) or not family.strip()):
+            raise AuditError("auditor family must be text when given")
+        self._audit(audit_id)
+        now = _now()
+        record = "auditor-" + uuid.uuid4().hex[:12]
+        with self.db:
+            self.db.execute("DELETE FROM auditors WHERE audit_id=? AND role=?", (audit_id, role))
+            self.db.execute(
+                "INSERT INTO auditors(id,audit_id,role,agent_id,ability,model,family,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (record, audit_id, role, agent_id.strip(), ability, model.strip(),
+                 family.strip() if family else None, now),
+            )
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
+        return self.auditor(audit_id, role)
+
+    def auditor(self, audit_id, role):
+        row = self.db.execute(
+            "SELECT * FROM auditors WHERE audit_id=? AND role=?", (audit_id, role)
+        ).fetchone()
+        if row is None:
+            raise AuditError("no " + role + " auditor registered for this audit")
+        return _auditor_view(row)
+
+    def auditors(self, audit_id):
+        rows = self.db.execute(
+            "SELECT * FROM auditors WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [_auditor_view(row) for row in rows]
+
+    def submit_evidence(self, audit_id, criterion, evidence, checks=None):
+        """Attach the builder's verification evidence for one frozen criterion."""
+        row = self._audit(audit_id)
+        criteria = self._version(audit_id)
+        if criterion not in {item["id"] for item in criteria}:
+            raise AuditError("evidence criterion must be in the frozen intent record")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 4000:
+            raise AuditError("evidence must be 1-4000 characters")
+        if checks is not None and not isinstance(checks, (list, dict)):
+            raise AuditError("checks must be a list or object")
+        if checks is not None and len(_canonical(checks)) > 8000:
+            raise AuditError("checks evidence is too large")
+        if row["state"] not in (
+            "building", "prebuild_passed", "deployed", "postbuilding", "revising"
+        ):
+            raise AuditError("evidence is submitted after build work starts")
+        record = "ev-" + uuid.uuid4().hex[:12]
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO evidence(id,audit_id,criterion,evidence,checks,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (record, audit_id, criterion, evidence.strip(),
+                 _canonical(checks) if checks is not None else None, now),
+            )
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
+        return _evidence_view(self._row("evidence", "id", record))
+
+    def evidence(self, audit_id):
+        rows = self.db.execute(
+            "SELECT * FROM evidence WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [_evidence_view(row) for row in rows]
+
+    def start_postbuild(self, audit_id):
+        """Open post-build audit once every criterion has evidence and an auditor is bound."""
+        row = self._audit(audit_id)
+        if row["state"] != "deployed":
+            raise AuditError("post-build audit starts after deployment, from deployed only")
+        if not any(item["role"] == "postbuild" for item in self.auditors(audit_id)):
+            raise AuditError("register the postbuild auditor before starting post-build audit")
+        criteria = [item["id"] for item in self._version(audit_id)]
+        have = {item["criterion"] for item in self.evidence(audit_id)}
+        missing = [cid for cid in criteria if cid not in have]
+        if missing:
+            raise AuditError("builder evidence is missing for criteria: " + ", ".join(missing))
+        with self.db:
+            self.db.execute(
+                "UPDATE audits SET state='postbuilding',updated_at=? WHERE id=?", (_now(), audit_id)
+            )
+        return self.snapshot(audit_id)
+
     def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False):
         """Apply a pre-build or post-build verdict mapped to frozen criteria."""
         if stage not in ("pre", "post"):
@@ -446,6 +552,7 @@ class AuditStore:
             "prebuild_verdict": row["prebuild_verdict"],
             "postbuild_verdict": row["postbuild_verdict"],
             "rounds": json.loads(row["rounds"]),
+            "auditors": self.auditors(audit_id), "evidence": self.evidence(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
@@ -457,6 +564,38 @@ def _card_view(row):
         "choices": json.loads(row["choices"]), "status": row["status"],
         "batch": row["batch"], "outcome": json.loads(row["outcome"]) if row["outcome"] else None,
         "created_at": row["created_at"], "answered_at": row["answered_at"],
+    }
+
+
+def _auditor_view(row):
+    return {
+        "id": row["id"], "audit_id": row["audit_id"], "role": row["role"],
+        "agent_id": row["agent_id"], "ability": row["ability"], "model": row["model"],
+        "family": row["family"], "created_at": row["created_at"],
+    }
+
+
+def _evidence_view(row):
+    return {
+        "id": row["id"], "audit_id": row["audit_id"], "criterion": row["criterion"],
+        "evidence": row["evidence"],
+        "checks": json.loads(row["checks"]) if row["checks"] else None,
+        "created_at": row["created_at"],
+    }
+
+
+def auditor_spec(role, model=None, family=None):
+    """Describe the separate auditor agent for a role: identity, prompt and read-only tools."""
+    if role not in AUDITOR_ROLES:
+        raise AuditError("unknown auditor role: " + str(role))
+    instructions = {"postbuild": POSTBUILD_AUDITOR_INSTRUCTIONS}[role]
+    return {
+        "role": role, "name": {"postbuild": "Post-build Auditor"}[role],
+        "ability": AUDITOR_ABILITIES[role],
+        "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
+        "model": model, "family": family, "instructions": instructions,
+        "tools": ["postbuild_audit_verdict"], "write_tools": [],
+        "read_only": True,
     }
 
 
@@ -521,6 +660,26 @@ CREATE TABLE IF NOT EXISTS tier_decisions (
   files TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS auditors (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  role TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  ability TEXT NOT NULL,
+  model TEXT NOT NULL,
+  family TEXT,
+  created_at REAL NOT NULL,
+  UNIQUE(audit_id, role)
+);
+CREATE TABLE IF NOT EXISTS evidence (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  criterion TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  checks TEXT,
+  created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS audits_task ON audits(task_id);
 CREATE INDEX IF NOT EXISTS cards_audit ON cards(audit_id,status);
+CREATE INDEX IF NOT EXISTS evidence_audit ON evidence(audit_id,criterion);
 """

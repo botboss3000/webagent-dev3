@@ -14,7 +14,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current (released in task build-audit-phase1-state-machine) |
-| 2 | Post-build auditor agent and `postbuild_audit` ability | Planned |
+| 2 | Post-build auditor agent and `postbuild_audit` ability | Current (released in task build-audit-phase2-postbuild-auditor) |
 | 3 | Intent record snapshot, freeze and amendment versions | Planned |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Planned |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Planned |
@@ -132,3 +132,29 @@ Shadow results never block or speed a release.
   outcome and held criteria to the builder.
 
 Tests: `tests/test_build_audit.py`.
+
+## Phase 2 implementation
+
+The post-build auditor is a separate agent bound with the `postbuild_audit` ability
+(`abilities/Core/postbuild_audit/`). The package is an isolated protocol 1 Python
+runtime with one tool, `postbuild_audit_verdict`, which validates and normalizes a
+post-build verdict against the frozen criteria it receives: every finding names a
+frozen criterion, `pass` may not include a `not met` finding, and `revise` needs a
+`not met` finding with a required change. The broker persists the verdict; the
+package has no application or broker access and is granted no write tools.
+
+`build-service/audit.py` adds the post-build half of the audit lifecycle:
+
+- `auditor_spec(role, model, family)` describes the separate auditor agent, its
+  read-only tools (`postbuild_audit_verdict`) and the instruction that it never edits
+  source, tests, prompts or files and never relays card wording.
+- `register_auditor(audit_id, role, agent_id, ability, model, family)` binds the
+  auditor role to one agent and model; the ability must match the role.
+- `submit_evidence(audit_id, criterion, evidence, checks)` stores the builder's
+  verification evidence for a frozen criterion once build work has started.
+- `start_postbuild(audit_id)` moves a `deployed` audit to `postbuilding` only when a
+  post-build auditor is registered and every frozen criterion has builder evidence.
+- `snapshot()` includes the registered auditors and builder evidence.
+
+Tests: `tests/test_build_audit.py` (`PostBuildTests`,
+`PostbuildAbilityPackageTests`).
