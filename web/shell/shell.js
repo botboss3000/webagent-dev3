@@ -116,6 +116,13 @@ function toggleCollapse() {
 // The phone's back press closes the open sidebar before it leaves the page.
 let sidebarBack = null;
 
+// The sidebar and its backdrop belong to the shell; on a phone they move inside the view on
+// stage and come back here when the drawer closes.
+const drawerSidebar = document.getElementById('sidebar');
+const drawerBackdrop = document.getElementById('sidebar-backdrop');
+const sidebarHome = { parent: drawerSidebar?.parentNode, next: drawerSidebar?.nextSibling };
+const backdropHome = { parent: drawerBackdrop?.parentNode, next: drawerBackdrop?.nextSibling };
+
 function closeMenu() {
   const back = sidebarBack;
   sidebarBack = null;
@@ -124,15 +131,59 @@ function closeMenu() {
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
   }
-  // The fitted drawer keeps its place while it slides out, then returns to its own layout.
-  setTimeout(() => { if (!document.body.classList.contains('menu-open')) fitDrawerToCard(null); }, 300);
+  // The drawer keeps its place while it slides out, then returns to its own layout.
+  setTimeout(() => {
+    if (document.body.classList.contains('menu-open')) return;
+    restoreDrawer();
+    fitDrawerToCard(null);
+  }, 300);
 }
 
-/* On a phone the drawers open inside the view on stage: the content panel's own clamped
-   corners on a main page, the chat card's (the shown agent's) rounded corners on the chat.
-   The drawer takes the frame's leading corners and the backdrop all four. `card` null clears
-   the fit. The frame is the screen on a full-bleed phone card, so the fit is the same clip a
-   rounded ancestor would give; the two must stay one mechanism if a card ever gains a margin. */
+/* Puts the phone drawer and its backdrop back in the shell after a close, or when the window
+   leaves the drawer layout. */
+function restoreDrawer() {
+  if (drawerSidebar && sidebarHome.parent && drawerSidebar.parentNode !== sidebarHome.parent) {
+    sidebarHome.parent.insertBefore(drawerSidebar, sidebarHome.next);
+  }
+  drawerSidebar?.classList.remove('is-contained');
+  if (drawerBackdrop && backdropHome.parent && drawerBackdrop.parentNode !== backdropHome.parent) {
+    backdropHome.parent.insertBefore(drawerBackdrop, backdropHome.next);
+  }
+  drawerBackdrop?.classList.remove('is-contained');
+}
+
+/* On a phone the drawer opens inside the view on stage — the content panel or the shown
+   agent's chat card — so that card's corners, border and clip frame it like the session shelf. */
+function containDrawer(container) {
+  if (!container || !drawerSidebar || drawerSidebar.parentNode === container) return;
+  for (const node of [drawerBackdrop, drawerSidebar]) {
+    if (node) container.append(node);
+  }
+  drawerSidebar.classList.add('is-contained');
+  drawerBackdrop?.classList.add('is-contained');
+}
+
+/* Places the open drawer for the current width: contained in the active phone view, or fitted
+   to the card at tablet drawer widths. */
+function placeDrawer() {
+  if (!window.matchMedia('(max-width: 900px)').matches) {
+    restoreDrawer();
+    fitDrawerToCard(null);
+    return;
+  }
+  const frame = drawerFrame();
+  if (window.matchMedia(PHONE_VIEW).matches) {
+    fitDrawerToCard(null);
+    containDrawer(frame);
+    return;
+  }
+  restoreDrawer();
+  fitDrawerToCard(frame);
+}
+
+/* At tablet widths (801-900 px) the open drawer fits itself to the frame's leading corners and
+   the backdrop all four. `card` null clears the fit. On a phone the drawer is moved inside the
+   active view instead (containDrawer), so the view's own clip and per-agent geometry apply. */
 function fitDrawerToCard(card) {
   const rect = card?.getBoundingClientRect();
   const measured = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
@@ -753,7 +804,7 @@ async function boot() {
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
-    fitDrawerToCard(drawerFrame());
+    placeDrawer();
     document.body.classList.add('menu-open');
     document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {
@@ -765,7 +816,7 @@ async function boot() {
   sidebarBackdrop?.addEventListener('click', closeMenu);
   // A rotation, a resize or the keyboard keeps the open drawer inside the view's corners.
   const refitDrawer = () => {
-    if (document.body.classList.contains('menu-open')) fitDrawerToCard(drawerFrame());
+    if (document.body.classList.contains('menu-open')) placeDrawer();
   };
   window.addEventListener('resize', refitDrawer);
   window.visualViewport?.addEventListener('resize', refitDrawer);

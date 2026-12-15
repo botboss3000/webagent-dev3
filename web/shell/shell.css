@@ -510,9 +510,8 @@ body.sidebar-collapsed #sidebar-toggle {
     flex-basis: auto;
     transform: translateX(calc(-100% - 12px));
     transition: transform 0.2s ease;
-    /* fitDrawerToCard gives the drawer the view's leading corners inline; clipping its own
-       content to them is what makes the corners read, the way the chat card clips the session
-       shelf (a bare border-radius would only round the drawer's background). */
+    /* At tablet width the fitted drawer clips its own content to the measured corners; on a
+       phone the active card contains the drawer and clips it like the session shelf. */
     overflow: clip;
   }
 
@@ -705,11 +704,14 @@ body.chat-hidden #chat-divider {
   }
 
   /* The content panel paints the page it always did, now inside its clipped corners. Its
-     radius belongs to the shell, not to the chat config (--content-radius, below). */
+     radius belongs to the shell, not to the chat config (--content-radius, below). The
+     phone sidebar drawer is moved inside it (shell.js) and clipped by these corners. */
   #content {
     --content-radius: 25px;
     background: var(--page-paint);
     border-radius: var(--content-radius);
+    position: relative;
+    overflow: clip;
   }
 
   /* The chat view is a transparent stage holding the chat mount; the chat's own card (the
@@ -761,16 +763,6 @@ body.chat-hidden #chat-divider {
     will-change: transform, opacity;
   }
 
-  /* The drawers take the active view's corners inline (fitDrawerToCard): the content panel's
-     25 px, or the shown agent's chat card radius. These are the phone defaults so a frame that
-     cannot be measured never leaves the drawer square; the fit overrides them when it can. */
-  #sidebar {
-    border-radius: 25px 0 0 25px;
-  }
-
-  #sidebar-backdrop {
-    border-radius: 25px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1223,4 +1215,25 @@ body.debug-layout #content *:hover {
   margin: var(--space-1) var(--space-2);
   color: var(--fg-2);
   font-size: 12px;
+}
+
+/* On a phone the sidebar drawer and its backdrop are moved into the view on stage (shell.js):
+   the content panel or the shown agent's chat card. That ancestor clips them to its own corners
+   and border, exactly as the chat card frames the session shelf, so per-agent frame geometry
+   needs no measuring or inline radius. */
+@media (max-width: 800px) {
+  #sidebar.is-contained,
+  #sidebar-backdrop.is-contained {
+    position: absolute;
+  }
+
+  #sidebar.is-contained {
+    inset: 0 auto 0 0;
+    width: min(300px, 84%);
+    border-radius: 0;
+  }
+
+  #sidebar-backdrop.is-contained {
+    inset: 0;
+  }
 }

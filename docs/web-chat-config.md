@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), and the composer's notices strip and staged files, and the phone card's clipped corners following the composer pill
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the phone session shelf and sidebar drawer opening inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -69,8 +69,10 @@ values: desktop has a white (light) or `elev` (dark) card with 16 px corners, a 
 card is full width and clipped, with no surround of its own: the phone backdrop is the installed
 app's system-bar colour (`theme_color` in `web/manifest.webmanifest`, which the shell copies into
 `--system-bar`), so the card's 33 px corners reveal it and the content panel's 25 px corners reveal
-the same colour. The phone's session sidebar also opens inside the corners of whichever view is on
-stage. The 33 px corners are fixed in the config; the composer's pill (26 px radius on a touch screen,
+the same colour. On a phone, the session shelf and the sidebar drawer both open inside whichever card
+is on stage — the content panel, or the shown agent's chat card — so that card's own corners, border
+and clip frame them; the chat card's geometry comes from the agent's resolved `chat-shell.json`.
+The 33 px corners are fixed in the config; the composer's pill (26 px radius on a touch screen,
 from 44 px buttons plus their 4 px margin, halved) keeps an 8 px gap to the card's sides, so the
 pill's corner arc sits 34 px from the edges and the two arcs are concentric to within a pixel. The
 composer's `margin_px` (`[0, 8, 8, 8]` in `chat-footer.json`) leaves the same 8 px below it. Both
