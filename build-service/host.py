@@ -897,6 +897,23 @@ def failure_fields(error,limit=5):
     for candidate in []if line else text.splitlines():
         if any(marker in candidate for marker in FAILURE_LINE_MARKERS):
             line=candidate.strip()[:500];break
+    if not line:
+        # A fixture that fails while loading (for example SyntaxError) has no failed-test
+        # list: lead with that first error line instead of the loader stack tail.
+        for candidate in text.splitlines():
+            stripped=candidate.strip()
+            if re.match(r"^(SyntaxError|ReferenceError|TypeError|Error):",stripped) or re.search(r"(SyntaxError|ReferenceError|TypeError|Error):",stripped):
+                line=stripped[:800];break
+    if line and "panicked at" in line:
+        # Keep both sides of an assert_eq! (or the next panic message lines) in the line.
+        lines=text.splitlines()
+        for index,candidate in enumerate(lines):
+            if "panicked at" in candidate:
+                block=[candidate.strip()]
+                for following in lines[index+1:index+10]:
+                    if not following.strip()or following.strip().startswith("note:")or following.startswith("test result:"):break
+                    block.append(following.strip())
+                line=" | ".join(block)[:1200];break
     # The executor names the failed tests from the whole output; this text may keep only its end.
     tests=list(getattr(error,"failed_tests",None)or[])
     if tests and kind in {"contract","compile"}:kind="test"
@@ -1753,11 +1770,17 @@ def replace_bytes(path, body, mode, owner=None):
 
 
 def ui_check_summary(result):
-    """One-line ui_test check outcome; a partial or waived pass never reads as a plain full pass."""
+    """One-line ui_test check outcome; requested fixtures lead, and a partial pass never reads as a full gate."""
     if not result:return "No UI fixtures depend on this task's changed paths"
     status={"passed":"UI fixtures passed","passed_with_waivers":"UI fixtures PASSED WITH WAIVERS"}.get(result.get("status","passed"),"UI fixtures "+str(result.get("status")))
     if result.get("partial"):status="PARTIAL run, not a full gate: "+status
-    log=status+": "+", ".join(result["executed_tests"])+("; reused: "+", ".join(result["reused_tests"])if result["reused_tests"]else"")
+    requested=result.get("test_names") or result.get("tests") or result.get("executed_tests") or []
+    if len(requested)>12:requested=list(requested[:12])+[" (+%d more)"%(len(requested)-12)]
+    log=status+": requested "+", ".join(requested)
+    if result.get("file_results"):
+        log+="; files: "+", ".join(test+"="+str(state) for test,state in list(result["file_results"].items())[:16])
+    log+="; executed: "+", ".join(result.get("executed_tests",[]))
+    if result.get("reused_tests"):log+="; reused: "+", ".join(result["reused_tests"][:12])
     if result.get("test_names"):log+="; only tests named: "+" | ".join(result["test_names"])
     # A count, not the list: notices keep only the log's end, and a long skipped list hid the tests that ran.
     if result.get("skipped_tests"):log+="; skipped "+str(len(result["skipped_tests"]))+" other fixtures"
@@ -2117,9 +2140,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
                         last=re.findall(r"(?m)^test (\S+) \.\.\. ",error.log[-MAX_LOG:])
-                        error.args=("fixed build task timeout after %ds%s%s"%(timeout+paused,
+                        hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
+                              if job and job.get("operation")=="check" and job.get("check_task")=="test"
+                              and not job.get("test_filter") else "")
+                        error.args=("fixed build task timeout after %ds%s%s%s"%(timeout+paused,
                             "; stage "+str(job.get("phase"))if job and job.get("phase")else"",
-                            "; last test reported: "+last[-1]if last else"; no test reported yet"),)
+                            "; last test reported: "+last[-1]if last else"; no test reported yet",hint),)
                         raise error
                     observe("flush")
                     if select.select([proc.stdout], [], [], .2)[0]:
@@ -2865,6 +2891,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         status="not_applicable"if not tests else"passed_with_waivers"if hit else"passed"
         return {"binding":binding,"image":image,"recipe":recipe,"tests":tests,"status":status,
                 "reused":bool(tests)and not pending,"reused_tests":reused,"executed_tests":pending,"fixtures":fixtures,
+                "file_results":{test:row.get("status") for test,row in fixtures.items()},
                 **({"waived":waived}if waived else{}),**({"test_names":names,"partial":True}if names else{}),**({"probe":True,"check_source":"published"}if probe else{})}
 
     def validate_ui(self, job_id, changed, *, root=None, baseline=False):
@@ -7818,6 +7845,9 @@ class Broker:
             if task!="check":raise ValueError("Feature profiles apply only to compile checks")
             if not self.resources.enabled:raise PermissionError("Live feature checks require enforced resource admission")
         selected=executor_module.test_filter(args.get("test_filter"))
+        # An unfiltered test check covers the whole suite, so it gets the release suite's
+        # time limit instead of the fixed 10-minute check timeout.
+        if task=="test" and selected is None and timeout<=600:timeout=3600
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
         if selected is not None and task!="test":raise ValueError("Test filters apply only to test checks")
         selection=None
@@ -7981,7 +8011,7 @@ class Broker:
                 if job.get("check_source")=="published" and result:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
-                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","probe","check_source")if k in result}
+                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source")if k in result}
             elif task=="python_test":log=self.python_test_check(job,root,job["python_test_selection"],timeout)
             elif self.resources.enabled:
                 if task=="runtime_readability":

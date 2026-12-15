@@ -790,6 +790,9 @@ class FailedTestReportTests(unittest.TestCase):
             skipped=[]
             self.assertEqual(module.crate_packages(root,["crates/a/src/lib.rs","loose.rs"],skipped),["a"])
             self.assertEqual(skipped,["loose.rs"])
+            (root/"Cargo.toml").write_text('[workspace]\nexclude=["crates/a"]\n')
+            with self.assertRaisesRegex(ValueError,"crates/a is outside the workspace; use check=check and check=test"):
+                module.crate_packages(root,["crates/a/src/lib.rs"])
     def test_non_test_error_is_unchanged(self):
         error="Registered retained host test binary unavailable"
         self.assertEqual(module.test_failure_reason({},error),error)

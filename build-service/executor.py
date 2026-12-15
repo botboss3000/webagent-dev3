@@ -12,7 +12,13 @@ LINT_TASKS={"fmt","clippy","crate"}
 def crate_packages(application,paths,unowned=None):
     """The Cargo package owning each changed Rust file: the nearest manifest above it with a package name.
 
-    Files no package owns are appended to `unowned` when given, so the check can name what it skipped."""
+    A package under the workspace's exclude list is refused up front with a named next step;
+    files no package owns are appended to `unowned` when given, so the check can name what it skipped."""
+    root_manifest=application/"Cargo.toml"
+    excluded=[]
+    if root_manifest.is_file():
+        try:excluded=tomllib.loads(root_manifest.read_text()).get("workspace",{}).get("exclude",[])or[]
+        except (OSError,ValueError,tomllib.TOMLDecodeError):excluded=[]
     names=[]
     for path in paths:
         folder=(application/path).parent
@@ -20,6 +26,10 @@ def crate_packages(application,paths,unowned=None):
             manifest=folder/"Cargo.toml"
             name=tomllib.loads(manifest.read_text()).get("package",{}).get("name")if manifest.is_file()else None
             if name:
+                try:relative=folder.relative_to(application).as_posix()
+                except ValueError:relative=""
+                if relative and any(relative==item.rstrip("/")or relative.startswith(item.rstrip("/")+"/")for item in excluded if isinstance(item,str)):
+                    raise ValueError(relative+" is outside the workspace; use check=check and check=test")
                 if name not in names:names.append(name)
                 break
             folder=folder.parent
@@ -154,7 +164,7 @@ MAX_TEST_GROUP_REPEAT=30
 # Kept in the receipt for a failed test run: which tests failed and the end of their captured output.
 FAILED_TESTS_LIMIT=20
 FAILED_TEST_NAME_CHARS=200
-FAILURE_EXCERPT_CHARS=4000
+FAILURE_EXCERPT_CHARS=8000
 FAILURE_REASON_CHARS=1200
 def test_failure_report(output):
     """failed_tests and failure_excerpt read from cargo test output; {} when it names no failed test.
@@ -184,10 +194,10 @@ def test_failure_reason(report,text):
         lines=report.get("failure_excerpt","").splitlines();cause=[]
         for index,line in enumerate(lines):
             if "panicked at" in line:
-                cause=[line.strip()[:500]]
-                for following in lines[index+1:index+6]:
+                cause=[line.strip()[:1200]]
+                for following in lines[index+1:index+8]:
                     if not following.strip()or following.startswith("note:"):break
-                    cause.append(following.strip()[:500])
+                    cause.append(following.strip()[:1200])
                 break
         return head+("\n".join(cause)+"\n"if cause else"")+text[-FAILURE_REASON_CHARS:]
     return text if len(text)<=FAILURE_REASON_CHARS else text[:120]+" ... "+text[-(FAILURE_REASON_CHARS-125):]
