@@ -30,12 +30,10 @@ A manually parked compiler waits for explicit resume. Automatic resume requires 
 
 ## Interfaces and verification
 
-Use the existing administrator Builds page at /app?tab=builds. Unfinished tasks remain visible independently of receipt filters. Resource cards expose opaque phase IDs and bounded pause/resume/priority/reconciliation controls. Completion belongs to the actual owner; administrative takeover is explicit. Each unfinished task card shows its owner, last heartbeat, reserved areas and claimed files. Administrators can suspend a whole task (free its claims and queued requests, keep its edits) or abandon it, with a required reason that reaches the owning chat (POST /api/v3/admin/builds/tasks/{task_id}/control with the exact task_key); the broker refuses both while the task has a queued or running job, so a stuck release is reconciled instead.
+Use the administrator Builds page (`#/admin/builds`). Unfinished tasks remain visible independently of receipt filters. Resource cards expose opaque phase IDs and bounded pause/resume/priority/reconciliation controls. Completion belongs to the actual owner; administrative takeover is explicit. Each unfinished task card shows its owner, last heartbeat, reserved areas and claimed files. Administrators can suspend a whole task (free its claims and queued requests, keep its edits) or abandon it, with a required reason that reaches the owning chat (POST /api/v3/admin/builds/tasks/{task_id}/control with the exact task_key); the broker refuses both while the task has a queued or running job, so a stuck release is reconciled instead.
 
 Operators use buildctl schedule --input request.json for structured actions with revisions, epochs and stable request IDs. Agents use build_work. Model-supplied owners, host commands, PIDs and cgroup paths are never accepted.
 
 Publication retains synchronization checks, dependency-aware rebasing, live authority, frozen input attestations, immutable source receipts, healthy adoption and rollback; no review is required. Privileged host edits are outside agent locks; checkout drift is detected before promotion/completion. Logical reservations cannot prevent a privileged SSH operator from changing files.
 
 Acceptance must cover concurrent unrelated compilation, same-component serialization, corrections before completion, fresh queued baselines, duplicate requests, handoff fencing, orphan/restart recovery, resource controls, source-write confinement and authenticated Builds journeys. Retained test and release receipts provide evidence; this document alone is not deployment evidence.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

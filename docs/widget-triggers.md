@@ -130,5 +130,3 @@ its host (`host._composerMount`), the mode label and the context ring keep one e
 repository notices go to the action panel of the chat whose client read them, and a host marked
 `data-chat-secondary` leaves the address bar, chat toggle, notification colours and screen-wake
 control to the column (`data-chat-lock-agent` keeps it on its agent).
-
-Index: docs/index.md — update this doc's row there whenever you change it.

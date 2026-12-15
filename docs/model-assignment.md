@@ -84,7 +84,7 @@ model's first, then the Compaction model's, in chunks when one call cannot hold 
 unusable appointment refuses the message (409); otherwise it inherits Default and is left
 out when that cannot resolve. Uses: the incoming-message review gate (an enabled gate needs
 it to resolve), and the run-status call on bridges that cannot fork (Muse, Antigravity,
-Gemini).
+Gemini, Grok, Copilot; only Claude, OpenCode and Codex bridges fork, `ProviderId::bridge_forks`).
 
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
@@ -155,5 +155,3 @@ breakpoint on the system prompt (caching the tool list and instructions) and aut
 caching of the history, so each step reads the previous one's prefix from cache. Cache reads
 and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
 replayed into later calls.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

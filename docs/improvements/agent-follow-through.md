@@ -58,7 +58,7 @@ an assumed one, and handing the problem to the user.
     told the user they were "not added … I can add specs for any of those if you want".
   - Settled-expected notes such as "Known behavior … No product change needed now" for
     the `file_search` budget (r1, r2), which another session did later fix
-    ([archive/file-search-budget](archive/file-search-budget.md)).
+    (archived spec `file-search-budget`).
 - **Root cause:** Improvement Reports guidance allows `expected` "with why it is not a
   problem" but sets no bar: the agent used it to clear reports quickly. Nothing tracks
   specs the agent promised in prose.

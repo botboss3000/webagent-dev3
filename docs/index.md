@@ -10,7 +10,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [V3 ability migration inventory](ability-migration.md) |  | current |
-| [V3 Administrator coding contracts](administrator-coding.md) |  | current |
 | [Event-driven boot supervision](boot-supervisor.md) |  | current |
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) |  | current |
 | [Capacity: how the server's processors, memory and run limits are shared](capacity.md) |  | current |
@@ -22,8 +21,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Controlled V3 builds and source ownership](controlled-build-scheduler.md) |  | current |
 | [Desktop and Android app](desktop-app.md) |  | current |
 | [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) |  | current |
-| [Native Diagnostics package](diagnostics-package.md) |  | current |
-| [V3 diagnostics parity with V2](diagnostics-parity.md) |  | current |
 | [Single-call first-message API](direct-messages.md) |  | current |
 | [Drop-in abilities and live publication](drop-in-abilities.md) |  | current |
 | [Engine modularization plan and ledger](engine-modularization.md) |  | the catalog foundation and first context extraction pilot are implemented, depl… |
@@ -39,17 +36,14 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model assignment](model-assignment.md) |  | current |
 | [V3 orchestration API](orchestration-api.md) |  | implemented in the v3 development release |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) |  | current |
-| [Parallel source work and serial V3 releases](parallel-release.md) |  | current |
 | [Per-person message limits with an agent](person-limits.md) |  | current |
 | [Public pages: landing page and search tags](public-pages.md) |  | current |
 | [Recovery policy](recovery-policy.md) |  | current |
 | [Optional service modules](removable-modules.md) |  | current |
 | [Recreate the development installation from Git](restore-development.md) |  | current |
-| [Independent V3 development root](root-migration.md) |  | current |
 | [WebAgent v3 security specification](security-spec.md) |  | living document, started 2026-11-20 from the app security audit |
 | [Session creation and retry recovery](session-creation.md) |  | current |
 | [Native session messaging](session-messaging.md) |  | current |
-| [SSD swap: broker host support snapshot](ssd-restore.md) |  | current |
 | [Task progress](task-progress.md) |  | current |
 | [Tool guidance conversion roadmap](tool-guidance-roadmap.md) |  | current |
 | [Tool policy: how a tool call is decided](tool-policy.md) |  | current |
@@ -60,12 +54,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Widget page triggers](widget-triggers.md) |  | current |
 | [V3 workflow and storage decision (Phase 0)](workflow-foundation.md) |  | accepted for the in-process v3 foundation |
 
-## handoffs/
-
-| Document | Summary | Status |
-| --- | --- | --- |
-| [Handoff: per-session callbacks (stage 1)](handoffs/session-callbacks-stage1.md) |  | current |
-
 ## improvements/
 
 | Document | Summary | Status |
@@ -75,7 +63,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Config port roadmap: legacy `ui/` settings → `web/`](improvements/config-port-roadmap.md) |  | open |
 | [Context panel follow-ups](improvements/context-panel-follow-ups.md) |  | done |
 | [Deferred features](improvements/deferred-features.md) |  | deferred |
-| [file_edit echoes the whole patch back](improvements/file-edit-diff-echo.md) |  | open |
 | [Friction review follow-ups](improvements/friction-review-follow-ups.md) |  | open |
 | [Loop process hangs on its process-wide gate](improvements/loop-gate-stall.md) |  | open |
 | [Background notice delivery held the loop dispatcher](improvements/notice-delivery-stall.md) |  | mitigated, root cause not yet named |
@@ -131,5 +118,4 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Advanced widget: acting on the host site (roadmap)](improvements/roadmap/advanced-widget.md) |  | roadmap, not scheduled |
-| [Improvement reports: final design (roadmap)](improvements/roadmap/improvement-reports.md) |  | deferred |
 | [Schema-aware normalization of repeat-guard identity](improvements/roadmap/schema-aware-repeat-normalization.md) |  | proposed |

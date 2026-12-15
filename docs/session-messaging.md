@@ -205,5 +205,3 @@ release-commit.json, live-acceptance.json, acceptance-harness-corrections.json,
 stack-baseline-measurement.json, stack-repair-measurement.json and the immutable
 failed-job lineage. Original implementation remains closed; later documentation
 review uses separate activity identities. No push is implied.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

@@ -51,7 +51,7 @@ and `transcript_window`; each mount `common`, `desktop`, `mobile` can override a
 
 ## Following and snapping
 
-- Within `tail_follow_distance_px` (12) of the end the view follows new text.
+- Within `tail_follow_distance_px` (24 shipped in `config/web/chat/chat-scroll.json`; 12 when unset) of the end the view follows new text.
 - When the reader stops within `snap_distance_px` (100) of a user message, the view snaps
   onto it (`snap_enabled`; per-direction `up`/`down` blocks). A snapped message can snap
   again only after the reader moves `snap_rearm_distance_px` (500) away. The very top and

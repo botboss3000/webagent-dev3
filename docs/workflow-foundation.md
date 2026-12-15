@@ -9,7 +9,8 @@ This document defines contracts; it does not claim v2 feature parity.
 <!-- TENANT-MODEL-OWNERSHIP: agent authority shares one atomic application catalog. -->
 The encrypted `model_selection:catalog:v1` document adds `agent_models`,
 keyed by agent ID. Each record binds the immutable directory owner, a model
-roster, six role appointments with ordered backups, and an optimistic revision.
+roster, nine role appointments with ordered backups (`ModelRole` in
+`crates/modules/models/src/selection.rs`), and an optimistic revision.
 The application catalog is the atomic storage boundary; each agent owns its
 logical roster and role configuration. Connection and entry owners alone
 change sharing grants and credentials. API projections hide private tenant
@@ -75,7 +76,7 @@ Capability levels cannot be deleted while memberships may reference them.
 The Rust runtime owns admission, attachment handling, context assembly, model
 dispatch and output, pre-tool authorization, tool-result handling, and final
 publication, in that order. A model may return tools and repeat the context/model
-portion of the loop. The Python tool worker executes only a dispatch authorized
+portion of the loop. The Rust tool worker (`crates/modules/worker`) executes only a dispatch authorized
 by Rust. It cannot admit work, alter policy, approve itself, or publish chat.
 
 Each checkpoint records a typed, versioned input digest and a Pass or Reject
@@ -142,7 +143,8 @@ indexes needed for lookup may remain clear. No v2 data or credentials are import
 | Record family | Authority and current location | Sensitivity | Lifecycle |
 | --- | --- | --- | --- |
 | Accounts, profiles, role, status, tier assignment, agent catalog membership | Application; `db/app.db` | Private identity and access | Create or revise by administration; retain audit of changes |
-| Global shutoff, workflow/tool policy, installation policy, model catalog and grants | Application; `db/app.db` | Security configuration | Revisioned; recheck at dispatch and recovery |
+| Global shutoff, workflow/tool policy, installation policy and grants | Application; `db/app.db` | Security configuration | Revisioned; recheck at dispatch and recovery |
+| Model Catalog (platform roster and keys); each account's own models and keys | `db/models.db`; `user_data/<user>/models.db` (its own data key) | Security configuration and credentials | Revisioned; recheck at dispatch and recovery |
 | Provider credentials, machine tokens, auth sessions, encryption key | Secrets interface backed by application documents and `v3/data/encryption.key` | Secret | Never expose through chat, receipts, logs, or migration from v2; rotate/revoke explicitly |
 | Agent definition, prompt slots, ability visibility, connections and gate configuration | Agent; `agent_data/<agent>/<agent>.db` | Private agent configuration | Revisioned; delete/disable after reference checks |
 | Conversation, public chat, run, private interaction, approval, receipt, context checkpoint, attachment, memory, user artifact | User; `user_data/<user>/<user>.db` and bounded workspace/upload storage | Private user content | Owned by one user; preserve ordering and encryption; apply explicit retention |
@@ -232,7 +234,7 @@ pass alone does not meet the Phase 1 exit condition.
 | --- | --- | --- | --- |
 | Agent `tool_execution` settings | Revisioned agent ability configuration; shared Rust resolver validates mode, concurrency and run-end behavior | Agent configuration; existing encrypted agent-record retention | Scheduling only, never a grant, capability escalation or approval |
 | Effective execution flags and semantics | Trusted model-call runtime guidance from `src/tool_execution.rs` | Call-scoped contribution; not durable user instructions | Bundled skill text and tool outputs cannot override effective flags |
-| Active tool counters and installation resource lock | Process-wide Rust OnceLock limiter; per-agent/tool counters across users/sessions, total bounded by loop-runtime tools.max_parallel_calls (maximum four), installation-wide shared-read/exclusive-write guard | Transient identity keys only; removed when active count reaches zero; no per-resource registry | Applies to actual authorized foreground/background execution, not submit/task-wait controls; no database reads or persisted semaphore state |
+| Active tool counters and installation resource lock | Process-wide Rust OnceLock limiter; per-agent/tool counters across users/sessions, total bounded by loop-runtime tools.max_parallel_calls (1–16, default 4), installation-wide shared-read/exclusive-write guard | Transient identity keys only; removed when active count reaches zero; no per-resource registry | Applies to actual authorized foreground/background execution, not submit/task-wait controls; no database reads or persisted semaphore state |
 | Background task handle and completion envelope | Parent authenticated runtime task service, not low-level worker or model arguments | Session/user-bound tool arguments/results are sensitive untrusted evidence; use runtime’s existing encrypted run/event ownership and retention, never a plaintext sidecar | Deliver results/completion at a model-call boundary; stop cancels, silent notifies without a loop and carries leftovers to next user turn, wake has a read-only ceiling with no escalation, background spawn or inherited approvals |
 | Durable V3 broker job and finish receipt | Protected build broker plus original Rust call/recovery watcher | Existing caller/session-bound broker receipts and retention | Not a generic background task; no duplicate uncertain deployment/finish and no implied cancellation/replay by generic run-end policy |
 
@@ -323,9 +325,9 @@ follow source-resource retention and staging is acknowledged after relay.
 
 ## Tool-output retention
 
-Lifetime/budget eviction is preserved as **Under development · Experimental — disabled**. The host validates saved data/config/tool-output-retention.json and revision-fenced agent overrides, then forces the effective policy off without deleting settings. Its former ledger/promotion/recall implementation is separate from active exact-duplicate suppression.
+Lifetime/budget eviction is preserved as **Under development · Experimental — disabled**. The host validates saved config/context/tool-output-retention.json and revision-fenced agent overrides, then forces the effective policy off without deleting settings. Its former ledger/promotion/recall implementation is separate from active exact-duplicate suppression.
 
-Exact-duplicate suppression is a model-facing projection with an Identity toggle and per-tool inclusion. Config: data/config/prompts.json -> tool_result_deduplication.placeholder is required and validated each model boundary without code/default-text fallback. Calls always execute and save original encrypted output. Only later exact successful repeats of tool/canonical inputs/resolved scope may become smaller direct full-result references; unrelated calls never evict originals. Compaction promotes the latest survivor, expands original summary evidence and retains reset barriers. See [context assembly](context-assembly.md).
+Exact-duplicate suppression is a model-facing projection with an Identity toggle and per-tool inclusion. Config: config/configuration/prompts/tool_result_deduplication/placeholder.md is required and validated each model boundary without code/default-text fallback. Calls always execute and save original encrypted output. Only later exact successful repeats of tool/canonical inputs/resolved scope may become smaller direct full-result references; unrelated calls never evict originals. Compaction promotes the latest survivor, expands original summary evidence and retains reset barriers. See [context assembly](context-assembly.md).
 
 RPC routing evidence is encrypted separately in interactions.execution_metadata, using existing session/run/call identities and the original result transaction. Staging stays outside model-facing run.input. Recall reads the original interaction item; payload IDs/timestamps remain part of exact equality. Configuration, permission/scope resolution and persistence remain host authority.
 
@@ -500,5 +502,3 @@ never authorizes duplicate admission. Consuming transactions recheck access, mod
 lifecycle and route. Agent-origin input does not supply fresh human intent. See
 [Native session messaging](session-messaging.md) for contracts, function boundaries,
 retention/deletion behavior and the exact verified release.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

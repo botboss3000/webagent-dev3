@@ -77,7 +77,7 @@ by a narrower account. `issue_read` and `issue_manage` also each carry a tool sk
 manifest's fields; skill-level enforcement of those declarations is planned with the
 tool-gating build (the fields are declarations until then).
 
-Like Main Notes and Improvement Reports, the ability is off until an agent turns it on
+Like Main Notes, the ability is off until an agent turns it on
 (`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
 never files or reads reports; once on, its tools follow their own modes.
 
@@ -188,6 +188,18 @@ object for an operator with no chat behind the call, so occurrences carry an emp
 id, checked by `check_write` and run by the same store functions the tool uses) and
 `POST /api/v3/admin/issues/manage` (an `issue_manage` argument object, checked by
 `check_manage` and run by `Issues::manage`, the same function the tool uses).
+
+## Not built yet
+
+Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
+
+- An owner-level setting for what non-administrator sessions report about friction (off,
+  silent records only, or full reports). Today detected friction is filed only for
+  administrator sessions.
+- Redacting evidence from non-administrator sessions (credentials, personal data, file
+  contents beyond the error line) before it reaches the tracker.
+- GitHub issues as an optional destination for tracker entries (repository, labels and who
+  owns the token are open questions).
 
 ## Related
 

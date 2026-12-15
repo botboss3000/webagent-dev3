@@ -1,6 +1,6 @@
 // Resolves a component's surface block against the shared styles and writes it onto the element.
 // One schema for every painted element. A key set to null paints nothing; an omitted key
-// inherits the named style, then the component default. See docs/web-chat-config.json.
+// inherits the named style, then the component default. See docs/web-chat-config.md.
 import { isLightTheme } from '../chat-config/chat-config.js';
 
 // Shared style recipes for every surface in web/ (flat, raised, floating, glass, ...).

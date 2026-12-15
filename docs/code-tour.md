@@ -443,8 +443,7 @@ Blank or zero removes the scheduler concurrency cap; 1–16 sets a startup limit
 Scheduler changes require a loop restart. Account and queue limits still apply.
 
 Committed run transitions feed fixed-admin metadata through `diagnostics::committed`
-after the observed Store save wrappers commits. See `docs/diagnostics-parity.md` for the
-staged V2 parity work and remaining coverage boundaries.
+after the observed Store save wrappers commits.
 
 ## Direct development UI editing
 
@@ -551,5 +550,3 @@ cancellation, durable recovery and publication checks remain authoritative.
 Recovery reconstructs ephemeral calls and does not persist credential-bearing
 typestate values. Typestate does not prevent concurrent database writes or
 guarantee exactly-once remote effects.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

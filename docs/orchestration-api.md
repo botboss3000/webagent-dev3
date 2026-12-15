@@ -41,7 +41,7 @@ needed to use the browser-session routes.
 | `POST /api/v3/approvals/{approval_id}/decision` | Existing approval decision | Session owner with agent access; CSRF |
 | `GET /api/v3/sessions/{session_id}/tasks` / `POST` | Session-scoped task records (list/create) | Session owner with agent access |
 | `GET /api/v3/sessions/{session_id}/actions` and `GET /api/v3/actions` | Action records for the session / installation | Session owner with agent access |
-| `GET /api/v3/sessions/{session_id}/visit` | Record/refresh a session visit | Session owner with agent access |
+| `POST /api/v3/sessions/{session_id}/visit` | Record/refresh a session visit | Session owner with agent access |
 | `GET /api/v3/sessions/{session_id}/messaging-routes` | Allowed native cross-session messaging routes | Session owner with agent access |
 | `GET /api/v3/admin/builds` | Recent build dashboard and container status | Administrator |
 | `GET /api/v3/admin/builds/{job_id}/result` | One durable build job, including bounded log and structured Rust test result | Administrator |
@@ -100,5 +100,3 @@ The v3 source lives in `/home/ar/webagent-dev3/code` on the development server.
 A source change is not active until an authorized, tested release updates the
 API and protected broker. This document does not enable the optional bearer
 API.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

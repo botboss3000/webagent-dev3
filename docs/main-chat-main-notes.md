@@ -35,7 +35,7 @@ until saved on (`controls::DEFAULT_OFF`); its tools then follow their own modes.
 stored `enabled` setting follows the ability. The Main Chat settings panel
 (`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
 
-GET/PUT `/api/v3/main-chat` reads or changes account-wide `enabled`, `chat_name`,
+GET/PUT `/api/v3/models/agents/{id}/main-chat` reads or changes `enabled`, `chat_name`,
 `notes_name`, `context_limit_bytes`, `write_mode` and `reporting`. Defaults are
 false, Main Chat, Main Notes, 262144 bytes, new_topics and meaningful. Names are
 bounded to 200 bytes; context accepts 1024 through 4194304 bytes and remains
@@ -60,9 +60,10 @@ remain session-local; contribute ongoing goals, decisions, blockers and actions.
 
 ## Durable data and API contracts
 
-GET `/api/v3/main-notes` reads private topics, entries and proposals. POST to that
-route contributes a complete topic scope and entry; POST
-`/api/v3/main-notes/proposals/{id}` decides an exact pending proposal. Mutations
+GET `/api/v3/models/agents/{id}/main-notes` reads private topics, entries and proposals.
+POST to that route contributes a complete topic scope and entry; POST
+`/api/v3/models/agents/{agent}/main-notes/proposals/{id}` decides an exact pending proposal
+(routes in `src/api/user.rs`). Mutations
 carry `expected_revision` and a stable `request_id`; settings renames also carry
 `expected_session_revision`. Retrying the same ID with different content fails.
 Browser mutations use existing cookie authentication and CSRF checks.
@@ -249,5 +250,3 @@ Release-bound maintenance receipts and remaining-work records live under
 review. Final maintenance status must come from the current source/index bindings
 and named review records, not this prose. The maintained execution tour is the
 control project's local docs/code-tour.md; do not update the historical server copy.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

@@ -6,6 +6,12 @@ construction, documentation maintenance and Code Index/documentation reviews are
 not part of the release workflow: publication records no review obligations and
 nothing waits on them. There is no automatic indexing on deployment or restart.
 
+Source paths in task trees, candidates, release archives and receipts carry a virtual
+`v3/` prefix (`v3/src/app.rs`, `v3/web/index.html`), so historical candidate hashes and
+receipts stay valid. The checkout root holds V3 directly: promotion strips `v3/` only
+at the filesystem boundary, and `v3/data/` is never source. Names under the old
+top-level `ui/` prefix are retired inputs (`release.retired`); the UI is `v3/web/`.
+
 A completed release that an in-app agent finished closes itself: the broker commits
 exactly the released paths under the task summary and releases the task's claims
 with that commit, recording the outcome as `rebuild_closeout` in the job (also shown
@@ -235,7 +241,7 @@ its default:
 | `api`, `loop`, `browser`, `worker` `.cpu_weight` | 400, 100, 100, 50 | 1–10000 (100 = normal) | cgroup processor weight while processors are contended; given to Docker as CPU shares (runc: 1024 shares = 100). |
 | `.cpu_cap` | `null` (no cap) | `null` or 1–cores (may be fractional) | Hard processor limit. The loop's cap is raised to loops + 1 when `scheduler.loops` asks for more. |
 | `.memory_bytes` | 2 GiB, 8 GiB, 3 GiB, 2 GiB | api and worker ≥ 512 MiB, loop and browser ≥ 1 GiB; ≤ host memory | Memory limit. The container's existing swap allowance is kept. A default above a small host's memory shrinks to it. |
-| `.pids_limit` | `null` (= `api_pids_limit`), `null`, 1024, 1024 | `null` or 256–65536 | Task limit. The loop's is raised to 512 per loop process. |
+| `.pids_limit` | `null` (= `api_pids_limit`), `null`, 1024, 1024 | `null` or 256–65536 | Task limit. The loop's is raised to 512 per loop process. `api_pids_limit` is a top-level key of build-service.json (256–4096; an omitted key means 256; development sets 1024); `reconfigure.py` applies a change to the API alone from retained images. |
 | `builds.cpu_weight` | `"idle"` | `"idle"` or 1–10000 | Processor priority of `webagent.slice` and the build slices under it (they compete with `system.slice`, where the app containers run). `"idle"` is systemd `CPUWeight=idle` (cgroup `cpu.idle`): builds run only on processor time nothing else wants, so a waking app request never waits behind a compile. A number is an ordinary weight (20 was the earlier default). Set at the next build admission. |
 
 When it applies: every start of an app container by the broker (release, browser
@@ -1121,16 +1127,20 @@ orphaned, or `scheduler.failure_grace_seconds` ends, housekeeping frees its clai
 `closeout_waived` with `by: broker`; the task keeps its draft and tree. The reason names the
 release whose commit was never verified, so the served bytes can be checked against it.
 
-A same-path source conflict (live source changed a path this task changes, so
-neither side can be merged without overwriting the other) is reported as a
+When live source and a task both changed the same file, the broker merges the two
+line by line (`release.merge_lines`, `git merge-file`): changes to different lines
+merge cleanly. Only overlapping hunks (and binary or oversized files) are a
+source conflict, reported as a
 decision object, not a bare error and not a doomed release. `finish` and
 `preflight` answer `status: "conflict"`, `promoted: false`, and a
 `synchronization` report whose `conflicts` rows carry `path`, `kind`,
 `base_sha256`, `task_sha256` and `live_sha256` (never source bytes), plus
-`unblock: "reopen"` and `can: {reopen: true, abandon: true}`. The task stays
-open with its draft and claims: `reopen` and re-apply the edits onto current
-source (or use `apply --wait` to rebase), or `abandon` to free every claim and
-queued request in one call. An admission-time conflict is recorded the same way
+`unblock` and `can`. For an open task, `unblock` is `"edit_draft"` and
+`can: {reopen: false, abandon: true}`: the task keeps its draft and claims, so
+edit each listed file in the draft to hold the live version plus your change and
+finish again, or `abandon` to free every claim and queued request in one call. A
+closed or failed task gets `unblock: "reopen"` and `can.reopen: true`: reopen it,
+then edit the draft the same way. An admission-time conflict is recorded the same way
 in `promotion_conflict` and `synchronization`; a failed release that promoted
 nothing is shown by `status` as `promoted: false` and `unpromoted`, never
 `"synchronized"`.

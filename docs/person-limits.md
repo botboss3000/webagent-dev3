@@ -117,5 +117,3 @@ never used up by it):
 replace the former widget-only `widget_guests_per_address_per_day` (merged into
 `guests_per_address_per_day`) and `widget_guests_per_agent_per_day` (now
 `default_guests_per_agent_per_day`). Guests no longer count toward `new_accounts_per_day`.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

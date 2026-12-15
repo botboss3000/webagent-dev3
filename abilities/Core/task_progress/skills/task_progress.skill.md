@@ -36,9 +36,10 @@ other tool calls.
   app lists each `docs/` file you open or change on the section in progress; add any other
   doc you may edit (user, workspace, or an external repo) yourself with `docs` in
   `task_list_write`. Decide each in `docs`: `updated` (it now describes the work),
-  `archived` (its work is complete; for `docs/improvements` follow its README), `deleted`
-  (obsolete, nothing to keep), or `unchanged` with a reason (it still matches). Update a
-  changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
+  `archived` (its work is complete; open follow-ups go to the Issue tracker with `issue_write`), `deleted`
+  (obsolete, nothing to keep), or `unchanged` with a reason (it still matches). Leave
+  `docs/index.md` alone: the broker regenerates it at release. A doc you only read and cannot
+  edit needs nothing.
 - Friction your calls run into is filed in the issue tracker by the app when Issue Reporting
   is on (skill `issue_reporting`).
 - Token economy: with Issue Reporting on, also file waste only you can see (`issue_write`, kind

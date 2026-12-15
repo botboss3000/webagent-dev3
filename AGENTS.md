@@ -11,8 +11,9 @@ other writers' work. Do not create branches or worktrees without explicit user
 authorization. The main branch contains extracted V3 history; configure a
 separate V3 Git remote before attempting any push.
 
-Read `README.md`, `docs/index.md` (the doc index), `docs/root-migration.md` and
-the relevant implementation before changes. For workflow/storage changes read
+Read `README.md`, `docs/index.md` (the doc index) and the relevant implementation
+before changes. Broker archives name source paths with a virtual `v3/` prefix; see
+`build-service/README.md`. For workflow/storage changes read
 `docs/workflow-foundation.md`.
 Development troubleshooting may inspect session databases directly. Isolated
 broker tasks receive read-only SQLite-backup snapshots of all admin/ and
@@ -31,7 +32,8 @@ Operators use the same protected broker through
 `python3 -B /home/ar/webagent-dev3/code/build-service/buildctl.py`
 (with `WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json`).
 Begin an isolated task before source changes. Its snapshot contains stable
-virtual `v3/` and `ui/` archive paths; the live checkout root contains V3 directly.
+virtual `v3/` archive paths (see `build-service/README.md`); the live checkout root
+contains V3 directly.
 Apply standard unified diffs through `git apply --check` and then the exact same
 patch with `git apply`, anchored at this checkout with the task directory prefix.
 Do not edit frozen release snapshots. Inspect the diff and run `git diff --check`.

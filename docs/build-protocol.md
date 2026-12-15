@@ -67,7 +67,7 @@ replaces nothing in them. Sections A and B state the access and background-work 
 1. No change weakens an access check, an approval, isolation or credential handling to gain speed
    or a smaller build. Every refusal stays a refusal; when a design reads otherwise, keep the
    decision and record the question.
-2. Administrator-only pages live under `ui/main-panel/Administrator/` and are served only to a
+2. Administrator-only pages live under `web/admin/pages/` and are served only to a
    signed-in administrator. The broker's page check expects them to answer 404 without sign-in.
 3. Root actions go through the host helper and the Host Admin approval. Nobody approves their own
    request. If a permission check refuses an action, the action stops; another session does not do
@@ -106,5 +106,3 @@ replaces nothing in them. Sections A and B state the access and background-work 
 
 Under 80 statements and 30 decrypts per model call; over 100 test runs a minute; idle loop and API
 each under 1 % of a core and under 50 statements a second.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

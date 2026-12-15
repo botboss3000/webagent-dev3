@@ -17,7 +17,7 @@ No linked fallback occurs in live mode. Compatible updates use registered engine
 publication after actual host adoption; shared contracts/host changes are coordinated.
 
 The fixed webagent-boot-host launcher is a host authority executable, not a
-replaceable implementation. It reuses src/engine_sandbox.rs to install Landlock,
+replaceable implementation. It reuses src/engine/sandbox.rs to install Landlock,
 seccomp, descriptor and memory limits before implementation exec. The daemon
 drops UID/groups, clears the environment and verifies the launcher's protected
 receipt. A whole process-group drain retires both launcher and service. The
@@ -74,5 +74,3 @@ recorded zero CPU ticks across daemon, launcher, planner and console. The real
 tty was entirely blank with black backgrounds. Ordinary user wake and recovery
 permissions remain in the host; no process/resource claim implies whole-server
 CPU reduction. Full receipts and sampling limits are in engine-modularization.md.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

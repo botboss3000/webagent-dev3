@@ -4,7 +4,7 @@ Working document tracking the conversion of every tool to the four-layer guidanc
 scheme. The **intended design** (the four layers, placement order, split rules, and
 the bare-schema requirement) lives in [tool-policy.md](tool-policy.md) section 9.
 This document tracks **progress**: what has been converted, what has not, and the
-per-tool index. Update its row in [docs/index.md](index.md) whenever it changes.
+per-tool index.
 
 ## Conversion status (tally)
 
@@ -133,8 +133,8 @@ that full rebuild has run.
 
 ## How to update this document
 
-When converting a tool, move it between the lists above, recompute the tally, and
-update the row in [docs/index.md](index.md) (status + last-updated). A conversion is
+When converting a tool, move it between the lists above and recompute the tally
+(the broker regenerates [docs/index.md](index.md) at release). A conversion is
 not complete until the tool has a bare schema, hints, and a consolidated skill, has
 been checked with a deliberately bad call reading the real rejection text, and has
 been rebuilt so the Abilities page serves the new guidance.

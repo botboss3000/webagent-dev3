@@ -1,21 +1,20 @@
-# Improvement specs
+# Improvement specs (legacy backlog)
 
-Handoff specs for known improvements that have no release yet, written so a
-fresh session can pick one up without the conversation that found it. Agents
-add them here with the `improvement_finder` skill of the Improvement Reports
-ability (docs/improvement-reports.md), which also records friction as reports.
+The Issue tracker has replaced this folder. File every new bug, improvement or
+friction with `issue_write` (Issue Reporting ability, `docs/issue-reporting.md`);
+do not add topic files here. While Issue Reporting is on, the engine also files
+friction it detects in administrator sessions into the tracker on its own. The
+Improvement Reports ability and its `improvement_finder` skill are retired.
 
-## Layout
-
-One file per topic: `docs/improvements/<topic>.md`. A topic file holds one
-item or several related ones (numbered, when they share code); split unrelated
-items into their own topic files. Extend an existing topic rather than
-duplicating it. Each item's detailed status lives in its topic file, not here.
+The topic files below are the backlog that has not moved into the tracker yet.
+Each is a handoff spec written so a fresh session can pick it up without the
+conversation that found it. Moving them into the tracker (one `issue_write` per
+open item, then deleting the file) is planned; until then they stay readable here.
 
 ## Spec template
 
-Every item uses these headings: Status, Category, Symptom, Evidence, Root cause
-(or Unknowns), Code locations, Proposed fix (with alternatives), Acceptance,
+The existing items use these headings: Status, Category, Symptom, Evidence, Root
+cause (or Unknowns), Code locations, Proposed fix (with alternatives), Acceptance,
 Release lane, Pitfalls.
 
 ## Picking up a spec
@@ -27,9 +26,9 @@ Release lane, Pitfalls.
 
 1. When an item's fix is released, set its **Status** to
    `done (<job id or commit>)` in the topic file.
-2. Once every item in a topic is done, move the file to `archive/<topic>.md`
-   with completion notes (dates, jobs, commits) and drop its table row. Do not
-   list archived topics here. Leave no old file or empty folder behind.
+2. Once every item in a topic is done, delete the file and its table row; Git
+   history keeps it. Do not move it to `archive/` (that folder is frozen and will
+   be removed). If something is still open, file it with `issue_write` first.
 
 ## Topics
 
@@ -48,7 +47,6 @@ Keep each row short: a phrase per topic and a one-word status.
 | [notice-delivery-stall](notice-delivery-stall.md) | Background notice stalled the loop dispatcher | bug, availability | open |
 | [agent-follow-through](agent-follow-through.md) | Investigating refusals; dropped specs; unchecked "unavailable"; UI bugs diagnosed without the focus trace; new tests not run on published source | guidance gap | partly done |
 | [session-4eb24b9d-tool-friction](session-4eb24b9d-tool-friction.md) | Bridge grep, digest races, broker refusals and closeout | workflow friction, bug | partly done |
-| [file-edit-diff-echo](file-edit-diff-echo.md) | A multi-replacement `file_edit` echoes its whole diff (14 KB for 6 small edits), so the result is cut and the next digest can fall past the cut | token cost, workflow friction | open |
 | [bridge-client-prompts](bridge-client-prompts.md) | One system prompt per bridge client | feature | partly done |
 | [tool-failure-visibility](tool-failure-visibility.md) | Hidden native tool errors; `check=crate` for ability crates | diagnosability | open |
 | [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance; file_edit result size; browser right-click/long-press; ui_test load errors and notice outcomes; browser-test scope guidance | workflow friction, token cost | open |
@@ -56,7 +54,9 @@ Keep each row short: a phrase per topic and a one-word status.
 | [session-f756e50f-tool-friction](session-f756e50f-tool-friction.md) | Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in | workflow friction, token cost | open |
 | [session-18730e5f-tool-friction](session-18730e5f-tool-friction.md) | Ambiguous publish refusal; wrong write hints; 20 KB `load_skill`; no search over a stored result | workflow friction, token cost | open |
 | [session-9b12309b-tool-friction](session-9b12309b-tool-friction.md) | `not_run` for a call that ran; edits staling running checks; digest-less refusal; empty filtered search; clipped match lines; paged reads; models catalog fixture | workflow friction, token cost | open |
-| [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
+| [ui-test-cjs-coverage](ui-test-cjs-coverage.md) | Targeted `ui_test` checks miss a changed module's `.test.cjs` and dependent tests | test coverage | proposed |
+| [ui-test-redacted-assertion](ui-test-redacted-assertion.md) | `ui_test` failure notice redacts assertion values | diagnosability | open |
+| [unfiltered-check-timeout](unfiltered-check-timeout.md) | An unfiltered check test times out before any test runs | workflow friction | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
 Back to the [documentation index](../index.md).

@@ -59,25 +59,26 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
 - Capacity (how processors, memory and run limits are shared, every capacity
   setting, sizing a server, measuring the most active users) is in
   `docs/capacity.md`; a change to any of those settings or limits updates it.
-- `docs/index.md` indexes every document with its status and last-updated.
-  When a change edits any indexed doc, update that doc's row in `docs/index.md`
-  in the same patch (and the doc's footer points back at the index). Make shared-file edits
-  (`docs/index.md`, `docs/improvements/README.md`) the task's last step; if another task
-  holds one, release the rest and give that edit its own small task.
+- `docs/index.md` indexes every document. The broker regenerates it at release
+  time from the documents themselves (`build-service/docs_index.py`), so never edit
+  it by hand: a doc's title is its front-matter `title` or first heading, and its row
+  status and summary come from front-matter `status` and `summary` (or an inline
+  `Status:` line). New bugs, improvements and friction go to the Issue tracker
+  (`issue_write`, skill `issue_reporting`), not to new files under `docs/improvements/`.
 - Always keep `docs/` current for back-end design and strategy. A change to how
   something works behind the UI (what fills a model call, limits and compaction,
   which model serves each kind of call, run limits, policies, storage, recovery,
   tools, the broker) updates the doc that describes it in the same patch, after
   checking each statement against the code; a new back-end area gets its own doc
-  and an index row. UI-only changes update a doc only when one already describes
+  (the index lists it at the next release). UI-only changes update a doc only when one already describes
   that UI. Key specs: `docs/context-assembly.md` (what fills each model call, the
   model's limits, compaction) and `docs/model-assignment.md` (which model serves
   each kind of call, and its backups).
-- A doc may call behaviour current only when its code has shipped: in the same release, or after that code's release completed. A doc released ahead of its code marks each unreleased section `Planned` or `In progress (not released, broker task <id>)`, and its `docs/index.md` row gets status `planned` or `wip`. The task that releases the code flips those marks to current.
+- A doc may call behaviour current only when its code has shipped: in the same release, or after that code's release completed. A doc released ahead of its code marks each unreleased section `Planned` or `In progress (not released, broker task <id>)`, and its front-matter `status` is `planned` or `wip` (the index row follows). The task that releases the code flips those marks to current.
 - Reviewing or updating a feature: first read `docs/index.md` and the docs it
   lists for that feature, then search the code to verify each doc against the
   implementation. When the feature changes, or verification finds a doc wrong,
-  correct those docs and their `docs/index.md` row (status, last updated) in the
+  correct those docs (and their front-matter `status` when it changes) in the
   same patch.
 
 ## Smallest complete change

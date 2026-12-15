@@ -37,7 +37,9 @@ Dispatch fingerprints and a synchronous source fence recheck source and authorit
 credential retrieval and before the network call; repeated changes pause for review
 rather than dispatching stale context.
 
-`resolved_prompts_at` (`crates/modules/configuration/src/prompts.rs`) assembles the live
+Model calls read prompts through `runtime_prompts_at` (`crates/modules/configuration/src/prompts.rs`:
+the mounted checkout first, then the call's release snapshot); validation and tests that name a
+candidate use `resolved_prompts_at`. Both assemble the live
 Markdown prompt files under `config/configuration/prompts` (`name.md` text, `name.json`
 settings, folders nest). There is no base prompt file: an agent's instructions are its
 prompt slots (host-owned encrypted records, read again by `prepare_capability`), and
@@ -361,7 +363,7 @@ That captured configuration is not a hardcoded/alternate-template fallback.
 | context-assembly/tool_results::project; context-contracts/tool_results::validate_plan | Plan and independently validate sequence resets, stable prefixes, bounded state and direct full-result references. |
 | context retention: dedup_policy, dedup_included, dedup_template | Resolve fresh host-owned policy, per-tool inclusion and mandatory live text without granting tool authority. |
 | dedup_scope, record_dedup_origin | Capture existing call/run identity, scope and original hash before pending state is cleared; native names come from recorded calls. |
-| dedup_prepare | Recover authorized journal originals, reject ambiguous/mismatched provenance, order observations, invoke linked/live planner, validate and persist through run fences. |
+| dedup_prepare (production calls `dedup_prepare_bounded`, `crates/modules/engine/src/context/retention.rs`) | Recover authorized journal originals, reject ambiguous/mismatched provenance, order observations, invoke linked/live planner, validate and persist through run fences. |
 | dedup_summary_source, dedup_config_fingerprint | Expand original summary evidence and fence changed policy/template/inclusion at model dispatch. |
 | pause_dedup | Preserve input; use a restorable component marker only for unavailable context-assembly, otherwise report projection/configuration error. |
 | storage/activity::tool_result_origin, tool_result, tool_call_record | Resolve session-scoped immutable output and native call identity; reject ambiguity. |
@@ -391,5 +393,3 @@ build-host (at most 256 entries, control-free IDs up to 128 bytes).
 the original result transaction, scoped to session/run/step. Authenticated private
 activity shows it beside the output; public chat is not hydrated from it, and old history
 is not backfilled.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

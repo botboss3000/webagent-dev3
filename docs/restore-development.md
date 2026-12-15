@@ -151,5 +151,3 @@ against the current configuration contracts, and publish/commit the reviewed
 profile. Publishing this profile does not overwrite existing runtime settings.
 Preserve secrets in a separate secure backup and report when the Git remote
 does not yet contain the restore commit.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

@@ -1,9 +1,9 @@
 # Web chat appearance and configuration
 
 How the `web/` chat surface is styled and configured: one surface schema, shared style
-recipes, colour declared per component, and per-agent overrides. The machine-readable
-version of this design lives in [`web-chat-config.json`](./web-chat-config.json); this
-page explains it and says what is built and what is not.
+recipes, colour declared per component, and per-agent overrides. The live settings are
+the files under `config/web/chat/` and `config/web/styles.json`; this page explains them
+and says what is built and what is not.
 
 Status: the surface layer is implemented and released. Per-agent overrides are built on the
 server (storage, validation, the resolved serving route, the management API and the agent

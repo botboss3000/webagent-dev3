@@ -98,10 +98,10 @@ Two consequences:
 - The Message admission model (run field `system_selection_plan`) and the Compaction model each keep their own separate backup state and
   does not stay on a backup between runs.
 
-## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity and Gemini Bridges)
+## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
 
 A bridge model's calls are answered by `harness-bridge.py`, a script running on a paired computer
-that uses the local `claude` or `opencode` command-line tool (no desktop app needed). WebAgent
+that uses the matching local command-line tool (`claude`, `opencode`, `codex` and so on; no desktop app needed). WebAgent
 queues each call; the script fetches it, confirms it, sends a progress signal while it runs, and
 posts the reply. Code: `crates/modules/models/host/harness_bridge.rs`.
 
@@ -133,7 +133,7 @@ widget on. Bridge links are still not offered to other owners' agents or publish
 **Sandboxed clients for other people's chats** (bridge hardening, 2026-11-24). A run marks its
 bridge call as the link owner's own chat only when its requester owns the link (a run without a
 requester is not). Each client reports with every poll which providers it runs inside its sandbox
-(`harness-bridge.py`: OpenCode, Codex and Antigravity under bubblewrap, own tools off; it refuses
+(`harness-bridge.py` `SANDBOXED`: OpenCode, Codex, Antigravity, Grok and Copilot under bubblewrap, own tools off; it refuses
 to start without a working sandbox unless started with `--personal-own-tools`). Someone else's chat
 is offered only to a client that reported the sandbox for that provider within
 `client_online_seconds`; with none online it fails at once as "model unavailable" (so it moves to
@@ -346,5 +346,3 @@ the chat it shows as the card above. Once a later run exists (the user resumed, 
 message), the card leaves the transcript and the run's activity group carries the stop instead:
 a system row "Stopped — <the notice's public text>" inside the group, and no card between the
 messages. Model context never included notice rows; this only changes what the page draws.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

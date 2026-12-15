@@ -41,6 +41,4 @@ Embed credentials are scoped to one account, agent and configured origin. The Ch
 
 ## Verify
 
-Run `node --experimental-vm-modules --test ui/chat/widget/widget.test.cjs ui/chat/core/transcript-recovery.test.cjs ui/chat/core/transcript-anchor.test.cjs` against unchanged task inputs. Rust security/router tests live in `api::embed::tests`; the broker runs the pinned locked Rust suite before a full release. Browser acceptance includes surface switching during a run, both themes, narrow viewport, resizing/moving, close/restore, both launcher modes, first-party sign-in, scoped session controls, forbidden-origin framing, hidden read acknowledgments and exactly one persisted final reply.
-
-Index: docs/index.md — update this doc's row there whenever you change it.
+Run `node --experimental-vm-modules --test web/chat/widget/widget.test.cjs web/chat/core/transcript-anchor.test.cjs` against unchanged task inputs. Rust security/router tests live in `api::embed::tests`; the broker runs the pinned locked Rust suite before a full release. Browser acceptance includes surface switching during a run, both themes, narrow viewport, resizing/moving, close/restore, both launcher modes, first-party sign-in, scoped session controls, forbidden-origin framing, hidden read acknowledgments and exactly one persisted final reply.

@@ -503,5 +503,3 @@ Test helpers are deterministic fixtures, not proof of live runtime behavior.
 Configuration assessments distinguish actual JSON consumers from protocol, identity,
 accessibility and deterministic-fixture invariants; missing settings are opportunities,
 not an assertion that diagnostics configuration controls every function in a touched file.
-
-Index: docs/index.md — update this doc's row there whenever you change it.

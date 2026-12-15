@@ -47,7 +47,9 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_storage` | error (not listed) | Database transactions held open too long (below) | keep |
 
 The `warn` level is quiet while the app is healthy: those lines describe failures and deferrals.
-For a production release set the three development rows to `warn`; nothing else needs changing.
+For a production release set the three development rows to `warn`, and check that
+`diagnostics.held_transaction_backtraces` in `config/storage/storage-settings.json` is false
+(it is a tracing switch with a cost on every pool acquire; see below).
 
 ## Loop diagnostics in `config/engine/loop-runtime.json`
 
