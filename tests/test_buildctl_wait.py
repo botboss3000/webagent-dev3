@@ -349,6 +349,22 @@ class MonitorTests(unittest.TestCase):
         code, _ = self.run_monitor([{"task_id": "t", "status": "abandoned"}], task="t", job=None)
         self.assertEqual(code, 1)
 
+    def test_check_only_task_follows_its_check_and_never_reports_a_release(self):
+        def request(name, arguments):
+            if name == "v3_build_work":
+                return {"own": [{"task_id": "t", "status": "open", "job_id": None, "last_check_job_id": "check-1"}]}
+            if name == "v3_worker_job":
+                return {"job_id": "check-1", "status": "completed", "reason": "Tests: 2 passed"}
+            raise AssertionError(name)
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = client.monitor("t", None, request, lambda _: None, lambda: 0.0, self.state, timeout=20)
+        self.assertEqual(code, 4)
+        text = out.getvalue()
+        self.assertIn('"check": true', text)
+        self.assertIn('"released": false', text)
+        self.assertIn("follow it with --job check-1", text)
+        self.assertIn("check_completed", text)
+
     def test_failed_background_work_wakes_once_with_its_reason(self):
         failed = self.progress(running=[{"stage": "run tests", "id": "3a", "seconds": 60}],
                                background=[{"name": "early UI tests", "status": "failed", "seconds": 250, "needed_by": "5",

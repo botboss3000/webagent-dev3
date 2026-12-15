@@ -477,17 +477,40 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         state_path.write_text(json.dumps(value))
     def show(progress):
         print(status_line(progress) + "\n\n" + stage_table(progress), flush=True)
-    held, quiet = None, 0
+    held, quiet, following_check = None, 0, False
     while True:
         if job_id is None:
             task = own_task(task_id, request)
             if task.get("status") == "abandoned":
                 print(json.dumps({"task_id": task_id, "result": "task abandoned"}));return 1
             if not task.get("job_id"):
-                if clock() - started > timeout:
-                    print(json.dumps({"task_id": task_id, "result": "no job appeared", "status": task.get("status")}));return 2
-                pause(POLL_SECONDS);continue
-            job_id = task["job_id"]
+                check_id = task.get("last_check_job_id")
+                if check_id:
+                    # A check-only task has no release job yet: follow its check job instead of
+                    # staying silent, and never present its terminal state as a release.
+                    check = request("v3_worker_job", {"job_id": check_id})
+                    cstatus = check.get("status")
+                    following_check = True
+                    shown = (saved or {}).get("check_seen")
+                    if shown != [check_id, cstatus]:
+                        print(json.dumps({"task_id": task_id, "job_id": check_id, "check": True,
+                                          "released": False, "status": cstatus,
+                                          "next": f"waiting for a release job; check {check_id} is {cstatus} - follow it with --job {check_id}"}), flush=True)
+                        save({"job_id": check_id, "check_seen": [check_id, cstatus], "status": cstatus,
+                              "finished": [], "queue": [], "stalled": [], "notes_seen": []})
+                    if cstatus in TERMINAL:
+                        print(json.dumps({"task_id": task_id, "job_id": check_id, "check": True,
+                                          "result": "check_" + str(cstatus), "released": False,
+                                          "reason": _excerpt(check.get("reason"), 400)}, sort_keys=True))
+                        state_path.unlink(missing_ok=True)
+                        return DECISION_EXIT
+                    job_id = check_id
+                else:
+                    if clock() - started > timeout:
+                        print(json.dumps({"task_id": task_id, "result": "no job appeared", "status": task.get("status")}));return 2
+                    pause(POLL_SECONDS);continue
+            else:
+                job_id = task["job_id"]
         try:
             progress = request("v3_build_progress", {"job_id": job_id})
             quiet = 0
@@ -502,6 +525,12 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         status = progress.get("status")
         if status in TERMINAL:
             job = request("v3_worker_job", {"job_id": job_id})
+            if following_check:
+                print(json.dumps({"task_id": task_id, "job_id": job_id, "check": True,
+                                  "result": "check_" + str(status), "released": False,
+                                  "reason": _excerpt(job.get("reason"), 400)}, sort_keys=True))
+                state_path.unlink(missing_ok=True)
+                return DECISION_EXIT
             healthy = None
             if status == "completed":
                 containers = request("v3_build_status", {})["containers"]

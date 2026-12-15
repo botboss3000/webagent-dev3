@@ -555,6 +555,15 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.broker.scheduler.failed_release=lambda work:False
         with self.assertRaisesRegex(ValueError,"start with action=begin"):self.call("file_write",dict(args,request_id="after-closed-write"))
 
+    def test_a_write_with_no_current_binding_names_a_failed_release_and_its_reopen(self):
+        """The no-current-work refusal points at the caller's latest failed release instead of begin/sandbox."""
+        item=self.begin("failed-unbound-task");item["status"]="closed"
+        self.broker.scheduler.failed_release=lambda work:work["task_id"]=="failed-unbound-task"
+        try:
+            with self.assertRaisesRegex(ValueError,"No current broker work, but task failed-unbound-task's last release failed: .*action=reopen.*broker_id=failed-unbound-task"):
+                self.call("file_write",{"path":"README.md","content":"after\n","request_id":"unbound-failed-write"})
+        finally:
+            self.broker.scheduler.failed_release=lambda work:False
     def test_current_state_allows_owned_scope_expansion(self):
         """Creation receipts must not reset ownership to revision zero."""
         item=self.begin("current-state-task");self.write(item,"README.md","first\n")
@@ -847,6 +856,30 @@ class SchedulerBrokerTests(unittest.TestCase):
         rows=self.call("build_work",{"action":"reservations","task_id":holder["task_id"]})["tasks"]
         self.assertEqual(rows[0]["waiting_behind"],1)
 
+    def test_resolved_automatic_wait_note_is_not_reposted_for_the_same_claim_set(self):
+        """Resolving the automatic queued note suppresses it until the blocker or claim set changes."""
+        _,board=self.board()
+        holder=self.begin("note-holder");self.write(holder,"README.md","held\n")
+        waiter=self.begin("note-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"README.md","mine\n")
+        notes=board.list({"task":holder["task_id"]})["notes"]
+        self.assertEqual(len(notes),1)
+        self.call("build_work",{"action":"note_remove","task_id":waiter["task_id"],"note_id":notes[0]["id"],
+                                "kind":"resolve","reason":"will wait"})
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"README.md","mine\n")
+        self.assertEqual(board.list({"task":holder["task_id"]})["notes"],[])
+        archived=board.list({"task":holder["task_id"],"archived":True})["notes"]
+        self.assertEqual(len([n for n in archived if n.get("from_task")==waiter["task_id"]]),1)
+
+    def test_releasing_claims_notifies_a_task_queued_on_them(self):
+        _,board=self.board()
+        holder=self.begin("release-holder");self.write(holder,"README.md","held\n")
+        waiter=self.begin("release-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"README.md","mine\n")
+        self.call("build_work",{"action":"suspend","task_id":holder["task_id"]})
+        notes=board.list({"task":waiter["task_id"]})["notes"]
+        self.assertTrue(any("released claims" in n["text"] for n in notes),notes)
+
     def test_blocker_board_notes_cross_tasks_and_archive_when_the_task_ends(self):
         """Any operator posts on any open task from their own task; the broker vouches for it, and the
         note is archived when that task ends."""
@@ -865,8 +898,9 @@ class SchedulerBrokerTests(unittest.TestCase):
         # Another task's board is read on purpose with target_task_id (the in-app tool names its own task).
         other=self.call("build_work",{"action":"notes","task_id":"board-author","target_task_id":"board-target"})
         self.assertEqual((other["task_id"],len(other["notes"])),("board-target",3))
+        target["provenance"]={"origin":"operator","session_name":"Finished chat"}
         target["status"]="abandoned";self.broker.scheduler.housekeeping()
-        with self.assertRaisesRegex(ValueError,"has finished"):
+        with self.assertRaisesRegex(ValueError,"has finished.*Finished chat"):
             self.call("build_work",{"action":"note","task_id":"board-author","target_task_id":"board-target","reason":"late"})
         self.assertEqual(self.broker.scheduler.board.notes("board-target")["notes"],[])
         archived=self.call("build_work",{"action":"notes","task_id":"board-target","archived":True})["notes"]

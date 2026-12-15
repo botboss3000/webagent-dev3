@@ -60,9 +60,9 @@ class BoardClient:
     def call(self,request):
         try:return self._call(request)
         except OSError as error:raise ValueError("Board service unavailable: "+str(error)[:120])
-    def notes(self,label,limit=10):
-        """Open notes on one task for a progress read; never consumes notices. None when the board is away."""
-        try:return self._call({"action":"list","task":label,"limit":limit})
+    def notes(self,label,limit=10,archived=False):
+        """Open (or archived) notes on one task; never consumes notices. None when the board is away."""
+        try:return self._call({"action":"list","task":label,"limit":limit,"archived":archived})
         except (OSError,ValueError):return None
     def push(self,live,every=60):
         """Report open tasks at most once a minute; a board outage only delays clean-up."""
@@ -425,16 +425,40 @@ class Scheduler:
         return result["task"]
     WAIT_NOTE="Automatic: task {waiter} (session \"{session}\") is queued behind this task for {scopes}. Finish normally if you are close; otherwise release or hand over what it needs."
     def announce_wait(self,item,blockers,wanted):
-        """Tell each blocking task once, on its board, that this task queues behind it; a board outage never fails the request."""
-        prefix="Automatic: task "+item["task_id"]+" "
+        """Tell each blocking task once per claim set, including after a resolve, until that set changes."""
         for b in blockers:
             try:
-                current=self.board.notes(b["label"],200)
-                if current is None or any(n.get("from_task")==item["task_id"]and n.get("text","").startswith(prefix)for n in current.get("notes",[])):continue
                 scopes=", ".join(([x for x in wanted if x in b.get("scopes",[])]or wanted)[:6])or"its claims"
+                text=self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]
+                seen=False
+                for archived in (False,True):
+                    history=self.board.notes(b["label"],200,archived=archived)
+                    if history is None:continue
+                    if any(n.get("from_task")==item["task_id"]and n.get("text")==text for n in history.get("notes",[])):
+                        seen=True;break
+                if seen:continue
                 self.board.call({"action":"post","author":self.author(item),"verified":True,"to_task":b["label"],"from_task":item["task_id"],
-                                 "session":self.session(item["key"]),"text":self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]})
+                                 "session":self.session(item["key"]),"text":text})
             except Exception:pass  # noqa: BLE001 - advice only; the queued request stands
+    def notify_waiters(self,label,scopes,reason):
+        """Tell tasks queued on released paths that the claims are free and they can retry."""
+        released=set(scopes or ())
+        if not released:return
+        for waiter in list(self.broker.work.values()):
+            if waiter.get("task_id")==label or waiter.get("status")=="abandoned":continue
+            try:value=self.store.get(waiter["key"])
+            except ValueError:continue
+            if value["state"]!="waiting"or not value["requested"]:continue
+            overlap=sorted({r for r in value["requested"]for s in released if ownership.scope_overlap(r,s)})
+            if not overlap:continue
+            text=("Automatic: task "+label+" released claims ("+", ".join(sorted(released)[:6])+"); your queued request for "
+                  +", ".join(overlap[:6])+" can be retried with build_work wait or by sending it again. "
+                  +("Reason: "+str(reason))[:200])[:1000]
+            try:
+                history=self.board.notes(waiter["task_id"],200)
+                if history and any(n.get("text")==text for n in history.get("notes",[])):continue
+                self.board.call({"action":"post","author":"broker","verified":True,"to_task":waiter["task_id"],"text":text})
+            except Exception:pass  # noqa: BLE001 - notification only; the release stands
     def guard(self,item,trusted,workspace,paths,request,patch=None):
         """Enforced writes require ownership; observe mode records no implicit conflicting claims."""
         if self.mode!="enforce":return
@@ -639,7 +663,10 @@ class Scheduler:
         if not isinstance(label,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",label):raise ValueError("Bounded task ID required")
         named=[i for i in self.broker.work.values()if i.get("task_id")==label]
         found=[i for i in named if self.live(i.get("key"))]
-        if not found and named:raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes")
+        if not found and named:
+            finished=max(named,key=lambda i:i.get("created_at",0));session=self.session(finished["key"])
+            where=(" its session is \""+session+"\"; message that session instead")if session else""
+            raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes."+where)
         if not found:raise ValueError("No open task "+label)
         return max(found,key=lambda i:i.get("created_at",0))
     def live(self,key):

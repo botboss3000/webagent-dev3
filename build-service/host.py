@@ -7044,6 +7044,7 @@ class Broker:
             deployed=self.jobs[item["job_id"]];deployed["write_claim_release"]=current["evidence"]["deployment"];self._save(deployed)
         item.update(ownership_epoch=current["epoch"],ownership_revision=current["revision"])
         item.pop("ownership_inputs_sha256",None);self._save_work()
+        self.scheduler.notify_waiters(item["task_id"],args.get("scopes"),args.get("reason"))
         self.scheduler.write_record(path,{**record,"state":"done","result":result})
         self._start_next()
         return result
@@ -7997,6 +7998,15 @@ class Broker:
                     raise ValueError("Current broker work "+target+": "+failed_release_reopen(self.scheduler.store,current)+" Pass broker_id="+target+".")
                 target=None
             if not target:
+                failed=sorted((i for i in self.work.values()
+                               if i.get("status")=="closed"and i.get("workspace")==workspace
+                               and i.get("user_id")==trusted.get("user_id")and self.scheduler.failed_release(i)),
+                              key=lambda i:i.get("finished_at",0),reverse=True)
+                if failed:
+                    item=failed[0]
+                    raise ValueError("No current broker work, but task "+item["task_id"]+"'s last release failed: "
+                                     +failed_release_reopen(self.scheduler.store,item)
+                                     +" Pass broker_id="+item["task_id"]+".")
                 if not creates:raise ValueError("No current broker work; start with a source operation or broker_id=new")
                 if not rid:raise ValueError("Automatic broker creation requires runtime-generated request_id")
                 # New in-app work is named by the agent: a short outcome slug that is the Broker ID.
@@ -9128,6 +9138,8 @@ class Broker:
                     if reason is not None:
                         item["suspended_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self._save_work()
+                    self.scheduler.notify_waiters(item["task_id"],before["scopes"],
+                        "Task suspended by its owner" if reason is None else "Task suspended by administrator: "+reason)
                     return {"task_id": task_id, "status": "open", "suspended": True,
                             "released_scopes": len(before["scopes"]), "cleared_requests": len(before["requested"])}
                 if action == "abandon":
@@ -9173,6 +9185,8 @@ class Broker:
                             self.scheduler.store.retire(item["key"], "Task abandoned by its owner" if reason is None
                                                       else "Task abandoned by administrator: " + reason, abandon=True)
                             released = {"scopes": before["scopes"], "requested": before["requested"]}
+                            self.scheduler.notify_waiters(item["task_id"],before["scopes"],
+                                "Task abandoned by its owner" if reason is None else "Task abandoned by administrator: " + reason)
                     return {"task_id": task_id, "status": "abandoned", "open_count": len(self._open_work()),
                             "previous_state": previous_state,
                             "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
