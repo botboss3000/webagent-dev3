@@ -321,6 +321,9 @@ mod tests {
             "::ffff:127.0.0.1",
             "ff02::1",
             "192.0.2.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::5db8:d822",
         ] {
             assert_eq!(
                 decide(443, &[ip("93.184.216.34"), ip(internal)]),

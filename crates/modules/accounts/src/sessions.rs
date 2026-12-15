@@ -47,7 +47,9 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         for (key, blob) in rows {
             let doc = self.unseal(&blob)?;
-            if doc["user_id"].as_str().unwrap_or("admin") == user && doc["id"] == id {
+            // A record that names no owner matches nobody, so it is never revoked on the
+            // administrator's behalf by default.
+            if doc["user_id"].as_str() == Some(user) && doc["id"] == id {
                 sqlx::query("DELETE FROM docs WHERE key=?")
                     .bind(key)
                     .execute(&mut *tx)

@@ -643,6 +643,12 @@ async fn request_access(
                 "Too many pending access requests; try again later",
             ));
         }
+        if let Some(wait) = crate::request_limits::access_request(&app, user).await {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("Too many access requests. Try again in {wait} seconds."),
+            ));
+        }
         requests.insert(user.to_owned(), json!(unix_now()));
         store
             .put(&requests_key(&id), &Value::Object(requests))

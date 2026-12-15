@@ -2,13 +2,14 @@
 //! after a password or as a fresh proof, and listing, renaming and removing them.
 //!
 //! A passkey is discoverable and always user-verified, so it is two factors on the device and
-//! signs in alone. The relying-party id is the host name the request came to (the same Host
-//! the sign-in form's Origin check uses); a passkey works only on a domain name, never on a
-//! bare IP address. Adding needs a fresh proof from the last 10 minutes, like every other
-//! sign-in-method change; adding or removing one gives the account a new generation (every
-//! other sign-in ends) and re-issues the current sign-in. A failed passkey sign-in answers
-//! "Invalid login" and counts toward the same blocks as a wrong password for the account the
-//! passkey names.
+//! signs in alone. The relying-party id is the host name of the configured public origin
+//! (`V3_PUBLIC_ORIGIN`), or, where none is configured (local development), the host name the
+//! request came to (the same Host the sign-in form's Origin check uses); a passkey works only
+//! on a domain name, never on a bare IP address. Adding needs a fresh proof from the last 10
+//! minutes, like every other sign-in-method change; adding or removing one gives the account a
+//! new generation (every other sign-in ends) and re-issues the current sign-in. A failed
+//! passkey sign-in answers "Invalid login" and counts toward the same blocks as a wrong
+//! password for the account the passkey names.
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -42,13 +43,39 @@ pub(crate) struct Rp {
 }
 
 impl Rp {
+    /// The relying party for a request. When the deployment names its public origin
+    /// (`V3_PUBLIC_ORIGIN`), passkeys belong to that origin's host whatever Host header the
+    /// request carries; without one (local development) the request's host is used.
     pub(crate) fn of(headers: &HeaderMap, secure: bool) -> Result<Self, Error> {
+        let configured = std::env::var("V3_PUBLIC_ORIGIN").ok();
         let host = headers
             .get("host")
             .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
+            .unwrap_or_default();
+        Self::resolve(host, secure, configured.as_deref())
+    }
+
+    fn resolve(host: &str, secure: bool, configured: Option<&str>) -> Result<Self, Error> {
+        let (host, secure) = match configured.map(str::trim).filter(|v| !v.is_empty()) {
+            // A configured origin that is not a plain http(s) origin offers no passkeys,
+            // rather than falling back to the request's Host header.
+            Some(origin) => {
+                let origin = origin.trim_end_matches('/').to_ascii_lowercase();
+                let (https, rest) = match (
+                    origin.strip_prefix("https://"),
+                    origin.strip_prefix("http://"),
+                ) {
+                    (Some(rest), _) => (true, rest),
+                    (None, Some(rest)) => (false, rest),
+                    _ => return Err(public(StatusCode::CONFLICT, NO_PASSKEYS_HERE)),
+                };
+                if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+                    return Err(public(StatusCode::CONFLICT, NO_PASSKEYS_HERE));
+                }
+                (rest.to_owned(), secure || https)
+            }
+            None => (host.trim().to_ascii_lowercase(), secure),
+        };
         let id = match host.rsplit_once(':') {
             Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
                 name
@@ -777,4 +804,48 @@ pub async fn remove<C: RecordCodec, H: Host>(
     )
     .await?;
     signed_in(session, json!({"ok": true}), now, secure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rp;
+
+    #[test]
+    fn configured_origin_pins_the_relying_party_over_the_host_header() {
+        let rp = Rp::resolve("evil.example", false, Some("https://App.Example.com/")).unwrap();
+        assert_eq!(
+            (rp.id.as_str(), rp.host.as_str(), rp.secure),
+            ("app.example.com", "app.example.com", true)
+        );
+        let rp = Rp::resolve("evil.example", false, Some("http://localhost:8081")).unwrap();
+        assert_eq!(
+            (rp.id.as_str(), rp.host.as_str(), rp.secure),
+            ("localhost", "localhost:8081", false)
+        );
+        // A configured origin that is not a plain origin offers no passkeys at all.
+        for bad in [
+            "app.example.com",
+            "https://",
+            "https://app.example.com/app",
+            "ftp://app.example.com",
+            "https://10.0.0.1",
+        ] {
+            assert!(
+                Rp::resolve("app.example.com", true, Some(bad)).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_configured_origin_the_request_host_is_used() {
+        let rp = Rp::resolve(" LocalHost:5000 ", false, None).unwrap();
+        assert_eq!(
+            (rp.id.as_str(), rp.host.as_str(), rp.secure),
+            ("localhost", "localhost:5000", false)
+        );
+        let rp = Rp::resolve("app.test", true, Some("  ")).unwrap();
+        assert_eq!(rp.id, "app.test");
+        assert!(Rp::resolve("127.0.0.1:8081", false, None).is_err());
+    }
 }
