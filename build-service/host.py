@@ -451,6 +451,11 @@ _release_spec = importlib.util.spec_from_file_location(
     "v3_build_release", _release_file)
 release = importlib.util.module_from_spec(_release_spec)
 _release_spec.loader.exec_module(release)
+_docs_index_file = (_module_root / "docs_index.py"
+                    if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name("docs_index.py"))
+_docs_index_spec = importlib.util.spec_from_file_location("v3_build_docs_index", _docs_index_file)
+docs_index = importlib.util.module_from_spec(_docs_index_spec)
+_docs_index_spec.loader.exec_module(docs_index)
 TASK_CONTEXT = CONTEXT + release.INSPECTION_CONTEXT
 # Source file types the task draft `file_search` reads. A file outside this set must be
 # read with file_read: silently returning no matches for it would read as "not found".
@@ -5177,6 +5182,15 @@ class Broker:
         path = self.state / job["job_id"] / "base.tar"
         return path.read_bytes() if path.is_file() else None
 
+    def _docs_index_candidate(self, blob, changed):
+        """Regenerate docs/index.md in a release candidate from its documents."""
+        entries = release.entries(blob, context_digest)
+        updated = docs_index.regenerate(entries)
+        if updated is None or updated == entries.get(docs_index.INDEX_PATH):
+            return blob, changed
+        entries[docs_index.INDEX_PATH] = updated
+        return release.archive(entries, context_digest), sorted(set(changed) | {docs_index.INDEX_PATH})
+
     def _sync_job(self, job, live, candidate, changed):
         # Recheck at admission and before the first external effect.
         report = self._sync_report(live, candidate, changed, base=self._task_base(job))
@@ -5212,6 +5226,7 @@ class Broker:
             patterns = release.live_patterns(release.entries(candidate, context_digest))
             if not all(hot_source_path(path) or release.is_live(path, patterns) for path in changed):
                 raise ValueError("parallel UI release contains non-UI source")
+            candidate, changed = self._docs_index_candidate(candidate, changed)
             if not self._sync_job(job, live, candidate, changed):
                 return
             digest, _ = context_digest(candidate)
@@ -5415,6 +5430,7 @@ class Broker:
                     base = (folder / "admitted_base.tar").read_bytes()
                     task = (folder / "candidate.tar").read_bytes()
                 candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
+                candidate, changed = self._docs_index_candidate(candidate, changed)
                 if not self._sync_job(job, live, candidate, changed):
                     continue
                 members = [self.jobs[jid] for jid in job.get("batch_members", ())] if resuming else []
@@ -5449,6 +5465,7 @@ class Broker:
                                 reason=scrub(str(error), self.runner.secrets),
                                 finished_at=time.time())
                             self._save(follower)
+                candidate, changed = self._docs_index_candidate(candidate, changed)
                 digest, _ = context_digest(candidate)
                 release_root = folder / "release"
                 (folder / "candidate.tar").write_bytes(candidate)
@@ -7332,12 +7349,12 @@ class Broker:
 
     def host_source_scope(self):
         """Broker modules and their docs/tests that the host-only lane may publish."""
-        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py"}
+        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py"}
         allowed={"v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
-                 "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py",
+                 "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
                  "v3/build-service/boot_host.py","v3/tests/test_boot_supervisor.py","v3/tests/test_boot_transport.py",
-                 "v3/docs/boot-supervisor.md","v3/docs/engine-modularization.md",release.LIVE_MANIFEST}
+                 "v3/docs/boot-supervisor.md","v3/docs/engine-modularization.md","v3/docs/index.md",release.LIVE_MANIFEST}
         return review_modules,allowed
 
     def host_source_only(self,changed,blob,trusted):
@@ -8803,6 +8820,7 @@ class Broker:
                     live = self._current_release_blob()
                     # The task's own changes, needed by the conflict report before any merge succeeds.
                     _, changed = release.candidate(base, task, base, context_digest, allow_empty=True)
+                    edited_changed = changed
                     try:
                         candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
                     except release.SourceConflict as conflict:
@@ -8811,6 +8829,7 @@ class Broker:
                         report = self._task_conflict_report(live, base, task, conflict.conflicts, changed, task_open=job is None)
                         return {"task_id": task_id, "status": "conflict", "synchronization": report,
                                 "release_plan": None, "release_attempts": self._release_attempts(item)}
+                    candidate, changed = self._docs_index_candidate(candidate, changed)
                     offset = args.get("offset", 0)
                     if type(offset) is not int or offset < 0:
                         raise ValueError("Nonnegative offset required")
@@ -8820,8 +8839,9 @@ class Broker:
                         if job:
                             plan = {"operation": job["operation"], "changed_paths": sorted(job.get("changed_paths", []))}
                         else:
-                            _, own = release.candidate(base, task, base, context_digest, allow_empty=True)
-                            plan = self._release_plan(own, changed, candidate, base, trusted)
+                            own_blob, own_changed = release.candidate(base, task, base, context_digest, allow_empty=True)
+                            _, own_changed = self._docs_index_candidate(own_blob, own_changed)
+                            plan = self._release_plan(own_changed, edited_changed, candidate, base, trusted)
                         mine = {p.removeprefix("v3/") for p in plan["changed_paths"]}
                         # Waiting tasks whose queued patch touches files this release changes: their
                         # patch is moved onto this release at their turn, or refused if it no longer fits.
@@ -9183,7 +9203,8 @@ class Broker:
                         early = release.archive({name: value for name, value in release.entries(task_blob, context_digest).items()
                                                  if not release.inspection_path(name)}, context_digest)
                         early_changed = changed
-                    self._require_expected_plan(args, self._release_plan(changed, early_changed, early, base_blob, trusted))
+                    early, indexed_changed = self._docs_index_candidate(early, early_changed)
+                    self._require_expected_plan(args, self._release_plan(indexed_changed, early_changed, early, base_blob, trusted))
                     self.scheduler.submit(item,trusted,workspace,changed,current)
                     live = self._current_release_blob()
                     try:
@@ -9200,7 +9221,8 @@ class Broker:
                         candidate = release.archive({name: value for name, value in release.entries(task_blob, context_digest).items()
                                                      if not release.inspection_path(name)}, context_digest)
                         current_changed = changed
-                    report = self._sync_report(live, candidate, current_changed, base=base_blob)
+                    candidate, indexed_current = self._docs_index_candidate(candidate, current_changed)
+                    report = self._sync_report(live, candidate, indexed_current, base=base_blob)
                     item["synchronization"] = report
                     self._save_work()
                     decision = args.get("sync_decision")
@@ -9218,8 +9240,8 @@ class Broker:
                         if decision is None:
                             return {"task_id": task_id, "status": "needs_decision", "synchronization": report, "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "synchronize":
-                            left = self._synchronize_checkout(live, candidate, current_changed, base_blob)
-                            report = self._sync_report(live, candidate, current_changed, base=base_blob)
+                            left = self._synchronize_checkout(live, candidate, indexed_current, base_blob)
+                            report = self._sync_report(live, candidate, indexed_current, base=base_blob)
                             item["synchronization"] = report
                             self._save_work()
                             if report["affected"]:
@@ -9230,7 +9252,7 @@ class Broker:
                     cap=executor_module.compiler_cap(args.get("compiler_memory_cap"),CONFIG.get("scheduler",{}))
                     if cap is None and self.resources.enabled:cap=CONFIG.get("scheduler",{}).get("compiler_memory_default_bytes",12*1024**3)
                     if args.get("compiler_memory_cap")is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced compiler cap requires local operator")
-                    plan=self._release_plan(changed,current_changed,candidate,base_blob,trusted)
+                    plan=self._release_plan(indexed_current,current_changed,candidate,base_blob,trusted)
                     if item.get("release_mode")=="stable":
                         # A stable release links ability crates into the binary: always a full build.
                         plan={**plan,"operation":"build_deploy","ui_only":False,"plugin_only":False,"index_only":False,"host_only":False}
@@ -9478,6 +9500,8 @@ class Broker:
                 (part_dir / "base.tar").read_bytes(),
                 (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy")
             changed.update(paths)
+        merged, indexed = self._docs_index_candidate(merged, sorted(changed))
+        changed.update(indexed)
         patterns = release.live_patterns(release.entries(merged, context_digest))
         if tested_runtime:
             old_ui = release.entries(blob, context_digest)

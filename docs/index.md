@@ -1,66 +1,135 @@
-# WebAgent v3 documentation index
+# Documentation index
 
-Authoritative map of this checkout's documents. **Edit a doc, update its row
-here (status and last-updated) in the same patch.** Git history remains the
-detail log; this index is the table of contents and staleness surface.
+Generated at release time from the Markdown documents under `docs/`. Do not edit
+this file by hand: set `status` and `summary` in a document's front matter
+instead; the title is its front-matter title or first heading. `README.md`,
+`_`-prefixed files, and files marked `index: false` are not listed.
 
-Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
-`ui-toggle-list-design-history.md`, `app-guidance.md`,
-`tenant-models-acceptance-2026-10-02.md`, `ability-port-ledger.md`
-(replaced by `ability-migration.md`).
+## Documents
 
-| Document | What it covers | Status | Last updated |
-| --- | --- | --- | --- |
-| [README.md](README.md) | Entry, run/deploy, API orientation | living | 2026-11-24 |
-| [AGENTS.md](AGENTS.md) | Checkout workflow rules | living | 2026-11-24 |
-| [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
-| [docs/context-assembly.md](context-assembly.md) | What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup | living | 2026-12-12 |
-| [docs/compaction.md](compaction.md) | Model limits (ceiling), folds, merges, block compaction, major reorders, summarizer, task folds, keep-alive | living | 2026-12-10 |
-| [docs/model-assignment.md](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living | 2026-12-13 |
-| [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
-| [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-12-11 |
-| [docs/host-administrator.md](host-administrator.md) | Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer | living (cite security-spec IDs) | 2026-12-07 |
-| [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-11 |
-| [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings | living | 2026-12-11 |
-| [docs/issue-reporting.md](issue-reporting.md) | Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes | living | 2026-12-14 |
-| [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
-| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-14 |
-| [docs/logging.md](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output | living | 2026-12-11 |
-| [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
-| [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-12-11 |
-| [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract | 2026-12-05 |
-| [docs/direct-messages.md](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract | 2026-10-18 |
-| [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-12-10 |
-| [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-12-03 |
-| [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-13 |
-| [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), and the composer's notices strip and staged files, and the phone card's clipped corners following the composer pill | living (surface layer released) | 2026-12-13 |
-| [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |
-| [docs/chat-scrolling.md](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living | 2026-12-13 |
-| [docs/live-activity.md](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity, including the composer's progress control | living | 2026-12-13 |
-| [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |
-| [docs/widget-triggers.md](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec | 2026-12-11 |
-| [docs/chat-widget.md](chat-widget.md) | Website chat widget config, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec | 2026-12-14 |
-| [docs/guest-accounts.md](guest-accounts.md) | Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view) | spec | 2026-12-14 |
-| [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
-| [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |
-| [docs/public-pages.md](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living | 2026-12-12 |
-| [docs/drop-in-abilities.md](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract | 2026-11-23 |
-| [docs/ability-migration.md](ability-migration.md) | v2→v3 ability migration inventory | inventory | 2026-11-29 |
-| [docs/engine-modularization.md](engine-modularization.md) | Engine interfaces, boot/background-service extraction ledger | ledger | 2026-11-20 |
-| [docs/boot-supervisor.md](boot-supervisor.md) | Boot supervisor contract and sandbox | design | 2026-10-18 |
-| [docs/controlled-build-scheduler.md](controlled-build-scheduler.md) | Build scheduler actions and policy | runbook | 2026-11-01 |
-| [docs/parallel-release.md](parallel-release.md) | Parallel release/task isolation rules | runbook | 2026-11-11 |
-| [docs/v3-build-runbook.md](v3-build-runbook.md) | Host-side build/prune/opt-in procedures | runbook | 2026-11-11 |
-| [docs/restore-development.md](restore-development.md) | Recreate the dev installation from Git | runbook | 2026-11-24 |
-| [docs/ssd-restore.md](ssd-restore.md) | SSD restoration snapshot guide | historical runbook | 2026-11-20 |
-| [docs/root-migration.md](root-migration.md) | v3/ + ui/ virtual archive-prefix rule | historical rule | 2026-11-06 |
-| [docs/diagnostics-package.md](diagnostics-package.md) | Diagnostics native package model | product | 2026-11-08 |
-| [docs/diagnostics-background-issues.md](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design | 2026-11-24 |
-| [docs/diagnostics-parity.md](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap | 2026-10-18 |
-| [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
-| [docs/person-limits.md](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec | 2026-12-14 |
-| [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec | 2026-12-13 |
-| [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
-| [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-12-10 |
-| [docs/improvements/README.md](improvements/README.md) | How to write, pick up and close improvement specs, and a short table of open topics (done topics move to `improvements/archive/`) | working specs | 2026-12-12 |
-| [build-service/README.md](../build-service/README.md) | Broker operator guide (begin…close, lanes, exits, closeout retry and administrator waiver) | living (release authority) | 2026-12-12 |
+| Document | Summary | Status |
+| --- | --- | --- |
+| [V3 ability migration inventory](ability-migration.md) |  | current |
+| [V3 Administrator coding contracts](administrator-coding.md) |  | current |
+| [Event-driven boot supervision](boot-supervisor.md) |  | current |
+| [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) |  | current |
+| [Capacity: how the server's processors, memory and run limits are shared](capacity.md) |  | current |
+| [Chat transcript scrolling](chat-scrolling.md) |  | current |
+| [V3 chat widget](chat-widget.md) |  | current |
+| [A plain-language tour of WebAgent v3](code-tour.md) |  | current |
+| [Compaction and model limits](compaction.md) |  | current |
+| [Live model-call context](context-assembly.md) |  | current |
+| [Controlled V3 builds and source ownership](controlled-build-scheduler.md) |  | current |
+| [Desktop and Android app](desktop-app.md) |  | current |
+| [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) |  | current |
+| [Native Diagnostics package](diagnostics-package.md) |  | current |
+| [V3 diagnostics parity with V2](diagnostics-parity.md) |  | current |
+| [Single-call first-message API](direct-messages.md) |  | current |
+| [Drop-in abilities and live publication](drop-in-abilities.md) |  | current |
+| [Engine modularization plan and ledger](engine-modularization.md) |  | the catalog foundation and first context extraction pilot are implemented, depl… |
+| [Send feedback: specification](feedback.md) |  | built by broker task `feedback-relay` |
+| [Guest accounts](guest-accounts.md) |  | current |
+| [Host administrator specification](host-administrator.md) |  | current |
+| [Issue Reporting](issue-reporting.md) |  | living |
+| [Live session activity](live-activity.md) |  | current |
+| [Logging](logging.md) |  | current |
+| [Main Chat and Main Notes](main-chat-main-notes.md) |  | current |
+| [V3 session manager — incoming-message gate](manager.md) |  | current |
+| [Message policy: sending, stopping, undoing and forking](message-policy.md) |  | current |
+| [Model assignment](model-assignment.md) |  | current |
+| [V3 orchestration API](orchestration-api.md) |  | implemented in the v3 development release |
+| [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) |  | current |
+| [Parallel source work and serial V3 releases](parallel-release.md) |  | current |
+| [Per-person message limits with an agent](person-limits.md) |  | current |
+| [Public pages: landing page and search tags](public-pages.md) |  | current |
+| [Recovery policy](recovery-policy.md) |  | current |
+| [Optional service modules](removable-modules.md) |  | current |
+| [Recreate the development installation from Git](restore-development.md) |  | current |
+| [Independent V3 development root](root-migration.md) |  | current |
+| [WebAgent v3 security specification](security-spec.md) |  | living document, started 2026-11-20 from the app security audit |
+| [Session creation and retry recovery](session-creation.md) |  | current |
+| [Native session messaging](session-messaging.md) |  | current |
+| [SSD swap: broker host support snapshot](ssd-restore.md) |  | current |
+| [Task progress](task-progress.md) |  | current |
+| [Tool guidance conversion roadmap](tool-guidance-roadmap.md) |  | current |
+| [Tool policy: how a tool call is decided](tool-policy.md) |  | current |
+| [WebAgent v3 UI journeys](ui-journeys.md) |  | current |
+| [Main-panel pages — authoring conventions](ui-pages.md) |  | current |
+| [V3 Build runbook (operator material)](v3-build-runbook.md) |  | never reveals other callers' jobs; administrator Builds views may compare |
+| [Web chat appearance and configuration](web-chat-config.md) |  | the surface layer is implemented and released |
+| [Widget page triggers](widget-triggers.md) |  | current |
+| [V3 workflow and storage decision (Phase 0)](workflow-foundation.md) |  | accepted for the in-process v3 foundation |
+
+## handoffs/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Handoff: per-session callbacks (stage 1)](handoffs/session-callbacks-stage1.md) |  | current |
+
+## improvements/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Agent follow-through: investigate before "blocked", record before "expected"](improvements/agent-follow-through.md) |  | guidance done |
+| [A system prompt in the bridge tailored to each client](improvements/bridge-client-prompts.md) |  | current |
+| [Config port roadmap: legacy `ui/` settings → `web/`](improvements/config-port-roadmap.md) |  | open |
+| [Context panel follow-ups](improvements/context-panel-follow-ups.md) |  | done |
+| [Deferred features](improvements/deferred-features.md) |  | deferred |
+| [file_edit echoes the whole patch back](improvements/file-edit-diff-echo.md) |  | open |
+| [Friction review follow-ups](improvements/friction-review-follow-ups.md) |  | open |
+| [Loop process hangs on its process-wide gate](improvements/loop-gate-stall.md) |  | open |
+| [Background notice delivery held the loop dispatcher](improvements/notice-delivery-stall.md) |  | mitigated, root cause not yet named |
+| [Session 18730e5f tool friction](improvements/session-18730e5f-tool-friction.md) |  | proposed |
+| [Tool friction from session 4eb24b9d](improvements/session-4eb24b9d-tool-friction.md) |  | prompt fix released 2026-12-12 |
+| [Tool friction from session 9b12309b (removed catalog model fix, 2026-12-13)](improvements/session-9b12309b-tool-friction.md) |  | open |
+| [Session a3317c77 tool friction](improvements/session-a3317c77-tool-friction.md) |  | open |
+| [Per-session context rings](improvements/session-context-rings.md) |  | open |
+| [Session f756e50f tool friction](improvements/session-f756e50f-tool-friction.md) |  | open |
+| [Shell edge-swipe browser test fails](improvements/shell-edge-swipe-test.md) |  | open |
+| [Tool failure visibility](improvements/tool-failure-visibility.md) |  | open |
+| [Targeted ui_test checks miss a changed module's .test.cjs and dependent tests](improvements/ui-test-cjs-coverage.md) |  | proposed |
+| [ui_test failure notice redacts assertion values](improvements/ui-test-redacted-assertion.md) |  | open |
+| [An unfiltered check test times out before any test runs](improvements/unfiltered-check-timeout.md) |  | proposed |
+| [Web asset release stamp bump](improvements/web-asset-stamp-bump.md) |  | open |
+
+## improvements/archive/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Agent tool gaps](improvements/archive/agent-tool-gaps.md) |  | not reproduced 2026-12-06: no schema offers `_action` to `request_credential` |
+| [Broker finish and UI test stand-in friction](improvements/archive/broker-and-ui-test-friction.md) |  | done before 2026-12-10: `finish` accepts `summary` and ignores it |
+| [Broker claim contention: checks blocked by shared build scopes](improvements/archive/broker-claim-contention.md) |  | resolved 2026-12-09 |
+| [Broker Claims Force Release](improvements/archive/broker-claims-force-release.md) |  | current |
+| [`build_work` finish and review: a refused release and a 19 KB review dump](improvements/archive/broker-finish-and-review.md) |  | done |
+| [Broker: an open task's promotion conflict has no working reconciliation](improvements/archive/broker-promotion-conflict.md) |  | resolved 2026-12-09 |
+| [Broker release and check reporting](improvements/archive/broker-release-reporting.md) |  | done 2026-12-06: broker `8b8d99f` leads `status` with a `summary` |
+| [Broker workflow gaps (archived)](improvements/archive/broker-workflow.md) |  | done 2026-12-06 |
+| [Browser Control friction](improvements/archive/browser-control-friction.md) |  | done |
+| [Browser site saving: `save_site` and per-user `request_site`](improvements/archive/browser-save-site.md) |  | current |
+| [Build warnings cleanup](improvements/archive/build-warnings.md) |  | done |
+| [Ask mode should attempt edits and rely on approval prompts](improvements/archive/chat-mode-approval-prompt.md) |  | current |
+| [Remaining compiler warnings](improvements/archive/compiler-warnings.md) |  | done |
+| [Task marked complete when work is only a draft](improvements/archive/draft-is-not-completion.md) |  | current |
+| [`file_read` returns short documents whole, above the result budget](improvements/archive/file-read-result-budget.md) |  | done 2026-12-11 |
+| [file_search stops at its budget and reads like "no matches"](improvements/archive/file-search-budget.md) |  | done |
+| [Flaky `press.browser.test.mjs`](improvements/archive/flaky-press-browser-test.md) |  | done |
+| [Ability settings hidden from the Abilities page](improvements/archive/hidden-ability-settings.md) |  | done |
+| [Broker install, stale-tree and refusal hints](improvements/archive/install-and-refusal-hints.md) |  | resolved 2026-12-10 |
+| [Continue after user-message-interrupted tool calls](improvements/archive/interrupted-tool-call-resume.md) |  | current |
+| [Phone view swipe between the main page and the chat (archived)](improvements/archive/phone-view-swipe.md) |  | done |
+| [`request_site` refuses the `_action` its published schema lists](improvements/archive/request-site-action-argument.md) |  | done |
+| [Run status flag and note shown after their run ended](improvements/archive/run-status-reset.md) |  | current |
+| [Session 42594818: release recovery friction (r18-r20)](improvements/archive/session-42594818-release-friction.md) |  | done |
+| [Tool friction from session 42594818 (chat header tap highlight)](improvements/archive/session-42594818-tool-friction.md) |  | done |
+| [Reading another session for a review](improvements/archive/session-review-reading.md) |  | current |
+| [Stale task base and the closed Components page](improvements/archive/stale-base-and-closed-gallery.md) |  | done |
+| [`task_list_write` refuses a section patch over an empty optional field](improvements/archive/task-list-empty-field.md) |  | done 2026-12-11 |
+| [Tool refusals read as "may or may not have taken effect"](improvements/archive/tool-refusals-read-as-unknown.md) |  | done |
+
+## improvements/roadmap/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Advanced widget: acting on the host site (roadmap)](improvements/roadmap/advanced-widget.md) |  | roadmap, not scheduled |
+| [Improvement reports: final design (roadmap)](improvements/roadmap/improvement-reports.md) |  | deferred |
+| [Schema-aware normalization of repeat-guard identity](improvements/roadmap/schema-aware-repeat-normalization.md) |  | proposed |
