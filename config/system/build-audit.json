@@ -1,0 +1,6 @@
+{
+  "_instructions": "Build audit auditor assignments. Each value is an agent id, or an empty string when that role is unassigned. When all three roles are empty the audit pipeline is off and builds behave as before. Pre-build auditor needs prebuild_audit; post-build and second auditors need postbuild_audit.",
+  "prebuild": "",
+  "postbuild": "",
+  "second": ""
+}

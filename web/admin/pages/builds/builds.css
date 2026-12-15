@@ -389,3 +389,9 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .build-hold-confirm input{font:inherit;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg);color:var(--fg-1)}
 #tab-builds .build-hold-buttons{display:flex;flex-wrap:wrap;gap:8px}
 @media (max-width:600px){#tab-builds .build-hold-buttons{flex-direction:column}#tab-builds .build-hold button{width:100%}}
+#tab-builds .build-auditors{max-width:750px;margin:18px auto 0}
+#tab-builds .build-auditors-title{margin:0 0 8px;font-size:.95rem}
+#tab-builds .build-auditors .ac-list{width:100%}
+#tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
+#tab-builds .build-auditors .ac-config-control{flex:0 1 auto;max-width:100%;min-width:0}
+#tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}

@@ -20,6 +20,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2–8.5 Planned |
 
 ## Roles
 
@@ -318,6 +319,36 @@ audit state and never gate deployment: `deployment_allowed`, `before_deploy` and
 builder-visible snapshot includes them as `shadow_controls`.
 
 Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
+
+## Phase 8 implementation
+
+### 8.1 Auditor assignments — Current
+
+The live setting `config/system/build-audit.json` holds the assigned agent id for each
+of the three auditor roles: `prebuild`, `postbuild` and `second`. An empty string means
+that role is unassigned; with all three empty the audit pipeline is off and builds
+behave as before. Its descriptors live in `config/system/build-audit.settings.json`
+(`build_audit.prebuild`, `build_audit.postbuild`, `build_audit.second`, type
+`agent_id`). The file saves through the admin configuration API
+(`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
+is `crates/modules/configuration/src/build_audit.rs`.
+
+Administrator → Builds shows an **Auditors** section with three dropdowns (Pre-build
+auditor, Post-build auditor, Second auditor (high tier)), each listing **None** and the
+signed-in user's current agents. A warning beside a choice names a missing ability
+(`prebuild_audit` for the pre-build role, `postbuild_audit` for the post-build and
+second roles); the second auditor also warns when its model family matches the
+post-build auditor's model family. The model family is derived from the model id as the
+first segment of the model name after any provider prefix (`gpt-6.3-astra` → `gpt`,
+`claude-opus-5-5` → `claude`). Warnings do not block saving. The page saves all three
+roles together in one digest-fenced request. Browser coverage lives in
+`web/admin/pages/builds/builds.browser.test.mjs` (desktop and phone widths, dark and
+light themes).
+
+### 8.2–8.5 Broker hooks, audit cards, feedback and the live run — Planned
+
+The broker does not yet read the auditor assignment or launch auditor sessions; the
+remaining wiring steps are planned.
 
 ## End-to-end demo audit
 
