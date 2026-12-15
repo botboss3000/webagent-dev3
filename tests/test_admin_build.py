@@ -295,6 +295,19 @@ class BuildTests(unittest.TestCase):
         Path(first["workspace_path"], "README.md").write_text("planned edit")
         self.assertEqual(self.call("v3_build_work", begin)["workspace_inputs_sha256"], status())
 
+    def test_finish_if_checked_requires_and_records_a_full_green_check(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        with self.assertRaisesRegex(ValueError,"finish --if-checked refused: this task has no check job"):
+            self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+                "expected_inputs_sha256":digest, "if_checked":True})
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        self.broker.jobs["check-ok"] = {"job_id":"check-ok", "operation":"check", "task_id":"plan-task", "check_task":"test",
+            "status":"completed", "created_at":time.time()-10, "inputs_sha256":digest, "rust_tests":{"status":"passed"}}
+        item["last_check_job_id"] = "check-ok"
+        receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+            "expected_inputs_sha256":digest, "if_checked":True})
+        self.assertEqual(self.broker.jobs[receipt["job_id"]]["check_evidence"]["job_id"], "check-ok")
     def test_preflight_reports_the_release_plan_finish_uses(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
         digest = self.plan_fixture()

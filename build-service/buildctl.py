@@ -771,6 +771,7 @@ def main():
     finish.add_argument("--expected", required=True, help="inputs_sha256 obtained from inputs")
     finish.add_argument("--sync-decision", choices=("synchronize", "proceed", "cancel"))
     finish.add_argument("--sync-digest", help="exact digest returned by preflight")
+    finish.add_argument("--if-checked", action="store_true", help="queue only when the latest full check passed for these inputs")
     preflight = commands.add_parser("preflight", help="read content-free checkout drift for a task")
     preflight.add_argument("task_id")
     preflight.add_argument("--offset", type=int, default=0)
@@ -1042,6 +1043,7 @@ def main():
             if args.sync_decision:
                 arguments["sync_decision"] = args.sync_decision
                 arguments["expected_sync_digest"] = args.sync_digest
+            if args.if_checked:arguments["if_checked"]=True
         if args.command == "preflight":
             arguments["offset"] = args.offset
         if args.command == "decide":

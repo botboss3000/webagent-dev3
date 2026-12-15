@@ -7285,7 +7285,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if "paths" in args and action != "begin":
@@ -8853,7 +8853,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
@@ -9347,11 +9347,13 @@ class Broker:
                             "released_scope_list": released["scopes"][:40],
                             "draft_preserved": bool(item.get("workspace_path"))}
                 # summary is refused: the begin summary is the release note.
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
                                      + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
                                      " the begin summary is the release note")
+                if "if_checked" in args and args["if_checked"] is not True:
+                    raise ValueError("if_checked must be true when sent")
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
@@ -9385,6 +9387,36 @@ class Broker:
                     current, _ = context_digest(task_blob)
                     if current != expected:
                         raise ValueError("stale work inputs")
+                    check_evidence = None
+                    if args.get("if_checked"):
+                        check_job = self.jobs.get(item.get("last_check_job_id") or "")
+                        def refused(detail, next_step):
+                            raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
+                        if not check_job:
+                            refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
+                        if check_job.get("status") != "completed":
+                            refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
+                                    "Wait for it or fix it, then run the check again for these inputs.")
+                        if check_job.get("inputs_sha256") != current:
+                            refused("the latest check ran on different inputs (" + str(check_job.get("inputs_sha256") or "none")[:12] + ").",
+                                    "Run check again on these inputs, then finish --if-checked.")
+                        if check_job.get("check_source") == "published" or check_job.get("probe"):
+                            refused("a published-source probe check is never release evidence.", "Run check on the task draft.")
+                        task_kind = check_job.get("check_task")
+                        if task_kind == "test":
+                            if (check_job.get("rust_tests") or {}).get("status") != "passed":
+                                refused("the latest check=test did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
+                        elif task_kind == "ui_test":
+                            ui = check_job.get("ui_test_result") or {}
+                            if ui.get("partial") or ui.get("probe"):
+                                refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
+                            if ui.get("status") not in {"passed", "passed_with_waivers"}:
+                                refused("the latest check=ui_test did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
+                        else:
+                            refused(str(task_kind or "this") + " check is not full suite evidence.", "Run check=test or a full check=ui_test, then finish --if-checked.")
+                        check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
+                                          "status": "passed", "inputs_sha256": current,
+                                          "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
@@ -9488,6 +9520,7 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    if check_evidence is not None:job["check_evidence"]=check_evidence
                     # A queued patch is an edit finish has not applied. Name it before closing so it is
                     # never dropped silently; keep it on the closed record for recovery.
                     queued_finish = item.get("queued_patch")
