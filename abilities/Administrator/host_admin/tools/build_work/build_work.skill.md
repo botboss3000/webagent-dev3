@@ -86,6 +86,10 @@ so do the step it was missing first:
 If a retry is still held as `possible_duplicate`, check the earlier call's result: repeat
 with `_repeat_of` only when it was refused and changed nothing.
 
+Finish every edit before you start a check. An edit made while a check runs changes
+the task inputs and makes that check stale; cancel the running check if you still need
+to edit.
+
 A full build takes about 25 minutes and fails late, so prove a Rust change first
 on the same unchanged input digest (from a fresh review, list or read):
 
@@ -99,8 +103,9 @@ on the same unchanged input digest (from a fresh review, list or read):
    replaceable implementation crates; never add a dependency to make it compile.
 3. check=test with test_filter (a test-name substring such as
    runtime::recovery) for each changed module's tests and any new test by name.
-   Without a filter the whole suite does not fit in 600 seconds. check=check
-   skips `#[cfg(test)]`, so a test-only change needs check=test.
+   An unfiltered check=test gets the release suite time limit and is still slower
+   than filtered checks. check=check skips `#[cfg(test)]`, so a test-only change
+   needs check=test.
 4. check=fmt and check=clippy. They report only on the Rust files your task
    changed; fmt never rewrites: it returns the rustfmt diff and ends by telling you to apply it with your own file_edit.
    clippy reports every warning in those files, including old ones: fix findings
