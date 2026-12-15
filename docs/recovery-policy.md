@@ -347,9 +347,10 @@ model's context or the chat transcript; the run simply runs again. The endpoint 
 uncertain run, another active run of the conversation, or a reply that had already started.
 
 **A consumed stop leaves the transcript.** While a stopped run's notice is the newest thing in
-the chat it shows as the card above. Once a later run exists (the user resumed, or sent a new
-message), the card leaves the transcript and the run's activity group carries the stop instead:
-a system row "Stopped — <the notice's public text>" inside the group, and no card between the
-messages. Model context never included notice rows; this only changes what the page draws.
+the chat it shows as the card above. Resuming the run deletes its notice row (the run is no
+longer stopped, so the notice no longer qualifies); sending a new message instead keeps the
+row but folds it into the run's activity group as a system row "Stopped — <the notice's
+public text>", with no card between the messages. Model context never included notice rows;
+this only changes what the page draws.
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.
