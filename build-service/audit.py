@@ -286,6 +286,133 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
+    def request_amendment(self, audit_id, found, why, alternatives, criteria=None):
+        """Record the builder's change request to the frozen intent record."""
+        row = self._audit(audit_id)
+        if not row["intent_version"]:
+            raise AuditError("request amendments after the intent record is frozen")
+        if row["state"] in ("complete", "stopped"):
+            raise AuditError("a finished or stopped audit cannot change its intent")
+        if not isinstance(found, str) or not found.strip():
+            raise AuditError("an amendment needs what was found")
+        if not isinstance(why, str) or not why.strip():
+            raise AuditError("an amendment needs why it is needed")
+        if (not isinstance(alternatives, list) or not 1 <= len(alternatives) <= 3
+                or any(not isinstance(item, str) or not item.strip() for item in alternatives)):
+            raise AuditError("an amendment needs 1-3 alternatives")
+        checked = _validate_criteria(criteria) if criteria is not None else None
+        record = "amd-" + uuid.uuid4().hex[:12]
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO amendments(id,audit_id,found,why,alternatives,criteria,status,"
+                "card_id,approver,reason,created_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (record, audit_id, found.strip(), why.strip(),
+                 _canonical([item.strip() for item in alternatives]),
+                 _canonical(checked) if checked is not None else None,
+                 "requested", None, None, None, now, None),
+            )
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
+        return self.amendment(record)
+
+    def amendment(self, amendment_id):
+        row = self._row("amendments", "id", amendment_id)
+        if row is None:
+            raise AuditError("unknown intent amendment")
+        return _amendment_view(row)
+
+    def amendments(self, audit_id):
+        rows = self.db.execute(
+            "SELECT * FROM amendments WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [_amendment_view(row) for row in rows]
+
+    def intent_versions(self, audit_id):
+        rows = self.db.execute(
+            "SELECT * FROM intent_versions WHERE audit_id=? ORDER BY version", (audit_id,)
+        )
+        return [
+            {"version": row["version"], "criteria": json.loads(row["criteria"]),
+             "approver": row["approver"], "reason": row["reason"],
+             "created_at": row["created_at"]}
+            for row in rows
+        ]
+
+    def _new_intent_version(self, audit_id, criteria, approver, reason):
+        checked = _validate_criteria(criteria)
+        number = self._audit(audit_id)["intent_version"] + 1
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO intent_versions(audit_id,version,criteria,approver,reason,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (audit_id, number, _canonical(checked), approver.strip(), reason.strip(), now),
+            )
+            self.db.execute(
+                "UPDATE audits SET intent_version=?,updated_at=? WHERE id=?",
+                (number, now, audit_id),
+            )
+        return checked
+
+    def decide_amendment(self, amendment_id, decision, approver, reason, criteria=None):
+        """Auditor or broker decides a change request: approve how-only, card the user, or reject."""
+        if decision not in ("approve", "user_card", "reject"):
+            raise AuditError("amendment decision must be approve, user_card or reject")
+        row = self._row("amendments", "id", amendment_id)
+        if row is None:
+            raise AuditError("unknown intent amendment")
+        if row["status"] != "requested":
+            raise AuditError("this intent amendment is already decided")
+        if not isinstance(approver, str) or not approver.strip():
+            raise AuditError("an amendment decision needs an approver")
+        if not isinstance(reason, str) or not reason.strip():
+            raise AuditError("an amendment decision needs a reason")
+        audit_id = row["audit_id"]
+        if decision == "reject":
+            with self.db:
+                self.db.execute(
+                    "UPDATE amendments SET status='rejected',approver=?,reason=?,decided_at=? "
+                    "WHERE id=?",
+                    (approver.strip(), reason.strip(), _now(), amendment_id),
+                )
+            return self.amendment(amendment_id)
+        proposed = criteria if criteria is not None else (
+            json.loads(row["criteria"]) if row["criteria"] else None
+        )
+        if proposed is None:
+            raise AuditError("this decision needs the proposed intent criteria")
+        checked = _validate_criteria(proposed)
+        if decision == "approve":
+            current = {item["id"]: item["text"] for item in self._version(audit_id)}
+            proposed_map = {item["id"]: item["text"] for item in checked}
+            changed = [cid for cid, text in current.items() if proposed_map.get(cid) != text]
+            added = [cid for cid in proposed_map if cid not in current]
+            if changed or added:
+                raise AuditError(
+                    "what-changes amendments need the user's decision; the auditor may approve "
+                    "how-only changes that keep every criterion"
+                )
+            self._new_intent_version(audit_id, checked, approver, reason)
+            with self.db:
+                self.db.execute(
+                    "UPDATE amendments SET status='approved',criteria=?,approver=?,reason=?,"
+                    "decided_at=? WHERE id=?",
+                    (_canonical(checked), approver.strip(), reason.strip(), _now(), amendment_id),
+                )
+            return self.amendment(amendment_id)
+        criterion = self._version(audit_id)[0]["id"]
+        card = self.open_card(
+            audit_id, criterion, "pre", ("Change the intent: " + row["why"])[:200],
+            ["Approve change", "Reject change"], batch="amendment",
+        )
+        with self.db:
+            self.db.execute(
+                "UPDATE amendments SET status='awaiting_user',criteria=?,card_id=?,approver=?,"
+                "reason=? WHERE id=?",
+                (_canonical(checked), card["id"], approver.strip(), reason.strip(), amendment_id),
+            )
+        return self.amendment(amendment_id)
+
     def start_build(self, audit_id):
         """Build starts only after the intent record is frozen."""
         row = self._audit(audit_id)
@@ -502,12 +629,38 @@ class AuditStore:
         if not choice and not text.strip():
             raise AuditError("choose an option or write an answer")
         outcome = _canonical({"choice": choice, "text": text.strip(), "user_id": user_id})
+        now = _now()
         with self.db:
             self.db.execute(
                 "UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE id=?",
-                (outcome, _now(), card_id),
+                (outcome, now, card_id),
             )
-            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (_now(), row["audit_id"]))
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, row["audit_id"]))
+            pending = self.db.execute(
+                "SELECT * FROM amendments WHERE card_id=? AND status='awaiting_user'", (card_id,)
+            ).fetchone()
+        if pending is not None:
+            approver = user_id if isinstance(user_id, str) and user_id.strip() else "user"
+            if choice == "Approve change" and pending["criteria"]:
+                reason = "user approved the change request on audit card " + card_id
+                if text.strip():
+                    reason += ": " + text.strip()
+                reason = reason[:500]
+                self._new_intent_version(
+                    row["audit_id"], json.loads(pending["criteria"]), approver, reason
+                )
+                status = "approved"
+            else:
+                reason = "user declined the change request on audit card " + card_id
+                if text.strip():
+                    reason += ": " + text.strip()
+                reason = reason[:500]
+                status = "rejected"
+            with self.db:
+                self.db.execute(
+                    "UPDATE amendments SET status=?,approver=?,reason=?,decided_at=? WHERE id=?",
+                    (status, approver, reason, _now(), pending["id"]),
+                )
         return self.card(card_id)
 
     def card(self, card_id):
@@ -553,8 +706,19 @@ class AuditStore:
             "postbuild_verdict": row["postbuild_verdict"],
             "rounds": json.loads(row["rounds"]),
             "auditors": self.auditors(audit_id), "evidence": self.evidence(audit_id),
+            "intent_versions": self.intent_versions(audit_id), "amendments": self.amendments(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
+
+
+def _amendment_view(row):
+    return {
+        "id": row["id"], "audit_id": row["audit_id"], "found": row["found"], "why": row["why"],
+        "alternatives": json.loads(row["alternatives"]),
+        "criteria": json.loads(row["criteria"]) if row["criteria"] else None,
+        "status": row["status"], "card_id": row["card_id"], "approver": row["approver"],
+        "reason": row["reason"], "created_at": row["created_at"], "decided_at": row["decided_at"],
+    }
 
 
 def _card_view(row):
@@ -679,7 +843,23 @@ CREATE TABLE IF NOT EXISTS evidence (
   checks TEXT,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS amendments (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  found TEXT NOT NULL,
+  why TEXT NOT NULL,
+  alternatives TEXT NOT NULL,
+  criteria TEXT,
+  status TEXT NOT NULL,
+  card_id TEXT,
+  approver TEXT,
+  reason TEXT,
+  created_at REAL NOT NULL,
+  decided_at REAL
+);
 CREATE INDEX IF NOT EXISTS audits_task ON audits(task_id);
+CREATE INDEX IF NOT EXISTS amendments_audit ON amendments(audit_id);
+CREATE INDEX IF NOT EXISTS amendments_card ON amendments(card_id);
 CREATE INDEX IF NOT EXISTS cards_audit ON cards(audit_id,status);
 CREATE INDEX IF NOT EXISTS evidence_audit ON evidence(audit_id,criterion);
 """

@@ -15,7 +15,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | --- | --- | --- |
 | 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current (released in task build-audit-phase1-state-machine) |
 | 2 | Post-build auditor agent and `postbuild_audit` ability | Current (released in task build-audit-phase2-postbuild-auditor) |
-| 3 | Intent record snapshot, freeze and amendment versions | Planned |
+| 3 | Intent record snapshot, freeze and amendment versions | Current (released in task build-audit-phase3-intent-amendments) |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Planned |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Planned |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Planned |
@@ -158,3 +158,32 @@ package has no application or broker access and is granted no write tools.
 
 Tests: `tests/test_build_audit.py` (`PostBuildTests`,
 `PostbuildAbilityPackageTests`).
+
+## Phase 3 implementation
+
+The intent record is versioned in `intent_versions`: every version stores its criteria,
+approver, reason and timestamp, and the audit points at the current version. The
+builder files a change request with `request_amendment(audit_id, found, why,
+alternatives, criteria)`: `found` and `why` are required text, `alternatives` is one
+to three non-empty strings, and the proposed criteria are validated like frozen
+criteria.
+
+`decide_amendment(amendment_id, decision, approver, reason, criteria)` records the
+decision with its approver and reason:
+
+- `approve` is the pre-build auditor's how-only path. It refuses any proposal that
+  changes or adds a criterion ("what-changes amendments need the user's decision")
+  and otherwise writes the next intent version (`v2`, ...).
+- `user_card` is the what-changes path: it opens a pre-stage audit card tied to the
+  first frozen criterion with the choices `Approve change` and `Reject change`.
+  Answering the card with `Approve change` writes the next intent version with the
+  user as approver; `Reject change` (or any other answer) rejects the request and
+  leaves the frozen version in place.
+- `reject` records an auditor or broker rejection; dropping a requirement to dodge
+  difficulty is rejected here.
+
+`intent_versions(audit_id)` lists all versions, `amendments(audit_id)` lists change
+requests, and `snapshot()` exposes both beside the audit record the broker stores with
+the task receipt.
+
+Tests: `tests/test_build_audit.py` (`AmendmentTests`).

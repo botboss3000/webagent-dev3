@@ -315,5 +315,114 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(unknown["output"]["error"], "unknown tool")
 
 
+class AmendmentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def intent(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def request(self, criteria=None):
+        return self.store.request_amendment(
+            self.aid, "The guide needs a heading", "Readers lose the thread",
+            ["Add a heading", "Split the guide", "Leave it"], criteria,
+        )
+
+    def test_amendment_needs_frozen_intent_found_why_and_one_to_three_alternatives(self):
+        with self.assertRaisesRegex(audit.AuditError, "after the intent record is frozen"):
+            self.request()
+        self.intent()
+        with self.assertRaisesRegex(audit.AuditError, "what was found"):
+            self.store.request_amendment(self.aid, " ", "why", ["a"])
+        with self.assertRaisesRegex(audit.AuditError, "why it is needed"):
+            self.store.request_amendment(self.aid, "found", "", ["a"])
+        with self.assertRaisesRegex(audit.AuditError, "1-3 alternatives"):
+            self.store.request_amendment(self.aid, "found", "why", [])
+        with self.assertRaisesRegex(audit.AuditError, "1-3 alternatives"):
+            self.store.request_amendment(self.aid, "found", "why", ["a", "b", "c", "d"])
+        self.assertEqual(self.store.amendments(self.aid), [])
+
+    def test_how_only_change_is_approved_by_the_auditor_as_v2_with_approver_and_reason(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write the guide"}]
+        request = self.request(proposal)
+        self.assertEqual(request["status"], "requested")
+        decided = self.store.decide_amendment(
+            request["id"], "approve", "prebuild-auditor", "how-only clarification", proposal
+        )
+        self.assertEqual(decided["status"], "approved")
+        self.assertEqual(decided["approver"], "prebuild-auditor")
+        versions = self.store.intent_versions(self.aid)
+        self.assertEqual([v["version"] for v in versions], [1, 2])
+        self.assertEqual(versions[1]["approver"], "prebuild-auditor")
+        self.assertEqual(versions[1]["reason"], "how-only clarification")
+        self.assertEqual(self.store.snapshot(self.aid)["intent_version"], 2)
+
+    def test_auditor_cannot_approve_a_what_changes_amendment(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        request = self.request(proposal)
+        with self.assertRaisesRegex(audit.AuditError, "what-changes amendments need the user's decision"):
+            self.store.decide_amendment(request["id"], "approve", "prebuild-auditor", "shorter", proposal)
+        self.assertEqual(self.store.amendment(request["id"])["status"], "requested")
+        self.assertEqual(len(self.store.intent_versions(self.aid)), 1)
+        added = [{"id": "guide", "text": "Write the guide"}, {"id": "index", "text": "Add an index"}]
+        with self.assertRaisesRegex(audit.AuditError, "what-changes amendments need the user's decision"):
+            self.store.decide_amendment(request["id"], "approve", "prebuild-auditor", "more", added)
+
+    def test_what_changes_goes_to_an_audit_card_and_the_user_answer_creates_the_version(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        request = self.request(proposal)
+        waiting = self.store.decide_amendment(
+            request["id"], "user_card", "prebuild-auditor", "changes what the user asked for"
+        )
+        self.assertEqual(waiting["status"], "awaiting_user")
+        card = self.store.card(waiting["card_id"])
+        self.assertEqual(card["criterion"], "guide")
+        self.assertEqual(card["choices"], ["Approve change", "Reject change"])
+        self.assertEqual(card["batch"], "amendment")
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], ["guide"])
+        with self.assertRaisesRegex(audit.AuditError, "already decided"):
+            self.store.decide_amendment(request["id"], "reject", "prebuild-auditor", "again")
+        self.store.answer_card(card["id"], {"choice": "Approve change", "text": "short is fine"}, "user-1")
+        decided = self.store.amendment(request["id"])
+        self.assertEqual(decided["status"], "approved")
+        self.assertEqual(decided["approver"], "user-1")
+        versions = self.store.intent_versions(self.aid)
+        self.assertEqual(versions[-1]["criteria"], proposal)
+        self.assertIn("user approved", versions[-1]["reason"])
+        self.assertEqual(self.store.snapshot(self.aid)["intent_version"], 2)
+
+    def test_user_rejection_and_auditor_rejection_leave_the_frozen_version_in_place(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        first = self.request(proposal)
+        waiting = self.store.decide_amendment(first["id"], "user_card", "prebuild-auditor", "what changes")
+        self.store.answer_card(waiting["card_id"], {"choice": "Reject change"}, "user-1")
+        self.assertEqual(self.store.amendment(first["id"])["status"], "rejected")
+        second = self.request(proposal)
+        rejected = self.store.decide_amendment(
+            second["id"], "reject", "prebuild-auditor",
+            "dropping a requirement to dodge difficulty",
+        )
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertIn("dodge difficulty", rejected["reason"])
+        self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
+        self.assertEqual(self.store.snapshot(self.aid)["criteria"],
+                         [{"id": "guide", "text": "Write the guide"}])
+
+
 if __name__ == "__main__":
     unittest.main()
