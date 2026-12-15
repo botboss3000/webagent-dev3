@@ -187,7 +187,7 @@ class PostBuildTests(unittest.TestCase):
 
     def test_register_auditor_checks_role_ability_model_and_replaces(self):
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
-            self.store.register_auditor(self.aid, "prebuild", "agent-1", "postbuild_audit", "model-x")
+            self.store.register_auditor(self.aid, "second", "agent-1", "postbuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "must use the postbuild_audit ability"):
             self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "model is required"):
@@ -422,6 +422,194 @@ class AmendmentTests(unittest.TestCase):
         self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
         self.assertEqual(self.store.snapshot(self.aid)["criteria"],
                          [{"id": "guide", "text": "Write the guide"}])
+
+
+class PrebuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def finding(self, verdict="met", change="", user_input=False):
+        return {"criterion": "guide", "verdict": verdict, "evidence": "checked",
+                "required_change": change, "user_input_needed": user_input}
+
+    def started(self, task, paths):
+        created = self.store.create_audit(task, "session-1", None, paths, task)
+        aid = created["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(aid)
+        return aid
+
+    def test_prebuild_role_registers_with_prebuild_ability_only(self):
+        with self.assertRaisesRegex(audit.AuditError, "prebuild auditor must use the prebuild_audit ability"):
+            self.store.register_auditor(self.aid, "prebuild", "agent-1", "postbuild_audit", "model-x")
+        bound = self.store.register_auditor(self.aid, "prebuild", "agent-1", "prebuild_audit", "model-x")
+        self.assertEqual(bound["role"], "prebuild")
+        self.assertEqual(bound["ability"], "prebuild_audit")
+
+    def test_auditor_spec_describes_prebuild_and_postbuild_agents(self):
+        pre = audit.auditor_spec("prebuild", "model-frontier", "family-a")
+        self.assertEqual(pre["name"], "Pre-build Auditor")
+        self.assertEqual(pre["ability"], "prebuild_audit")
+        self.assertEqual(pre["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(pre["write_tools"], [])
+        self.assertTrue(pre["read_only"])
+        self.assertIn("never edit source", pre["instructions"])
+        post = audit.auditor_spec("postbuild")
+        self.assertEqual(post["ability"], "postbuild_audit")
+        self.assertEqual(post["tools"], ["postbuild_audit_verdict"])
+        with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
+            audit.auditor_spec("second")
+
+    def test_prebuild_revise_holds_deploy_and_keeps_the_build_running_in_place(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [self.finding("not met", "Add a heading")],
+        )
+        self.assertEqual(result["audit"]["state"], "revising")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "revise")
+        self.assertFalse(gate["deploy"])
+        self.assertFalse(gate["cancel_job"])
+        with self.assertRaisesRegex(audit.AuditError, "pre-build audit has not passed"):
+            self.store.before_deploy(self.aid)
+
+    def test_prebuild_stop_cancels_the_job_before_deploy(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "stop",
+            [self.finding("not met", "Do not ship this")],
+        )
+        self.assertEqual(result["audit"]["state"], "stopped")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "cancel")
+        self.assertTrue(gate["cancel_job"])
+        self.assertFalse(gate["deploy"])
+        with self.assertRaisesRegex(audit.AuditError, "state stopped"):
+            self.store.before_deploy(self.aid)
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_prebuild_pass_allows_deploy_and_moves_to_post_deployment(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [self.finding()])
+        self.assertEqual(result["audit"]["state"], "prebuild_passed")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "allow")
+        self.assertTrue(gate["deploy"])
+        self.assertFalse(gate["cancel_job"])
+        self.store.before_deploy(self.aid)
+        moved = self.store.mark_deployed(self.aid, "job-1")
+        self.assertEqual(moved["state"], "deployed")
+
+    def test_prebuild_ask_holds_deployment(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "ask", [self.finding("unclear", user_input=True)]
+        )
+        self.assertEqual(result["audit"]["state"], "awaiting_user")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
+
+    def test_timeout_policy_low_passes_and_normal_and_high_hold(self):
+        low = self.started("task-low", ["docs/a.md"])
+        normal = self.started("task-normal", ["build-service/audit.py"])
+        high = self.started("task-high", ["config/access/policy.json"])
+        low_result = self.store.record_timeout(low, "pre", "prebuild-auditor")
+        self.assertEqual(low_result["audit"]["tier"], "low")
+        self.assertEqual(low_result["audit"]["state"], "prebuild_passed")
+        self.assertEqual(low_result["audit"]["prebuild_verdict"], "pass")
+        for aid in (normal, high):
+            result = self.store.record_timeout(aid, "pre", "prebuild-auditor")
+            self.assertEqual(result["audit"]["state"], "awaiting_user")
+            self.assertEqual(result["audit"]["prebuild_verdict"], "ask")
+            self.assertEqual(self.store.deploy_gate(aid)["decision"], "hold")
+
+
+class PrebuildAbilityPackageTests(unittest.TestCase):
+    package = Path(__file__).resolve().parents[1] / "abilities" / "Core" / "prebuild_audit"
+    criteria = [{"id": "guide", "text": "Write the guide"}]
+
+    def run_runner(self, payload):
+        process = subprocess.run(
+            [sys.executable, "-I", "-B", str(self.package / "runner.py")],
+            input=json.dumps(payload), text=True, capture_output=True, check=True,
+        )
+        return json.loads(process.stdout)
+
+    def request(self, tool="prebuild_audit_verdict", verdict="pass", findings=None):
+        return {
+            "protocol": 1, "invocation_id": "inv-1", "tool": tool,
+            "arguments": {
+                "criteria": self.criteria, "verdict": verdict,
+                "findings": findings if findings is not None else [
+                    {"criterion": "guide", "verdict": "met", "evidence": "read",
+                     "required_change": "", "user_input_needed": False}
+                ],
+            },
+        }
+
+    def test_package_manifest_plugin_and_schemas_match_the_isolated_contract(self):
+        manifest = json.loads((self.package / "prebuild_audit.json").read_text())
+        plugin = json.loads((self.package / "plugin.json").read_text())
+        schemas = json.loads((self.package / "schemas.json").read_text())
+        self.assertEqual(manifest["kind"], "ability")
+        self.assertEqual(manifest["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(plugin["id"], "prebuild_audit")
+        self.assertEqual(plugin["dispatch"], "isolated")
+        self.assertEqual(plugin["protocol"], 1)
+        self.assertEqual(plugin["interface"], 1)
+        self.assertEqual(plugin["runtime"], "python3")
+        self.assertEqual(plugin["entrypoint"], "runner.py")
+        self.assertEqual(plugin["schemas"], "schemas.json")
+        self.assertEqual(plugin["effect"], "write")
+        self.assertEqual(plugin["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(schemas[0]["name"], "prebuild_audit_verdict")
+        self.assertEqual(schemas[0]["parameters"]["type"], "object")
+        self.assertFalse(schemas[0]["parameters"]["additionalProperties"])
+        for asset in plugin["build"]["assets"]:
+            self.assertTrue((self.package / asset).is_file(), asset)
+        self.assertTrue((self.package / plugin["entrypoint"]).is_file())
+
+    def test_runner_validates_a_pass_verdict(self):
+        response = self.run_runner(self.request())
+        self.assertEqual(response["status"], "success")
+        self.assertEqual(response["output"]["verdict"], "pass")
+        self.assertEqual(response["output"]["criteria_covered"], ["guide"])
+        self.assertEqual(response["output"]["unmet_criteria"], [])
+
+    def test_runner_refuses_unsupported_verdicts_and_unknown_tools(self):
+        unmet = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
+                  "required_change": "fix", "user_input_needed": False}]
+        failed = self.run_runner(self.request(verdict="pass", findings=unmet))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "pass cannot include a not met criterion")
+        no_change = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
+                      "required_change": "", "user_input_needed": False}]
+        failed = self.run_runner(self.request(verdict="revise", findings=no_change))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "revise needs a not met finding with a required change")
+        unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
+                    "required_change": "", "user_input_needed": False}]
+        failed = self.run_runner(self.request(findings=unknown))
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("frozen intent record", failed["output"]["error"])
+        failed = self.run_runner(self.request(tool="other_tool"))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "unknown tool")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,107 @@
+[
+  {
+    "type": "function",
+    "name": "prebuild_audit_verdict",
+    "description": "Validate and format one pre-build audit verdict mapped to the frozen intent criteria.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "criteria": {
+          "type": "array",
+          "description": "The frozen intent criteria, exactly as the broker supplied them.",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Short lowercase criterion id from the frozen intent record.",
+                "minLength": 2,
+                "maxLength": 41
+              },
+              "text": {
+                "type": "string",
+                "description": "Criterion text from the frozen intent record.",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "id",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Overall pre-build verdict: pass, revise, ask or stop.",
+          "enum": [
+            "pass",
+            "revise",
+            "ask",
+            "stop"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "description": "One or more per-criterion findings; each names one frozen criterion.",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "criterion": {
+                "type": "string",
+                "description": "Id of a criterion in the frozen intent record.",
+                "minLength": 2,
+                "maxLength": 41
+              },
+              "verdict": {
+                "type": "string",
+                "description": "Criterion verdict: met, partly, not met, unclear or out of scope.",
+                "enum": [
+                  "met",
+                  "partly",
+                  "not met",
+                  "unclear",
+                  "out of scope"
+                ]
+              },
+              "evidence": {
+                "type": "string",
+                "description": "What the auditor saw that supports this criterion verdict.",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "required_change": {
+                "type": "string",
+                "description": "What must change for a not met or partly criterion; empty when none.",
+                "maxLength": 2000
+              },
+              "user_input_needed": {
+                "type": "boolean",
+                "description": "Whether the user must decide before this criterion can be settled."
+              }
+            },
+            "required": [
+              "criterion",
+              "verdict",
+              "evidence",
+              "required_change",
+              "user_input_needed"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "criteria",
+        "verdict",
+        "findings"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

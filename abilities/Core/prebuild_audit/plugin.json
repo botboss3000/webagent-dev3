@@ -1,0 +1,26 @@
+{
+  "id": "prebuild_audit",
+  "dispatch": "isolated",
+  "protocol": 1,
+  "interface": 1,
+  "runtime": "python3",
+  "entrypoint": "runner.py",
+  "schemas": "schemas.json",
+  "effect": "write",
+  "tools": [
+    "prebuild_audit_verdict"
+  ],
+  "build": {
+    "toolchain": "image-python3",
+    "inputs": [
+      "runner.py"
+    ],
+    "dependencies": [],
+    "flags": [],
+    "assets": [
+      "prebuild_audit.json",
+      "schemas.json",
+      "skills/prebuild_audit.skill.md"
+    ]
+  }
+}

@@ -16,7 +16,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current (released in task build-audit-phase1-state-machine) |
 | 2 | Post-build auditor agent and `postbuild_audit` ability | Current (released in task build-audit-phase2-postbuild-auditor) |
 | 3 | Intent record snapshot, freeze and amendment versions | Current (released in task build-audit-phase3-intent-amendments) |
-| 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Planned |
+| 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current (released in task build-audit-phase4-prebuild-auditor) |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Planned |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Planned |
 | 7 | Shadow deterministic controls | Planned |
@@ -187,3 +187,33 @@ requests, and `snapshot()` exposes both beside the audit record the broker store
 the task receipt.
 
 Tests: `tests/test_build_audit.py` (`AmendmentTests`).
+
+## Phase 4 implementation
+
+The pre-build role uses the separate `prebuild_audit` ability
+(`abilities/Core/prebuild_audit`, isolated protocol-1 Python package) with the single
+tool `prebuild_audit_verdict`. `auditor_spec("prebuild", model, family)` returns the
+Pre-build Auditor agent profile, prompt and read-only tool list; `register_auditor`
+accepts `prebuild` only with the `prebuild_audit` ability. The prompt tells the
+auditor to validate every criterion against the raw user request and that it may
+raise the tier, never lower it.
+
+`record_timeout(audit_id, stage, auditor)` applies the auditor timeout policy: a
+low-tier audit passes with an unclear finding; normal and high tiers hold in
+`awaiting_user`.
+
+`deploy_gate(audit_id)` is the broker's pre-deployment decision:
+
+- `prebuild_passed`: `allow` (`deploy: true`).
+- `stopped`: `cancel` (`cancel_job: true`), so the broker cancels the job before
+  deployment.
+- `revising`: `revise`, no deploy and no cancel; the compile finishes and is reused.
+- `awaiting_user` / `prebuild_hold`: `hold`.
+- every other state (before a pre-build verdict): `hold`.
+
+`before_deploy` still refuses every state except `prebuild_passed`, and
+`deployment_allowed` is unchanged. The optimistic build starts from `start_build`
+once intent is frozen while the pre-build auditor runs alongside.
+
+Tests: `tests/test_build_audit.py` (`PrebuildTests`,
+`PrebuildAbilityPackageTests`).

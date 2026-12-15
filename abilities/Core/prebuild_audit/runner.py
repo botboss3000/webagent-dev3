@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Validate a pre-build audit verdict mapped to the frozen intent criteria."""
+import json
+import re
+import sys
+
+CRITERION_VERDICTS = ("met", "partly", "not met", "unclear", "out of scope")
+VERDICTS = ("pass", "revise", "ask", "stop")
+TOOL = "prebuild_audit_verdict"
+MAX_REQUEST_BYTES = 1024 * 1024
+
+
+class Invalid(ValueError):
+    """The submitted verdict does not match the frozen criteria contract."""
+
+
+def _criteria(items):
+    if not isinstance(items, list) or not items:
+        raise Invalid("criteria must be a non-empty list")
+    seen = set()
+    output = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise Invalid("each criterion must be an object")
+        cid = item.get("id")
+        text = item.get("text")
+        if not isinstance(cid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", cid):
+            raise Invalid("criterion id must be a short lowercase slug")
+        if cid in seen:
+            raise Invalid("criterion ids must be unique")
+        seen.add(cid)
+        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+            raise Invalid("criterion text must be 1-500 characters")
+        output.append({"id": cid, "text": text.strip()})
+    return output
+
+
+def _findings(items, ids):
+    if not isinstance(items, list) or not items:
+        raise Invalid("a verdict needs at least one finding")
+    output = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise Invalid("each finding must be an object")
+        criterion = item.get("criterion")
+        if criterion not in ids:
+            raise Invalid("finding criterion must name a criterion in the frozen intent record")
+        status = item.get("verdict")
+        if status not in CRITERION_VERDICTS:
+            raise Invalid("finding verdict must be met, partly, not met, unclear or out of scope")
+        evidence = item.get("evidence")
+        change = item.get("required_change", "")
+        user_input = item.get("user_input_needed", False)
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise Invalid("a finding needs evidence")
+        if not isinstance(change, str):
+            raise Invalid("required_change must be text")
+        if not isinstance(user_input, bool):
+            raise Invalid("user_input_needed must be a boolean")
+        output.append({
+            "criterion": criterion, "verdict": status, "evidence": evidence.strip(),
+            "required_change": change.strip(), "user_input_needed": user_input,
+        })
+    return output
+
+
+def check(arguments):
+    """Return the canonical verdict payload or raise Invalid."""
+    if not isinstance(arguments, dict):
+        raise Invalid("arguments must be an object")
+    criteria = _criteria(arguments.get("criteria"))
+    verdict = arguments.get("verdict")
+    if verdict not in VERDICTS:
+        raise Invalid("verdict must be pass, revise, ask or stop")
+    findings = _findings(arguments.get("findings"), {item["id"] for item in criteria})
+    if verdict == "pass" and any(item["verdict"] == "not met" for item in findings):
+        raise Invalid("pass cannot include a not met criterion")
+    if verdict == "revise" and not any(
+        item["verdict"] == "not met" and item["required_change"] for item in findings
+    ):
+        raise Invalid("revise needs a not met finding with a required change")
+    covered = [
+        item["id"] for item in criteria
+        if any(row["criterion"] == item["id"] for row in findings)
+    ]
+    return {
+        "verdict": verdict, "findings": findings, "criteria_covered": covered,
+        "unmet_criteria": [row["criterion"] for row in findings if row["verdict"] == "not met"],
+    }
+
+
+def respond(request):
+    """Validate one protocol 1 request and return the JSON response object."""
+    if not isinstance(request, dict) or request.get("protocol") != 1:
+        raise Invalid("unsupported protocol")
+    invocation = request.get("invocation_id")
+    if not isinstance(invocation, str) or not invocation:
+        raise Invalid("invocation_id is required")
+
+    def reply(status, output):
+        return {"protocol": 1, "invocation_id": invocation, "status": status, "output": output}
+
+    if request.get("tool") != TOOL:
+        return reply("failed", {"error": "unknown tool"})
+    try:
+        return reply("success", check(request.get("arguments")))
+    except Invalid as error:
+        return reply("failed", {"error": str(error)})
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+    request = {}
+    if len(raw) <= MAX_REQUEST_BYTES:
+        try:
+            request = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            request = {}
+    try:
+        response = respond(request)
+    except Invalid as error:
+        invocation = request.get("invocation_id") if isinstance(request, dict) else None
+        response = {
+            "protocol": 1, "invocation_id": invocation,
+            "status": "failed", "output": {"error": str(error)},
+        }
+    sys.stdout.write(json.dumps(response, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

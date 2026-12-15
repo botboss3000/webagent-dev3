@@ -17,8 +17,20 @@ STATES = (
     "awaiting_user", "prebuild_hold", "stopped", "deployed", "postbuilding", "complete",
 )
 MAX_FIX_ROUNDS = 3
-AUDITOR_ROLES = ("postbuild",)
-AUDITOR_ABILITIES = {"postbuild": "postbuild_audit"}
+AUDITOR_ROLES = ("prebuild", "postbuild")
+AUDITOR_ABILITIES = {"prebuild": "prebuild_audit", "postbuild": "postbuild_audit"}
+PREBUILD_AUDITOR_INSTRUCTIONS = (
+    "You are the pre-build auditor for WebAgent v3. You read and judge only: never edit source, "
+    "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
+    "raw user request, the builder's task list and the frozen intent criteria before the change "
+    "is deployed. Validate every criterion against the raw user request; the raw request wins. "
+    "Judge whether the planned change and the build's verification steps will satisfy each "
+    "criterion. You may raise the starting tier with a reason, never lower it. Call "
+    "prebuild_audit_verdict with the criteria, your verdict (pass, revise, ask or stop) and "
+    "findings. Each finding names one criterion id and gives its verdict (met, partly, not met, "
+    "unclear or out of scope), evidence, required_change and user_input_needed. Never talk to "
+    "the builder and never relay card wording; the broker routes audit cards to the user."
+)
 POSTBUILD_AUDITOR_INSTRUCTIONS = (
     "You are the post-build auditor for WebAgent v3. You read and judge only: never edit source, "
     "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
@@ -588,6 +600,23 @@ class AuditStore:
                            ["Proceed on best guess", "Stop this change"])
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards}
 
+    def record_timeout(self, audit_id, stage, auditor):
+        """Apply the auditor timeout policy: low tier passes, normal and high hold for the user."""
+        row = self._audit(audit_id)
+        criteria = self._version(audit_id)
+        low = row["tier"] == "low"
+        findings = [{
+            "criterion": criteria[0]["id"], "verdict": "unclear",
+            "evidence": "auditor timed out; " + (
+                "low tier proceeds on the timeout policy" if low
+                else "normal or high tier holds the verdict"
+            ),
+            "required_change": "", "user_input_needed": not low,
+        }]
+        return self.record_verdict(
+            audit_id, stage, auditor, "pass" if low else "ask", findings, timed_out=True
+        )
+
     def open_card(self, audit_id, criterion, stage, question, choices, *, batch="stage"):
         """Queue a question visibly from the auditor, tied to one frozen criterion."""
         row = self._audit(audit_id)
@@ -678,6 +707,34 @@ class AuditStore:
         query += " ORDER BY created_at,id"
         return [_card_view(row) for row in self.db.execute(query, args)]
 
+    def deploy_gate(self, audit_id):
+        """Broker decision before deployment: allow, hold, revise in place or cancel the job."""
+        state = self._audit(audit_id)["state"]
+        if state == "prebuild_passed":
+            return {
+                "decision": "allow", "deploy": True, "cancel_job": False,
+                "reason": "pre-build audit passed",
+            }
+        if state == "stopped":
+            return {
+                "decision": "cancel", "deploy": False, "cancel_job": True,
+                "reason": "pre-build audit stopped the change before deployment",
+            }
+        if state == "revising":
+            return {
+                "decision": "revise", "deploy": False, "cancel_job": False,
+                "reason": "pre-build audit asked for changes; let the compile finish and reuse it",
+            }
+        if state in ("awaiting_user", "prebuild_hold"):
+            return {
+                "decision": "hold", "deploy": False, "cancel_job": False,
+                "reason": "pre-build audit is waiting for the user; deployment held",
+            }
+        return {
+            "decision": "hold", "deploy": False, "cancel_job": False,
+            "reason": "pre-build audit has not passed (state " + state + "); deployment held",
+        }
+
     def deployment_allowed(self, audit_id):
         """Deploy only after a pre-build pass; an open ask or revise holds it."""
         row = self._audit(audit_id)
@@ -748,17 +805,33 @@ def _evidence_view(row):
     }
 
 
+_AUDITOR_DETAILS = {
+    "prebuild": {
+        "name": "Pre-build Auditor",
+        "description": "Separate auditor agent that validates the frozen intent record and planned change before deployment.",
+        "instructions": PREBUILD_AUDITOR_INSTRUCTIONS,
+        "tools": ["prebuild_audit_verdict"],
+    },
+    "postbuild": {
+        "name": "Post-build Auditor",
+        "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
+        "instructions": POSTBUILD_AUDITOR_INSTRUCTIONS,
+        "tools": ["postbuild_audit_verdict"],
+    },
+}
+
+
 def auditor_spec(role, model=None, family=None):
     """Describe the separate auditor agent for a role: identity, prompt and read-only tools."""
     if role not in AUDITOR_ROLES:
         raise AuditError("unknown auditor role: " + str(role))
-    instructions = {"postbuild": POSTBUILD_AUDITOR_INSTRUCTIONS}[role]
+    details = _AUDITOR_DETAILS[role]
     return {
-        "role": role, "name": {"postbuild": "Post-build Auditor"}[role],
+        "role": role, "name": details["name"],
         "ability": AUDITOR_ABILITIES[role],
-        "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
-        "model": model, "family": family, "instructions": instructions,
-        "tools": ["postbuild_audit_verdict"], "write_tools": [],
+        "description": details["description"],
+        "model": model, "family": family, "instructions": details["instructions"],
+        "tools": list(details["tools"]), "write_tools": [],
         "read_only": True,
     }
 
