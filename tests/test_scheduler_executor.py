@@ -807,6 +807,66 @@ class FailedTestReportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError)as raised:worker.phase(job,phase,"test",None,None,[],"recipe")
         self.assertEqual(job["phase_timings"][0]["failed_tests"],["a::one"]);self.assertNotIn("failed_tests",job["phase_timings"][1])
         self.assertFalse(hasattr(raised.exception,"failed_tests"))
+    def test_published_base_verdict_phrases(self):
+        host=fixtures.host
+        self.assertEqual(host.rust_base_verdict_line({"status":"compared","published":{"commit":"abcdef123456"},"failed":["a::one"],"passed":[],"unknown":[]}),
+                         "also fails on published abcdef12: pre-existing, not caused by this task: a::one")
+        self.assertEqual(host.rust_base_verdict_line({"status":"compared","published":{"commit":"abcdef123456"},"failed":[],"passed":["a::one"],"unknown":[]}),
+                         "passes on published abcdef12: caused by this task: a::one")
+        self.assertIn("published-base result unavailable for: c::three",host.rust_base_verdict_line(
+            {"status":"compared","published":{"commit":"abcdef123456"},"failed":["a::one"],"passed":["b::two"],"unknown":["c::three"]}))
+        self.assertEqual(host.rust_base_verdict_line({"status":"unavailable","reason":"no artifacts"}),"")
+
+class PublishedBaseTestVerdictTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
+        self.state=self.root/"state";self.job_id=str(uuid.uuid4());folder=self.state/self.job_id;folder.mkdir(parents=True)
+        self.blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}","v3/config/embedded.json":"base value"})
+        self.digest=fixtures.host.context_digest(self.blob)[0];(folder/"base.tar").write_bytes(self.blob)
+        self.runner=types.SimpleNamespace(**{name:getattr(fixtures.host.Runner,name)for name in
+            ("execution_entries","execution_application_blob","execution_source_digest","execution_source_digest_blob")})
+        self.worker=module.Executor(self.runner,None,{"state_root":str(self.state)})
+        self.job={"job_id":self.job_id,"base_inputs_sha256":self.digest,"base_release":{"job_id":"base-job","commit":"abcdef123456"}}
+        self.manifest={"tests":[{"file":"tests/webagent_v3-0123456789abcdef","target_name":"webagent-v3","source_path":"/build/src/main.rs","kind":["bin"],"package_id":"x"}]}
+        self.calls=[]
+    def extract(self,root,blob):fixtures.host.release.extract(root,blob,fixtures.host.context_digest)
+    def phase(self,job,phase,kind,source,output,argv,recipe,timeout=3600):
+        self.calls.append((phase,recipe,argv))
+        if recipe=="engine:rust1.90:compile_test":return"compiled\n"
+        if recipe=="engine:rust1.90:base-compare":return self.response
+        raise AssertionError(recipe)
+    def run_compare(self,response):
+        self.response=response
+        root=self.state/"execution"/self.job_id
+        with unittest.mock.patch.object(self.worker,"cached_engine",return_value=(root/"fake-artifacts",{"job_id":"base-job"})), \
+             unittest.mock.patch.object(self.worker,"test_manifest",return_value=self.manifest), \
+             unittest.mock.patch.object(self.worker,"restore_test_support"), \
+             unittest.mock.patch.object(self.worker,"phase",side_effect=self.phase):
+            return self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
+    def test_cached_base_artifacts_rerun_only_failing_tests_and_classify(self):
+        failed=self.run_compare("BASE_TEST_FAILED mod::test\n")
+        self.assertEqual((failed["status"],failed["verdict"],failed["failed"],failed["passed"]),("compared","pre_existing",["mod::test"],[]))
+        self.assertEqual(failed["artifacts"],"cached")
+        passed=self.run_compare("BASE_TEST_PASSED mod::test\n")
+        self.assertEqual((passed["status"],passed["verdict"],passed["failed"],passed["passed"]),("compared","caused_by_task",[],["mod::test"]))
+        compare=[call for call in self.calls if call[1]=="engine:rust1.90:base-compare"]
+        self.assertEqual(len(compare),2);self.assertIn("--exact",compare[0][2][2]);self.assertIn("mod::test",compare[0][2])
+    def test_cache_miss_compiles_base_with_bounded_fallback_and_cleans_temp(self):
+        self.response=""
+        root=self.state/"execution"/self.job_id
+        self.phase_original=self.phase
+        def phase(*args):
+            result=self.phase_original(*args)
+            return "BASE_TEST_PASSED mod::test\n" if args[6]=="engine:rust1.90:base-compare" else result
+        with unittest.mock.patch.object(self.worker,"cached_engine",return_value=None), \
+             unittest.mock.patch.object(self.worker,"dependencies",return_value="offline\n"), \
+             unittest.mock.patch.object(self.worker,"retain_test_manifest",return_value=self.manifest), \
+             unittest.mock.patch.object(self.worker,"restore_test_support"), \
+             unittest.mock.patch.object(self.worker,"phase",side_effect=phase):
+            result=self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
+        self.assertEqual(result["verdict"],"caused_by_task");self.assertEqual(result["artifacts"],"compiled")
+        self.assertEqual([call[1] for call in self.calls],["engine:rust1.90:compile_test","engine:rust1.90:base-compare"])
+        self.assertFalse(any(p.name.startswith("published-base-")for p in root.iterdir()))
 
 class HostFocusedVerificationTests(unittest.TestCase):
     def setUp(self):

@@ -166,6 +166,10 @@ FAILED_TESTS_LIMIT=20
 FAILED_TEST_NAME_CHARS=200
 FAILURE_EXCERPT_CHARS=8000
 FAILURE_REASON_CHARS=1200
+BASE_TEST_COMPARE_LIMIT=10
+BASE_TEST_COMPILE_SECONDS=150
+BASE_TEST_RUN_SECONDS=90
+BASE_COMPILE_TEST_ARGV=["sh","-c","set -e\ncargo test --workspace --locked --offline --no-run --message-format=json-render-diagnostics > /output/test-artifacts.json\ncargo build --workspace --exclude webagent-v3 --locked --offline --bins --message-format=json-render-diagnostics >> /output/test-artifacts.json"]
 def test_failure_report(output):
     """failed_tests and failure_excerpt read from cargo test output; {} when it names no failed test.
 
@@ -2300,6 +2304,137 @@ class Executor:
         """Re-attest the deferred publication rebase before expensive work; optional on non-broker runners."""
         attest=getattr(self.runner,"attest_release_base",None)
         if attest is not None:attest(job,blob)
+    @staticmethod
+    def base_test_directory(application,row):
+        """The /build-relative package directory used to run a retained test executable."""
+        source=str(row.get("source_path")or"")
+        if not source.startswith("/build/"):return""
+        path=application/source.removeprefix("/build/")
+        for parent in [path.parent,*path.parents]:
+            if parent==application.parent:break
+            if (parent/"Cargo.toml").is_file():
+                try:relative=parent.relative_to(application)
+                except ValueError:return""
+                return""if relative.as_posix()=="."else relative.as_posix()
+        return""
+    BASE_TEST_SCRIPT=r'''set -u
+export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+mkdir -p /output/base-compare
+for b in /output/artifacts/tests/*; do
+  [ -x "$b" ] || continue
+  base=$(basename "$b")
+  "$b" --list > "/output/base-compare/$base.list" 2>/dev/null || true
+done
+for name in "$@"; do
+  found=0
+  for b in /output/artifacts/tests/*; do
+    [ -x "$b" ] || continue
+    base=$(basename "$b")
+    if grep -Fxq "$name: test" "/output/base-compare/$base.list"; then
+      found=1
+      dir=$(cat "/output/base-compare-dirs/$base" 2>/dev/null || true)
+      if [ -n "$dir" ]; then
+        (cd "/build/$dir" && "$b" --exact "$name" --test-threads=1) > "/output/base-compare/current.log" 2>&1
+      else
+        "$b" --exact "$name" --test-threads=1 > "/output/base-compare/current.log" 2>&1
+      fi
+      code=$?
+      if [ $code -eq 0 ] && grep -Fq "test $name ... ok" "/output/base-compare/current.log"; then
+        echo "BASE_TEST_PASSED $name"
+      else
+        echo "BASE_TEST_FAILED $name"
+      fi
+      break
+    fi
+  done
+  [ $found -eq 1 ] || echo "BASE_TEST_MISSING $name"
+done
+exit 0
+'''
+    def compare_failed_tests_to_base(self,job,failed_tests,root,extract):
+        """Best-effort bounded verdict for failing Rust tests against the published base snapshot.
+
+        Uses cached base test artifacts when present, otherwise a bounded base test compile. Any
+        missing evidence or timeout returns unavailable instead of changing the original failure."""
+        failed_tests=list(dict.fromkeys(failed_tests or []))[:BASE_TEST_COMPARE_LIMIT]
+        published=dict(job.get("base_release")or{})
+        result={"status":"unavailable","published":published,"tests":{},"reason":"published base comparison unavailable"}
+        def unavailable(reason):
+            result["status"]="unavailable";result["reason"]=reason[:300];return result
+        if not failed_tests:return unavailable("no failing Rust test names")
+        if job.get("revoked") or job.get("cancel_request"):return unavailable("job is revoked; base comparison skipped")
+        folder=Path(self.config["state_root"])/job["job_id"]
+        base_path=folder/"base.tar"
+        if not base_path.is_file():return unavailable("this job has no published base snapshot")
+        try:
+            base_blob=base_path.read_bytes()
+            base_digest=self.runner.execution_source_digest_blob(base_blob)
+        except Exception as error:
+            return unavailable("published base snapshot unreadable: "+str(error))
+        result["published"]["source_sha256"]=base_digest
+        if job.get("base_inputs_sha256")and base_digest!=job["base_inputs_sha256"]:
+            return unavailable("base snapshot digest differs from the admitted base")
+        temporary=root/("published-base-"+uuid.uuid4().hex)
+        base_source=temporary/"source";base_output=temporary/"output"
+        try:
+            base_app_blob=self.runner.execution_application_blob(base_blob)
+            temporary.mkdir(parents=True);base_output.mkdir(parents=True)
+            extract(base_source,base_app_blob)
+            base_application=base_source/"v3"
+            mode="stable"if job.get("release_mode")=="stable"else"dev"
+            artifacts=None;manifest=None
+            try:
+                cached=self.cached_engine(base_app_blob,base_output,mode)
+            except Exception:
+                cached=None
+            if cached:
+                artifacts,old=cached
+                manifest=self.test_manifest(artifacts)
+                self.restore_test_support(base_output,artifacts,manifest)
+                result["artifacts"]="cached";result["source_job_id"]=old.get("job_id")
+            else:
+                saved_dependency=job.get("dependency_cache")
+                try:
+                    self.dependencies(job,base_application,base_output,prepare=False,timeout=BASE_TEST_COMPILE_SECONDS)
+                    artifacts=base_output/"artifacts";artifacts.mkdir(parents=True,exist_ok=True)
+                    self.phase(job,"compile_test","engine",base_application,base_output,BASE_COMPILE_TEST_ARGV,
+                               "engine:rust1.90:compile_test",BASE_TEST_COMPILE_SECONDS)
+                    manifest=self.retain_test_manifest(base_output,artifacts)
+                    self.restore_test_support(base_output,artifacts,manifest)
+                    result["artifacts"]="compiled"
+                except Exception as error:
+                    return unavailable("published base test artifacts unavailable: "+(getattr(error,"log",None)or str(error))[:180])
+                finally:
+                    if saved_dependency is None:job.pop("dependency_cache",None)
+                    else:job["dependency_cache"]=saved_dependency
+            dirs=base_output/"base-compare-dirs";dirs.mkdir(parents=True,exist_ok=True)
+            for row in manifest.get("tests",[]):
+                file=str(row.get("file")or"")
+                if not file.startswith("tests/")or"/"in file.removeprefix("tests/"):continue
+                (dirs/file.removeprefix("tests/")).write_text(self.base_test_directory(base_application,row))
+            logs=self.phase(job,"test","test",base_application,base_output,
+                            ["sh","-c",self.BASE_TEST_SCRIPT,"base-compare",*failed_tests],
+                            "engine:rust1.90:base-compare",BASE_TEST_RUN_SECONDS)
+            outcomes={}
+            for line in logs.splitlines():
+                match=re.match(r"^BASE_TEST_(PASSED|FAILED|MISSING) (.+)$",line)
+                if match and match[2]in failed_tests:
+                    outcomes[match[2]]={"PASSED":"passed","FAILED":"failed","MISSING":"unknown"}[match[1]]
+            result["tests"]={name:outcomes.get(name,"unknown")for name in failed_tests}
+            passed=[name for name in failed_tests if result["tests"][name]=="passed"]
+            failed=[name for name in failed_tests if result["tests"][name]=="failed"]
+            unknown=[name for name in failed_tests if result["tests"][name]=="unknown"]
+            result["passed"]=passed;result["failed"]=failed;result["unknown"]=unknown
+            if not passed and not failed:return unavailable("failing tests were not found in published-base test executables")
+            if passed and not failed and not unknown:verdict="caused_by_task"
+            elif failed and not passed and not unknown:verdict="pre_existing"
+            else:verdict="mixed"
+            result.update(status="compared",verdict=verdict)
+            return result
+        except Exception as error:
+            return unavailable("base comparison failed: "+(getattr(error,"log",None)or str(error))[:220])
+        finally:
+            shutil.rmtree(temporary,ignore_errors=True)
     def engine(self,job,blob,extract,digest,defer_tests=False):
         """Compile/test once, retain input attestations and produce the complete existing image artifact set.
 
@@ -2546,6 +2681,13 @@ class Executor:
                 job["compile_kept"]={"decision":"kept_without_test_proof"}
             except Exception as error:
                 job["compile_kept"]={"decision":"not_kept","reason":str(error)[:200]}
+            try:
+                report=test_failure_report(getattr(test_failure,"log",None)or str(test_failure))
+                names=list(dict.fromkeys(getattr(test_failure,"failed_tests",None)or report.get("failed_tests")or[]))
+                job["rust_test_base"]=self.compare_failed_tests_to_base(job,names,root,extract)
+            except Exception as error:
+                job["rust_test_base"]={"status":"unavailable","tests":{},
+                    "reason":("base comparison error: "+str(error))[:300]}
             raise test_failure
         artifacts,dependencies=finish_compile()
         hashes=self.artifact_hashes(artifacts);self.retain_engine(job,blob,dependencies,hashes,logs)

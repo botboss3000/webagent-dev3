@@ -879,6 +879,24 @@ def dependency_miss_reason(error,changes):
     # The job keeps only the last 600 characters of a reason; a longer list is cut at its end.
     return text if len(text)<=600 else text[:597]+"..."
 
+def rust_base_verdict_line(result):
+    """The published-base verdict phrase for a failed Rust release test stage."""
+    if not isinstance(result,dict) or result.get("status")!="compared":return""
+    published=result.get("published")or{}
+    commit=published.get("commit")
+    if isinstance(commit,str)and commit:label=commit[:8]
+    elif isinstance(published.get("job_id"),str)and published["job_id"]:label="release "+published["job_id"][:8]
+    elif isinstance(published.get("source_sha256"),str)and published["source_sha256"]:label="base "+published["source_sha256"][:12]
+    else:label="the published base"
+    passed=[str(name)for name in result.get("passed")or[]]
+    failed=[str(name)for name in result.get("failed")or[]]
+    unknown=[str(name)for name in result.get("unknown")or[]]
+    pieces=[]
+    if failed:pieces.append("also fails on published "+label+": pre-existing, not caused by this task: "+", ".join(failed[:5]))
+    if passed:pieces.append("passes on published "+label+": caused by this task: "+", ".join(passed[:5]))
+    if unknown:pieces.append("published-base result unavailable for: "+", ".join(unknown[:5]))
+    return "; ".join(pieces)
+
 def failure_fields(error,limit=5):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
@@ -4942,6 +4960,20 @@ class Broker:
                 best = key if best is None or key > best else best
         return best[1] if best else None
 
+    def _published_release_identity(self):
+        """The published release's job ID and commit when known, captured when a release is admitted."""
+        best = None
+        selected = None
+        for job in self.jobs.values():
+            if job.get("isolated") and (job["status"] == "completed" or job.get("operator_adopted_at")):
+                key = (job.get("finished_at", job.get("created_at")), job["job_id"])
+                if best is None or key > best:
+                    best, selected = key, job
+        if selected is None:
+            return {}
+        commit = (selected.get("rebuild_closeout") or {}).get("commit") or selected.get("commit")
+        return {"job_id": selected["job_id"], **({"commit": commit} if commit else {})}
+
     # Queued patches (2026-11-23). A blocked source apply stores its patch on the waiting task. After
     # each release the broker dry-runs it against the new source and leaves a board note on the task
     # once it stops fitting; a new apply from the task replaces it without losing the queue place
@@ -5893,7 +5925,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -9504,7 +9536,8 @@ class Broker:
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",
                            "lease_until": max(lease_until, time.time() + 4 * 3600),
-                           "access_fingerprint": fingerprint, "revoked": False}
+                           "access_fingerprint": fingerprint, "revoked": False,
+                           "base_release": self._published_release_identity()}
                     if decision == "proceed":
                         job["sync_ack_digest"] = report["digest"]
                     job["synchronization"] = report
@@ -10221,6 +10254,10 @@ class Broker:
                 job["reason"] = scrub(str(error), self.runner.secrets)
                 job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
                            for key, value in failure_fields(error).items()})
+                base_line = scrub(rust_base_verdict_line(job.get("rust_test_base")), self.runner.secrets)
+                if base_line:
+                    current = job.get("failure_line") or ""
+                    job["failure_line"] = (base_line + (" | " + current if current else ""))[:1600]
                 if getattr(error, "log", None):
                     job["log"] = scrub(job.get("log", "") + error.log, self.runner.secrets)[-MAX_LOG:]
                 job["finished_at"] = time.time()
