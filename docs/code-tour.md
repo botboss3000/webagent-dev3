@@ -1,3 +1,8 @@
+---
+status: living
+summary: Plain-language architecture tour
+---
+
 # A plain-language tour of WebAgent v3
 
 Agent ability access follows `src/api/ability_admin.rs` into the selected agent's
@@ -552,4 +557,4 @@ Recovery reconstructs ephemeral calls and does not persist credential-bearing
 typestate values. Typestate does not prevent concurrent database writes or
 guarantee exactly-once remote effects.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

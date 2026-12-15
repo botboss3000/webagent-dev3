@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Host-side build/prune/opt-in procedures
+---
+
 # V3 Build runbook (operator material)
 
 Host- and broker-side material for operators and for tasks that explicitly call for host or broker work. In-app agents use Codebase Admin's `build_work` guidance instead.
@@ -149,4 +154,4 @@ excluded. Job JSON receipts and task metadata remain, including original uncerta
 status; clearance is not a build replay or outcome rewrite. Reminder review alone
 does not authorize deletion. No live database or session workspace is eligible.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

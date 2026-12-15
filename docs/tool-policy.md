@@ -1,3 +1,8 @@
+---
+status: living
+summary: Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design)
+---
+
 # Tool policy: how a tool call is decided
 
 One place for the whole path a tool call takes, from the model's tool list to execution.
@@ -182,7 +187,7 @@ to a fraction of the viewport. Read-only actions of write tools (`build_work` st
 reviews, `host_admin` `check`/`status`) are not held. Calls that would ask wait for the
 user's approval card; after an approval the step runs again and passes every check a
 second time. Schema-aware normalization beyond these representation-independent rules is
-planned in `docs/improvements/roadmap/schema-aware-repeat-normalization.md`.
+planned in `docs/roadmap/schema-aware-repeat-normalization.md`.
 
 A native tool that refuses its arguments before changing anything says so: an error message
 starting with `invalid_arguments:` or `missing_argument:` becomes a `rejected` result with

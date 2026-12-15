@@ -1,3 +1,8 @@
+---
+status: living
+summary: Failure classes, retries, bridge/approval timers
+---
+
 # Recovery policy
 
 What WebAgent v3 does when a model call fails, when a bridge model's client is offline, when a
@@ -347,4 +352,4 @@ message), the card leaves the transcript and the run's activity group carries th
 a system row "Stopped — <the notice's public text>" inside the group, and no card between the
 messages. Model context never included notice rows; this only changes what the page draws.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

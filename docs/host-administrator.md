@@ -1,3 +1,8 @@
+---
+status: living (cite security-spec IDs)
+summary: Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer
+---
+
 # Host administrator specification
 
 Scope: what in-app agents and operators can do to the development host `ar-server`
@@ -250,4 +255,4 @@ operator with root reverts with Git); no service reverts `/etc` automatically.
 Changes to host control cite these IDs in their broker task summary and update this file and
 the security spec in the same patch (security spec section 5).
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

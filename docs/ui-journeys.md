@@ -1,3 +1,8 @@
+---
+status: living (route registry)
+summary: UI routes and acceptance journeys
+---
+
 # WebAgent v3 UI journeys
 
 - Incoming-message manager: /app?tab=agents&agent=<authorized-agent-id>&agentView=identity. Verify row-click and keyboard expansion, a separate On/Off switch, Acceptance prompt saving while off, administrator-only edits, System-model requirement and save/reload persistence. In a disposable conversation, submit an accepted and rejected message; verify review badges after reload, exactly one accepted run, no rejected run and no rejected content in later agent context.
@@ -181,4 +186,4 @@ container configuration provenance. Reference functions remain pending in
 
 - Controlled Builds: /app?tab=builds. Verify unfinished ownership remains visible after receipt filtering/dismissal; resource cards show measured RAM/swap/CPU and eligible compiler controls. Check stale revision feedback, explicit intervention, reload persistence, administrator/CSRF restrictions and takeover preview/reason. An owner must record acceptance and explicitly complete before a waiter acquires fresh published source.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

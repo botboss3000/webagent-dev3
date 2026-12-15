@@ -1,3 +1,8 @@
+---
+status: design
+summary: Background-issue capture design (plus function inventory)
+---
+
 # Background issue diagnostics and toast recovery
 
 Implementation: release `9c003595-0cf5-48e4-ab89-1fecaf829b1f`, commit `4be90db6dd22f0177bf11df6f54289b74fec4ead`.
@@ -504,4 +509,4 @@ Configuration assessments distinguish actual JSON consumers from protocol, ident
 accessibility and deterministic-fixture invariants; missing settings are opportunities,
 not an assertion that diagnostics configuration controls every function in a touched file.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

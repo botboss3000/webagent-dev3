@@ -1,3 +1,8 @@
+---
+status: living (cite requirement IDs)
+summary: Security requirements with IDs, threat model, accepted risks
+---
+
 # WebAgent v3 security specification
 
 Status: living document, started 2026-11-20 from the app security audit.
@@ -359,4 +364,4 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   root LVM volume group has no free space for snapshots, and `packages_upgrade` keeps its saved
   package list as the only undo for package versions.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

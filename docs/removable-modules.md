@@ -1,3 +1,8 @@
+---
+status: product
+summary: Removable module lifecycle
+---
+
 # Optional service modules
 
 Automation and Outbound Notifications are independent executable packages. Their
@@ -56,4 +61,4 @@ Unported source/channel/scheduler/clone/device implementations are reported
 unavailable. Their versioned adapter contracts do not establish live support.
 The ability remains partial until the applicable authenticated acceptance passes.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

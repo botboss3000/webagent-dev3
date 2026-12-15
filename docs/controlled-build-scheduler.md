@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Build scheduler actions and policy
+---
+
 # Controlled V3 builds and source ownership
 
 The protected broker separates source ownership, attributable execution and short serialized publication. Independent isolated ability packages can compile in parallel; the monolithic engine and its actual compiler inputs remain one component. Core image builds share an engine artifact component even when a task edits only packaging or broker code. Standalone checks use their own `engine-check` component and `execution:rust-check` token, so one check runs beside one release under the same memory and CPU admission. No manifest may hide a compiled dependency.
@@ -38,4 +43,4 @@ Publication retains synchronization checks, dependency-aware rebasing, live auth
 
 Acceptance must cover concurrent unrelated compilation, same-component serialization, corrections before completion, fresh queued baselines, duplicate requests, handoff fencing, orphan/restart recovery, resource controls, source-write confinement and authenticated Builds journeys. Retained test and release receipts provide evidence; this document alone is not deployment evidence.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

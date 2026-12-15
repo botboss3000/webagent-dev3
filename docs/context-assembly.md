@@ -1,3 +1,8 @@
+---
+status: living
+summary: What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup
+---
+
 # Live model-call context
 
 Sister spec: [compaction.md](compaction.md) covers model limits (the ceiling), folds,
@@ -392,4 +397,4 @@ the original result transaction, scoped to session/run/step. Authenticated priva
 activity shows it beside the output; public chat is not hydrated from it, and old history
 is not backfilled.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

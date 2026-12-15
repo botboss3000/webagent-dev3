@@ -1,3 +1,8 @@
+---
+status: product
+summary: Diagnostics native package model
+---
+
 # Native Diagnostics package
 
 Diagnostics follows the trusted native package model of Codebase Admin. Its five public tools and existing internal aliases retain core Rust schemas and authority. Generic isolated packages never receive browser credentials. The native worker bridge alone forwards trusted current-session metadata over private stdin; package argv/environment/results contain no cookie.
@@ -8,4 +13,4 @@ The initial worker/native-loader/provisioning integration needs an engine releas
 
 Startup, authentication, capacity, invalid requests, backend failure and transport interruption use bounded error_kind values. Raw exceptions, cookie data and unrestricted driver logs are never published. Screenshot/recording formats and authenticated artifact routes are unchanged.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

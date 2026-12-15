@@ -1,3 +1,8 @@
+---
+status: living
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes
+---
+
 # Issue Reporting
 
 Status: living · Last updated: 2026-12-14

@@ -1,3 +1,8 @@
+---
+status: living
+summary: Which model serves each kind of call, backups, pinning, Claude API wire format
+---
+
 # Model assignment
 
 Which model serves each kind of model call, its backups, and when a choice is pinned or
@@ -156,4 +161,4 @@ caching of the history, so each step reads the previous one's prefix from cache.
 and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
 replayed into later calls.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

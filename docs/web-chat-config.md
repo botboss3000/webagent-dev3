@@ -1,3 +1,8 @@
+---
+status: living (surface layer released)
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), and the composer's notices strip and staged files, and the phone card's clipped corners following the composer pill
+---
+
 # Web chat appearance and configuration
 
 How the `web/` chat surface is styled and configured: one surface schema, shared style

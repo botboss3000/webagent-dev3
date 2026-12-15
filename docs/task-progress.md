@@ -1,3 +1,8 @@
+---
+status: living
+summary: Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings
+---
+
 # Task progress
 
 The Task Progress ability keeps one task list per chat session. It shows the user, in the

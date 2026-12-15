@@ -1,3 +1,8 @@
+---
+status: spec
+summary: Main chat / main notes settings, one per user per agent
+---
+
 # Main Chat and Main Notes
 
 Main Chat is the permanent private coordination conversation. Main Notes is a
@@ -250,4 +255,4 @@ review. Final maintenance status must come from the current source/index binding
 and named review records, not this prose. The maintained execution tour is the
 control project's local docs/code-tour.md; do not update the historical server copy.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

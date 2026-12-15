@@ -1,3 +1,8 @@
+---
+status: living
+summary: How a tool or chat message is sent, stopped, undone or forked
+---
+
 <!-- doc-sources
 verified: 2026-12-05
 anchors: sending, stop, stop-and-undo, after-stop, undo, fork, cache, task-list

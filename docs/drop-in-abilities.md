@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Plugin/ability package contract, publication lane
+---
+
 # Drop-in abilities and live publication
 
 The Rust engine discovers validated immutable catalogs at request/model-call
@@ -263,4 +268,4 @@ without replacing API/loop/gate. External event adapters, clone runners and
 device execution remain unavailable. This section documents the candidate
 contract; release receipts and live acceptance establish installation status.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

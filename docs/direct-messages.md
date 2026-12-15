@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Direct-message contract (limits, 409 reuse)
+---
+
 # Single-call first-message API
 
 POST /api/v3/messages uses existing user cookie authentication and X-CSRF-Token.
@@ -32,4 +37,4 @@ review, atomic rollback, admission failures, attachment provenance, route auth/C
 and two-step regression. Release uses the protected development broker's locked
 suite and build, then live authenticated session/run/outbox acceptance.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

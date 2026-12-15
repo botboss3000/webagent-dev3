@@ -42,7 +42,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [shell-edge-swipe-test](shell-edge-swipe-test.md) | Phone edge-swipe browser test fails though feature works | failing test | open |
 | [context-panel-follow-ups](context-panel-follow-ups.md) | Context panel totals, fades and test gaps | bug, accessibility, test coverage | partly done |
 | [session-context-rings](session-context-rings.md) | Per-session context usage in session rows | feature, performance | design |
-| [roadmap/advanced-widget](roadmap/advanced-widget.md) | Widget acting on the host site via named actions | feature, security | roadmap |
+| [advanced-widget](../roadmap/advanced-widget.md) | Widget acting on the host site via named actions | feature, security | roadmap |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Friction review for non-admins and related gaps | feature, bug | partly done |
 | [loop-gate-stall](loop-gate-stall.md) | Loop hangs on its process-wide gate until the watchdog restarts it | bug, availability | partly done |
 | [notice-delivery-stall](notice-delivery-stall.md) | Background notice stalled the loop dispatcher | bug, availability | open |
@@ -56,7 +56,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [session-f756e50f-tool-friction](session-f756e50f-tool-friction.md) | Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in | workflow friction, token cost | open |
 | [session-18730e5f-tool-friction](session-18730e5f-tool-friction.md) | Ambiguous publish refusal; wrong write hints; 20 KB `load_skill`; no search over a stored result | workflow friction, token cost | open |
 | [session-9b12309b-tool-friction](session-9b12309b-tool-friction.md) | `not_run` for a call that ran; edits staling running checks; digest-less refusal; empty filtered search; clipped match lines; paged reads; models catalog fixture | workflow friction, token cost | open |
-| [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
-| [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
+| [improvement-reports](../roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
+| [schema-aware-repeat-normalization](../roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
 Back to the [documentation index](../index.md).

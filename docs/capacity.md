@@ -1,3 +1,8 @@
+---
+status: living (maintained by codebase_admin skill)
+summary: Server capacity limits and how to choose values
+---
+
 # Capacity: how the server's processors, memory and run limits are shared
 
 This page explains what limits how much work one WebAgent server can do, every setting that
@@ -460,4 +465,4 @@ stopped, parked or in recovery, now going again).
 Worker machines (a second machine taking browser work, commands, voice or local models, and
 possibly loops) are planned and not built. Today everything above runs on one machine.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

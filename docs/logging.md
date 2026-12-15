@@ -1,3 +1,8 @@
+---
+status: living
+summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output
+---
+
 # Logging
 
 What the app writes to its container logs, how each kind of line is switched on and off, and

@@ -1,3 +1,8 @@
+---
+status: living
+summary: Record ownership, workflow checks, storage
+---
+
 # V3 workflow and storage decision (Phase 0)
 
 Status: accepted for the in-process v3 foundation. Scope: the current administrator
@@ -501,4 +506,4 @@ lifecycle and route. Agent-origin input does not supply fresh human intent. See
 [Native session messaging](session-messaging.md) for contracts, function boundaries,
 retention/deletion behavior and the exact verified release.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

@@ -1,3 +1,8 @@
+---
+status: living
+summary: Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity, including the composer's progress control
+---
+
 # Live session activity
 
 How the chat UI decides that a session is working, and which elements show it. Every
