@@ -5197,7 +5197,7 @@ class Broker:
         job["synchronization"] = report
         # Drift in files this release does not change never pauses it; the report still lists it.
         if report["affected"] and job.get("sync_ack_digest") != report["digest"]:
-            job.update(status="needs_decision", phase="checking_checkout",
+            job.update(status="needs_decision", phase="checking_checkout", synchronization_at=time.time(),
                        reason="Checkout differs from the deployed release in files this release changes; choose synchronize, proceed or cancel")
             self._save(job)
             return False
@@ -5833,6 +5833,15 @@ class Broker:
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
+        if job.get("status") == "needs_decision" and isinstance(job.get("synchronization"), dict):
+            # A paused drift report was taken earlier; decide recomputes it and refuses a
+            # stale digest. Name when it was taken instead of presenting it as current.
+            view["paused_decision"] = {
+                "taken_at": job.get("synchronization_at"),
+                "may_be_stale": True,
+                "current_digest_needed": job["synchronization"].get("digest"),
+                "next": "Send build_work action=decide sync_decision=proceed with expected_sync_digest; "
+                        "a stale digest returns the freshly computed report rather than resuming."}
         # Flaky tests stay visible: a test that passed only on its re-run, with how often that happened lately.
         rerun = rerun_report(job, self.jobs.values())
         if rerun:
@@ -6440,9 +6449,18 @@ class Broker:
 
     # The refusal for reconciling while a release runs: names the running job(s) and the next call.
     def _queue_busy_error(self):
-        running = ", ".join(j for j in (self.active, self.active_ui) if j)
-        return ValueError("release queue must be idle: release job %s is running; build_work action=wait with that job_id, "
-                          "then reconcile again" % running)
+        running = [job_id for job_id in (self.active, self.active_ui) if job_id]
+        owners = []
+        for job_id in running:
+            job = self.jobs.get(job_id) or {}
+            item = self.work.get(job.get("ownership_id")) or next(
+                (task for task in self.work.values() if task.get("job_id") == job_id), {})
+            owners.append("%s (task %s, session \"%s\")" % (
+                job_id, item.get("task_id") or job.get("task_id") or "unknown",
+                task_session(item) or "unknown"))
+        return ValueError("release queue must be idle: release job %s is running; build_work action=wait with that job_id "
+                          "returns at its end, then reconcile again"
+                          % ", ".join(owners or running or ["unknown"]))
 
     def _mark_not_installed(self, job_id):
         """Close an uncertain hot UI release whose assets never went live, so the queue resumes.
@@ -8897,7 +8915,11 @@ class Broker:
                         deadline, fingerprint = self._incoming_lease(trusted)
                         if job.get("revoked") or job.get("access_fingerprint") != fingerprint:
                             raise PermissionError("Deployment authorization changed")
-                        job.update(status="queued", phase="waiting", sync_ack_digest=report["digest"], lease_until=deadline, synchronization=report, sync_resume=True)
+                        # The proceed path needs the same four-hour host lease as a normal finish;
+                        # an app caller's short incoming lease otherwise expires mid-release.
+                        job.update(status="queued", phase="waiting", sync_ack_digest=report["digest"],
+                                   lease_until=max(deadline, time.time() + 4 * 3600),
+                                   synchronization=report, sync_resume=True)
                     else:
                         raise ValueError("Choose synchronize, proceed or cancel")
                     self._save(job)
@@ -9179,6 +9201,11 @@ class Broker:
                     # Repeat finish is idempotent, but it must not read as a success when the
                     # latest release failed or is still running: report the job's own truth.
                     job = self.jobs.get(job_id, {})
+                    if job.get("status") == "needs_decision":
+                        return {"task_id": task_id, "status": "needs_decision", "job_id": job_id,
+                                "synchronization": job.get("synchronization"), "promoted": False,
+                                "next": "The release is paused before any effect. Use build_work action=decide "
+                                        "with sync_decision and expected_sync_digest from this report; finish does not resume it."}
                     return {"task_id": task_id, "status": "closed", "job_id": job_id,
                             "job_status": job.get("status"), "promoted": self._job_promoted(job),
                             "open_count": len(self._open_work()),

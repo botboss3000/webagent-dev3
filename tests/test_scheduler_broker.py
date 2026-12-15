@@ -1035,6 +1035,7 @@ class QueueHoldTests(unittest.TestCase):
     def setUp(self):SchedulerBrokerTests.setUp(self)
     def tearDown(self):SchedulerBrokerTests.tearDown(self)
     def call(self,*args):return SchedulerBrokerTests.call(self,*args)
+    begin=SchedulerBrokerTests.begin
     def hold(self,workspace=None):
         """A build_deploy that went live and ended uncertain, plus a non-isolated queued job behind it."""
         now=time.time();uncertain={"job_id":"held-release","status":"uncertain","isolated":True,"effects_started":True,
@@ -1047,6 +1048,19 @@ class QueueHoldTests(unittest.TestCase):
         self.workspace=workspace or self.workspace
         self.trusted={"user_id":"admin-user"if administrator else"member-user","session_id":self.workspace,
             "administrator":administrator,**({"lease_until":time.time()+120,"access_fingerprint":"f"*64}if lease else{})}
+    def test_reconcile_busy_refusal_names_the_owning_task_and_session(self):
+        item=self.begin("busy-reconcile-task")
+        item["provenance"]={"origin":"operator","session_name":"Broker roadmap build"}
+        self.broker.jobs["busy-release"]={"job_id":"busy-release","ownership_id":item["key"],
+            "task_id":item["task_id"],"status":"running","operation":"build_deploy"}
+        self.broker.active="busy-release"
+        try:
+            text=str(self.broker._queue_busy_error())
+            self.assertRegex(text,"busy-reconcile-task.*Broker roadmap build")
+            self.assertIn("action=wait with that job_id",text)
+        finally:
+            self.broker.active=None
+            self.broker.jobs.pop("busy-release",None)
     def test_queued_jobs_name_the_holding_release_until_it_is_adopted(self):
         uncertain,queued=self.hold()
         self.broker._start_next()

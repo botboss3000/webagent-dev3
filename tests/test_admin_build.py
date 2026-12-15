@@ -520,6 +520,12 @@ class BuildTests(unittest.TestCase):
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual("needs_decision",job["status"])
         self.assertFalse(self.runner.calls)
+        again = self.call("v3_build_work",dict(action="finish",task_id="sync-task",expected_inputs_sha256=digest))
+        self.assertEqual("needs_decision",again["status"])
+        self.assertIn("action=decide",again["next"])
+        paused = self.broker._view(job)["paused_decision"]
+        self.assertTrue(paused["may_be_stale"])
+        self.assertIsInstance(paused["taken_at"],float)
         report = self.call("v3_build_work",dict(action="preflight",task_id="sync-task"))["synchronization"]
         stale = self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",expected_sync_digest="0"*64))
         self.assertEqual("needs_decision",stale["status"])
@@ -527,6 +533,7 @@ class BuildTests(unittest.TestCase):
         report = self.call("v3_build_work",dict(action="preflight",task_id="sync-task"))["synchronization"]
         resumed = self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",expected_sync_digest=report["digest"]))
         self.assertEqual(result["job_id"],resumed["job_id"])
+        self.assertGreaterEqual(job["lease_until"],time.time()+3*3600)
         self.assertEqual("completed",self.wait(result)["status"])
 
     def test_drift_during_build_pauses_before_effects_and_survives_restart(self):
