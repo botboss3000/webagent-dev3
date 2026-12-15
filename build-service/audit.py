@@ -28,6 +28,15 @@ FEEDBACK_CAUSES = (
 )
 FEEDBACK_LABEL = "audit-feedback"
 ACCURACY_KINDS = ("user_override", "bug_after_pass")
+SHADOW_CONTROLS = ("path_rules", "permission_detectors", "coverage_gate", "diff_size_limit")
+SHADOW_DIFF_LIMIT = 400
+SHADOW_COVERAGE_MIN = 0.6
+PERMISSION_PATTERNS = (
+    re.compile(r"\bis_admin\b"), re.compile(r"\bcan_manage\b"),
+    re.compile(r"\bhas_permission\b"), re.compile(r"\bcheck_access\b"),
+    re.compile(r"\brequire_auth\b"), re.compile(r"\bPermission::"),
+    re.compile(r"\b(?:allowed_)?roles?\b"),
+)
 PREBUILD_AUDITOR_INSTRUCTIONS = (
     "You are the pre-build auditor for WebAgent v3. You read and judge only: never edit source, "
     "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
@@ -1012,6 +1021,53 @@ class AuditStore:
             "pass_accuracy": None if not passes else round(max(0, passes - bugs) / passes, 4),
         }
 
+    def record_shadow(self, audit_id, change, auditor_verdict):
+        """Record each deterministic control's shadow flag and whether it agreed with the auditor verdict."""
+        row = self._audit(audit_id)
+        if auditor_verdict not in VERDICTS:
+            raise AuditError("auditor verdict must be pass, revise, ask or stop")
+        if not isinstance(change, dict):
+            raise AuditError("shadow change must be an object")
+        paths = change.get("paths")
+        if paths is None:
+            paths = json.loads(row["tier_files"])
+        elif not isinstance(paths, list):
+            raise AuditError("change paths must be a list")
+        evaluated = evaluate_shadow_controls(paths, change)
+        flagged = auditor_verdict in ("revise", "ask", "stop")
+        now = _now()
+        recorded = []
+        with self.db:
+            for item in evaluated:
+                agreed = item["triggered"] == flagged
+                record = {
+                    "id": "shd-" + uuid.uuid4().hex[:12], "audit_id": audit_id,
+                    "control": item["control"], "triggered": item["triggered"],
+                    "detail": item["detail"], "auditor_verdict": auditor_verdict,
+                    "agreed": agreed, "created_at": now,
+                }
+                self.db.execute(
+                    "INSERT INTO shadow_controls(id,audit_id,control,triggered,detail,"
+                    "auditor_verdict,agreed,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (record["id"], audit_id, record["control"], int(record["triggered"]),
+                     record["detail"], auditor_verdict, int(agreed), now),
+                )
+                recorded.append(record)
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
+        agreed_count = sum(1 for item in recorded if item["agreed"])
+        return {
+            "audit_id": audit_id, "auditor_verdict": auditor_verdict,
+            "controls": recorded, "agreed": agreed_count, "total": len(recorded),
+        }
+
+    def shadow_controls(self, audit_id):
+        """Shadow control records: what each deterministic control flagged and whether it agreed."""
+        self._audit(audit_id)
+        rows = self.db.execute(
+            "SELECT * FROM shadow_controls WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [_shadow_view(row) for row in rows]
+
     def _latest_verdict(self, audit_id, stage):
         row = self.db.execute(
             "SELECT verdict FROM verdicts WHERE audit_id=? AND stage=? "
@@ -1040,8 +1096,73 @@ class AuditStore:
             "tier_decisions": self.tier_log(audit_id), "accuracy": self.accuracy(audit_id),
             "second_verdict": self._latest_verdict(audit_id, "second"),
             "second_auditor_plan": self.second_auditor_plan(audit_id),
+            "shadow_controls": self.shadow_controls(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
+
+
+def evaluate_shadow_controls(paths, change=None):
+    """Evaluate the deterministic controls in shadow and report what each would flag."""
+    if change is None:
+        change = {}
+    if not isinstance(change, dict):
+        raise AuditError("shadow change must be an object")
+    tier, _reasons, files = starting_tier(normalize_paths(paths))
+    diff_text = change.get("diff_text", "")
+    if not isinstance(diff_text, str):
+        raise AuditError("diff_text must be text")
+    diff_lines = change.get("diff_lines")
+    if diff_lines is not None and (
+        isinstance(diff_lines, bool) or not isinstance(diff_lines, int) or diff_lines < 0
+    ):
+        raise AuditError("diff_lines must be a non-negative integer")
+    coverage = change.get("coverage")
+    if coverage is not None and (
+        isinstance(coverage, bool) or not isinstance(coverage, (int, float))
+        or not 0 <= coverage <= 1
+    ):
+        raise AuditError("coverage must be between 0 and 1")
+    hits = []
+    for pattern in PERMISSION_PATTERNS:
+        hits.extend(match.group(0) for match in pattern.finditer(diff_text))
+    permission_hits = sorted(set(hits))
+    if diff_lines is None:
+        size_detail = "no diff size reported"
+    elif diff_lines > SHADOW_DIFF_LIMIT:
+        size_detail = (
+            str(diff_lines) + " changed lines exceed the " + str(SHADOW_DIFF_LIMIT)
+            + " line limit"
+        )
+    else:
+        size_detail = str(diff_lines) + " changed lines within the limit"
+    if coverage is None:
+        coverage_detail = "no coverage reported"
+    elif coverage < SHADOW_COVERAGE_MIN:
+        coverage_detail = "coverage " + str(coverage) + " below " + str(SHADOW_COVERAGE_MIN)
+    else:
+        coverage_detail = "coverage " + str(coverage) + " meets " + str(SHADOW_COVERAGE_MIN)
+    return [
+        {
+            "control": "path_rules", "triggered": tier == "high",
+            "detail": ("high-tier paths: " + ", ".join(files)) if tier == "high"
+            else ("paths start at tier " + tier),
+        },
+        {
+            "control": "permission_detectors", "triggered": bool(permission_hits),
+            "detail": ("permission code: " + ", ".join(permission_hits)) if permission_hits
+            else "no permission code detected",
+        },
+        {
+            "control": "coverage_gate",
+            "triggered": coverage is None or coverage < SHADOW_COVERAGE_MIN,
+            "detail": coverage_detail,
+        },
+        {
+            "control": "diff_size_limit",
+            "triggered": diff_lines is None or diff_lines > SHADOW_DIFF_LIMIT,
+            "detail": size_detail,
+        },
+    ]
 
 
 def _feedback_view(row):
@@ -1095,6 +1216,15 @@ def _second_plan_view(row):
         "id": row["id"], "audit_id": row["audit_id"], "model": row["model"],
         "family": row["family"], "same_family": bool(row["same_family"]),
         "warning": row["warning"], "created_at": row["created_at"],
+    }
+
+
+def _shadow_view(row):
+    return {
+        "id": row["id"], "audit_id": row["audit_id"], "control": row["control"],
+        "triggered": bool(row["triggered"]), "detail": row["detail"],
+        "auditor_verdict": row["auditor_verdict"], "agreed": bool(row["agreed"]),
+        "created_at": row["created_at"],
     }
 
 
@@ -1274,4 +1404,15 @@ CREATE TABLE IF NOT EXISTS second_auditor_plans (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS second_auditor_plans_audit ON second_auditor_plans(audit_id);
+CREATE TABLE IF NOT EXISTS shadow_controls (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  control TEXT NOT NULL,
+  triggered INTEGER NOT NULL,
+  detail TEXT NOT NULL,
+  auditor_verdict TEXT NOT NULL,
+  agreed INTEGER NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shadow_controls_audit ON shadow_controls(audit_id);
 """

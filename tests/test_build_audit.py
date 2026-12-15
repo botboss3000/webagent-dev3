@@ -911,5 +911,103 @@ class SecondAuditorTests(unittest.TestCase):
         self.assertEqual(result["audit"]["state"], "complete")
 
 
+class ShadowControlTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/a.md"], "docs change"
+        )["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_path_rules_flag_high_tier_paths_and_agree_with_a_flagged_auditor(self):
+        result = self.store.record_shadow(
+            self.aid,
+            {"paths": ["config/access/policy.json"], "diff_text": "", "diff_lines": 10,
+             "coverage": 0.9},
+            "revise",
+        )
+        by_control = {item["control"]: item for item in result["controls"]}
+        self.assertEqual(set(by_control), set(audit.SHADOW_CONTROLS))
+        self.assertTrue(by_control["path_rules"]["triggered"])
+        self.assertTrue(by_control["path_rules"]["agreed"])
+        self.assertFalse(by_control["coverage_gate"]["triggered"])
+        self.assertEqual(result["total"], 4)
+        self.assertEqual(result["agreed"], 1)
+
+    def test_permission_detectors_flag_permission_code_in_the_diff(self):
+        result = self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "+ if user.is_admin and can_manage(x):",
+             "diff_lines": 20, "coverage": 0.8},
+            "pass",
+        )
+        by_control = {item["control"]: item for item in result["controls"]}
+        self.assertTrue(by_control["permission_detectors"]["triggered"])
+        self.assertIn("is_admin", by_control["permission_detectors"]["detail"])
+        self.assertFalse(by_control["permission_detectors"]["agreed"])
+        self.assertFalse(by_control["path_rules"]["triggered"])
+        self.assertTrue(by_control["path_rules"]["agreed"])
+
+    def test_coverage_and_diff_size_limits_flag_low_or_missing_values(self):
+        low = self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "", "diff_lines": 401, "coverage": 0.2},
+            "revise",
+        )
+        by_control = {item["control"]: item for item in low["controls"]}
+        self.assertTrue(by_control["coverage_gate"]["triggered"])
+        self.assertIn("0.2", by_control["coverage_gate"]["detail"])
+        self.assertTrue(by_control["diff_size_limit"]["triggered"])
+        self.assertIn("401", by_control["diff_size_limit"]["detail"])
+        self.assertTrue(by_control["coverage_gate"]["agreed"])
+        self.assertTrue(by_control["diff_size_limit"]["agreed"])
+        missing = self.store.record_shadow(self.aid, {"paths": ["docs/a.md"]}, "pass")
+        by_control = {item["control"]: item for item in missing["controls"]}
+        self.assertTrue(by_control["coverage_gate"]["triggered"])
+        self.assertEqual(by_control["coverage_gate"]["detail"], "no coverage reported")
+        self.assertTrue(by_control["diff_size_limit"]["triggered"])
+        self.assertEqual(by_control["diff_size_limit"]["detail"], "no diff size reported")
+        self.assertFalse(by_control["coverage_gate"]["agreed"])
+
+    def test_shadow_records_do_not_change_the_audit_state_or_gate(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(self.aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        before = self.store.snapshot(self.aid)
+        self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "", "diff_lines": 900, "coverage": 0.1},
+            "pass",
+        )
+        after = self.store.snapshot(self.aid)
+        self.assertEqual(after["state"], before["state"])
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        self.store.before_deploy(self.aid)
+        self.assertEqual(len(after["shadow_controls"]), 4)
+        self.assertFalse(all(item["agreed"] for item in after["shadow_controls"]))
+
+    def test_shadow_validates_verdict_change_and_inputs(self):
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit"):
+            self.store.record_shadow("aud-nope", {"paths": ["docs/a.md"]}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "auditor verdict must be pass"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"]}, "maybe")
+        with self.assertRaisesRegex(audit.AuditError, "shadow change must be an object"):
+            self.store.record_shadow(self.aid, "text", "pass")
+        with self.assertRaisesRegex(audit.AuditError, "diff_lines must be a non-negative integer"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"], "diff_lines": -1}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "coverage must be between 0 and 1"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"], "coverage": 1.2}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "change paths must be a list"):
+            self.store.record_shadow(self.aid, {"paths": "docs/a.md"}, "pass")
+        self.assertEqual(self.store.shadow_controls(self.aid), [])
+
+
 if __name__ == "__main__":
     unittest.main()

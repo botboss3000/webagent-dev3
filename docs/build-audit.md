@@ -1,5 +1,5 @@
 ---
-status: wip
+status: current
 summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, audit cards, tier rules, feedback and shadow controls
 ---
 
@@ -19,7 +19,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current (released in task build-audit-phase4-prebuild-auditor) |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
-| 7 | Shadow deterministic controls | Planned |
+| 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
 
 ## Roles
 
@@ -285,3 +285,34 @@ tier timeout policy, and maximum-fix-round cards from the second stage use the
 complete on a post-build pass without a second auditor.
 
 Tests: `tests/test_build_audit.py` (`SecondAuditorTests`).
+
+## Phase 7 implementation
+
+Shadow deterministic controls run alongside the auditor and never block or speed a
+release. `audit.py` defines `SHADOW_CONTROLS` (`path_rules`, `permission_detectors`,
+`coverage_gate`, `diff_size_limit`), the thresholds `SHADOW_DIFF_LIMIT` (400 changed
+lines) and `SHADOW_COVERAGE_MIN` (0.6), and `PERMISSION_PATTERNS`.
+
+`evaluate_shadow_controls(paths, change)` evaluates a change descriptor and reports,
+for each control, whether it would flag the change and why:
+
+- `path_rules` flags any change whose paths start at the high tier under the
+  deterministic path and module rules (`starting_tier`).
+- `permission_detectors` flags diff text that matches permission-code patterns such
+  as `is_admin`, `can_manage`, `has_permission`, `check_access`, `require_auth`,
+  `Permission::` or role checks.
+- `coverage_gate` flags a coverage below 0.6 or a missing coverage report.
+- `diff_size_limit` flags more than 400 changed lines or a missing diff size.
+
+`record_shadow(audit_id, change, auditor_verdict)` evaluates the controls and records
+one row per control in the `shadow_controls` table: the control, whether it triggered,
+its detail, the auditor's verdict, whether the control agreed with the auditor
+(agreement means the control would have flagged exactly when the auditor's verdict was
+`revise`, `ask` or `stop`) and the time. The change defaults `paths` to the audit's
+recorded tier files and accepts `diff_text`, `diff_lines` and `coverage`. The method
+returns the recorded rows with `agreed` and `total` counts. Shadow records never change
+audit state and never gate deployment: `deployment_allowed`, `before_deploy` and
+`deploy_gate` ignore them. `shadow_controls(audit_id)` lists the records and the
+builder-visible snapshot includes them as `shadow_controls`.
+
+Tests: `tests/test_build_audit.py` (`ShadowControlTests`).

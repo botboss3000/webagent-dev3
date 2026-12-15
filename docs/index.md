@@ -12,7 +12,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [V3 ability migration inventory](ability-migration.md) | v2→v3 ability migration inventory | inventory |
 | [V3 Administrator coding contracts](administrator-coding.md) | Coding contracts for the seven Administrator abilities in this development slice | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
-| [Build audit pipeline](build-audit.md) | Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, audit cards, tier rules, feedback and shadow controls | wip |
+| [Build audit pipeline](build-audit.md) | Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, audit cards, tier rules, feedback and shadow controls | current |
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) | Unified plan gates every new build is checked against | living gate |
 | [Capacity: how the server's processors, memory and run limits are shared](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) |
 | [Chat transcript scrolling](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living |
