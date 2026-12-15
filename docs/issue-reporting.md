@@ -63,7 +63,7 @@ kind)` and `links(related_id, kind)`.
 
 | Tool | Actions | Who |
 | --- | --- | --- |
-| `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
+| `issue_write` | `submit`, `occurrence`, `comment` | operators and members, with approval by default; off for visitors |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
 | `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
 

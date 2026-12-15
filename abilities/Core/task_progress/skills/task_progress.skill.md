@@ -46,6 +46,7 @@ other tool calls.
   did not need, narration between calls, re-checking what a check already proved, a check
   run before your edits were finished, or a tool that returned far more than you used
   (propose a `limit`, summary or shorter result for it).
+  Never put customer or user conversation content or personal data in an issue.
 - Docs share one app-added last step, "Close out: …", which lists only what is still
   outstanding, cannot be cancelled and finishes itself when nothing is left.
 - Statuses are your claims: report what checks proved. A change that exists only as an

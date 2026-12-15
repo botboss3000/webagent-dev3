@@ -2,6 +2,7 @@
   "name": "source_site_create",
   "description": "Configure a site connection, create a private GitHub repository and static Cloudflare Worker, or connect an existing static site.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "off",

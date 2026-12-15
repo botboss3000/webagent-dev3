@@ -4,9 +4,9 @@
   "effect": "write",
   "task": "exempt",
   "default_policy": {
-    "operator": "allow",
-    "member": "allow",
-    "visitor": "require_approval"
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

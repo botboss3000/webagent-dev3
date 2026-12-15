@@ -2,6 +2,7 @@
   "name": "manage_agent_skills",
   "description": "List, read, save or remove an agent's self-authored selectable skills. Writes require agent administration and exact skill revision.",
   "effect": "write",
+  "role_access": ["operator", "member"],
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

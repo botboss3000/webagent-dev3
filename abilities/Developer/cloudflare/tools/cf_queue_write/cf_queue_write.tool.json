@@ -2,6 +2,7 @@
   "name": "cf_queue_write",
   "description": "Create a Cloudflare queue or send one text message to it.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

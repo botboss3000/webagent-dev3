@@ -2,6 +2,7 @@
   "name": "manage_widget_triggers",
   "description": "Read or save an agent's website widget trigger rules: which page events (clicks, sections viewed, cart adds, data-layer events) become suggestions or auto-runs next to its chat widget.",
   "effect": "write",
+  "role_access": ["operator", "member"],
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

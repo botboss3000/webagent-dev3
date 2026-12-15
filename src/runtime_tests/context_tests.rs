@@ -17,10 +17,11 @@ async fn warm_cache(app: &App, sid: &str, run: &Value) {
 async fn long_run_compacts_before_model_and_keeps_full_message_history() {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
-    // Compaction needs a small context ceiling; the fixture ships the 4 MiB default.
+    // Compaction needs a small context ceiling; the fixture ships the 4 MiB default. The
+    // fixture's tool schemas take about 175 KB of it, so leave room for the summary reserve.
     let mut runtime: Value =
         serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
-    runtime["context"]["max_context_bytes"] = json!(262_144);
+    runtime["context"]["max_context_bytes"] = json!(278_528);
     std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
@@ -180,10 +181,11 @@ async fn long_run_compacts_before_model_and_keeps_full_message_history() {
 async fn failed_context_summary_keeps_original_input_for_resume() {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
-    // Compaction needs a small context ceiling; the fixture ships the 4 MiB default.
+    // Compaction needs a small context ceiling; the fixture ships the 4 MiB default. The
+    // fixture's tool schemas take about 175 KB of it, so leave room for the summary reserve.
     let mut runtime: Value =
         serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
-    runtime["context"]["max_context_bytes"] = json!(262_144);
+    runtime["context"]["max_context_bytes"] = json!(278_528);
     std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
     // Test invalid summaries, independently of Luna's smaller context budget.
     fixture_model(&app, "fixture").await;

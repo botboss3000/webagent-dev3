@@ -4,8 +4,8 @@
   "effect": "read",
   "default_policy": {
     "operator": "allow",
-    "member": "allow",
-    "visitor": "allow"
+    "member": "require_approval",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

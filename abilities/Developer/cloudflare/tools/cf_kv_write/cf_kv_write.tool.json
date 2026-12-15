@@ -2,6 +2,7 @@
   "name": "cf_kv_write",
   "description": "Create a KV namespace or write one text value.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",
