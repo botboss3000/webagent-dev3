@@ -10,7 +10,6 @@
   "config": {},
   "skill_summary": "Judge each frozen intent criterion before deployment and return a structured pre-build verdict.",
   "owner_tier": [
-    "free",
     "administrator"
   ],
   "tools": [

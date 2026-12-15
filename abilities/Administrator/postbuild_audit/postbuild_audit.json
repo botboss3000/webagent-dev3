@@ -10,7 +10,6 @@
   "config": {},
   "skill_summary": "Judge each frozen intent criterion for a deployed change and return a structured post-build verdict.",
   "owner_tier": [
-    "free",
     "administrator"
   ],
   "tools": [

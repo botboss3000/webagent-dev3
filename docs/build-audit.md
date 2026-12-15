@@ -136,7 +136,8 @@ Tests: `tests/test_build_audit.py`.
 ## Phase 2 implementation
 
 The post-build auditor is a separate agent bound with the `postbuild_audit` ability
-(`abilities/Core/postbuild_audit/`). The package is an isolated protocol 1 Python
+in the Administrator group (`abilities/Administrator/postbuild_audit/`, manifest
+`owner_tier: ["administrator"]`). The package is an isolated protocol 1 Python
 runtime with one tool, `postbuild_audit_verdict`, which validates and normalizes a
 post-build verdict against the frozen criteria it receives: every finding names a
 frozen criterion, `pass` may not include a `not met` finding, and `revise` needs a
@@ -191,7 +192,8 @@ Tests: `tests/test_build_audit.py` (`AmendmentTests`).
 ## Phase 4 implementation
 
 The pre-build role uses the separate `prebuild_audit` ability
-(`abilities/Core/prebuild_audit`, isolated protocol-1 Python package) with the single
+in the Administrator group (`abilities/Administrator/prebuild_audit`, manifest
+`owner_tier: ["administrator"]`, isolated protocol-1 Python package) with the single
 tool `prebuild_audit_verdict`. `auditor_spec("prebuild", model, family)` returns the
 Pre-build Auditor agent profile, prompt and read-only tool list; `register_auditor`
 accepts `prebuild` only with the `prebuild_audit` ability. The prompt tells the
@@ -326,13 +328,13 @@ Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
   snapshots the raw user request and builder task list, and freezes intent version 1
   with the single criterion `typo-fixed`.
 - The `prebuild` auditor is registered with the read-only `prebuild_audit` ability.
-  Its verdict is produced by the real isolated `abilities/Core/prebuild_audit/runner.py`
+  Its verdict is produced by the real isolated `abilities/Administrator/prebuild_audit/runner.py`
   and recorded through `record_verdict`; the audit reaches `prebuild_passed` and
   `deploy_gate` returns `allow`.
 - After `mark_deployed`, the `postbuild` auditor is registered with
   `postbuild_audit`, builder evidence is submitted for `typo-fixed`, and
   `start_postbuild` admits the post-build stage. The real
-  `abilities/Core/postbuild_audit/runner.py` produces the passing verdict and the audit
+  `abilities/Administrator/postbuild_audit/runner.py` produces the passing verdict and the audit
   completes.
 - Shadow deterministic controls are then recorded for the change: all four controls
   stay untriggered and agree with the `pass` verdict.

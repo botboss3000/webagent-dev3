@@ -26,7 +26,7 @@ class DemoAuditTests(unittest.TestCase):
 
     def run_runner(self, package, request):
         completed = subprocess.run(
-            [sys.executable, "-I", "-B", str(ROOT / "abilities/Core" / package / "runner.py")],
+            [sys.executable, "-I", "-B", str(ROOT / "abilities/Administrator" / package / "runner.py")],
             input=json.dumps(request), capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)

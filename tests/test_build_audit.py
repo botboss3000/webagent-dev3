@@ -238,7 +238,7 @@ class PostBuildTests(unittest.TestCase):
 
 
 class PostbuildAbilityPackageTests(unittest.TestCase):
-    PACKAGE = Path(__file__).resolve().parents[1] / "abilities/Core/postbuild_audit"
+    PACKAGE = Path(__file__).resolve().parents[1] / "abilities/Administrator/postbuild_audit"
 
     def run_runner(self, request):
         completed = subprocess.run(
@@ -263,6 +263,7 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
         names = [item["name"] for item in schemas]
         self.assertEqual(manifest["tools"], names)
         self.assertEqual(ability["tools"], names)
+        self.assertEqual(ability["owner_tier"], ["administrator"])
         self.assertEqual(len(names), len(set(names)))
         for schema in schemas:
             self.assertEqual(schema["type"], "function")
@@ -540,7 +541,7 @@ class PrebuildTests(unittest.TestCase):
 
 
 class PrebuildAbilityPackageTests(unittest.TestCase):
-    package = Path(__file__).resolve().parents[1] / "abilities" / "Core" / "prebuild_audit"
+    package = Path(__file__).resolve().parents[1] / "abilities" / "Administrator" / "prebuild_audit"
     criteria = [{"id": "guide", "text": "Write the guide"}]
 
     def run_runner(self, payload):
@@ -568,6 +569,7 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         schemas = json.loads((self.package / "schemas.json").read_text())
         self.assertEqual(manifest["kind"], "ability")
         self.assertEqual(manifest["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(manifest["owner_tier"], ["administrator"])
         self.assertEqual(plugin["id"], "prebuild_audit")
         self.assertEqual(plugin["dispatch"], "isolated")
         self.assertEqual(plugin["protocol"], 1)
