@@ -490,19 +490,32 @@ class Scheduler:
                                          item["ownership_epoch"],inputs,token)
         item["source_generation"]=current["generation"];item["ownership_revision"]=current["revision"]
         item["ownership_inputs_sha256"]=inputs;self.broker._save_work()
-    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None):
+    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None,paths=None):
         """Expose reservation metadata only; private source, evidence bodies and chat text stay private.
 
-        A task_id selects that task's rows with complete scope lists; the unfiltered
-        inventory caps each list at 32 and says how to read the rest."""
+        A task_id selects that task's rows with complete scope lists; paths narrows to holders
+        or waiters for those paths; the unfiltered inventory hides claimless waiting rows."""
         if type(offset)is not int or type(limit)is not int or not 0<=offset<=1000 or not 1<=limit<=50:raise ValueError("Bounded reservation page required")
         if task_id is not None and(not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)):raise ValueError("Bounded task ID required")
+        filtered=None
+        if paths is not None:
+            if not isinstance(paths,list)or not 1<=len(paths)<=128 or any(not isinstance(p,str)or not p or len(p)>240 for p in paths):raise ValueError("paths takes 1 to 128 source paths")
+            filtered=set()
+            for path in paths:
+                source=ownership.source_path(path)
+                filtered.add("path:"+source)
         self.housekeeping();rows=self.store.list()
         result=[]
+        now=self.store.clock()
         for r in rows:
             if r["state"]in {"complete","abandoned"}:continue
-            result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace)})
+            if task_id is None and filtered is None and r["state"]=="waiting"and not r["scopes"]and not r["requested"]:continue
+            result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace),"idle_seconds":int(now-r["heartbeat"])})
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
+        if filtered is not None:
+            def touches(row):
+                return any(ownership.scope_overlap(scope,target)for target in filtered for scope in row["scopes"]+row["requested"])
+            result=[r for r in result if touches(r)]
         # A queued task names what holds it up and how to clear it; nothing is ever released automatically.
         full={r["id"]:r for r in rows};now=self.store.clock()
         behind={}
@@ -679,6 +692,30 @@ class Scheduler:
         """How the board names a task's owner: t480/<harness> for local operators, app/<user> for app users."""
         origin=self.origin(item["key"])
         return origin if origin.startswith("t480")else "app/"+str(item.get("user_id"))[:60]
+    def path_awareness(self,paths,trusted,workspace,exclude_key=None):
+        """Non-blocking holder and waiter labels for the paths a reader is about to work on."""
+        result={"held_by":[],"queued":[]}
+        normalized=[]
+        for path in paths or ():
+            try:normalized.append("path:"+ownership.source_path(path))
+            except ValueError:continue
+        if not normalized:return result
+        now=self.store.clock();owner=self.owner(trusted,workspace)
+        for item in self.broker.work.values():
+            if item.get("key")==exclude_key or item.get("status")!="open":continue
+            if not self.broker._owned(item,trusted,workspace)and item.get("workspace")!=workspace:continue
+            try:value=self.store.get(item["key"])
+            except ValueError:continue
+            if value["state"]in {"complete","abandoned"}:continue
+            matched=[p for p in normalized if any(ownership.scope_overlap(p,scope)for scope in value["scopes"])]
+            if matched:
+                result["held_by"].append({"task":item["task_id"],"session":self.session(item["key"]),"state":value["state"],
+                    "idle_seconds":int(now-value["heartbeat"]),"paths":sorted({p[5:]for p in matched})})
+            waiting=[p for p in normalized if any(ownership.scope_overlap(p,scope)for scope in value["requested"])]
+            if waiting:
+                result["queued"].append({"task":item["task_id"],"session":self.session(item["key"]),"state":value["state"],
+                    "idle_seconds":int(now-value["heartbeat"]),"paths":sorted({p[5:]for p in waiting})})
+        return result
     def board_action(self,args,trusted,workspace):
         """note: post reason from the caller's own task_id onto target_task_id (default: itself).
         notes: read a task's open notes (any operator's) with its one-time notices and wait cycles;
@@ -805,7 +842,7 @@ class Scheduler:
 
     def resource_action(self,args,trusted,workspace):
         """Owners control their own jobs; the existing Builds administrator may inspect/control all."""
-        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes"}:raise ValueError("Unsupported resource arguments")
+        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}:raise ValueError("Unsupported resource arguments")
         admin=self.broker.administrator(trusted)
         job=self.broker.jobs.get(args.get("job_id"))
         if args["action"]=="resources":
@@ -813,8 +850,32 @@ class Scheduler:
             if not args.get("job_id")and not admin:
                 result=self.broker.resources.snapshot()
                 result["phases"]={n:r for n,r in result["phases"].items()if (j:=self.broker.jobs.get(r["job_id"]))and self.broker._owned(j,trusted,workspace)}
-                result["profiles"]={};return result
-            return self.broker.resources.snapshot(args.get("job_id"))
+                result["profiles"]={}
+            else:
+                result=self.broker.resources.snapshot(args.get("job_id"))
+            if args.get("job_id"):return result
+            detail=args.get("detail")
+            if detail not in (None,"phases"):raise ValueError("detail must be phases")
+            limit=args.get("limit",20);offset=args.get("offset",0)
+            if type(limit)is not int or not 1<=limit<=100 or type(offset)is not int or not 0<=offset<=100000:
+                raise ValueError("Bounded resource page required")
+            all_phases=result.pop("phases",{})
+            active={"admitted","running","parked","waiting_intervention","recovery_required","memory_recovery_required"}
+            if detail=="phases":
+                rows=sorted(all_phases.values(),key=lambda r:(r.get("started") or 0,str(r.get("phase_id"))))
+                page=rows[offset:offset+limit]
+                result["phases"]={"entries":page,"total":len(rows),"offset":offset,
+                    "next_offset":offset+len(page)if offset+len(page)<len(rows)else None}
+            else:
+                result["phases"]={n:r for n,r in all_phases.items()if r.get("state")in active}
+                result["finished_phases_hidden"]=len(all_phases)-len(result["phases"])
+                result["detail_note"]="Running and waiting phases only; pass detail=phases with offset and limit for history."
+            result["queued_jobs"]=[{"job_id":j["job_id"],"operation":j.get("operation"),"phase":j.get("phase"),
+                "task_id":j.get("task_id")if self.broker._owned(j,trusted,workspace)else None,
+                "progress_note":j.get("progress_note")or("Queued")}
+                for j in sorted(self.broker.jobs.values(),key=lambda j:j.get("created_at")or 0)
+                if j.get("status")=="queued"][:20]
+            return result
         if not job or not(admin or self.broker._owned(job,trusted,workspace)):raise PermissionError("Resource job denied")
         if args["action"]=="increase_memory":
             if not trusted.get("local_caller"):raise PermissionError("Memory controls require operator channel")
@@ -1027,7 +1088,7 @@ class Scheduler:
         allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
         if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         admin=self.broker.administrator(trusted)
-        if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"))
+        if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"),args.get("paths"))
         takeover=action in {"takeover","takeover_preview"}
         if takeover and not admin:raise PermissionError("Administrator takeover required")
         item=self.item(args,trusted,workspace,takeover)

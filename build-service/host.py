@@ -792,6 +792,30 @@ def first_diagnostic(data):
     return None
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
 FAILURE_LINE_MARKERS=FAILURE_COMPILE_MARKERS+("panicked at","fatal runtime error","has overflowed its stack")
+PHASE_PROGRESS_NOTES = {
+    "waiting": "Queued", "queued_check": "Queued", "checking_source": "Preparing source",
+    "building_api": "Building API...", "building_loop": "Building loop...",
+    "testing": "Testing...", "frontend_tests": "Testing UI...", "ui_test": "Testing UI...",
+    "compiling": "Building...", "running_tests": "Testing...", "packaging": "Publishing...",
+    "publishing": "Publishing...", "deploying": "Deploying...", "deploy": "Deploying...",
+    "checking_ui": "Checking UI...", "promoting_checkout": "Promoting source...",
+    "finished": "Finished", "checking_checkout": "Checking checkout drift...",
+}
+
+def progress_note(job):
+    """One short line saying what a broker job is doing now, for status and notices."""
+    if job.get("progress_note"):return job["progress_note"]
+    status=job.get("status")
+    if status in {"completed","failed","cancelled","stale","uncertain","interrupted","needs_decision"}:
+        return {"completed":"Completed","failed":"Failed","cancelled":"Cancelled","stale":"Stale",
+                "uncertain":"Needs reconciliation","interrupted":"Interrupted",
+                "needs_decision":"Waiting for a decision"}.get(status,status.title())
+    phase=job.get("phase")or""
+    for prefix in ("compile","build"):
+        if phase.startswith(prefix):return"Building..."
+    if phase.startswith("test")or"test"in phase:return"Testing..."
+    return PHASE_PROGRESS_NOTES.get(phase,"Working...")
+
 def failed_release_reopen(store, item):
     """The reopen instruction for a task closed by a failed release, with its current revision and epoch."""
     try:row=store.get(item["key"])
@@ -5729,10 +5753,12 @@ class Broker:
                 self._mirror_batch(parent)
                 self._start_next()
         view = self._view(job)
-        view.pop("access_fingerprint", None)
-        return {"job": view, "affected_job_ids": affected,
-                "disposition": "stop_requested" if parent["status"] in ("queued", "running")
-                               else parent["status"]}
+        compact = {key: view[key] for key in ("job_id", "operation", "status", "phase", "progress_note",
+                                               "reason", "cancellation", "failure_line", "failing_tests") if key in view}
+        disposition = ("stop_requested" if parent["status"] in ("queued", "running") else parent["status"])
+        return {"job_id": job["job_id"], "job": compact, "affected_job_ids": affected,
+                "disposition": disposition, "status": compact.get("status"),
+                "next": "Wait for the job's end or notice; inspect build_work status with job_id for detail."}
 
     def _queue_changes(self, job):
         folder = self.state / job["job_id"]
@@ -5801,6 +5827,40 @@ class Broker:
         report["status"] = "conflicts" if conflicts else "checked"
         return report
 
+    def _queue_block(self, job):
+        """Why a queued job is waiting and which jobs are ahead of it."""
+        def order(value):
+            return (value.get("operation") not in HOT_OPERATIONS, value.get("created_at") or 0, value.get("job_id") or "")
+        pending = sorted((value for value in self.jobs.values()
+                          if value.get("status") in {"queued", "running", "needs_decision"}), key=order)
+        position = next((index + 1 for index, value in enumerate(pending) if value is job), 1)
+        ahead = []
+        for other in pending[:position - 1][:8]:
+            same_caller = (other.get("user_id"), other.get("workspace")) == (job.get("user_id"), job.get("workspace"))
+            item = {"job_id": other["job_id"][:8], "operation": other.get("operation"),
+                    "phase": other.get("phase"), "status": other.get("status"),
+                    "running_seconds": int(max(0, time.time() - (other.get("started_at") or other.get("created_at") or time.time())))}
+            if same_caller and other.get("task_id"): item["task_id"] = other["task_id"]
+            ahead.append(item)
+        maintenance = self._maintenance()
+        hold = self._queue_hold()
+        if maintenance.get("drained"):
+            blocker = {"kind": "drain", "detail": "broker maintenance drain"}
+        elif hold is not None:
+            blocker = {"kind": "uncertain_release", "job_id": hold.get("job_id"), "task_id": hold.get("task_id")}
+        elif job.get("waiting_reason"):
+            blocker = {"kind": "waiting_reason", "detail": job["waiting_reason"]}
+        elif any(other.get("status") == "running" and other.get("operation") not in HOT_OPERATIONS
+                 for other in pending[:position - 1]):
+            blocker = {"kind": "release_queue", "detail": "running release build"}
+        elif job.get("operation") in HOT_OPERATIONS and any(
+                other.get("status") in {"queued", "running"} and other is not job for other in pending):
+            blocker = {"kind": "fast_release_queue", "detail": "earlier queued release"}
+        else:
+            blocker = {"kind": "queue_order", "detail": "waiting for an earlier job"}
+        return {"position": position, "total_pending": len(pending), "blocker": blocker,
+                "jobs_ahead": ahead, "progress_note": progress_note(job)}
+
     def _view(self, job, administrator=False, log_cursor=None, detail=None, offset=0):
         live = job.get("execution_observation", {})
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
@@ -5849,6 +5909,9 @@ class Broker:
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
             view["queue_preflight"] = preflight
+        view["progress_note"] = progress_note(job)
+        if job.get("status") == "queued":
+            view["queue"] = self._queue_block(job)
         parent = self.jobs.get(job.get("batch_parent"), job)
         pending = parent["status"] in ("queued", "running", "needs_decision")
         view["cancellation"] = {"available": pending and not parent.get("cancel_request"),
@@ -6769,6 +6832,10 @@ class Broker:
                 with source.open("rb") as stream:
                     result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
             result["task_created"] = created
+            if name == "file_read":
+                awareness = self.scheduler.path_awareness([path], trusted, workspace, exclude_key=key)
+                if awareness["held_by"] or awareness["queued"]:
+                    result.update(awareness)
             return result
         if name == "file_search":
             result = call("v3_source_search", {"task_id": task_id, "query": args.get("query"),
@@ -6776,6 +6843,12 @@ class Broker:
             result["workspace_inputs_sha256"] = context_digest(release.snapshot(
                 self.work_dir / "trees" / key, TASK_CONTEXT, context_digest))[0]
             result["task_created"] = created
+            matched = sorted({match.get("path") for match in result.get("matches", []) if match.get("path")})[:16]
+            if not matched and path:
+                matched = [path]
+            awareness = self.scheduler.path_awareness(matched, trusted, workspace, exclude_key=key)
+            if awareness["held_by"] or awareness["queued"]:
+                result.update(awareness)
             return result
         fingerprint = hashlib.sha256(canonical(args)).hexdigest()
         receipt = item.get("applies", {}).get(args["request_id"])
@@ -7185,9 +7258,11 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
+        if "paths" in args and action != "begin":
+            raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
             raise ValueError("unsupported build_work argument for action %s: %s" % (action, ", ".join(sorted(map(str, set(args) - allowed)))))
         def call(tool, arguments):
@@ -8748,7 +8823,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
@@ -8802,10 +8877,47 @@ class Broker:
                                          scopes=ownership.get("scopes", []),
                                          claims=[{"scope": scope, "releasable": releasable}
                                                  for scope in ownership.get("scopes", [])])
+                        if latest is not None:
+                            value["progress_note"] = progress_note(latest)
+                            if latest.get("failure_line"): value["failure_line"] = latest["failure_line"]
+                            if latest.get("failing_tests"): value["failing_tests"] = latest["failing_tests"]
+                            if latest.get("status") == "queued":
+                                value["queue"] = self._queue_block(latest)
+                        value["deployed"] = promoted
+                        if self.scheduler.failed_release(i):
+                            value["next_step"] = failed_release_reopen(self.scheduler.store, i)
                         return value
+                    def brief_status(value):
+                        keys = ("task_id", "status", "state", "summary", "inputs_sha256", "job_id",
+                                "last_check_job_id", "mode", "workspace_path", "promoted", "deployed",
+                                "progress_note", "failure_line", "failing_tests", "next_step", "workspace_inputs_sha256")
+                        row = {key: value[key] for key in keys if key in value}
+                        if row.get("summary"): row["summary"] = str(row["summary"])[:120]
+                        if value.get("synchronization") is not None:
+                            sync = value["synchronization"]
+                            row["synchronization"] = ({key: sync.get(key) for key in ("status", "digest", "guidance", "total", "affected", "promotion_conflicts") if key in sync}
+                                                      if isinstance(sync, dict) else sync)
+                        if value.get("queue"): row["queue"] = value["queue"]
+                        return row
                     # Digest only the rows returned; a tree digest walks the whole task tree.
-                    own = [status_row(i) for i in (rows if selected else rows[-20:])]
+                    if selected is not None:
+                        own = [status_row(i) for i in (rows or [])]
+                        for value in own:
+                            if len(canonical(value)) > 3500:
+                                value["release_attempts"] = [
+                                    ({key: attempt.get(key) for key in ("job_id", "status", "phase", "promoted", "effects_started", "reason") if key in attempt}
+                                     | ({"reason": str(attempt.get("reason", ""))[:240]} if attempt.get("reason") else {}))
+                                    for attempt in (value.get("release_attempts") or [])[-3:]]
+                                if isinstance(value.get("synchronization"), dict):
+                                    sync = dict(value["synchronization"])
+                                    if isinstance(sync.get("files"), list):
+                                        sync["files_total"] = len(sync["files"])
+                                        sync["files"] = sync["files"][:3]
+                                    value["synchronization"] = sync
+                    else:
+                        own = [brief_status(status_row(i)) for i in rows[-10:]]
                     return {"open_count": len(self._open_work()), "own": own,
+                            "total_own": len(rows), "truncated": selected is None and len(rows) > len(own),
                             "busy": self.active is not None or self.active_ui is not None}
                 if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over"):
                     raise ValueError("unsupported work action")
@@ -8940,8 +9052,14 @@ class Broker:
                 if action == "begin":
                     if set(args) not in (
                             {"action", "task_id", "summary"},
-                            {"action", "task_id", "summary", "mode"}):
+                            {"action", "task_id", "summary", "mode"},
+                            {"action", "task_id", "summary", "paths"},
+                            {"action", "task_id", "summary", "mode", "paths"}):
                         raise ValueError("begin requires task_id and summary")
+                    intended = args.get("paths")
+                    if intended is not None and (not isinstance(intended, list) or not 1 <= len(intended) <= 128
+                                                 or any(not isinstance(p, str) or not p or len(p) > 240 for p in intended)):
+                        raise ValueError("begin paths takes 1 to 128 source paths")
                     mode = args.get("mode", "shared")
                     if mode not in ("shared", "isolated"):
                         raise ValueError("unsupported source work mode")
@@ -8959,10 +9077,13 @@ class Broker:
                         # A repeated begin also carries the current digest the next write expects.
                         digest = (context_digest(release.snapshot(Path(item["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
                                   if item.get("workspace_path") and item["status"] == "open" else None)
+                        holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=item["key"])
+                                   if intended else {})
                         return {"task_id": task_id, "status": item["status"],
                                 "open_count": len(self._open_work()),
                                 "workspace_path": item.get("workspace_path"),
-                                "workspace_inputs_sha256": digest}
+                                "workspace_inputs_sha256": digest,
+                                **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                     if mode == "shared" and (self.active is not None or self.active_ui is not None):
                         raise ValueError("build or deployment active; wait before beginning new work")
                     if len(self.work) >= 1000:
@@ -9002,9 +9123,12 @@ class Broker:
                     self.work[key] = item
                     self._save_work()
                     self.scheduler.ensure(item,trusted,workspace)
+                    holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=key)
+                               if intended else {})
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
                             "workspace_path": item.get("workspace_path"),
-                            "workspace_inputs_sha256": item.get("base_inputs_sha256")}
+                            "workspace_inputs_sha256": item.get("base_inputs_sha256"),
+                            **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                 reason = None
                 if action in ("abandon", "suspend", "take_over") and ("task_key" in args or "reason" in args or (action == "take_over" and self.administrator(trusted))):
                     # Administrators act on any task by task_id + reason; task_key is an optional exact disambiguator.
@@ -9417,7 +9541,9 @@ class Broker:
                         cache.clear()
                     value = job_progress(job, self._stage_baselines[1], time.time())
                     cache[job["job_id"]] = (time.monotonic(), copy.deepcopy(value))
+                value["progress_note"] = progress_note(job)
                 if job.get("status") == "queued":
+                    value["queue"] = self._queue_block(job)
                     # Who this job waits behind: task, owning session (session= in its summary) and phase.
                     items = {item.get("task_id"): item for item in self.work.values()}
                     def session(task_id):
@@ -9534,6 +9660,7 @@ class Broker:
         with self.lock:
             self._batch_lease(job)
             job["phase"] = phase
+            job["progress_note"] = progress_note({**job, "phase": phase, "progress_note": None})
             job.setdefault("phase_history", []).append({"phase": phase, "at": time.time()})
             job["phase_history"] = job["phase_history"][-32:]
             self._save(job)

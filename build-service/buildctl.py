@@ -547,7 +547,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         queue = [[a.get("job_id"), a.get("phase")] for a in progress.get("queued_behind") or []]
         current = {"job_id": job_id, "status": status, "finished": finished, "queue": queue,
                    "stalled": (saved or {}).get("stalled", []),
-                   "notes_seen": (saved or {}).get("notes_seen", [])}
+                   "notes_seen": (saved or {}).get("notes_seen", []),
+                   "queue_notice_next": (saved or {}).get("queue_notice_next", 600)}
         if saved is None or saved.get("job_id") != job_id:
             saved = current;save(current);show(progress)
         changed = (status != saved["status"] or set(finished) - set(saved["finished"])
@@ -584,6 +585,12 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                 stalled.append(row["name"])
                 print(f"background {row['name']} failed: {row.get('result') or 'no detail'}")
                 save(current);show(progress);return DECISION_EXIT
+        if status == "queued":
+            elapsed = progress.get("job_seconds") or 0
+            if elapsed >= current.get("queue_notice_next", 600):
+                current["queue_notice_next"] = elapsed + 1200
+                print(f"queued {minutes(elapsed)} without starting: " + status_line(progress), flush=True)
+                save(current); show(progress); return DECISION_EXIT
         idle = progress.get("idle_seconds") or 0
         if status == "running" and not progress.get("running_stages") and idle > STALL_SECONDS and "between stages" not in stalled:
             # No command running and nothing reported: the runner never started its next step.

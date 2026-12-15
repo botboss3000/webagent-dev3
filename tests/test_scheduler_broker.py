@@ -880,6 +880,21 @@ class SchedulerBrokerTests(unittest.TestCase):
         notes=board.list({"task":waiter["task_id"]})["notes"]
         self.assertTrue(any("released claims" in n["text"] for n in notes),notes)
 
+    def test_path_awareness_and_reservations_show_holders_and_hide_claimless_rows(self):
+        """Reads and begin paths name holders; reservations filter by path and hide claimless waiters."""
+        holder=self.begin("aware-holder");self.write(holder,"README.md","held\n")
+        reader=self.begin("aware-reader");self.write(reader,"docs/own.md","mine\n")
+        read=self.call("file_read",{"task_id":reader["task_id"],"path":"README.md"})
+        self.assertTrue(any(row["task"]==holder["task_id"] for row in read.get("held_by",[])),read)
+        begun=self.call("build_work",{"action":"begin","task_id":"intent-task","summary":"Intended paths",
+            "paths":["README.md"]})
+        self.assertTrue(any(row["task"]==holder["task_id"] for row in begun["holders"]["held_by"]))
+        rows=self.call("build_work",{"action":"reservations","paths":["README.md"]})["tasks"]
+        self.assertEqual([row["label"]for row in rows],["aware-holder"])
+        self.assertIn("idle_seconds",rows[0])
+        claimless=self.begin("claimless-waiting")
+        labels=[row["label"]for row in self.call("build_work",{"action":"reservations"})["tasks"]]
+        self.assertNotIn(claimless["task_id"],labels)
     def test_blocker_board_notes_cross_tasks_and_archive_when_the_task_ends(self):
         """Any operator posts on any open task from their own task; the broker vouches for it, and the
         note is archived when that task ends."""

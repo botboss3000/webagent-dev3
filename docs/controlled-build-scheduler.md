@@ -39,6 +39,8 @@ Use the existing administrator Builds page at /app?tab=builds. Unfinished tasks 
 
 A waiting task posts one automatic note per blocker and claim set; resolving that note suppresses re-posting until the claim set changes. Releasing, suspending or abandoning claims posts a note to every task still queued on those paths. A note to a finished task is refused with its owning session named instead. `buildctl monitor` follows a check-only task's latest check job and exits with a check result that is never reported as a release.
 
+Queued jobs expose a queue block (position, blocker, jobs ahead and a short progress note); long queues wake `buildctl monitor` at 10 minutes and every 20 minutes after. `build_work status`, resources, reservations and cancel return compact bounded views by default; resources hides finished phases unless `detail=phases`, reservations filters by paths and hides claimless waiting rows, and reads or `begin` paths report non-blocking holder and waiter labels.
+
 Operators use buildctl schedule --input request.json for structured actions with revisions, epochs and stable request IDs. Agents use build_work. Model-supplied owners, host commands, PIDs and cgroup paths are never accepted.
 
 Publication retains synchronization checks, dependency-aware rebasing, live authority, frozen input attestations, immutable source receipts, healthy adoption and rollback; no review is required. Privileged host edits are outside agent locks; checkout drift is detected before promotion/completion. Logical reservations cannot prevent a privileged SSH operator from changing files.

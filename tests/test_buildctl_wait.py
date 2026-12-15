@@ -315,9 +315,9 @@ class MonitorTests(unittest.TestCase):
         code, out = self.run_monitor([self.progress(running=[slow]), self.progress(status="failed")])
         self.assertEqual(code, 1); self.assertNotIn("past its normal range", out)
         self.state.joinpath("job-1.json").unlink(missing_ok=True)
-        queued = self.progress(status="queued", job_seconds=5000)
+        queued = self.progress(status="queued", job_seconds=700)
         code, out = self.run_monitor([queued, self.progress(status="failed")])
-        self.assertEqual(code, 1); self.assertNotIn("still queued", out)
+        self.assertEqual(code, 4); self.assertIn("without starting", out)
         stuck = {"stage": "compile tests", "id": "2", "seconds": 1000, "late": 600, "samples": 2}
         code, out = self.run_monitor([self.progress(running=[stuck], idle_seconds=901)], job="job-2")
         self.assertEqual(code, 4); self.assertIn("no progress for 901s", out)
