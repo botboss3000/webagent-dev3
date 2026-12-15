@@ -1,0 +1,134 @@
+---
+status: wip
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, audit cards, tier rules, feedback and shadow controls
+---
+
+# Build audit pipeline
+
+The broker owns the audit record and this repository owns its rules. A builder session
+talks only to the user; auditors read and judge, never edit source or builder prompts.
+Every verdict names a criterion in a frozen, versioned intent record.
+
+## Status
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current (released in task build-audit-phase1-state-machine) |
+| 2 | Post-build auditor agent and `postbuild_audit` ability | Planned |
+| 3 | Intent record snapshot, freeze and amendment versions | Planned |
+| 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Planned |
+| 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Planned |
+| 6 | Second auditor for the high tier, with same-family fallback warning | Planned |
+| 7 | Shadow deterministic controls | Planned |
+
+## Roles
+
+- **Builder**: the user's session agent. It snapshots the raw request and task list and
+  submits verification evidence. It never sees an auditor's wording, only the outcome,
+  the amended intent record and the criteria being held.
+- **Pre-build auditor**: a separate agent with the `prebuild_audit` ability on a frontier
+  model. It validates the frozen intent against the user's raw request; the raw request
+  wins. It may raise the starting tier, never lower it.
+- **Post-build auditor**: a separate agent with the `postbuild_audit` ability on a
+  frontier model, ideally a different model from the pre-build auditor. It judges each
+  criterion and runs its own checks when the builder's evidence is weak.
+- **Second auditor** (high tier only): a different model family; if only one frontier
+  family is connected it falls back to the other frontier model and records a warning.
+- **Broker**: owns state, timing, gates, card delivery, feedback and shadow agreement.
+  The broker orchestrates and never calls a model itself.
+
+The two audit abilities stay separate. Auditor tools are read/run only, enforced by the
+ability permission profile; auditors have no file-write or host-write tools.
+
+## Intent record
+
+The broker snapshots the user's raw messages and the builder task list (including each
+task's verification steps). The pre-build auditor validates that record against the raw
+request. Version 1 is frozen before build admission. Later versions are amendments:
+
+- Found / why / 1–3 alternatives.
+- How-only change: the pre-build auditor approves and versions advance (`v2`, ...).
+- What-changes: an audit card goes to the user.
+- Dropping a requirement to dodge difficulty: rejected.
+- Every version stores its approver and reason. The broker stores the record beside the
+  task receipt.
+
+## Starting tier
+
+Deterministic path rules choose the starting tier in the broker reservation scope:
+
+- **low**: documentation, copy and styling paths.
+- **high**: permissions, tool scopes, role gates, payments and data-deletion paths, and
+  broker authority code.
+- **normal**: every other path.
+
+A change touching any high path starts high, even when it also touches low paths. Every
+decision records its reasons and files. The pre-build auditor may raise the tier and must
+give a reason; lowering is refused.
+
+## Pipeline and verdicts
+
+Build work starts only after intent v1 is frozen. The pre-build auditor runs alongside
+the optimistic build. No deploy or promotion stage may run before a pre-build `pass`.
+Stopping the job before deploy cancels it; when the verdict is `revise` the in-flight
+compile may finish and be reused.
+
+Pre-build and post-build verdicts are `pass`, `revise`, `ask` or `stop`. Every finding
+has the form `{criterion, verdict, evidence, required_change, user_input_needed}`, where
+the criterion verdict is `met`, `partly`, `not met`, `unclear` or `out of scope`. A finding
+whose criterion is not in the frozen intent version is refused.
+
+Each criterion gets at most three fix rounds. After a fourth `not met`, the broker opens
+one audit card for that criterion. A builder may rebut once with evidence: on low tier
+the auditor decides, on normal the auditor decides and a repeated disagreement reaches a
+card, and on high tier the user decides. There is no tie-breaker model.
+
+Auditor timeouts: low tier passes on timeout (recorded as an unclear criterion, flagged
+in the release note); normal and high hold.
+
+## Audit cards
+
+An audit card is a distinct card type in the builder session, visibly from the auditor
+and tied to one criterion, with one to four choices plus free text. Cards are batched per
+stage and also send a push notification. The builder sees only the outcome (amended
+intent or proceed) and which criteria are held, never the question wording. If the user
+does not answer, low tier proceeds on its best guess with the gap flagged in the release
+notes; normal and high hold deploy. Silence on `pass` sends nothing.
+
+The broker records the card's question, choices, stage, criterion and answer durably. The
+builder-facing snapshot omits auditor text.
+
+## Verification and feedback
+
+The builder runs each task's verification steps and attaches evidence. The post-build
+auditor judges each criterion and runs its own checks through a tester app or staging
+when evidence is weak. On high tier the second auditor checks the running result
+black-box.
+
+Every finding gets a root cause: unclear intent, missing guidance, missing or weak tool,
+model limitation, or auditor false positive. The broker files one grouped Issue per
+cause and area with the `audit-feedback` label and adds occurrences instead of new
+entries. Accuracy tracking records user overrides and bugs found after a `pass`.
+
+## Shadow deterministic controls
+
+Path and module rules, permission-code detectors, coverage gates and diff-size limits
+run in shadow: the auditor decides, and the broker records whether each control agreed.
+Shadow results never block or speed a release.
+
+## Phase 1 implementation
+
+`build-service/audit.py` owns the durable SQLite state and the phase 1 rules:
+
+- `starting_tier(paths)` returns the deterministic starting tier, reasons and files.
+- `AuditStore` persists audits, versioned intent criteria, verdicts, cards and tier
+  decisions. `create_audit` starts in `intent_draft`; `snapshot_intent` and
+  `freeze_intent` create version 1 with an approver and reason; `start_build` admits a
+  frozen record; `record_verdict` validates findings against the frozen criteria, applies
+  the three-round limit and opens cards; `before_deploy` refuses a deployment until the
+  pre-build verdict is `pass`; `raise_tier` accepts only an upward move.
+- Audit cards are stored with a session id, criterion, stage, one to four choices, free
+  text answers, a batch key and an open/answered status. `snapshot()` exposes only the
+  outcome and held criteria to the builder.
+
+Tests: `tests/test_build_audit.py`.
