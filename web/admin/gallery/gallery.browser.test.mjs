@@ -91,6 +91,30 @@ test('the gallery lists exactly the component folders on disk', async () => {
       // A missing specimen is a gap in the gallery, not a broken app: report it, don't fail.
       if (missing) console.warn(`gallery: ${missing} component(s) show no specimen yet at ${width}px`);
 
+      // The config-rows specimen shows one live form whose options are toggled by the switches above it.
+      const configCard = page.locator('.gallery-card[data-component="config-rows"]');
+      await configCard.locator('.g-config-demo .ac-list').waitFor();
+      assert.equal(await configCard.locator('.g-config-option').count(), 3, `three form option switches at ${width}px`);
+      for (const key of ['showDirty', 'hover', 'bordered']) {
+        assert.equal(await configCard.locator(`.g-config-option[data-option="${key}"] input`).isChecked(), true, `${key} starts on`);
+      }
+      assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 1, 'the demo form starts as a bordered list');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-stage').count(), 0, 'the demo form does not start on a plain stage');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-no-hover').count(), 0, 'demo rows highlight on hover by default');
+      const demoInput = configCard.locator('.g-config-demo input[aria-label="Display name"]');
+      await demoInput.fill('Changed');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), 'Unsaved changes', 'the dirty note shows by default');
+      await configCard.locator('.g-config-option[data-option="showDirty"]').click();
+      assert.equal(await configCard.locator('.g-config-option[data-option="showDirty"] input').isChecked(), false, 'the dirty-note switch turns off');
+      await demoInput.fill('Changed again');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the dirty note can be hidden');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Save stays ready with the dirty note hidden');
+      await configCard.locator('.g-config-option[data-option="bordered"]').click();
+      assert.equal(await configCard.locator('.g-config-demo .cfr-stage').count(), 1, 'the form rows move onto a plain stage');
+      assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 0, 'the bordered list is gone');
+      await configCard.locator('.g-config-option[data-option="hover"]').click();
+      assert.equal(await configCard.locator('.g-config-demo .cfr-no-hover').count(), 2, 'both demo rows turn row hover off');
+
       // Every chat action, presented and activity panel variant draws below the chat controls with the chat's own code.
       await page.waitForSelector('.gallery-panel[data-panel="mini-transcript"]');
       const panels = await page.$$eval('.gallery-panel', (nodes) => nodes.map((node) => ({

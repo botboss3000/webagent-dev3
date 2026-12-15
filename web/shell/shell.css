@@ -960,6 +960,21 @@ body.page-full-bleed .content-body {
   color: var(--fg-3);
 }
 
+/* The sign-in form sits directly in the account section, aligned with the panel's labels. */
+.account-sign-in {
+  padding-inline: var(--nav-pad-x);
+}
+
+.account-sign-in > .account-panel-label,
+.account-sign-in .cfr-row,
+.account-sign-in .account-sign-in-warning {
+  padding-inline: 0;
+}
+
+.account-sign-in .cfr-form-bar {
+  padding: 6px 0 0;
+}
+
 /* The note above the sidebar sign-in form's toggle: signing in leaves this browser's guest chats behind. */
 .account-sign-in-warning {
   padding: 0 var(--nav-pad-x) var(--space-1);
