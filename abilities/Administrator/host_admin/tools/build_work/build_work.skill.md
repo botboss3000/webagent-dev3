@@ -159,8 +159,9 @@ remains available when you already have the current revision/epoch.
 
 review starts with `expected_inputs_sha256` and per-file added/removed counts, then a
 diff of at most 80 lines per file and 6000 bytes in all (`diff_truncated`); read a file
-for the rest. finish takes broker_id and that digest only: it refuses `summary`, since
-the begin summary is the release note.
+for the rest. finish takes broker_id and that digest, plus optional `if_checked: true`
+to admit only when the latest full check passed on the same inputs; it refuses
+`summary`, since the begin summary is the release note.
 
 finish freezes the reviewed inputs and starts the release. finish, check and wait
 return at once with a job ID; end your turn without polling. A background notice wakes
@@ -168,6 +169,10 @@ you when the job ends or stalls (no progress for 15 minutes), and its text names
 next step: on a stalled notice tell the user and read status with job_id; on an end
 notice act on the next step straight away. A stage that is only slow sends nothing; the
 Broker chip and the Builds page show it against its normal range. A passed check is a handoff, not a release.
+
+A queued job names its reason: status and progress carry a `queue` block with its
+position, blocker and jobs ahead, plus a one-line `progress_note`. A queue longer than
+10 minutes wakes the monitor, so there is no need to poll while waiting.
 
 The finish result carries `stages` (seconds against each stage's p50–p90 and time
 left) and `closeout` (release commit and claim release). Report the stages as a
