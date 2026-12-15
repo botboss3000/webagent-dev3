@@ -11,6 +11,12 @@ use webagent_administration::find_ranking::Ranking;
 use webagent_administration::tools::{authority_name, renews};
 use webagent_host_core::digest;
 
+/// A hint belongs only on a refusal whose own text carries the phrase: a successful
+/// read or write may quote the same words without having been refused.
+fn refused_with(reply: &Value, phrase: &str) -> bool {
+    reply["status"] != "success" && reply.to_string().contains(phrase)
+}
+
 /// One Administrator tool call in a run.
 pub struct Call<'a> {
     pub sid: &'a str,
@@ -56,13 +62,15 @@ pub async fn execute(
                 let mut reply = broker_call(host, sid, run_id, name, &draft, cancel).await?;
                 // A refused claim stays queued; say how to be woken when it is granted.
                 // A scratch file written as source finds no broker work: name the sandbox.
-                if reply.to_string().contains("No current broker work") {
+                // Only a refusal gets these hints: a successful read or write may contain
+                // either phrase in its own text without being refused.
+                if refused_with(&reply, "No current broker work") {
                     reply["next"] = json!(
                         "This path is app source, which needs broker work. For a scratch \
                         file of your own, call the tool again with root: sandbox."
                     );
                 }
-                if reply.to_string().contains("ownership_conflict") {
+                if refused_with(&reply, "ownership_conflict") {
                     reply["next"] = json!(
                         "Your task is now queued for these files behind the \
                         blockers named here. Call build_work wait with your broker_id and end \
@@ -818,4 +826,20 @@ pub(crate) async fn board_call(request: &Value) -> Result<Value> {
         anyhow::Ok(serde_json::from_str::<Value>(&line)?)
     };
     tokio::time::timeout(Duration::from_secs(5), exchange).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broker_hints_require_a_refusal_whose_text_carries_the_phrase() {
+        let success = json!({"status":"success","output":{"text":"No current broker work"}});
+        assert!(!refused_with(&success, "No current broker work"));
+        let refused =
+            json!({"status":"failed","output":"No current broker work; start with begin"});
+        assert!(refused_with(&refused, "No current broker work"));
+        let conflict = json!({"status":"failed","output":{"kind":"ownership_conflict"}});
+        assert!(refused_with(&conflict, "ownership_conflict"));
+    }
 }

@@ -84,6 +84,11 @@ pub fn broker_file(sid: &str, pending_id: &str, name: &str, args: &Value) -> Res
     if selected && path.starts_with('/') {
         bail!("Broker ID requires a source-relative path");
     }
+    // "new" starts work for a write, never for a read: a read with it is a published-source
+    // read, so it works with no open broker work and never queues a claim.
+    if selected && args["broker_id"] == "new" && !matches!(name, "file_edit" | "file_write") {
+        return Ok(None);
+    }
     if matches!(name, "file_edit" | "file_write") && !legacy {
         implicit_source_write(name, args)?;
     }
@@ -195,14 +200,20 @@ mod tests {
     #[test]
     fn automatic_broker_file_selection_is_retry_stable_and_runtime_scoped() {
         let args = json!({"path":"src/app.rs","broker_id":"new"});
-        let first = some(broker_file("session-one", "call-one", "file_read", &args));
+        // "new" starts work for a write, never for a read: the read stays published source.
+        assert_eq!(
+            broker_file("session-one", "call-one", "file_read", &args).ok(),
+            Some(None)
+        );
+        let write = json!({"path":"src/app.rs","broker_id":"new"});
+        let first = some(broker_file("session-one", "call-one", "file_edit", &write));
         assert_eq!(first["broker_id"], "new");
         assert!(first["request_id"].is_string());
         assert_eq!(
             first,
-            some(broker_file("session-one", "call-one", "file_read", &args))
+            some(broker_file("session-one", "call-one", "file_edit", &write))
         );
-        let other = some(broker_file("session-two", "call-one", "file_read", &args));
+        let other = some(broker_file("session-two", "call-one", "file_edit", &write));
         assert_ne!(first["request_id"], other["request_id"]);
         for args in [
             json!({"path":"src/a.rs"}),

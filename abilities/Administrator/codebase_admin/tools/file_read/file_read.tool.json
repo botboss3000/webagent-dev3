@@ -56,7 +56,7 @@
       "limit": "At most 200 lines per call: read 200, then continue with offset set to the result's next_offset. For a large file, call with outline: true first, then read only the range you need.",
       "outline": "true or false. true lists the file's named blocks with line ranges instead of its lines; published source only, so omit broker_id.",
       "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
-      "broker_id": "A returned Broker ID reads that task's private draft (path, offset and limit only); new starts separate isolated work. Omit to read published source; never invent an ID.",
+      "broker_id": "A returned Broker ID reads that task's private draft (path, offset and limit only); new is not for reads and is treated as published source. Omit to read published source; never invent an ID.",
       "root": "Only \"sandbox\": reads this conversation's sandbox folder; send path relative to it and no source fields."
     }
   }

@@ -326,7 +326,8 @@ async fn live_files_use_the_worker_with_the_run_revision() {
     )
     .await
     .unwrap();
-    assert_eq!(host.sent()[1].socket, "broker");
+    // "new" is not for reads: the read stays on published source.
+    assert_eq!(host.sent()[1].socket, "worker");
 }
 
 /// Live-checkout tools ask the host for the grant; other worker tools never get it.
