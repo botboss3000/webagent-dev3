@@ -19,6 +19,12 @@ STATES = (
 MAX_FIX_ROUNDS = 3
 AUDITOR_ROLES = ("prebuild", "postbuild")
 AUDITOR_ABILITIES = {"prebuild": "prebuild_audit", "postbuild": "postbuild_audit"}
+FEEDBACK_CAUSES = (
+    "unclear intent", "missing guidance", "missing or weak tool",
+    "model limitation", "auditor false positive",
+)
+FEEDBACK_LABEL = "audit-feedback"
+ACCURACY_KINDS = ("user_override", "bug_after_pass")
 PREBUILD_AUDITOR_INSTRUCTIONS = (
     "You are the pre-build auditor for WebAgent v3. You read and judge only: never edit source, "
     "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
@@ -746,6 +752,163 @@ class AuditStore:
             state = self._audit(audit_id)["state"]
             raise AuditError("pre-build audit has not passed (state " + state + "); deployment held")
 
+    def tier_log(self, audit_id):
+        """Every starting-tier and auditor-raised tier decision with its reasons and files."""
+        self._audit(audit_id)
+        rows = self.db.execute(
+            "SELECT * FROM tier_decisions WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [{
+            "id": row["id"], "tier": row["tier"], "reasons": json.loads(row["reasons"]),
+            "files": json.loads(row["files"]), "created_at": row["created_at"],
+        } for row in rows]
+
+    def record_audit_feedback(self, audit_id, criterion, cause, area, note=""):
+        """Group a finding's root cause and area into one Issue draft or add an occurrence."""
+        self._audit(audit_id)
+        criteria = self._version(audit_id)
+        if criterion not in {item["id"] for item in criteria}:
+            raise AuditError("feedback criterion must be in the frozen intent record")
+        if cause not in FEEDBACK_CAUSES:
+            raise AuditError("feedback cause must be one of: " + ", ".join(FEEDBACK_CAUSES))
+        if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
+            raise AuditError("feedback area must be 1-120 characters")
+        if not isinstance(note, str) or len(note) > 2000:
+            raise AuditError("feedback note must be at most 2000 characters")
+        area = area.strip()
+        note = note.strip()
+        now = _now()
+        found = self.db.execute(
+            "SELECT * FROM feedback WHERE cause=? AND area=?", (cause, area)
+        ).fetchone()
+        if found is None:
+            feedback_id = "fb-" + uuid.uuid4().hex[:12]
+            title = ("Audit feedback (" + cause + "): " + area)[:200]
+            with self.db:
+                self.db.execute(
+                    "INSERT INTO feedback(id,cause,area,title,occurrences,issue_entry,status,"
+                    "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (feedback_id, cause, area, title, 1, None, "open", now, now),
+                )
+                self._insert_occurrence(feedback_id, audit_id, criterion, note, now)
+        else:
+            feedback_id = found["id"]
+            with self.db:
+                self.db.execute(
+                    "UPDATE feedback SET occurrences=occurrences+1,updated_at=? WHERE id=?",
+                    (now, feedback_id),
+                )
+                self._insert_occurrence(feedback_id, audit_id, criterion, note, now)
+        item = self.feedback_item(feedback_id)
+        if item["issue_entry"]:
+            request = {
+                "action": "occurrence", "entry": item["issue_entry"],
+                "note": (cause + " / " + area + (": " + note if note else ""))[:2000],
+            }
+            action = "occurrence"
+        else:
+            request = {
+                "action": "submit", "kind": "improvement", "feature": area, "title": item["title"],
+                "proposed_change": "Fix the recurring audit root cause '" + cause + "' in " + area + ".",
+                "benefit": "A finding with root cause '" + cause + "' in " + area + " stops recurring.",
+            }
+            action = "submit"
+        return {
+            "feedback": item, "action": action, "issue_request": request,
+            "labels": [FEEDBACK_LABEL],
+        }
+
+    def _insert_occurrence(self, feedback_id, audit_id, criterion, note, now):
+        self.db.execute(
+            "INSERT INTO feedback_occurrences(id,feedback_id,audit_id,criterion,note,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            ("fbo-" + uuid.uuid4().hex[:12], feedback_id, audit_id, criterion, note, now),
+        )
+
+    def link_feedback(self, feedback_id, issue_entry):
+        """Attach the filed issue tracker entry to a grouped feedback record."""
+        row = self._row("feedback", "id", feedback_id)
+        if row is None:
+            raise AuditError("unknown audit feedback")
+        if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
+            raise AuditError("issue_entry must be a positive tracker entry number")
+        with self.db:
+            self.db.execute(
+                "UPDATE feedback SET issue_entry=?,updated_at=? WHERE id=?",
+                (issue_entry, _now(), feedback_id),
+            )
+        return self.feedback_item(feedback_id)
+
+    def feedback_item(self, feedback_id):
+        row = self._row("feedback", "id", feedback_id)
+        if row is None:
+            raise AuditError("unknown audit feedback")
+        return _feedback_view(row)
+
+    def feedback(self):
+        """All grouped audit feedback records, one per root cause and area."""
+        rows = self.db.execute("SELECT * FROM feedback ORDER BY created_at,id")
+        return [_feedback_view(row) for row in rows]
+
+    def feedback_occurrences(self, feedback_id):
+        rows = self.db.execute(
+            "SELECT * FROM feedback_occurrences WHERE feedback_id=? ORDER BY created_at,id",
+            (feedback_id,),
+        )
+        return [{
+            "id": row["id"], "feedback_id": row["feedback_id"], "audit_id": row["audit_id"],
+            "criterion": row["criterion"], "note": row["note"], "created_at": row["created_at"],
+        } for row in rows]
+
+    def record_accuracy(self, audit_id, kind, note, criterion=None):
+        """Record a user override or a bug found after a pass to track auditor accuracy."""
+        self._audit(audit_id)
+        if kind not in ACCURACY_KINDS:
+            raise AuditError("accuracy kind must be user_override or bug_after_pass")
+        if criterion is not None and criterion not in {item["id"] for item in self._version(audit_id)}:
+            raise AuditError("accuracy criterion must be in the frozen intent record")
+        if not isinstance(note, str) or not note.strip() or len(note) > 2000:
+            raise AuditError("accuracy note must be 1-2000 characters")
+        record = "acc-" + uuid.uuid4().hex[:12]
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO accuracy(id,audit_id,kind,criterion,note,created_at) VALUES(?,?,?,?,?,?)",
+                (record, audit_id, kind, criterion, note.strip(), now),
+            )
+        return {
+            "id": record, "audit_id": audit_id, "kind": kind, "criterion": criterion,
+            "note": note.strip(), "created_at": now,
+        }
+
+    def accuracy(self, audit_id=None):
+        """Accuracy events, for one audit or all of them."""
+        query = "SELECT * FROM accuracy"
+        args = ()
+        if audit_id is not None:
+            self._audit(audit_id)
+            query += " WHERE audit_id=?"
+            args = (audit_id,)
+        query += " ORDER BY created_at,id"
+        return [{
+            "id": row["id"], "audit_id": row["audit_id"], "kind": row["kind"],
+            "criterion": row["criterion"], "note": row["note"], "created_at": row["created_at"],
+        } for row in self.db.execute(query, args)]
+
+    def accuracy_stats(self):
+        """Auditor accuracy counters: passes, user overrides and bugs found after a pass."""
+        def count(sql):
+            return self.db.execute(sql).fetchone()[0]
+        verdicts = count("SELECT COUNT(*) FROM verdicts")
+        passes = count("SELECT COUNT(*) FROM verdicts WHERE verdict='pass'")
+        overrides = count("SELECT COUNT(*) FROM accuracy WHERE kind='user_override'")
+        bugs = count("SELECT COUNT(*) FROM accuracy WHERE kind='bug_after_pass'")
+        return {
+            "verdicts": verdicts, "passes": passes, "user_overrides": overrides,
+            "bugs_after_pass": bugs,
+            "pass_accuracy": None if not passes else round(max(0, passes - bugs) / passes, 4),
+        }
+
     def snapshot(self, audit_id):
         """Return the builder-visible audit record without auditor wording for cards."""
         row = self._audit(audit_id)
@@ -764,8 +927,18 @@ class AuditStore:
             "rounds": json.loads(row["rounds"]),
             "auditors": self.auditors(audit_id), "evidence": self.evidence(audit_id),
             "intent_versions": self.intent_versions(audit_id), "amendments": self.amendments(audit_id),
+            "tier_decisions": self.tier_log(audit_id), "accuracy": self.accuracy(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
+
+
+def _feedback_view(row):
+    return {
+        "id": row["id"], "cause": row["cause"], "area": row["area"], "title": row["title"],
+        "occurrences": row["occurrences"], "issue_entry": row["issue_entry"],
+        "status": "filed" if row["issue_entry"] else row["status"],
+        "created_at": row["created_at"], "updated_at": row["updated_at"],
+    }
 
 
 def _amendment_view(row):
@@ -934,5 +1107,35 @@ CREATE INDEX IF NOT EXISTS audits_task ON audits(task_id);
 CREATE INDEX IF NOT EXISTS amendments_audit ON amendments(audit_id);
 CREATE INDEX IF NOT EXISTS amendments_card ON amendments(card_id);
 CREATE INDEX IF NOT EXISTS cards_audit ON cards(audit_id,status);
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  cause TEXT NOT NULL,
+  area TEXT NOT NULL,
+  title TEXT NOT NULL,
+  occurrences INTEGER NOT NULL,
+  issue_entry INTEGER,
+  status TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  UNIQUE(cause, area)
+);
+CREATE TABLE IF NOT EXISTS feedback_occurrences (
+  id TEXT PRIMARY KEY,
+  feedback_id TEXT NOT NULL REFERENCES feedback(id),
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  criterion TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accuracy (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  kind TEXT NOT NULL,
+  criterion TEXT,
+  note TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS evidence_audit ON evidence(audit_id,criterion);
+CREATE INDEX IF NOT EXISTS feedback_occurrences_feedback ON feedback_occurrences(feedback_id);
+CREATE INDEX IF NOT EXISTS accuracy_audit ON accuracy(audit_id);
 """

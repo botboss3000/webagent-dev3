@@ -17,7 +17,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 2 | Post-build auditor agent and `postbuild_audit` ability | Current (released in task build-audit-phase2-postbuild-auditor) |
 | 3 | Intent record snapshot, freeze and amendment versions | Current (released in task build-audit-phase3-intent-amendments) |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current (released in task build-audit-phase4-prebuild-auditor) |
-| 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Planned |
+| 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Planned |
 | 7 | Shadow deterministic controls | Planned |
 
@@ -217,3 +217,36 @@ once intent is frozen while the pre-build auditor runs alongside.
 
 Tests: `tests/test_build_audit.py` (`PrebuildTests`,
 `PrebuildAbilityPackageTests`).
+
+## Phase 5 implementation
+
+`tier_log(audit_id)` lists every tier decision for an audit: the deterministic
+starting tier and any raise by the pre-build auditor, each with its reasons and
+files. The builder-visible snapshot includes `tier_decisions`.
+
+Audit feedback groups findings by root cause and area:
+
+- `FEEDBACK_CAUSES`: `unclear intent`, `missing guidance`, `missing or weak tool`,
+  `model limitation`, `auditor false positive`.
+- `FEEDBACK_LABEL` is `audit-feedback`.
+- `record_audit_feedback(audit_id, criterion, cause, area, note)` validates the
+  criterion against the frozen intent version and returns the broker payload. The
+  first occurrence of a cause and area creates one feedback record with an
+  `issue_request` for `issue_write` (`action: submit`, `kind: improvement`,
+  `feature` = the area) and top-level `labels: ["audit-feedback"]`. Later
+  occurrences on the same cause and area add an occurrence row and return
+  `action: occurrence` with the linked tracker entry.
+- `link_feedback(feedback_id, issue_entry)` records the issue tracker entry
+  number returned by `issue_write`; until then the record stays `open`.
+- `feedback()` lists every grouped record and `feedback_occurrences(feedback_id)`
+  lists its occurrences, each naming the audit, criterion and note.
+
+Accuracy tracking: `record_accuracy(audit_id, kind, note, criterion=None)`
+records a `user_override` or a `bug_after_pass` event (the criterion, when given,
+must be in the frozen intent version). `accuracy(audit_id)` lists events and
+`accuracy_stats()` returns `verdicts`, `passes`, `user_overrides`,
+`bugs_after_pass` and `pass_accuracy` (passes without a recorded bug, over
+passes; `null` when there is no pass). The builder-visible snapshot includes the
+audit's accuracy events.
+
+Tests: `tests/test_build_audit.py` (`FeedbackTests`, `TierLogTests`).

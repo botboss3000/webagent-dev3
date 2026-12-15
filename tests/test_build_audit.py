@@ -612,5 +612,129 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(failed["output"]["error"], "unknown tool")
 
 
+class FeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/a.md"], "docs change"
+        )["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(self.aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_one_grouped_issue_per_cause_and_area_adds_occurrences(self):
+        first = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "docs", "no template"
+        )
+        self.assertEqual(first["action"], "submit")
+        self.assertEqual(first["labels"], ["audit-feedback"])
+        self.assertEqual(audit.FEEDBACK_LABEL, "audit-feedback")
+        request = first["issue_request"]
+        self.assertEqual(request["action"], "submit")
+        self.assertEqual(request["kind"], "improvement")
+        self.assertEqual(request["feature"], "docs")
+        allowed = {"action", "kind", "feature", "title", "symptom", "evidence",
+                   "proposed_change", "benefit", "awkward", "cost", "error_signature",
+                   "confirm_new", "add_to", "entry", "note", "body"}
+        self.assertTrue(set(request) <= allowed)
+        item = first["feedback"]
+        self.assertEqual(item["occurrences"], 1)
+        self.assertIsNone(item["issue_entry"])
+        linked = self.store.link_feedback(item["id"], 42)
+        self.assertEqual(linked["issue_entry"], 42)
+        self.assertEqual(linked["status"], "filed")
+        second = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "docs", "still missing"
+        )
+        self.assertEqual(second["action"], "occurrence")
+        self.assertEqual(second["issue_request"]["entry"], 42)
+        self.assertIn("still missing", second["issue_request"]["note"])
+        self.assertEqual(second["feedback"]["occurrences"], 2)
+        self.assertEqual(len(self.store.feedback()), 1)
+        other_area = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "web/chat", ""
+        )
+        self.assertEqual(other_area["action"], "submit")
+        other_cause = self.store.record_audit_feedback(
+            self.aid, "guide", "model limitation", "docs", ""
+        )
+        self.assertEqual(other_cause["action"], "submit")
+        self.assertEqual(len(self.store.feedback()), 3)
+        self.assertEqual(len(self.store.feedback_occurrences(item["id"])), 2)
+
+    def test_feedback_validates_cause_criterion_and_area(self):
+        with self.assertRaisesRegex(audit.AuditError, "feedback cause must be one of"):
+            self.store.record_audit_feedback(self.aid, "guide", "bad luck", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.record_audit_feedback(self.aid, "other", "missing guidance", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "feedback area"):
+            self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "  ")
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit feedback"):
+            self.store.link_feedback("fb-nope", 1)
+        created = self.store.record_audit_feedback(self.aid, "guide", "unclear intent", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "positive tracker entry"):
+            self.store.link_feedback(created["feedback"]["id"], 0)
+        self.assertEqual(self.store.feedback_item(created["feedback"]["id"])["status"], "open")
+
+    def test_accuracy_tracks_user_overrides_and_bugs_after_pass(self):
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")]
+        )
+        event = self.store.record_accuracy(
+            self.aid, "user_override", "user accepted a partly criterion", "guide"
+        )
+        self.assertEqual(event["kind"], "user_override")
+        self.store.record_accuracy(self.aid, "bug_after_pass", "regression found in production")
+        with self.assertRaisesRegex(audit.AuditError, "accuracy kind must be"):
+            self.store.record_accuracy(self.aid, "something", "note")
+        with self.assertRaisesRegex(audit.AuditError, "1-2000 characters"):
+            self.store.record_accuracy(self.aid, "bug_after_pass", " ")
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.record_accuracy(self.aid, "user_override", "note", "other")
+        stats = self.store.accuracy_stats()
+        self.assertEqual((stats["verdicts"], stats["passes"]), (1, 1))
+        self.assertEqual((stats["user_overrides"], stats["bugs_after_pass"]), (1, 1))
+        self.assertEqual(stats["pass_accuracy"], 0.0)
+        self.assertEqual(len(self.store.accuracy(self.aid)), 2)
+
+
+class TierLogTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_tier_decisions_log_starting_tier_and_auditor_raise(self):
+        created = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/guide.md", "web/app.css"], "docs"
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "low")
+        log = self.store.tier_log(aid)
+        self.assertEqual(len(log), 1)
+        self.assertEqual(log[0]["tier"], "low")
+        self.assertEqual(log[0]["files"], ["docs/guide.md", "web/app.css"])
+        self.assertIn("documentation path", log[0]["reasons"])
+        raised = self.store.raise_tier(aid, "high", "touches audit policy")
+        self.assertEqual(raised["tier"], "high")
+        log = self.store.tier_log(aid)
+        self.assertEqual([row["tier"] for row in log], ["low", "high"])
+        self.assertIn("touches audit policy", log[1]["reasons"][0])
+        self.assertEqual(len(raised["tier_decisions"]), 2)
+        with self.assertRaisesRegex(audit.AuditError, "not lower"):
+            self.store.raise_tier(aid, "normal", "try lowering")
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit"):
+            self.store.tier_log("aud-nope")
+
+
 if __name__ == "__main__":
     unittest.main()
