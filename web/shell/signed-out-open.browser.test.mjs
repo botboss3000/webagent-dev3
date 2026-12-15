@@ -81,6 +81,21 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     // The sign-in form is the shared config form: stacked rows directly on the account panel, no list frame, no row hover and no unsaved-changes note.
     const form = page.locator('#account-panel .account-sign-in');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'the rows sit directly on the sign-in stage');
+    assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Sign in heading above the fields');
+    const buttons = await form.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll('.cfr-form-bar .ac-btn-primary, .account-sign-in-toggle')].map((button) => {
+        const rect = button.getBoundingClientRect();
+        return {
+          text: button.textContent,
+          inside: rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5,
+          padding: getComputedStyle(button).paddingLeft,
+        };
+      });
+    });
+    assert.deepEqual(buttons.map((button) => button.text), ['Sign in', 'Create an account'], 'the two buttons sit below the fields');
+    assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
+    assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
     assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
     assert.equal(await form.locator('.cfr-row.cfr-stacked').count(), 3, 'three stacked rows');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'row hover is off');
@@ -100,13 +115,14 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the second click signs in');
     // Create account shares the same plain form and rows.
     await form.locator('.account-sign-in-toggle').click();
-    assert.equal(await form.locator('.account-panel-label').textContent(), 'Create account');
+    assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Create account');
+    assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Create account heading above the fields');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'Create account keeps the plain stage');
     assert.equal(await form.locator('.ac-list').count(), 0, 'Create account has no bordered list');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'Create account rows have no hover');
     assert.equal(await form.locator('.cfr-row:not([hidden])').count(), 3, 'Create account shows the display-name row');
     await form.locator('.account-sign-in-toggle').click();
-    assert.equal(await form.locator('.account-panel-label').textContent(), 'Sign in');
+    assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Sign in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
     if (viewport.name === 'phone') { await page.close(); return; }
     const field = page.locator('#chat-panel .composer-input').first();
