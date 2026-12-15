@@ -751,11 +751,69 @@ class Scheduler:
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry()
+        self.settle();self.trim_registry();self.release_orphan_claims()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())if self.live(i.get("key"))])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
+    ORPHAN_GRACE=300
+    def release_orphan_claims(self):
+        """Free contested claims of an unreachable orphaned owner after the delivered notice's window."""
+        now=self.store.clock()
+        for item in list(self.broker.work.values()):
+            if item.get("mode")!="isolated":continue
+            try:value=self.store.get(item["key"])
+            except ValueError:continue
+            if value["state"]!="orphaned"or not value["scopes"]:
+                if value["state"]in {"owned","validating","complete","abandoned","waiting"}and(item.get("orphan_notice")or item.get("orphan_release")):
+                    item.pop("orphan_notice",None);item.pop("orphan_release",None);self.broker._save_work()
+                continue
+            if item.get("orphan_release"):continue
+            if self.board_owner(item).get("owner_kind")!="app":continue
+            jobs=self.task_jobs(item)
+            if any(j.get("status")in {"queued","running","needs_decision","uncertain","interrupted"}and not unstarted_interruption(j)for j in jobs):continue
+            last_end=max([j.get("finished_at")or j.get("created_at")or 0 for j in jobs]or[0])
+            scopes=sorted(value["scopes"])
+            notice=item.get("orphan_notice")
+            if not notice or notice.get("scopes")!=scopes:
+                listed=", ".join(scopes[:6])
+                text=("Automatic: task "+item["task_id"]+" lost its heartbeat and still holds claims ("+listed+
+                      "). The broker will free contested claims 5 minutes after this notice is delivered (or at once if this chat is stopped, inactive or gone). Reply with build_work action=note or recover the task.")
+                try:self.board.call({"action":"post","author":"broker","verified":True,"to_task":item["task_id"],"text":text[:1000]})
+                except Exception:continue
+                item["orphan_notice"]={"posted_at":now,"scopes":scopes,"text":text[:1000]}
+                self.broker._save_work();continue
+            history=self.board.notes(item["task_id"],200)
+            if history is None:continue
+            row=next((n for n in history.get("notes",[])if n.get("text")==notice["text"]and not n.get("archived_at")),None)
+            if row is None:continue
+            outcome=row.get("outcome");delivered=row.get("delivered_at")
+            if outcome in {"stopped","inactive","gone"}:ready=True;why=outcome
+            elif outcome=="delivered"and delivered:
+                ready=now-max(delivered,last_end)>=self.ORPHAN_GRACE;why="no answer within 5 minutes of delivery"
+            else:continue
+            if not ready:continue
+            contested=set()
+            for other in self.broker.work.values():
+                if other is item or other.get("status")=="abandoned":continue
+                try:ov=self.store.get(other["key"])
+                except ValueError:continue
+                if ov["state"]!="waiting"or not ov["requested"]:continue
+                for requested in ov["requested"]:
+                    for scope in scopes:
+                        if ownership.scope_overlap(requested,scope):contested.add(scope)
+            released=sorted(contested)
+            if not released:continue
+            reason=("Orphaned owner unreachable ("+why+"): released contested claims "+", ".join(released[:6]))[:500]
+            token="orphan-"+hashlib.sha256(ownership.canonical([item["key"],value["revision"],released,why]).encode()).hexdigest()[:48]
+            try:self.store.release_scopes(value["id"],value["owner"],value["revision"],value["epoch"],released,reason,token)
+            except ValueError:continue
+            item["orphan_release"]={"by":"broker","reason":reason,"scopes":released,"at":now,"delivery":outcome,"delivered_at":delivered}
+            self.broker._save_work()
+            try:self.board.call({"action":"post","author":"broker","verified":True,"to_task":item["task_id"],
+                "text":("Automatic: claims freed from "+item["task_id"]+" because "+why+": "+", ".join(released[:6]))[:1000]})
+            except Exception:pass
+            self.notify_waiters(item["task_id"],released,reason)
     def waiting(self,item):
         """The task waits in the queue: it requested claims it does not hold."""
         try:value=self.store.get(item["key"])

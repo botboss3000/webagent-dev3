@@ -895,6 +895,22 @@ class SchedulerBrokerTests(unittest.TestCase):
         claimless=self.begin("claimless-waiting")
         labels=[row["label"]for row in self.call("build_work",{"action":"reservations"})["tasks"]]
         self.assertNotIn(claimless["task_id"],labels)
+    def test_unreachable_orphan_owner_releases_contested_claims(self):
+        """A delivered orphan notice with a gone chat releases contested claims and notifies the waiter."""
+        module,board=self.board()
+        holder=self.begin("orphan-holder");self.write(holder,"README.md","held\n")
+        holder["user_id"]="app-user"
+        waiter=self.begin("orphan-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"README.md","mine\n")
+        store=self.broker.scheduler.store
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(holder["key"],))
+        self.broker.scheduler.housekeeping()
+        post=next(n for n in board.list({"task":holder["task_id"]})["notes"] if "lost its heartbeat" in n["text"])
+        module.handle(board,"app",{"action":"delivered","user":"admin","notes":[{"id":post["id"],"outcome":"gone"}]})
+        self.broker.scheduler.housekeeping()
+        self.assertNotIn("path:README.md",store.get(holder["key"])["scopes"])
+        self.assertEqual(holder["orphan_release"]["delivery"],"gone")
+        self.assertTrue(any("released claims" in n["text"]for n in board.list({"task":waiter["task_id"]})["notes"]))
     def test_blocker_board_notes_cross_tasks_and_archive_when_the_task_ends(self):
         """Any operator posts on any open task from their own task; the broker vouches for it, and the
         note is archived when that task ends."""
