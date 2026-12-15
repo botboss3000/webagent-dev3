@@ -175,6 +175,19 @@ body.sidebar-collapsed #sidebar {
   flex: 0 0 auto;
 }
 
+.nav-item:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* The agent list's empty and load-error lines, above their Create and Retry buttons. */
+.nav-note {
+  margin: 4px 0 2px;
+  padding-inline: var(--nav-pad-x);
+  color: var(--fg-3);
+  font-size: 12.5px;
+}
+
 /* An agent row: drag handle, the agent link, a new-chat button and a star on one line. */
 .nav-agent-row {
   position: relative;
@@ -399,6 +412,7 @@ body.sidebar-collapsed .brand-name,
 body.sidebar-collapsed .nav-label,
 body.sidebar-collapsed .nav-count,
 body.sidebar-collapsed .nav-group-title,
+body.sidebar-collapsed .nav-note,
 body.sidebar-collapsed .account-text,
 body.sidebar-collapsed .account-chev {
   display: none;
@@ -561,6 +575,7 @@ body.sidebar-collapsed #sidebar-toggle {
   body.sidebar-collapsed .nav-label,
   body.sidebar-collapsed .nav-count,
   body.sidebar-collapsed .nav-group-title,
+  body.sidebar-collapsed .nav-note,
   body.sidebar-collapsed .account-text,
   body.sidebar-collapsed .account-chev {
     display: block;
@@ -1223,4 +1238,16 @@ body.debug-layout #content *:hover {
   margin: var(--space-1) var(--space-2);
   color: var(--fg-2);
   font-size: 12px;
+}
+
+/* Page zoom is allowed again (index.html no longer sets user-scalable=no), so iOS zooms the page
+   into any focused field whose text is under 16px and leaves it zoomed. On a touch pointer every
+   text field, menu and text area is drawn at 16px or more; desktop keeps the designed sizes. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"],
+    [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
 }

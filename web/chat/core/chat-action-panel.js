@@ -2,10 +2,39 @@
 // One composer surface for confirmations issued by chat controls and the runtime.
 // Mount composer confirmation slots; decisions remain caller-owned guarded callbacks.
 // All chat notices use these card and action primitives, including notices owned by other controllers.
-export function createChatActionButton({label,kind='neutral',run,title,disabled=false},{documentObject=globalThis.document,guard=fn=>fn}={}) {
+export function createChatActionButton({label,kind='neutral',run,title,disabled=false},{documentObject=globalThis.document,guard=fn=>fn,pending=false}={}) {
   const button=documentObject.createElement('button');button.type='button';
   button.className='chat-action-action chat-action-'+kind;button.textContent=label;
-  button.disabled=disabled;if(title)button.title=title;button.onclick=guard(run);return button;
+  button.disabled=disabled;if(title)button.title=title;button.onclick=guard(pending?holdWhilePending(button,run,documentObject):run);return button;
+}
+// With `pending`, an action disables every action button on its card until its request settles, so a
+// double tap sends one request, and a failure is written on the card (role=alert) before it reaches the
+// guard. Buttons that were already disabled stay disabled.
+function holdWhilePending(button,run,documentObject){
+  let busy=false;
+  return async(...args)=>{
+    if(busy)return;busy=true;
+    const node=button.closest?.('.chat-action');
+    const buttons=node?.querySelectorAll?[...node.querySelectorAll('button.chat-action-action')]:[button];
+    const before=new Map(buttons.map(item=>[item,item.disabled]));
+    for(const item of buttons)item.disabled=true;
+    node?.setAttribute?.('aria-busy','true');
+    node?.querySelector?.('.chat-action-error')?.remove();
+    try{return await run(...args);}
+    catch(error){
+      if(node?.isConnected){
+        const text=documentObject.createElement('p');text.className='chat-action-error';text.setAttribute('role','alert');
+        text.textContent=error?.message||'That did not go through. Try again.';
+        const row=node.querySelector?.('.chat-action-actions');
+        if(row?.parentNode===node)node.insertBefore(text,row);else node.append(text);
+      }
+      throw error;
+    }
+    finally{
+      busy=false;node?.removeAttribute?.('aria-busy');
+      for(const [item,was] of before)if(item.isConnected!==false)item.disabled=was;
+    }
+  };
 }
 // Raw code surface: a capped, internally scrolling <pre> with a Copy control pinned to its top-right corner.
 // The control only reads text that is already rendered; it never changes what an action does.
@@ -33,7 +62,7 @@ async function writeClipboard(text,documentObject) {
   if(!ok)throw Error('Copy failed');
 }
 // Render inert text and caller-owned detail content; callbacks retain their original authority checks.
-export function createChatAction({title,message,details,body,actions=[],documentObject=globalThis.document,guard=fn=>fn}) {
+export function createChatAction({title,message,details,body,actions=[],documentObject=globalThis.document,guard=fn=>fn,pending=false}) {
   const node=documentObject.createElement('section');node.className='chat-action';
   node.setAttribute('role','group');node.setAttribute('aria-label',title);
   const heading=documentObject.createElement('div');heading.className='chat-action-heading';
@@ -42,13 +71,15 @@ export function createChatAction({title,message,details,body,actions=[],document
   if(message!=null){const text=documentObject.createElement('p');text.className='chat-action-message';text.textContent=message;node.append(text);}
   if(details)node.append(details.body);if(body)node.append(body);
   const buttons=documentObject.createElement('div');buttons.className='chat-action-actions';
-  for(const item of actions)buttons.append(createChatActionButton(item,{documentObject,guard}));
+  for(const item of actions)buttons.append(createChatActionButton(item,{documentObject,guard,pending}));
   node.append(buttons);return node;
 }
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
-// the notice when they succeed and show their error otherwise.
-export function showNotification({key,title,message='',actions=[],timeout=10000,documentObject=globalThis.document}) {
+// the notice when they succeed and show their error otherwise. A plain notice closes after
+// `timeout`; one with an action (Undo) or marked `error` stays until it is dismissed, so it
+// can still be read and acted on.
+export function showNotification({key,title,message='',actions=[],timeout=10000,error=false,documentObject=globalThis.document}) {
   const panel=documentObject.getElementById('chat-action-panel');
   let host=panel?.closest('#composer')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
   if(!host){host=documentObject.createElement('div');host.id='app-notifications';host.setAttribute('aria-live','polite');documentObject.body.append(host);}
@@ -58,12 +89,12 @@ export function showNotification({key,title,message='',actions=[],timeout=10000,
   let timer=null,node=null;
   const close=()=>{clearTimeout(timer);node?.remove();};
   const wrap=item=>({...item,run:async()=>{
-    try{await item.run();close();}catch(error){node.querySelector('.chat-action-message').textContent=error?.message||'Action failed';}
+    try{await item.run();close();}catch(error){clearTimeout(timer);node.querySelector('.chat-action-message').textContent=error?.message||'Action failed';}
   }});
   node=createChatAction({title,message,documentObject,actions:[...actions.map(wrap),{label:'Dismiss',kind:'neutral',run:close}]});
-  node.setAttribute('role','status');if(key)node.dataset.notificationKey=key;
+  node.setAttribute('role',error?'alert':'status');if(key)node.dataset.notificationKey=key;
   host.append(node);
-  if(timeout)timer=setTimeout(close,timeout);
+  if(timeout&&!error&&!actions.length)timer=setTimeout(close,timeout);
   return {close};
 }
 export function mountChatActionPanel({root,guard,request,note}) {
@@ -134,8 +165,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
   globalThis.visualViewport?.addEventListener?.('resize',fitRoom);fitRoom();
 
   // Bind the common renderers to this panel's interaction guard.
-  const action=(label,kind,run)=>createChatActionButton({label,kind,run},{guard});
-  const card=options=>createChatAction({...options,guard});
+  // Panel actions hold their card while the request runs and show a failure on the card.
+  const action=(label,kind,run)=>createChatActionButton({label,kind,run},{guard,pending:true});
+  const card=options=>createChatAction({...options,guard,pending:true});
   // Remembered routes use the same card and action renderer as pending approvals.
   const routesSlot=document.createElement('div');host.append(routesSlot);
   let routeSession='',routeGeneration=0,routeRead=0,routeExpanded=false,routeCount=0,pendingApprovals=false;const revokeKeys=new Map();

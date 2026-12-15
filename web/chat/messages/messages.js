@@ -95,9 +95,19 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   const drawnAs = new WeakMap();
   // During a same-session redraw, the existing rows the window kept as they were.
   let kept = null;
+  // The list is a polite log (chat.html). Rows the window draws (an opened history, earlier rows
+  // scrolled into view) are not news, so the log is marked busy while they land and a screen
+  // reader speaks only rows that arrive through addMessage: new replies and updates.
+  let quietTimer = 0;
+  const hush = () => {
+    list.setAttribute('aria-busy', 'true');
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(() => list.removeAttribute('aria-busy'), 500);
+  };
   // Draws one message into its place, keeping its row when the message is unchanged; used by the window for each row it brings in.
   const draw = (message) => {
     if (!shown(message) || answers.hides(message)) return;
+    hush();
     const existing = rowFor(list, message.id);
     const drawn = JSON.stringify(message);
     if (existing && drawnAs.get(existing) === drawn) { kept?.add(existing); return; }
@@ -121,7 +131,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     root: surface || host, scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
     config: (await loadSessionConfig(profile)).zoom,
   });
-  host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
+  host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); clearTimeout(quietTimer); list.removeAttribute('aria-busy'); };
   // Opt-in focus and scroll trace for diagnosing UI bugs (ui_design skill): with localStorage
   // 'webagent.debug.focus' set to '1' the console shows what scrolled the transcript, what took
   // focus and which row holding a field was removed. It names elements only, never their text.
@@ -152,6 +162,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     // and focus; changed rows are redrawn and rows no longer in the window removed.
     const same = Boolean(session) && host.dataset.transcriptSession === session;
     const focused = same ? document.activeElement : null;
+    hush();
     // Write the old session's pending saved place while its rows are still drawn.
     if (!same) { scroll.windowing.flush(); scroll.anchor.reset(); list.replaceChildren(); }
     else list.querySelectorAll(':scope > .chat-transcript-status').forEach((node) => node.remove());

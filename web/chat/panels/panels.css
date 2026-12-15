@@ -32,6 +32,10 @@
 @media (hover:hover){.chat-action-action:not(.chat-action-approve):hover:not(:disabled){background:color-mix(in oklab,var(--fg-1) 8%,transparent)}.chat-action-approve:hover:not(:disabled){filter:brightness(1.08)}}
 .chat-action-action:active:not(:disabled){transform:scale(.97)}
 .chat-action-action:disabled{opacity:.5;cursor:wait}
+/* A failed approve, deny, cancel or other card action, shown on the card above its buttons. */
+.chat-action-error{margin:10px 0 0;color:var(--danger);font-size:12.5px;overflow-wrap:anywhere}
+/* Speaks a new approval to screen readers; never drawn. */
+.chat-action-announcer{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .chat-action-detail-toggle:focus-visible,.chat-action-action:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .chat-action pre{box-sizing:border-box;max-width:100%;max-height:120px;margin:8px 0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--ap-radius-inner,12px);background:var(--bg-1);color:var(--fg-1);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow:auto;text-align:left}
 .chat-action pre[hidden]{display:none}

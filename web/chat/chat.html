@@ -5,7 +5,9 @@
 <div class="chat-surface">
   <header class="chat-panel-head" aria-label="Chat header"></header>
   <div id="chat-messages" class="chat-messages" tabindex="0">
-    <div id="chat-messages-inner" class="chat-messages-inner"></div>
+    <!-- A log: screen readers speak rows added after it opens (new replies), not text changes
+         such as message ages; messages.js marks it busy while a history or older rows draw. -->
+    <div id="chat-messages-inner" class="chat-messages-inner" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation"></div>
   </div>
   <footer id="composer" class="composer" aria-label="Composer"></footer>
 </div>

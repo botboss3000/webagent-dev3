@@ -33,6 +33,8 @@ let accountPanel = null;
 const state = {
   me: null,
   agents: [],
+  // The last roster read failed: the sidebar shows a retry instead of an empty list.
+  agentsFailed: false,
   route: '',
   // Which view is on stage on a phone: 'content' or 'chat'. A desktop always shows 'content'
   // (the chat page, when routed there, lives in the content body).
@@ -169,32 +171,36 @@ async function loadMe() {
   }
 }
 
-// Real agents when the API answers; three mocks keep the shell usable without it.
+// The caller's agents. An empty list is a real answer (the sidebar offers to create one); a
+// failed request is reported as `failed` so the sidebar can offer a retry instead.
 async function loadAgents() {
   try {
     const response = await fetch('/api/v3/models/agents', { headers: { accept: 'application/json' } });
-    if (response.ok) {
-      const body = await response.json();
-      const list = Array.isArray(body) ? body : body.agents || [];
-      if (list.length) {
-        return list.map((agent) => ({
-          id: String(agent.id ?? agent.agent_id ?? agent.name),
-          name: String(agent.name ?? 'Agent'),
-          avatarColor: agentColor(agent.avatar_color),
-          owned: Boolean(agent.owned ?? agent.is_owner),
-          // The agent pages show operator pages to managers and owner pages to owners.
-          canManage: agent.can_manage === true,
-        }));
-      }
-    }
+    if (!response.ok) return { agents: [], failed: true };
+    const body = await response.json();
+    const list = Array.isArray(body) ? body : Array.isArray(body?.agents) ? body.agents : [];
+    return {
+      failed: false,
+      agents: list.map((agent) => ({
+        id: String(agent.id ?? agent.agent_id ?? agent.name),
+        name: String(agent.name ?? 'Agent'),
+        avatarColor: agentColor(agent.avatar_color),
+        owned: Boolean(agent.owned ?? agent.is_owner),
+        // The agent pages show operator pages to managers and owner pages to owners.
+        canManage: agent.can_manage === true,
+      })),
+    };
   } catch {
-    /* fall through to the mocks */
+    return { agents: [], failed: true };
   }
-  return [
-    { id: 'mock-webagent', name: 'WebAgent', owned: true },
-    { id: 'mock-reviewer', name: 'Code Reviewer', owned: true },
-    { id: 'mock-writer', name: 'Draft Writer', owned: false },
-  ];
+}
+
+// Reread the roster into the shell state and the sidebar's saved order.
+async function refreshAgents() {
+  const { agents, failed } = await loadAgents();
+  state.agents = agents;
+  state.agentsFailed = failed;
+  await loadAgentSidebar(state.agents, agentColor);
 }
 
 /* ── Sidebar markup ── */
@@ -280,6 +286,33 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   return group;
 }
 
+// A short line of text inside a sidebar group (the agent list's empty and error states).
+function navNote(text, { alert = false } = {}) {
+  const note = document.createElement('p');
+  note.className = 'nav-note';
+  if (alert) note.setAttribute('role', 'status');
+  note.textContent = text;
+  return note;
+}
+
+// Rereads the agent roster after a failed load. Not a link, so it stops the sidebar's
+// navigation handler; the button is disabled while the request runs.
+function retryAgentsButton() {
+  const button = navItem({ iconName: 'refresh', label: 'Retry', href: '' });
+  button.classList.add('nav-retry');
+  button.removeAttribute('data-href');
+  button.title = 'Try loading your agents again';
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    await refreshAgents();
+    renderNav();
+  });
+  return button;
+}
+
 function renderNav() {
   const host = document.getElementById('sidebar-nav');
   if (!host) return;
@@ -327,7 +360,15 @@ function renderNav() {
   const asItem = (node) => ({ node, href: node.querySelector('.nav-item').dataset.href });
   const rows = agentRows(state.agents, link);
   const agentItems = rows.active.map(asItem);
-  agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
+  if (state.agentsFailed) {
+    agentItems.push({ node: navNote("Couldn't load agents", { alert: true }) }, { node: retryAgentsButton() });
+    agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
+  } else if (!state.agents.length && !rows.archived.length) {
+    agentItems.push({ node: navNote('No agents yet') });
+    agentItems.push({ iconName: 'plus', label: 'Create an agent', href: '#/agents/new' });
+  } else {
+    agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
+  }
   host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
     host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));
@@ -871,8 +912,7 @@ async function boot() {
       reload: () => loadAgentSidebar(state.agents, agentColor),
       // After an agent is renamed, archived, deleted or left, reread the roster and redraw.
       refresh: async () => {
-        state.agents = await loadAgents();
-        await loadAgentSidebar(state.agents, agentColor);
+        await refreshAgents();
         renderNav();
       },
     });
@@ -942,8 +982,7 @@ async function boot() {
     // A signed-out visitor has only the onboarding agent until the first send creates the guest account.
     state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];
   } else {
-    state.agents = await loadAgents();
-    await loadAgentSidebar(state.agents, agentColor);
+    await refreshAgents();
   }
   // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
   await mountChatColumn(await loadChatShellConfig());
@@ -982,8 +1021,7 @@ async function boot() {
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.
   window.addEventListener('v3-guest-signed-in', async () => {
     state.me = await loadMe();
-    state.agents = await loadAgents();
-    await loadAgentSidebar(state.agents, agentColor);
+    await refreshAgents();
     if (roleHost) roleHost.textContent = 'Guest account';
     renderNav();
   });

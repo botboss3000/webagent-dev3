@@ -37,19 +37,43 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   const expandedApprovals = new Set();
   const expandedRecovery = new Set();
   const key = (text) => text + ':' + crypto.randomUUID();
+  // One request id per card decision (this approval approved this way, this run cancelled), kept
+  // across card rebuilds, so a repeated tap or a retry after an error resends the same request.
+  const decisionIds = new Map();
+  const decisionKey = (text, variant = '') => {
+    const slot = text + '\n' + variant;
+    if (!decisionIds.has(slot)) decisionIds.set(slot, key(text));
+    return decisionIds.get(slot);
+  };
+  // Screen readers hear a new approval once, when it first appears; card refreshes stay quiet.
+  const announcer = document.createElement('p');
+  announcer.className = 'chat-action-announcer';
+  announcer.setAttribute('role', 'alert');
+  announcer.setAttribute('aria-live', 'assertive');
+  (surface.querySelector?.('.chat-surface') || surface).append(announcer);
+  const announced = new Set();
+  const announce = (approval) => {
+    if (announced.has(approval.id)) return;
+    announced.add(approval.id);
+    announcer.textContent = '';
+    // A fresh text node after clearing makes the live region speak even when the words repeat.
+    setTimeout(() => { announcer.textContent = 'The agent needs your approval' + (approval.name ? ': ' + approval.name : '') + '. The request is above the message box.'; }, 50);
+  };
 
   function runs(items) {
     const relevant = items.filter((run) => !run.session_id || run.session_id === sessionId);
     const active = relevant.some((run) => ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'].includes(run.status));
     actions.beginRuns();
     for (const run of relevant) {
-      const cancel = () => client.cancel(run.id, { client_request_id: key('cancel:' + run.id) }).then(refresh);
+      const cancel = () => client.cancel(run.id, { client_request_id: decisionKey('cancel:' + run.id) }).then(refresh);
       if (run.pending && run.status === 'waiting_approval' && run.pending.id && run.pending.can_decide !== false) {
         const p = run.pending;
+        announce(p);
         actions.showTool({
           approval: p, run, active, agentId: run.agent_id, expanded: expandedApprovals,
           decide: async (decision, extra = {}) => {
-            await client.decide(p.id, { decision, ...extra, client_request_id: key('approval:' + p.id + ':' + decision) });
+            // The remembered-approval choice is part of the decision, so a different choice is a new request.
+            await client.decide(p.id, { decision, ...extra, client_request_id: decisionKey('approval:' + p.id + ':' + decision, JSON.stringify(extra)) });
             await refresh();
           },
           cancel,
@@ -164,5 +188,5 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function access(detail, session) { actions.showAccess(detail, session); }
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
-  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); } };
+  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); announcer.remove(); } };
 }

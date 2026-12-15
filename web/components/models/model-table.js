@@ -557,6 +557,8 @@ export function mountModelTable(host, opts = {}) {
   const urlInput = document.createElement('input');
   urlInput.type = 'text'; urlInput.className = 'ac-input ac-input-sm';
   urlInput.placeholder = 'https://openrouter.ai/api/v1'; urlInput.autocomplete = 'off';
+  // The row title is plain text, so the field carries its own name for screen readers.
+  urlInput.setAttribute('aria-label', 'Base URL'); urlInput.inputMode = 'url'; urlInput.spellcheck = false;
   const urlCheck = makeCheck();
   urlCtrl.appendChild(urlInput); urlCtrl.appendChild(urlCheck);
   urlRow.appendChild(urlCtrl);
@@ -569,8 +571,21 @@ export function mountModelTable(host, opts = {}) {
   const keyCtrl = document.createElement('span');
   keyCtrl.className = 'ac-model-cfg-control';
   const keyInput = document.createElement('input');
-  keyInput.type = 'text'; keyInput.className = 'ac-input ac-input-sm';
+  // A secret: masked like a password (Show reveals it to check a paste) and never offered for autofill.
+  keyInput.type = 'password'; keyInput.className = 'ac-input ac-input-sm';
   keyInput.placeholder = 'sk-...'; keyInput.autocomplete = 'off';
+  keyInput.setAttribute('aria-label', 'API key'); keyInput.spellcheck = false; keyInput.setAttribute('autocapitalize', 'off');
+  const revealKeyBtn = document.createElement('button');
+  revealKeyBtn.type = 'button'; revealKeyBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  revealKeyBtn.textContent = 'Show'; revealKeyBtn.setAttribute('aria-pressed', 'false');
+  revealKeyBtn.setAttribute('aria-label', 'Show API key');
+  const showKey = (shown) => {
+    keyInput.type = shown ? 'text' : 'password';
+    revealKeyBtn.textContent = shown ? 'Hide' : 'Show';
+    revealKeyBtn.setAttribute('aria-pressed', String(shown));
+    revealKeyBtn.setAttribute('aria-label', shown ? 'Hide API key' : 'Show API key');
+  };
+  revealKeyBtn.addEventListener('click', () => showKey(keyInput.type === 'password'));
   const keyCheck = makeCheck();
   const loadCredentialBtn = document.createElement('button');
   loadCredentialBtn.type = 'button'; loadCredentialBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
@@ -602,7 +617,7 @@ export function mountModelTable(host, opts = {}) {
     keyInput.value = `hbl_${harness || 'bridge'}_` + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     keyInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  keyCtrl.append(keyInput, generateLinkBtn, keyCheck);
+  keyCtrl.append(keyInput, revealKeyBtn, generateLinkBtn, keyCheck);
   keyRow.appendChild(keyCtrl);
   table.appendChild(keyRow);
 
@@ -3019,6 +3034,8 @@ export function mountModelTable(host, opts = {}) {
     urlInput.value = (saved && saved.base_url) || S.presets[S.currentProvider]?.base_url || '';
     const bridge = isBridgeProvider();
     keyInput.value = ''; keyInput.placeholder = bridge ? 'Generate a link token' : 'sk-...';
+    // A new provider starts with its key masked again.
+    showKey(false);
     generateLinkBtn.hidden = !bridge;
     // OpenCode bridge note row removed.
     // Bridge-sharing warning removed.

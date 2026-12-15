@@ -168,3 +168,47 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  assert.equal(calls[2][2].decision,'dismiss');assert.equal(slot.children.length,0);
  ui.destroy();
 });
+test('a card action holds the card while it runs, ignores a second tap and shows its failure on the card',async()=>{
+ const has=(n,c)=>(n.className||'').split(' ').includes(c);
+ const walk=n=>[n,...n.children.flatMap(walk)];
+ class D extends E {
+  closest(s){for(let n=this;n;n=n.parent)if(has(n,s.slice(1)))return n;return null;}
+  querySelectorAll(s){return s==='button.chat-action-action'?walk(this).filter(n=>n.tag==='button'&&has(n,'chat-action-action')):super.querySelectorAll(s);}
+  removeAttribute(k){delete this.attributes[k];}
+  get parentNode(){return this.parent||null;}
+ }
+ const host=new D(),document={createElement:t=>new D(t),createTextNode:text=>Object.assign(new D('#text'),{textContent:text})};
+ const context=vm.createContext({document,crypto:require('node:crypto').webcrypto,Set,Map,URL});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'chat-action-panel.js'),'utf8').replaceAll('export function','function'),context);
+ const errors=[],decisions=[];let settle;
+ const guard=fn=>async(...args)=>{try{return await fn(...args);}catch(error){errors.push(error.message);}};
+ const ui=context.mountChatActionPanel({root:{querySelector:()=>host},guard,request:async()=>({routes:[]}),note:()=>{}});
+ const card=ui.showTool({approval:{id:'a1',name:'file_write',arguments:{}},run:{id:'r1'},expanded:new Set(),
+  decide:decision=>{decisions.push(decision);return new Promise((resolve,reject)=>{settle={resolve,reject};});}});
+ const approve=card.querySelector('.chat-action-approve'),deny=card.querySelector('.chat-action-deny');
+ const first=approve.onclick();
+ assert.equal(approve.disabled,true);assert.equal(deny.disabled,true,'every action on the card waits');assert.equal(card.attributes['aria-busy'],'true');
+ await approve.onclick();assert.deepEqual(decisions,['approve'],'a second tap while sending sends nothing');
+ settle.reject(Error('Approval not found'));await first;
+ const error=card.querySelector('.chat-action-error');
+ assert.equal(error.textContent,'Approval not found');assert.equal(error.attributes.role,'alert');
+ assert.ok(card.children.indexOf(error)<card.children.indexOf(card.querySelector('.chat-action-actions')),'the error sits above the buttons');
+ assert.equal(approve.disabled,false);assert.equal(deny.disabled,false);assert.equal(card.attributes['aria-busy'],undefined);
+ assert.deepEqual(errors,['Approval not found'],'the failure still reaches the guard');
+ const second=deny.onclick();assert.equal(card.querySelector('.chat-action-error'),null,'a new attempt clears the old error');
+ settle.resolve();await second;assert.equal(card.querySelector('.chat-action-error'),null);assert.deepEqual(decisions,['approve','deny']);
+ ui.destroy();
+});
+test('notices with an action or an error stay until dismissed; plain notices close on their timer',async()=>{
+ const body=new E('body'),timers=[];
+ const all=()=>{const out=[],walk=n=>{for(const c of n.children){out.push(c);walk(c);}};walk(body);return out;};
+ const document={body,createElement:t=>new E(t),getElementById:id=>all().find(n=>n.id===id)||null,
+  querySelectorAll:s=>all().filter(n=>s==='[data-notification-key]'&&n.dataset.notificationKey)};
+ const context=vm.createContext({document,setTimeout:(fn,ms)=>{timers.push(ms);return timers.length;},clearTimeout:()=>{}});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'chat-action-panel.js'),'utf8').replaceAll('export function','function'),context);
+ context.showNotification({key:'saved',title:'Saved'});assert.deepEqual(timers,[10000]);
+ context.showNotification({key:'undo',title:'Cleared',actions:[{label:'Undo',run:async()=>{}}]});assert.deepEqual(timers,[10000],'an Undo notice has no timer');
+ const failed=context.showNotification({key:'fail',title:'Could not save',error:true});assert.deepEqual(timers,[10000],'an error notice has no timer');
+ const node=all().find(n=>n.dataset.notificationKey==='fail');assert.equal(node.attributes.role,'alert');
+ failed.close();assert.equal(node.isConnected,false);
+});
