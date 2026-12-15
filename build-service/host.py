@@ -6421,7 +6421,9 @@ class Broker:
             self._save(job)
             self._start_next()
             return {"job_id":job["job_id"],"status":job["status"],"operator_adopted":True,
-                    "checkout_promotion":"conflicted","unpromoted_paths":unpromoted,"reason":job["reason"]}
+                    "checkout_promotion":"conflicted","unpromoted_paths":unpromoted,"reason":job["reason"],
+                    "next":"Merge the named paths by hand, then free this task's claims with build_work action=abandon "
+                           "task_id="+str(job.get("task_id"))+"; the serving release is already adopted."}
         after=context_digest(release.snapshot(Path(job["release_root"]),CONTEXT,context_digest))[0]
         if after!=job["inputs_sha256"]:
             raise ValueError("Frozen release root changed; reconciliation incomplete")
@@ -6608,7 +6610,9 @@ class Broker:
             self._save(job)
             self._start_next()
             return {"job_id": job["job_id"], "status": job["status"], "operator_adopted": True,
-                    "checkout_promotion": "conflicted", "unpromoted_paths": unpromoted, "reason": job["reason"]}
+                    "checkout_promotion": "conflicted", "unpromoted_paths": unpromoted, "reason": job["reason"],
+                    "next": "Merge the named paths by hand, then free this task's claims with build_work action=abandon "
+                            "task_id=" + str(job.get("task_id")) + "; the serving release is already adopted."}
         if not self.runner.checkout_matches(candidate, job.get("changed_paths", ())):
             raise ValueError("Activated release effects need reconciliation")
         job.update(status="completed", phase="finished", finished_at=time.time(),
@@ -9289,6 +9293,19 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    # A queued patch is an edit finish has not applied. Name it before closing so it is
+                    # never dropped silently; keep it on the closed record for recovery.
+                    queued_finish = item.get("queued_patch")
+                    queued_notice = None
+                    if queued_finish:
+                        queued_notice = {"request_id": queued_finish.get("request_id"),
+                                         "paths": list(queued_finish.get("paths") or []),
+                                         "fits": (queued_finish.get("fit") or {}).get("fits"),
+                                         "warning": "This task still had a queued patch when finish closed it. "
+                                                    "The patch was not applied; send it again on a new task or apply it "
+                                                    "to that task's draft. Its paths are listed here."}
+                        item["dropped_queued_patch"] = {**queued_notice, "dropped_at": time.time(),
+                                                        "job_id": job_id}
                     self._save(job)
                     self.jobs[job_id] = job
                     item.update(status="closed", inputs_sha256=current, job_id=job_id,
@@ -9304,7 +9321,8 @@ class Broker:
                     advice=" ".join(a for a in(ui_test_advice(list(self.jobs.values()),task_id,current,current_changed),test_advice)if a)
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
-                            "inputs_sha256": current, **({"advice": advice} if advice else {})}
+                            "inputs_sha256": current, **({"advice": advice} if advice else {}),
+                            **({"queued_patch": queued_notice} if queued_notice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")
                 current, _ = context_digest(self.runner.snapshot())

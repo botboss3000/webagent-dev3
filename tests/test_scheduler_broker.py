@@ -254,6 +254,15 @@ class SchedulerBrokerTests(unittest.TestCase):
         item=self.begin(label);self.write(item,"README.md","edited\n");self.publish(item)
         self.broker.jobs[item["job_id"]]["finished_at"]=self.broker.scheduler.store.clock()
         return item
+    def test_a_promoted_release_with_a_complete_closeout_frees_its_claims_at_once(self):
+        """No action could free a completed promoted task's claims, so settle releases them and records why."""
+        item=self.begin("promoted-complete-closeout-task");self.write(item,"README.md","edited\n");self.publish(item)
+        self.broker.jobs[item["job_id"]]["rebuild_closeout"]={"status":"complete"}
+        self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.broker.scheduler.settle()
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+        self.assertEqual(item["claims_freed"]["by"],"broker")
+        self.assertIn("closeout is complete",item["claims_freed"]["reason"])
     def test_a_promoted_release_with_no_closeout_frees_its_claims_once_orphaned(self):
         """Nothing can retry a closeout that never ran, so an orphaned promoted task's claims are freed by the broker."""
         item=self.promoted_without_closeout("promoted-no-closeout-task");scheduler=self.broker.scheduler;store=scheduler.store

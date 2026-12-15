@@ -143,7 +143,7 @@ class Scheduler:
         return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")=="completed"
                and job.get("operation")not in{"check","deploy"}and job.get("checkout_promotion")!="conflicted"
                and not job.get("operator_not_installed_at")
-               and(job.get("synchronization")or{}).get("status")=="synchronized"and self.settled(item))
+               and self.release_synchronized(job)and self.settled(item))
     def closeout_unfinished(self,item):
         """A promoted release whose commit-and-release closeout never finished, so it holds claims no action can retry."""
         job=self.broker.jobs.get(item.get("job_id"))or{}
@@ -189,6 +189,14 @@ class Scheduler:
                     item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
                     self.broker._save_work()
                     self.store.retire(item["key"],reason)
+            elif self.promoted_release(item):
+                # A completed promoted release with a complete closeout has nothing left to reconcile:
+                # no action could free these claims, so the broker retires them and records why.
+                job=self.broker.jobs[item["job_id"]]
+                reason=("Promoted release "+job["job_id"][:8]+" completed and its closeout is complete; claims freed automatically")
+                item["claims_freed"]={"by":"broker","reason":reason}
+                self.broker._save_work()
+                self.store.retire(item["key"],reason)
         # An orphan with no work record can never resume, so its claims go at once.
         items={i.get("key")for i in self.broker.work.values()}
         for key,value in rows.items():
@@ -489,6 +497,17 @@ class Scheduler:
             r["blocked_by"]=[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"],
                 "idle_seconds":int(now-full[b["task_id"]]["heartbeat"])if b["task_id"]in full else None,
                 "clear_with":"build_work take_over or abandon with task_id "+b["label"]}for b in blocking]
+            if r["owned_by_caller"]:
+                # A claim-wait notice names exactly which requested paths it holds and which are
+                # still blocked, so a partial grant is never reported as the whole request.
+                with self.store.transaction()as db:
+                    status=[]
+                    for scope in r["requested"]:
+                        held=scope in full[r["id"]]["scopes"]
+                        blockers=[]if held else self.store.blockers(full[r["id"]],[scope],db)
+                        status.append({"scope":scope,"granted":held,
+                            "blocked_by":[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"]}for b in blockers]})
+                r["requested_status"]=status
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:

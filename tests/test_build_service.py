@@ -2157,6 +2157,18 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
         self.assertEqual([b["task"]for b in rows["owned-waiter"]["blocked_by"]],["owned-holder"])
         self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
+    def test_requested_status_says_which_paths_are_granted_and_which_are_blocked(self):
+        """A claim-wait notice can name a partial grant path by path instead of claiming the whole request."""
+        holder=self.begin("status-holder");self.write(holder,"README.md","holder\n")
+        waiter=self.begin("status-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
+        value=store.get(waiter["key"])
+        self.assertFalse(store.acquire(waiter["key"],value["owner"],value["revision"],value["epoch"],
+            ["path:README.md"],"status-wait")["acquired"])
+        row=self.broker.scheduler.list(self.trusted,self.workspace,task_id="status-waiter")["tasks"][0]
+        status={item["scope"]:item for item in row["requested_status"]}
+        self.assertTrue(status["path:docs/own.md"]["granted"])
+        self.assertFalse(status["path:README.md"]["granted"])
+        self.assertEqual([item["task"] for item in status["path:README.md"]["blocked_by"]],["status-holder"])
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()
