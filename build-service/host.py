@@ -57,7 +57,16 @@ ui_policy_module=scheduler_module.sibling("ui_policy")
 ui_publication_module=scheduler_module.sibling("ui_publication")
 packaging_cache_module=scheduler_module.sibling("packaging_cache")
 image_reuse_module=scheduler_module.sibling("image_reuse")
-audit_module=scheduler_module.sibling("audit")
+# Loaded on first use: the install that adds audit.py copies it a release later, so the broker starts without it.
+_audit_module = None
+
+
+def audit_sibling():
+    """Load the build-audit module on first use, so the broker starts before audit.py is installed."""
+    global _audit_module
+    if _audit_module is None:
+        _audit_module = scheduler_module.sibling("audit")
+    return _audit_module
 
 SOURCE = Path(CONFIG["checkout_root"])
 
@@ -4186,6 +4195,14 @@ def terminal_scratch_jobs(jobs, work, now=None, failed_after=86400):
 
 class Broker:
     """Authenticate callers and durably coordinate isolated source, releases, recovery and ownership."""
+
+    @property
+    def audit(self):
+        """The audit store, opened on first use so the broker starts before audit.py is installed."""
+        if self._audit is None:
+            self._audit = audit_sibling().AuditStore(self.work_dir / "audit.sqlite")
+        return self._audit
+
     def __init__(self, state=STATE, runner=None, recover=True):
         self.state = Path(state)
         if self.state.is_symlink():
@@ -4227,7 +4244,7 @@ class Broker:
         self.performance = performance.Performance(self)
         self.production = production.Production(self, self.state, CONFIG["checkout_root"], executor_module.RUST, release)
         self.scheduler=scheduler_module.Scheduler(self,CONFIG)
-        self.audit=audit_module.AuditStore(self.work_dir / "audit.sqlite")
+        self._audit = None
         self.resources=resource_module.Resources(self.state,self.runner,CONFIG.get("scheduler",{}))
         self.runner.resources=self.resources
         self.runner.retention_enabled=CONFIG.get("scheduler",{}).get("task_aware_cleanup",False)
@@ -8191,8 +8208,12 @@ class Broker:
         if state["requests"].pop(receipt_key,None)is not None:self.scheduler.write_record(Path(path),state)
 
     def _audit_config(self):
-        """The live auditor assignment setting, or None when the pipeline is off."""
-        return audit_module.assignments(SOURCE / "config/system/build-audit.json")
+        """The live auditor assignment setting, or None when the pipeline is off or audit.py is not installed yet."""
+        try:
+            module = audit_sibling()
+        except OSError:
+            return None
+        return module.assignments(SOURCE / "config/system/build-audit.json")
 
     def _audit_enqueue_register(self, audit_id, role, config=None):
         config = config if config is not None else self._audit_config() or {}
@@ -8208,12 +8229,12 @@ class Broker:
             return None
         snap = self.audit.snapshot(audit_id)
         record = self.audit.intent_record(audit_id)
-        message = audit_module.auditor_message(
+        message = audit_sibling().auditor_message(
             role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
             evidence=snap.get("evidence") if role != "prebuild" else None,
         )
-        timeout = audit_module.AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
+        timeout = audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
         return self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
@@ -8239,7 +8260,7 @@ class Broker:
             if ready:
                 try:
                     self.audit.start_postbuild(audit_id)
-                except audit_module.AuditError:
+                except audit_sibling().AuditError:
                     return
                 snap = self.audit.snapshot(audit_id)
                 state = snap["state"]
@@ -8291,7 +8312,10 @@ class Broker:
         if action == "pending":
             if set(args) - {"action"}:
                 raise ValueError("pending takes no arguments")
-            expired = self.audit.sweep_timeouts()
+            try:
+                expired = self.audit.sweep_timeouts()
+            except OSError:
+                return {"launches": [], "expired": []}
             return {"launches": self.audit.pending_launches(), "expired": expired}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
@@ -9561,7 +9585,8 @@ class Broker:
                             "released_scope_list": released["scopes"][:40],
                             "draft_preserved": bool(item.get("workspace_path"))}
                 # summary is refused: the begin summary is the release note.
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked"}
+                # intent is the server-supplied user intent the audit freezes before admission.
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
                                      + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
@@ -9724,7 +9749,7 @@ class Broker:
                             task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
                             self.audit.snapshot_intent(audit_id, raw, task_list)
                             record = self.audit.intent_record(audit_id)
-                            criteria = audit_module.intent_criteria(record.get("task_list") or {}, record.get("raw_messages") or [], str(item.get("summary") or ""))
+                            criteria = audit_sibling().intent_criteria(record.get("task_list") or {}, record.get("raw_messages") or [], str(item.get("summary") or ""))
                             self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id

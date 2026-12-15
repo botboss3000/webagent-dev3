@@ -340,6 +340,14 @@ class BuildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", **args})
 
+    def test_finish_accepts_the_server_supplied_intent_for_the_audit(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        job = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+            "expected_inputs_sha256":digest,
+            "intent":{"raw_messages":[{"role":"user","text":"Fix the typo"}], "task_list":{"steps":[]}}})
+        self.assertTrue(job.get("job_id"))
+
     def broker_fixture(self, files):
         self.runner.blob = context(extra={"v3/README.md":"released", "v3/build-service/README.md":"broker"})
         task = self.call("v3_build_work", {"action":"begin", "task_id":"broker-task", "summary":"broker", "mode":"isolated"})

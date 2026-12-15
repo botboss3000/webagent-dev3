@@ -1,7 +1,11 @@
 """Phase 8.2 wiring: auditor launch queue, intent criteria, assignment setting and broker audit actions."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -329,6 +333,58 @@ class HostAuditRequestTests(unittest.TestCase):
             self.call({"action": "snapshot"})
         with self.assertRaisesRegex(ValueError, "unsupported build audit action"):
             self.call({"action": "other"})
+
+
+class HostWithoutAuditTests(unittest.TestCase):
+    """The broker starts before audit.py is installed; the first install of the tree that adds it copies audit.py later."""
+
+    def test_host_imports_and_leaves_the_audit_pipeline_off_without_audit_py(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder) / "build-service"
+            shutil.copytree(ROOT / "build-service", tree,
+                            ignore=shutil.ignore_patterns("__pycache__", "audit.py"))
+            self.assertFalse((tree / "audit.py").exists())
+            script = (
+                "import importlib.util, json, sys\n"
+                "spec = importlib.util.spec_from_file_location('host_without_audit', sys.argv[1])\n"
+                "host = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(host)\n"
+                "answer = {'config': host.Broker._audit_config(None), 'module': host._audit_module}\n"
+                "print(json.dumps(answer))\n"
+            )
+            env = {key: value for key, value in os.environ.items() if key != "WEBAGENT_BUILD_MODULE_ROOT"}
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            answer = subprocess.run([sys.executable, "-c", script, str(tree / "host.py")],
+                                    capture_output=True, text=True, timeout=120, env=env)
+            self.assertEqual(answer.returncode, 0, answer.stderr[-2000:])
+            self.assertEqual(json.loads(answer.stdout.strip().splitlines()[-1]),
+                             {"config": None, "module": None})
+
+    def test_audit_config_is_off_while_the_audit_module_is_missing(self):
+        saved = host._audit_module, host.scheduler_module
+
+        class Missing:
+            @staticmethod
+            def sibling(name):
+                raise FileNotFoundError(name + ".py")
+
+        try:
+            host._audit_module = None
+            host.scheduler_module = Missing
+            self.assertIsNone(host.Broker._audit_config(None))
+            self.assertIsNone(host._audit_module)
+        finally:
+            host._audit_module, host.scheduler_module = saved
+
+    def test_broker_audit_store_opens_on_first_use_and_is_reused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            broker = object.__new__(host.Broker)
+            broker._audit = None
+            broker.work_dir = Path(folder)
+            store = broker.audit
+            self.assertEqual(type(store).__name__, "AuditStore")
+            self.assertIs(store, broker.audit)
+            store.close()
 
 
 if __name__ == "__main__":
