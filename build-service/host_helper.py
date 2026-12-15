@@ -56,6 +56,11 @@ DEFAULTS = {"host_id": socket.gethostname(), "socket": "/home/ar/webagent-dev3/r
             # Root-owned wrapper for the SSH route, installed with the helper by supervisor_update.
             "operator_command": "/usr/local/sbin/buildctl"}
 CALLERS = ("app", "host")
+# file_write never edits these, whatever "editable" says, nor the host profile itself or the
+# profile's build_config: the profile decides who approves and who opens allow-all windows,
+# and the build service configuration names the code the helper installs and runs as root,
+# so an approved write to either could widen what every later request may do.
+PROTECTED = ("/etc/webagent/build-service.json", "/etc/webagent/*/build-service.json")
 # Grant actions and the file each one's live grants are kept in (host_files.py reads them too).
 GRANTS = {"files_grant": "file-grants.json", "terminal_grant": "terminal-grants.json"}
 FILES_UNIT = """[Unit]
@@ -177,6 +182,11 @@ class Helper:
     def matches(self, path, key):
         return any(fnmatch.fnmatch(path, pattern) for pattern in self.profile[key])
 
+    def protected(self, path):
+        """Whether file_write must refuse `path` (or the file it resolves to) outright."""
+        patterns = (str(PROFILE), self.profile["build_config"], *PROTECTED, *self.profile.get("protected", []))
+        return any(fnmatch.fnmatch(candidate, pattern) for candidate in {path, os.path.realpath(path)} for pattern in patterns)
+
     def check(self, action, args):
         """Validate arguments against the profile; returns whether the action is a boot/disk change."""
         expected = {"file_write": {"path", "content"}, "host_revert": {"request_id"}, "unit_restart": {"unit"},
@@ -191,6 +201,8 @@ class Helper:
                 raise ValueError("file_write needs an absolute normalized path and text content")
             if len(args["content"].encode()) > MAX_FILE:
                 raise ValueError("file_write content is limited to 1 MiB")
+            if self.protected(path):
+                raise PermissionError("file_write never edits the host profile or the build service configuration: " + path)
             boot_disk = self.matches(path, "boot_disk_paths")
             if not boot_disk and not self.matches(path, "editable"):
                 raise PermissionError("path is not editable under the host profile: " + path)
