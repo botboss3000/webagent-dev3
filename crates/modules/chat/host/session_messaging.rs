@@ -801,7 +801,12 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
         )
         .await
         {
-            Ok(result) => result?,
+            Ok(Ok(())) => {}
+            // One failing conversation keeps its notices staged for a later pass; the rest
+            // of this pass still delivers.
+            Ok(Err(error)) => {
+                tracing::warn!(session = %parent, "Background notice delivery deferred: {error:#}");
+            }
             Err(_) => {
                 let step = stage.current();
                 tracing::warn!(session = %parent, step, "Background notice deferred: delivery took longer than {} s", NOTICE_DELIVERY_LIMIT.as_secs());

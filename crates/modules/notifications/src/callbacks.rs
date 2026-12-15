@@ -8,6 +8,8 @@ pub const MAX_ADDRESS_BYTES: usize = 2_000;
 pub const MAX_ATTEMPTS: u8 = 6;
 pub const RECEIPT_LIMIT: usize = 20;
 pub const DELIVERY_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// The last live-file error that was logged, so the polling dispatcher logs it once.
+static LAST_LIVE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 pub const CALLBACK_EVENTS: [&str; 3] = [
     "run.completed",
     "run.failed",
@@ -18,6 +20,11 @@ pub const CALLBACK_EVENTS: [&str; 3] = [
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Always 1.
+    pub schema_version: u32,
+    /// Editing notes for people; ignored.
+    #[serde(rename = "_instructions")]
+    pub instructions: String,
     pub enabled: bool,
     pub allowed_hosts: Vec<String>,
     pub max_active: u32,
@@ -33,6 +40,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: 1,
+            instructions: String::new(),
             enabled: false,
             allowed_hosts: Vec::new(),
             max_active: 200,
@@ -56,13 +65,31 @@ impl Settings {
     }
 
     /// Reads the live callback settings and fails closed to disabled defaults.
+    /// A file that cannot be used is logged (once per distinct error), because the fallback
+    /// silently turns callbacks off.
     pub fn live() -> Self {
-        webagent_configuration::live::parsed(SETTINGS_PATH, 8_192, Self::parse).unwrap_or_default()
+        match webagent_configuration::live::parsed(SETTINGS_PATH, 8_192, Self::parse) {
+            Ok(settings) => settings,
+            Err(error) => {
+                let message = format!("{error:#}");
+                let mut last = LAST_LIVE_ERROR
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if last.as_deref() != Some(message.as_str()) {
+                    eprintln!(
+                        "Callback settings {SETTINGS_PATH} are unusable; callbacks stay off: {message}"
+                    );
+                    *last = Some(message);
+                }
+                Self::default()
+            }
+        }
     }
 
     /// Confirms that the live settings preserve the bounded delivery policy.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.max_active == 0
+        if self.schema_version != 1
+            || self.max_active == 0
             || self.default_expiry_seconds == 0
             || self.max_expiry_seconds < self.default_expiry_seconds
             || self.max_expiry_seconds > 30 * 24 * 60 * 60
@@ -181,6 +208,30 @@ mod tests {
         assert!(invalid.validate().is_err());
         invalid.allowed_hosts = vec!["hooks.example.com".into()];
         assert!(invalid.available());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn shipped_settings_file_parses() {
+        let shipped = Settings::parse(include_bytes!(
+            "../../../../config/notifications/callbacks.json"
+        ))
+        .expect("shipped callbacks.json parses");
+        assert_eq!(shipped.schema_version, 1);
+        assert!(!shipped.instructions.is_empty());
+        // Turning callbacks on in the shipped file (with a host) must make them available.
+        let mut value: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../config/notifications/callbacks.json"))
+                .unwrap();
+        value["enabled"] = true.into();
+        value["allowed_hosts"] = serde_json::json!(["hooks.example.com"]);
+        let enabled = Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(enabled.available());
+        value["unexpected"] = true.into();
+        assert!(Settings::parse(&serde_json::to_vec(&value).unwrap()).is_err());
+        value.as_object_mut().unwrap().remove("unexpected");
+        value["schema_version"] = 2.into();
+        assert!(Settings::parse(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 
     #[test]

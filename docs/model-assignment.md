@@ -27,9 +27,9 @@ Roles (`ModelRole`) and the capability each needs:
 | --- | --- | --- |
 | Standard ("Default") | text | Chat calls when no mode or chat pick applies; stand-in for other roles. |
 | Compaction | text | Summaries the running model may not write itself. |
-| Admission ("Message admission") | text | Incoming-message review gate; status call on bridges that cannot fork. |
+| Admission ("Message admission") | text | Pinned at message admission; status call on bridges that cannot fork. |
 | SessionNaming ("Session naming") | text | Chat titles. |
-| Manager | text | Manager runtime and scheduler. |
+| Manager | text | Manager runtime and scheduler: the incoming-message review gate. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Image ("Image generation") | image | Image generation tool. |
 | Voice | voice | Voice conversation lane. |
@@ -82,14 +82,14 @@ model's first, then the Compaction model's, in chunks when one call cannot hold 
 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
 unusable appointment refuses the message (409); otherwise it inherits Default and is left
-out when that cannot resolve. Uses: the incoming-message review gate (an enabled gate needs
-it to resolve), and the run-status call on bridges that cannot fork (Muse, Antigravity,
-Gemini).
+out when that cannot resolve. Uses: the run-status call on bridges that cannot fork (Muse,
+Antigravity, Gemini).
 
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
 
-**Manager.** `resolve_role(Manager)` in the manager runtime and scheduler.
+**Manager.** `resolve_role(Manager)` in the manager runtime and scheduler, which run the
+incoming-message review gate; enabling review on the Identity page needs this role to resolve.
 
 **Critical tool guard.** `resolve_guard`: the Decision appointment and its aliases, or with
 none the Default and its aliases. A text-model alias answers as text. Unusable models are

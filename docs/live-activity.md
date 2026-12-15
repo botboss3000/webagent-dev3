@@ -7,13 +7,15 @@ run's phase together.
 ## The signal: `isLive`
 
 `isLive(item)` in `web/chat/controls/session-dropdown/row.js` is the single definition of a
-live session. It is true when `item.run_status` is one of:
+live session. It is true when `item.run_status` is in `LIVE_RUN_STATUSES`
+(`web/chat/core/run-status.js`, which the website widget and the app's corner chat also use
+before auto-posting a page event):
 
 `running`, `queued`, `waiting_approval`, `waiting_gate`, `waiting_external`, `recovery`,
 `ready`, `resuming`.
 
-Any other status (`completed`, `failed`, `stopped`, none) is idle. Change the `LIVE` list
-there and every indicator below follows.
+Any other status (`completed`, `failed`, `stopped`, none) is idle. Change that list
+and every indicator below follows.
 
 ## How the open chat learns it
 

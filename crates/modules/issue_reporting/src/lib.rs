@@ -1728,18 +1728,33 @@ impl Issues {
     ) -> Result<Value> {
         let key = clip(key.trim(), SIGNATURE_LIMIT);
         let evidence = clip(evidence.trim(), NOTE_LIMIT);
+        // Find-or-create under one write lock: two runs reporting the same friction at once
+        // would otherwise both miss the open entry and each open one.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let existing = sqlx::query_scalar::<_, i64>(
             "SELECT id FROM entries WHERE error_signature=? AND status IN ('open','in_progress')
              ORDER BY id LIMIT 1",
         )
         .bind(&key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         let (entry, created) = match existing {
             Some(entry) => (entry, false),
             None => {
-                let feature_id = self.ensure_feature(DETECTED_FEATURE).await?;
                 let now = unix_now();
+                sqlx::query(
+                    "INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)",
+                )
+                .bind(DETECTED_FEATURE)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+                let feature_id =
+                    sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
+                        .bind(DETECTED_FEATURE)
+                        .fetch_one(&mut *tx)
+                        .await?;
                 let inserted = sqlx::query(
                     "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
                          error_signature,created_by,created_at,updated_at)
@@ -1753,11 +1768,12 @@ impl Issues {
                 .bind(user)
                 .bind(now)
                 .bind(now)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
                 (inserted.last_insert_rowid(), true)
             }
         };
+        tx.commit().await?;
         self.occurrence(entry, &evidence, &key, sid, user).await?;
         Ok(json!({"entry": entry, "created": created}))
     }
@@ -2333,6 +2349,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(later["created"], true);
+    }
+
+    #[tokio::test]
+    async fn concurrent_detected_friction_opens_one_entry() {
+        let (_root, issues) = tracker().await;
+        let key = "file_search: empty result, no hint";
+        let filings = (0..8).map(|n| {
+            let issues = issues.clone();
+            tokio::spawn(async move {
+                issues
+                    .file_detected(key, "empty", &format!("s{n}"), "admin")
+                    .await
+                    .unwrap()
+            })
+        });
+        let mut entries = std::collections::BTreeSet::new();
+        let mut created = 0;
+        for filing in filings.collect::<Vec<_>>() {
+            let result = filing.await.unwrap();
+            entries.insert(result["entry"].as_i64().unwrap());
+            created += usize::from(result["created"] == true);
+        }
+        assert_eq!(entries.len(), 1);
+        assert_eq!(created, 1);
+        let entry = issues.get(*entries.first().unwrap()).await.unwrap().unwrap();
+        assert_eq!(entry["occurrences"].as_array().unwrap().len(), 8);
     }
 
     #[tokio::test]

@@ -1254,6 +1254,12 @@ impl<
     async fn improvement_flush(app: &Self, run: &mut Value, sid: &str) {
         use webagent_improvement_reports as reports;
         let events = std::mem::take(&mut run["improvement_events"]);
+        let settings = reports::Settings::from_value(&run["improvement_settings"]);
+        // Checked before the pending builds are taken: while filing is off they stay noted
+        // (background.rs keeps at most 32) for the first flush after it is on again.
+        if run["task_admin"] != true || !settings.enabled {
+            return;
+        }
         // Failed or stale builds noted by their background notices (background.rs).
         let pending = reports::pending_key(sid);
         let builds = match app.store.get(&pending).await {
@@ -1263,10 +1269,6 @@ impl<
             }
             _ => json!([]),
         };
-        let settings = reports::Settings::from_value(&run["improvement_settings"]);
-        if run["task_admin"] != true || !settings.enabled {
-            return;
-        }
         let events = events.as_array().map(Vec::as_slice).unwrap_or(&[]);
         let hits = reports::hits(events, &builds, &settings);
         let Some(root) = app.store.state_root() else {

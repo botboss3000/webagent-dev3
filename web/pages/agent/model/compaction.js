@@ -7,6 +7,8 @@ import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {createConfigText} from '../../../components/config-text/config-text.js';
 
+// The runtime policy's bound for the merge cap, minimum fold and tail floor
+// (MAX_THRESHOLD_TOKENS in crates/context-contracts/src/compaction.rs).
 const MAX_TOKENS = 1000000;
 const MAX_CEILING = 10000000;
 const MAX_CACHE_MINUTES = 1440;
@@ -34,8 +36,8 @@ const FIELDS = [
   ['summary_tokens', 'Summary allowance', 'Tokens a summary block may use. A larger allowance keeps more detail when a block covers a long stretch of history.', 1, MAX_TOKENS],
   ['max_summary_tokens', 'Summary block limit', 'Largest summary block stored in the conversation, in tokens.', 1, 16384],
   ['merge_percent', 'Merge threshold', 'Share of each model’s ceiling, in percent, that the summary blocks together may reach. Past it the oldest are merged into one block, keeping the newest two. Held at or below the cap below.', 1, 90],
-  ['merge_tokens', 'Merge threshold cap', 'Most summary blocks, in tokens, kept before the oldest are merged.', 0, MAX_TOKENS],
-  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 0, MAX_TOKENS],
+  ['merge_tokens', 'Merge threshold cap', 'Most summary blocks, in tokens, kept before the oldest are merged.', 1, MAX_TOKENS],
+  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 1, MAX_TOKENS],
   ['max_source_tokens', 'Summary input limit', 'Largest history one fold may cover, in tokens. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 1048576],
   ['tool_result_preview_tokens', 'Tool result preview', 'Largest tool result kept word for word inside a summary input, in tokens.', 256, 16384],
 ];

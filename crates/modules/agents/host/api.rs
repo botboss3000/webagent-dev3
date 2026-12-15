@@ -438,14 +438,16 @@ async fn identity_put(
         if settings.enabled {
             let mut scoped = app.clone();
             scoped.store = store.clone();
-            // Validate the actual judge appointment before accepting an enabled gate.
+            // Validate the actual judge appointment before accepting an enabled gate: the
+            // manager runtime and scheduler review on the Manager role (its own appointment,
+            // else Default), so this checks the same role they resolve.
             let mut plan = store
                 .agent_model_catalog(&id)
                 .await?
-                .resolve_role(&id, crate::model_selection::ModelRole::Admission)
+                .resolve_role(&id, crate::model_selection::ModelRole::Manager)
                 .map_err(|_| {
                     crate::bad(
-                        "Assign an authorized Message admission model before enabling incoming-message review",
+                        "Assign an authorized Manager model before enabling incoming-message review",
                     )
                 })?;
             scoped
@@ -2433,6 +2435,73 @@ mod manager_identity_tests {
 }
 
 #[cfg(test)]
+mod manager_review_model_tests {
+    use super::*;
+    use crate::model_selection::{ModelRole, RoleAssignment};
+
+    /// A fixture whose `role` is appointed to model "two", whose connection is then revoked
+    /// (revoking an assigned connection is allowed), so that role cannot serve.
+    async fn broken(role: ModelRole) -> (tempfile::TempDir, crate::App) {
+        let (root, app) = crate::runtime_tests::fixture().await;
+        let mut catalog = crate::runtime_tests::selection_fixture(&app).await;
+        catalog
+            .agent_models
+            .get_mut("shared_default")
+            .unwrap()
+            .roles
+            .insert(role, RoleAssignment::new("two"));
+        let mut catalog = app
+            .store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        catalog.connections.get_mut("two").unwrap().revoked = true;
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        (root, app)
+    }
+
+    async fn enable(app: &crate::App) -> bool {
+        let identity = json!({"_user_id":"admin"});
+        let before = identity_get(
+            State(app.clone()),
+            Extension(identity.clone()),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap()
+        .0;
+        let body = serde_json::from_value::<IdentityUpdate>(json!({
+            "revision":before["revision"],
+            "manager_incoming_message":{"enabled":true,"criteria":"Clothing store questions"}}))
+        .unwrap();
+        identity_put(
+            State(app.clone()),
+            Extension(identity),
+            Path("shared_default".into()),
+            Json(body),
+        )
+        .await
+        .is_ok()
+    }
+
+    /// The review runs on the Manager role (manager runtime and scheduler), so enabling it
+    /// checks that role and not Message admission.
+    #[tokio::test]
+    async fn enabling_review_checks_the_manager_role_it_runs_on() {
+        // A Message admission model that cannot serve does not block review: it runs on
+        // Manager, which here inherits the working Default.
+        let (_root, app) = broken(ModelRole::Admission).await;
+        assert!(enable(&app).await);
+        // A Manager model that cannot serve does.
+        let (_root, app) = broken(ModelRole::Manager).await;
+        assert!(!enable(&app).await);
+    }
+}
+
+#[cfg(test)]
 mod manager_disabled_prompt_tests {
     use super::*;
     #[tokio::test]
@@ -2445,7 +2514,7 @@ mod manager_disabled_prompt_tests {
             .get_mut("shared_default")
             .unwrap()
             .roles
-            .remove(&crate::model_selection::ModelRole::Admission);
+            .remove(&crate::model_selection::ModelRole::Manager);
         app.store
             .put("model_catalog", &serde_json::to_value(catalog).unwrap())
             .await

@@ -322,8 +322,9 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's Message admission and Compaction slots after a Models-page change. A removed
-/// appointment clears that role's plan; a resolution that fails keeps the pinned plan.
+/// Re-resolve the agent's Message admission and Compaction slots after a Models-page change.
+/// An appointed role whose resolution fails keeps the pinned plan. A role with no appointment
+/// inherits Default, as it does at admission, and is cleared only when that cannot resolve.
 async fn refresh_role_plans(
     app: &App,
     catalog: &model_selection::Catalog,
@@ -356,7 +357,13 @@ async fn refresh_role_plans(
             }
             json!(plan)
         } else {
-            Value::Null
+            match catalog.resolve_role(agent, role) {
+                Ok(mut plan) => match app.pin_model_plan(&mut plan).await {
+                    Ok(()) => json!(plan),
+                    Err(_) => Value::Null,
+                },
+                Err(_) => Value::Null,
+            }
         };
         if run.get(plan_field).is_some() && plan == run[plan_field] {
             continue;
@@ -620,6 +627,62 @@ mod tests {
             "model-two"
         );
         assert!(!apply_chat_model_preference(&app, &mut run).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn models_page_edits_keep_default_inherited_admission_and_compaction_plans() {
+        let (_root, app) = fixture().await;
+        let mut catalog = selection_fixture(&app).await;
+        // No Message admission or Compaction appointment: both inherit Default.
+        let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+        roster.roles.remove(&model_selection::ModelRole::Admission);
+        roster.roles.remove(&model_selection::ModelRole::Compaction);
+        let mut catalog = app
+            .store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let Json(session) = create_session(
+            State(app.clone()),
+            Json(json!({"client_request_id":uuid()})),
+        )
+        .await
+        .unwrap();
+        let sid = session["id"].as_str().unwrap().to_owned();
+        let (_, Json(sent)) = send(
+            State(app.clone()),
+            Path(sid.clone()),
+            Json(json!({"text":"hi","client_message_id":uuid()})),
+        )
+        .await
+        .unwrap();
+        let mut run = app.run(sent["run_id"].as_str().unwrap()).await.unwrap();
+        for field in ["system_selection_plan", "compaction_selection_plan"] {
+            assert_eq!(
+                run[field]["candidates"][0]["upstream_model"], "model-one",
+                "{field}"
+            );
+        }
+        // An unrelated Models-page edit (a new Default) re-resolves the inherited plans.
+        catalog
+            .agent_models
+            .get_mut("shared_default")
+            .unwrap()
+            .roles
+            .get_mut(&model_selection::ModelRole::Standard)
+            .unwrap()
+            .entry_id = "two".into();
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        assert!(apply_chat_model_preference(&app, &mut run).await.unwrap());
+        for field in ["system_selection_plan", "compaction_selection_plan"] {
+            assert_eq!(
+                run[field]["candidates"][0]["upstream_model"], "model-two",
+                "{field}"
+            );
+        }
     }
 
     #[tokio::test]
