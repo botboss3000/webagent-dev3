@@ -432,6 +432,14 @@ pub trait NativeHost: Sync {
         actor: &'a str,
         request: &'a str,
     ) -> Pending<'a, Result<Value>>;
+    /// Leave the owner of agent `agent` an in-app notice of `kind`; `{agent}` in `message`
+    /// becomes the agent's name. Best effort: callers do not fail their action on an error.
+    fn agent_owner_notice<'a>(
+        &'a self,
+        agent: &'a str,
+        kind: &'a str,
+        message: &'a str,
+    ) -> Pending<'a, Result<()>>;
     /// The chat components of session `sid` in `store`.
     fn chat_components<'a>(
         &'a self,

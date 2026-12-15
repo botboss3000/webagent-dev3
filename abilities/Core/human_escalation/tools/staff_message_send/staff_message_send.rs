@@ -1,5 +1,6 @@
 //! staff_message_send: validate a visitor's contact details and save their message.
 use super::text;
+use crate::NativeHost;
 use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -42,7 +43,9 @@ fn contact(email: Option<&str>, phone: Option<&str>) -> Result<(String, String)>
     }
     Ok((email, phone))
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run(
+    host: &dyn NativeHost,
     store: &StoreCore,
     args: &Value,
     agent: &str,
@@ -77,6 +80,22 @@ pub(super) async fn run(
         }
         store.put(&key, &json!({"id":id,"revision":1,"status":"new","kind":kind,"name":visitor_name,"email":email,
             "phone":phone,"message":message,"session_id":sid,"visitor_id":actor,"created_at":now(),"notes":[]})).await?;
+        // Only the first save of a call tells the owner; the message is saved either way.
+        // The notice names the kind, never the visitor's details.
+        let left = match kind {
+            "question" => "a question",
+            "booking" => "a booking request",
+            "callback" => "a callback request",
+            "feedback" => "feedback",
+            _ => "a message",
+        };
+        let notice = format!(
+            "A visitor left {left} for staff with {{agent}}. Ask the agent to list staff \
+             messages to read it and follow up."
+        );
+        let _ = host
+            .agent_owner_notice(agent, "staff_message", &notice)
+            .await;
         json!({"message_id":id,"saved":true,"revision":1})
     };
     Ok(json!({"status":"success","output":output}))

@@ -1,6 +1,6 @@
 {
   "name": "list_agent_templates",
-  "description": "List available safe agent creation templates.",
+  "description": "List agent templates: a blank agent and business starters (receptionist, customer support, booking, sales) with a role prompt, recommended abilities and the steps to apply one.",
   "effect": "read",
   "retention": {
     "output": "disposable"

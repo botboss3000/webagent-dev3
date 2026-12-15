@@ -7,6 +7,8 @@ const NOTICE_LABELS = {
   storage_level: 'Storage',
   storage_full: 'Storage full',
   storage_cleanup: 'Automatic cleanup',
+  staff_help_request: 'Help requested',
+  staff_message: 'Message for staff',
 };
 
 function el(tag, className, text) {
@@ -92,7 +94,7 @@ export function start(mount) {
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
     section.append(page.notices.length
       ? list(page.notices, '/api/v3/notices/read', item => NOTICE_LABELS[item.kind] || item.kind)
-      : el('p', 'alerts-empty', 'Nothing new. Storage warnings and automatic cleanups appear here.'));
+      : el('p', 'alerts-empty', 'Nothing new. Storage warnings, automatic cleanups and requests for your staff appear here.'));
     return section;
   }
 

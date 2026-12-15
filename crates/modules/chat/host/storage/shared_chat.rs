@@ -118,6 +118,7 @@ impl Store {
             .await?
             .map(|raw| self.unseal(&raw))
             .transpose()?;
+        let created = current.as_ref().is_none_or(|v| v["status"] != "pending");
         let value = if let Some(current) = current.filter(|v| v["status"] == "pending") {
             current
         } else {
@@ -147,7 +148,33 @@ impl Store {
         };
         self.write_document(&mut tx, &receipt, &value).await?;
         tx.commit().await?;
+        if created {
+            self.notice_help_request(sid).await;
+        }
         Ok(value)
+    }
+    /// Tell the agent's owner in the app that a chat with their agent is waiting for a
+    /// person. Only a new pending request does; a retry or a second ask while one waits does
+    /// not. Best effort: the request itself is already saved and listed for staff.
+    async fn notice_help_request(&self, sid: &str) {
+        let agent = match self.get(&format!("session:{sid}")).await {
+            Ok(Some(session)) => session["agent_id"]
+                .as_str()
+                .unwrap_or("shared_default")
+                .to_owned(),
+            _ => return,
+        };
+        if let Err(error) = self
+            .add_agent_owner_notice(
+                &agent,
+                "staff_help_request",
+                "Someone in a chat with {agent} asked for a person to join. \
+                 Open the agent's Members page to see help requests and join the chat.",
+            )
+            .await
+        {
+            tracing::warn!(%error, "Help request notice not written");
+        }
     }
 }
 #[cfg(test)]

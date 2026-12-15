@@ -36,6 +36,42 @@ impl Store {
         Ok(())
     }
 
+    /// Leave the owner of agent `agent` an `info` notice of `kind`; `{agent}` in `message`
+    /// becomes the agent's name. Nothing is written for an agent without a directory entry.
+    /// Callers treat a failure as a lost notice, never as a failure of their own action.
+    pub(crate) async fn add_agent_owner_notice(
+        &self,
+        agent: &str,
+        kind: &str,
+        message: &str,
+    ) -> Result<()> {
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(agent)
+                .fetch_optional(&self.app_pool)
+                .await?;
+        let Some(owner) = owner else {
+            return Ok(());
+        };
+        let name: Option<String> = match self.for_agent(agent).await {
+            Ok(scoped) => sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+                .bind(agent)
+                .fetch_optional(&scoped.agent_pool)
+                .await
+                .ok()
+                .flatten(),
+            Err(_) => None,
+        };
+        let name = name.filter(|name| !name.trim().is_empty()).map_or_else(
+            || "your agent".to_owned(),
+            |name| format!("\u{201c}{}\u{201d}", name.trim()),
+        );
+        self.for_user(&owner)
+            .await?
+            .add_notice(kind, "info", &message.replace("{agent}", &name))
+            .await
+    }
+
     /// Newest notifications first, with the unread count.
     pub(crate) async fn notices(&self) -> Result<Value> {
         let rows = sqlx::query(

@@ -9,6 +9,14 @@ const utcDay=seconds=>new Date(seconds*1000).toLocaleDateString(undefined,{month
 const minutes=seconds=>seconds>=7200?(seconds/3600).toFixed(1).replace(/\.0$/,'')+' h':Math.round(seconds/60)+' min';
 const megabytes=bytes=>number(Math.ceil(Number(bytes||0)/1048576))+' MB';
 const dollars=micros=>'$'+(Number(micros)/1e6).toFixed(Number(micros)<1e5?4:2);
+const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
+/** A month's model cost in US dollars to the cent; "Under $0.01" for a smaller non-zero total. */
+export const monthCost=micros=>micros<5000?'Under '+usd.format(0.01):usd.format(micros/1e6);
+/** Total priced cost of usage rows in micro-dollars, or null when none is priced or it is zero. */
+export function costTotal(rows){
+  const total=(rows||[]).reduce((sum,item)=>sum+(Number.isFinite(Number(item?.cost_micros))&&item.cost_micros!=null?Number(item.cost_micros):0),0);
+  return total>0?total:null;
+}
 
 /** A section: heading, then one shared option-list of rows. */
 function section(host,title){host.append(node('h3',title,'dash-heading'));const list=node('div','','ac-list dash-list');list.setAttribute('aria-label',title);host.append(list);return list;}
@@ -91,6 +99,9 @@ export async function renderDashboard(host,request,{agentId}){
   usage(section(body,'This agent today'),data.usage.today||[],'No model use yet today.');
   const month=section(body,'This agent this month');
   usage(month,data.usage.month||[],'No model use yet this month.');
+  // Hidden when no model use this month has a price, or it all came to nothing.
+  const monthTotal=costTotal(data.usage.month);
+  if(monthTotal!=null)row(month,'Cost this month','Model use by this agent, as the providers reported it. Models that report no cost are not counted.',monthCost(monthTotal));
   row(month,'Resets','',utcDay(data.resets.month));
 
   const people=section(body,'People using this agent');

@@ -72,7 +72,7 @@ pub async fn execute(
     let store = host.agent_store(&agent).await?;
     match name {
         "staff_message_send" => {
-            staff_message_send::run(&store, args, &agent, &actor, sid, rid, pending).await
+            staff_message_send::run(host, &store, args, &agent, &actor, sid, rid, pending).await
         }
         "staff_message_list" => staff_message_list::run(&store, args, &agent).await,
         "staff_message_update" => {
