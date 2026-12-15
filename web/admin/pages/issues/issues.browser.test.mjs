@@ -11,7 +11,7 @@ const rows=()=>[
  {entry:53,title:'Third',feature:'broker',kind:'bug',status:'in_progress',priority:'normal',occurrences:1,comments:0,created_by:'admin',created_at:1700000300,updated_at:1700000300,claimed_task:'',resolution_commit:''},
  {entry:101,title:'Done long ago',feature:'broker',kind:'bug',status:'resolved',priority:'normal',occurrences:1,comments:0,created_by:'admin',created_at:1700000400,updated_at:1700000400,claimed_task:'',resolution_commit:'abc123'},
  {entry:54,title:'Parked row',feature:'broker',kind:'improvement',status:reopened?'open':'deferred',priority:'low',occurrences:1,comments:0,created_by:'admin',created_at:1700000250,updated_at:1700000250,claimed_task:'',resolution_commit:''},
- {entry:52,title:'Fixture entry',feature:'Agent tools',kind:'friction',status:'open',priority:'high',occurrences:1,comments:1,created_by:'admin',created_at:1700000200,updated_at:1700000200,claimed_task:'',resolution_commit:''}
+ {entry:52,title:'Fixture entry',feature:'Agent tools',kind:'friction',status:confirmed?'resolved':unverified?'unverified':'open',priority:'high',occurrences:1,comments:1,created_by:'admin',created_at:1700000200,updated_at:1700000200,claimed_task:'',resolution_commit:unverified||confirmed?'abc456':''}
 ];
 const entry54=()=>({entry:{entry:54,feature:'broker',kind:'improvement',status:reopened?'open':'deferred',priority:'low',title:'Parked row',
  body:'The proposed change',detail:'The benefit',error_signature:'',merged_into:null,claimed_by:'',claimed_task:'',claimed_at:0,
@@ -19,29 +19,31 @@ const entry54=()=>({entry:{entry:54,feature:'broker',kind:'improvement',status:r
  verified_at:0,verified_by:'',verified_commit:''},
  occurrences:[{occurrence:2,session_id:'s1',note:'Filed',error_signature:'',created_by:'admin',created_at:1700000250}],
  comments:[],links:[]});
-const entry52=()=>({entry:{entry:52,feature:'Agent tools',kind:'friction',status:'open',priority:'high',title:'Fixture entry',
+const entry52=()=>({entry:{entry:52,feature:'Agent tools',kind:'friction',status:confirmed?'resolved':unverified?'unverified':'open',priority:'high',title:revised?'Fixture entry revised':'Fixture entry',
  body:'The awkward part',detail:'The cost',error_signature:'fixture-sig',merged_into:null,claimed_by:'',claimed_task:'',claimed_at:0,
- created_by:'admin',created_at:1700000200,updated_at:1700000200,resolution_commit:'',resolution_note:'',resolved_at:0,
+ created_by:'admin',created_at:1700000200,updated_at:1700000200,resolution_commit:unverified||confirmed?'abc456':'',resolution_note:unverified||confirmed?'Released':'',resolved_at:confirmed?1700000700:0,
  verified_at:1700000600,verified_by:'admin',verified_commit:'abc123'},
  occurrences:[{occurrence:1,session_id:'s1',note:'Filed',error_signature:'fixture-sig',created_by:'admin',created_at:1700000200}],
  comments:[{comment:7,body:'Filed in this fixture',created_by:'admin',created_at:1700000200}],
  links:[{kind:'suggested',score:0.51,direction:'to',other:53,other_title:'Third',other_status:'in_progress',created_by:'admin',created_at:1700000200}]});
 
-let revised=false,reopened=false;const posts=[];
+let revised=false,reopened=false,unverified=false,confirmed=false;const posts=[];
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  if(url.pathname==='/api/v3/auth/me'){res.end(JSON.stringify({is_admin:true,csrf_token:'fixture'}));return;}
  if(url.pathname==='/api/v3/admin/issues'){res.end(JSON.stringify({entries:rows(),limit:5000}));return;}
  if(url.pathname==='/api/v3/admin/issues/52'){
   const detail=entry52();
-  if(revised){detail.entry.title='Fixture entry revised';
-   detail.comments.push({comment:9,body:'Revised title.\nPrevious title: Fixture entry',created_by:'admin',created_at:1700000500});}
+  if(revised){detail.comments.push({comment:9,body:'Revised title.\nPrevious title: Fixture entry',created_by:'admin',created_at:1700000500});}
   res.end(JSON.stringify(detail));return;}
  if(url.pathname==='/api/v3/admin/issues/54'){res.end(JSON.stringify(entry54()));return;}
  if(url.pathname==='/api/v3/admin/issues/manage'&&req.method==='POST'){
   const body=await new Promise((resolve,reject)=>{let raw='';req.on('data',chunk=>raw+=chunk);req.on('end',()=>resolve(JSON.parse(raw)));req.on('error',reject);});
   posts.push(body);revised=body.action==='revise';
   if(body.action==='set_status'){reopened=body.status==='open';res.end(JSON.stringify({action:'set_status',status:body.status,moved:body.entries,skipped:[]}));return;}
+  if(body.action==='resolve'){
+   if(body.entries?.[0]===52){if(body.status==='unverified')unverified=true;if(body.status==='resolved')confirmed=true;}
+   res.end(JSON.stringify({action:'resolve',status:body.status,resolved:body.entries,skipped:[]}));return;}
   res.end(JSON.stringify({action:'revise',entry:52,revised:true,changed:['title'],comment:9}));return;}
  if(url.pathname==='/fixture'){
   res.setHeader('content-type','text/html');
@@ -58,7 +60,7 @@ let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mobile of[false,true]){
-  revised=false;reopened=false;posts.length=0;
+  revised=false;reopened=false;unverified=false;confirmed=false;posts.length=0;
   const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
@@ -84,6 +86,26 @@ try{
   await page.waitForFunction(()=>document.body.innerText.includes('Revised title.'));
   assert.deepEqual(posts,[{action:'revise',entry:52,title:'Fixture entry revised',error_signature:'fixture-sig',body:'The awkward part',detail:'The cost'}]);
   assert.match(await page.locator('.it-detail h3').innerText(),/#52 Fixture entry revised/);
+  // An unverified fix records the commit and only becomes resolved after confirmation.
+  assert.equal(await page.getByRole('button',{name:'Unverified fix'}).count(),1);
+  await page.locator('[aria-label="Resolution note"]').fill('Released');
+  await page.locator('[aria-label="Commit or release"]').fill('abc456');
+  const unverifiedButton=page.getByRole('button',{name:'Unverified fix'});
+  const unverifiedPoint=await unverifiedButton.evaluate(b=>{b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+  assert.equal(await unverifiedButton.evaluate(b=>{const r=b.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===b||b.contains(hit);}),true,'the Unverified fix button is the element at its own centre');
+  if(!mobile){
+    await page.mouse.click(unverifiedPoint.x,unverifiedPoint.y);
+    await page.waitForFunction(()=>document.querySelector('.it-detail')?.innerText.includes('Mark resolved'));
+    assert.deepEqual(posts.at(-1),{action:'resolve',entries:[52],status:'unverified',note:'Released',commit:'abc456'});
+    assert.equal(await page.locator('[aria-label="Confirmation note"]').inputValue(),'Released');
+    assert.equal(await page.locator('[aria-label="Confirmation commit or release"]').inputValue(),'abc456');
+    const mark=page.getByRole('button',{name:'Mark resolved'});
+    const markPoint=await mark.evaluate(b=>{b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+    assert.equal(await mark.evaluate(b=>{const r=b.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===b||b.contains(hit);}),true,'the Mark resolved button is the element at its own centre');
+    await page.mouse.click(markPoint.x,markPoint.y);
+    await page.waitForFunction(()=>!document.querySelector('.it-detail')?.innerText.includes('Mark resolved'));
+    assert.deepEqual(posts.at(-1),{action:'resolve',entries:[52],status:'resolved',note:'Released',commit:'abc456'});
+  }
   // A deferred row offers Reopen: set_status open is the only control it needs, and after
   // the reload the parked row is open (its Reopen row is gone).
   await page.locator('tr.dt-row').last().click();
@@ -107,7 +129,7 @@ try{
   assert.equal(errors.length,0);
   await context.close();
  }
- console.log('issues page: revise, reopen of a deferred row, default sort and resolved-hidden view pass on desktop and phone widths');
+ console.log('issues page: revise, unverified fix confirmation, reopen of a deferred row, default sort and resolved-hidden view pass on desktop and phone widths');
 }finally{
  await browser?.close();server.close();
 }

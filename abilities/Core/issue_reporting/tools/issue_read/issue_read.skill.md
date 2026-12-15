@@ -11,8 +11,8 @@ keywords: issue, tracker, search, calibration, relations
 # issue_read: read the shared issue tracker
 
 - `search` filters by `query` (title, body or detail words), `feature`, `kind`, `status`
-  (`open`, `in_progress`, `deferred`, `resolved`, `wontfix`, `duplicate`, `all`) and
-  `limit`. Search before resolving: related rows must be resolved together.
+  (`open`, `in_progress`, `deferred`, `unverified`, `resolved`, `wontfix`, `duplicate`,
+  `all`) and `limit`. Search before resolving: related rows must be resolved together.
 - `get` (`entry`) returns the row with its occurrences, comments and relations. A link's
   `direction` says whether the row filed it (`to`) or received it (`from`); `score` is
   the word overlap that created a suggestion, `1.0` an exact error signature.
