@@ -22,6 +22,7 @@ AUDITOR_ROLES = ("prebuild", "postbuild", "second")
 AUDITOR_ABILITIES = {
     "prebuild": "prebuild_audit", "postbuild": "postbuild_audit", "second": "postbuild_audit",
 }
+AUDITOR_TIMEOUT_SECONDS = {"low": 900, "normal": 1800, "high": 1800}
 FEEDBACK_CAUSES = (
     "unclear intent", "missing guidance", "missing or weak tool",
     "model limitation", "auditor false positive",
@@ -269,6 +270,36 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
+    def latest_for_task(self, task_id):
+        """The newest audit snapshot for one broker task, or None."""
+        row = self.db.execute(
+            "SELECT id FROM audits WHERE task_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+            (str(task_id),),
+        ).fetchone()
+        return self.snapshot(row["id"]) if row is not None else None
+
+    def recompute_tier(self, audit_id, paths):
+        """Recompute the deterministic starting tier while the intent is still a draft."""
+        row = self._audit(audit_id)
+        if row["state"] != "intent_draft":
+            raise AuditError("the starting tier may be recomputed only before intent is frozen")
+        tier, reasons, files = starting_tier(paths)
+        if tier == row["tier"] and json.loads(row["tier_files"]) == files:
+            return self.snapshot(audit_id)
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "UPDATE audits SET tier=?,tier_reasons=?,tier_files=?,updated_at=? WHERE id=?",
+                (tier, _canonical(reasons), _canonical(files), now, audit_id),
+            )
+            self.db.execute(
+                "INSERT INTO tier_decisions(id,audit_id,tier,reasons,files,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                ("tier-" + uuid.uuid4().hex[:12], audit_id, tier, _canonical(reasons),
+                 _canonical(files), now),
+            )
+        return self.snapshot(audit_id)
+
     def raise_tier(self, audit_id, tier, reason):
         """Pre-build audit may raise the starting tier, never lower it."""
         if tier not in TIERS or not isinstance(reason, str) or not reason.strip():
@@ -304,6 +335,14 @@ class AuditStore:
                 (_canonical(raw_messages), _canonical(task_list), _now(), audit_id),
             )
         return self.snapshot(audit_id)
+
+    def intent_record(self, audit_id):
+        """The broker-only intent draft: the user's raw messages and the builder task list."""
+        row = self._audit(audit_id)
+        return {
+            "raw_messages": json.loads(row["raw_messages"]) if row["raw_messages"] else [],
+            "task_list": json.loads(row["task_list"]) if row["task_list"] else {},
+        }
 
     def freeze_intent(self, audit_id, criteria, approver, reason):
         """Freeze the first intent version with an explicit approver and reason."""
@@ -645,6 +684,141 @@ class AuditStore:
             "ORDER BY created_at DESC,id DESC LIMIT 1", (audit_id,)
         ).fetchone()
         return _second_plan_view(row) if row is not None else None
+
+    def _launch_view(self, row):
+        return {
+            "id": row["id"], "audit_id": row["audit_id"], "role": row["role"],
+            "stage": row["stage"], "agent_id": row["agent_id"], "user_id": row["user_id"],
+            "kind": row["kind"], "message": row["message"], "status": row["status"],
+            "session_id": row["session_id"], "model": row["model"], "family": row["family"],
+            "created_at": row["created_at"], "deadline_at": row["deadline_at"],
+            "acknowledged_at": row["acknowledged_at"], "finished_at": row["finished_at"],
+        }
+
+    def enqueue_launch(self, audit_id, role, agent_id, message, *, kind="launch",
+                       user_id=None, timeout_seconds=None):
+        """Queue one auditor session launch (or register-only lookup) for the app to deliver."""
+        row = self._audit(audit_id)
+        if role not in AUDITOR_ROLES:
+            raise AuditError("unknown auditor role: " + str(role))
+        if kind not in ("launch", "register"):
+            raise AuditError("launch kind must be launch or register")
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise AuditError("a launch needs the assigned auditor agent id")
+        if kind == "launch" and (not isinstance(message, str) or not message.strip()):
+            raise AuditError("a launch needs the auditor message")
+        existing = self.db.execute(
+            "SELECT id FROM auditor_launches WHERE audit_id=? AND role=? "
+            "AND status IN ('pending','launched')", (audit_id, role),
+        ).fetchone()
+        if existing:
+            return self.launch_view(existing["id"])
+        stage = {"prebuild": "pre", "postbuild": "post", "second": "second"}[role]
+        timeout = AUDITOR_TIMEOUT_SECONDS[row["tier"]] if timeout_seconds is None else timeout_seconds
+        now = _now()
+        launch_id = "launch-" + uuid.uuid4().hex[:12]
+        with self.db:
+            self.db.execute(
+                "INSERT INTO auditor_launches(id,audit_id,role,stage,agent_id,user_id,kind,"
+                "message,status,created_at,deadline_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (launch_id, audit_id, role, stage, agent_id.strip(), user_id, kind,
+                 (message or "").strip(), "pending", now,
+                 now + timeout if kind == "launch" else None),
+            )
+        return self.launch_view(launch_id)
+
+    def launch_view(self, launch_id):
+        row = self._row("auditor_launches", "id", launch_id)
+        if row is None:
+            raise AuditError("unknown auditor launch")
+        return self._launch_view(row)
+
+    def pending_launches(self):
+        """Auditor launches the app still has to deliver, oldest first."""
+        rows = self.db.execute(
+            "SELECT * FROM auditor_launches WHERE status='pending' ORDER BY created_at,id"
+        )
+        return [self._launch_view(row) for row in rows]
+
+    def launch_for_session(self, session_id):
+        """The newest launched auditor session with this id, or None."""
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        row = self.db.execute(
+            "SELECT * FROM auditor_launches WHERE session_id=? AND kind='launch' "
+            "ORDER BY acknowledged_at DESC,id DESC LIMIT 1", (session_id,),
+        ).fetchone()
+        return self._launch_view(row) if row is not None else None
+
+    def acknowledge_launch(self, launch_id, session_id, model, family=None, agent_id=None):
+        """Record the delivered auditor session and bind the auditor role to its agent and model."""
+        row = self._row("auditor_launches", "id", launch_id)
+        if row is None:
+            raise AuditError("unknown auditor launch")
+        if row["status"] != "pending":
+            return self._launch_view(row)
+        if not isinstance(model, str) or not model.strip():
+            raise AuditError("acknowledging a launch needs the auditor agent model")
+        if family is not None and (not isinstance(family, str) or not family.strip()):
+            raise AuditError("auditor family must be text when given")
+        if row["kind"] == "launch" and (not isinstance(session_id, str) or not session_id.strip()):
+            raise AuditError("acknowledging a launch needs the app session id")
+        chosen = agent_id if isinstance(agent_id, str) and agent_id.strip() else row["agent_id"]
+        self.register_auditor(
+            row["audit_id"], row["role"], chosen, AUDITOR_ABILITIES[row["role"]],
+            model, family,
+        )
+        if row["role"] == "second" and self._audit(row["audit_id"])["tier"] == "high":
+            self.plan_second_auditor(
+                row["audit_id"], [{"model": model.strip(), "family": (family or model).strip()}]
+            )
+        now = _now()
+        status = "launched" if row["kind"] == "launch" else "done"
+        with self.db:
+            self.db.execute(
+                "UPDATE auditor_launches SET status=?,session_id=?,model=?,family=?,"
+                "acknowledged_at=?,finished_at=? WHERE id=?",
+                (status, session_id, model.strip(), family.strip() if family else None,
+                 now, now if status == "done" else None, launch_id),
+            )
+        return self.launch_view(launch_id)
+
+    def finish_launches(self, audit_id, role, status="finished"):
+        """Close the open launch of an auditor role once its verdict arrived or the stage is over."""
+        with self.db:
+            self.db.execute(
+                "UPDATE auditor_launches SET status=?,finished_at=? WHERE audit_id=? AND role=? "
+                "AND status IN ('pending','launched')",
+                (status, _now(), audit_id, role),
+            )
+
+    def sweep_timeouts(self, now=None):
+        """Apply the timeout policy to auditor launches past their deadline."""
+        now = _now() if now is None else now
+        rows = self.db.execute(
+            "SELECT * FROM auditor_launches WHERE kind='launch' "
+            "AND status IN ('pending','launched') AND deadline_at IS NOT NULL AND deadline_at<=?",
+            (now,),
+        ).fetchall()
+        expired = []
+        for row in rows:
+            try:
+                result = self.record_timeout(row["audit_id"], row["stage"], row["agent_id"])
+            except AuditError as error:
+                with self.db:
+                    self.db.execute(
+                        "UPDATE auditor_launches SET status='expired',finished_at=? WHERE id=?",
+                        (now, row["id"]),
+                    )
+                expired.append({"id": row["id"], "audit_id": row["audit_id"], "error": str(error)})
+                continue
+            with self.db:
+                self.db.execute(
+                    "UPDATE auditor_launches SET status='timed_out',finished_at=? WHERE id=?",
+                    (now, row["id"]),
+                )
+            expired.append({"id": row["id"], "audit_id": row["audit_id"], "result": result})
+        return expired
 
     def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False):
         """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria."""
@@ -1265,6 +1439,91 @@ def auditor_spec(role, model=None, family=None):
     }
 
 
+def assignments(path):
+    """Read the live auditor assignment setting as role-to-agent ids, or None when the pipeline is off."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            value = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    picked = {}
+    for role in AUDITOR_ROLES:
+        agent = value.get(role, "")
+        if not isinstance(agent, str):
+            return None
+        picked[role] = agent.strip()
+    if not picked["prebuild"]:
+        return None
+    return {role: (agent or None) for role, agent in picked.items()}
+
+
+def intent_criteria(task_list, raw_messages, fallback=""):
+    """Deterministic frozen intent criteria from the builder task list, else the raw user messages."""
+    criteria = []
+    sections = task_list.get("sections") if isinstance(task_list, dict) else None
+    for index, section in enumerate(sections if isinstance(sections, list) else []):
+        if not isinstance(section, dict):
+            continue
+        title = section.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        raw_id = section.get("id") if isinstance(section.get("id"), str) else ""
+        cid = raw_id.strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", cid) or any(c["id"] == cid for c in criteria):
+            cid = "task-" + str(index + 1)
+        criteria.append({"id": cid, "text": title.strip()[:500]})
+    if not criteria and isinstance(raw_messages, list):
+        for index, message in enumerate(raw_messages[:12]):
+            text = message.get("text") if isinstance(message, dict) else message
+            if isinstance(text, str) and text.strip():
+                criteria.append({"id": "request-" + str(index + 1), "text": text.strip()[:500]})
+    if not criteria:
+        text = fallback.strip() if isinstance(fallback, str) else ""
+        criteria.append({"id": "task-request", "text": (text or "Complete the user's request.")[:500]})
+    return _validate_criteria(criteria)
+
+
+def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note=""):
+    """The opening message for an auditor session: instructions, raw request, intent record, tier and change."""
+    spec = auditor_spec(role)
+    record = audit_snapshot
+    lines = [spec["instructions"], ""]
+    lines.append("Role: " + spec["name"] + " (" + role + "). Audit " + record["id"]
+                 + " for task " + record["task_id"] + ".")
+    lines.append("Starting tier: " + record["tier"] + " ("
+                 + "; ".join(record.get("tier_reasons") or []) + ").")
+    lines.append("")
+    lines.append("## Raw user request (authoritative)")
+    for message in raw_messages or []:
+        text = message.get("text") if isinstance(message, dict) else message
+        if isinstance(text, str) and text.strip():
+            lines.append("- " + text.strip())
+    lines.append("")
+    lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
+    for item in criteria or []:
+        lines.append("- [" + item["id"] + "] " + item["text"])
+    lines.append("")
+    lines.append("## Changed paths")
+    paths = list(changed_paths or [])
+    lines.extend("- " + path for path in paths[:80])
+    if not paths:
+        lines.append("- (none reported)")
+    if evidence:
+        lines.append("")
+        lines.append("## Builder verification evidence")
+        for item in evidence:
+            lines.append("- [" + item["criterion"] + "] " + item["evidence"])
+            if item.get("checks"):
+                lines.append("  checks: " + json.dumps(item["checks"], sort_keys=True)[:500])
+    if isinstance(note, str) and note.strip():
+        lines.extend(["", "## Diff summary", note.strip()[:6000]])
+    lines.extend(["", "Write your verdict by calling the " + spec["tools"][0]
+                  + " tool with the criteria, verdict and findings."])
+    return "\n".join(lines)[:20000]
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS audits (
   id TEXT PRIMARY KEY,
@@ -1415,4 +1674,23 @@ CREATE TABLE IF NOT EXISTS shadow_controls (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS shadow_controls_audit ON shadow_controls(audit_id);
+CREATE TABLE IF NOT EXISTS auditor_launches (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  role TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  user_id TEXT,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  session_id TEXT,
+  model TEXT,
+  family TEXT,
+  created_at REAL NOT NULL,
+  deadline_at REAL,
+  acknowledged_at REAL,
+  finished_at REAL
+);
+CREATE INDEX IF NOT EXISTS auditor_launches_status ON auditor_launches(status);
 """

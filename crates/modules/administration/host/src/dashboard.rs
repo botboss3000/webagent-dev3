@@ -273,6 +273,11 @@ pub async fn scheduler(
     broker(host, "v3_build_scheduler", arguments).await
 }
 
+/// One build-audit broker call: pending launches, acknowledgements, verdicts and snapshots.
+pub async fn audit(host: &dyn AdministrationHost, arguments: Value) -> Result<Value, ApiError> {
+    broker(host, "v3_build_audit", arguments).await
+}
+
 /// A production-release broker call; the broker's refusal reaches the page as a conflict.
 async fn production_call(
     host: &dyn AdministrationHost,

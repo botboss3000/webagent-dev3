@@ -28,6 +28,7 @@ is what each action takes besides `broker_id`.
 | `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
 | `accept_ui_failure` | `job_id`, `paths` (exactly the failing UI test files), `reason`; only for a release paused on UI tests |
+| `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); after the release deployed |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
@@ -59,6 +60,12 @@ file read. Use a distinct stable `request_id` per call that takes one; reuse it 
 reconcile a lost response instead of starting another. When a provider requires
 optional fields, pass null for unused task_id, request_id and digest fields; never
 invent placeholder values.
+
+When a build audit is active, after your release deploys the broker asks for
+verification evidence on each frozen criterion. Call `evidence` once per criterion
+with what you verified and the checks that showed it; once every criterion has
+evidence, the post-build auditor starts automatically and its verdict arrives as a
+notice.
 
 Every result has `status` at the top. On success `output` is an object with the
 action's fields (`inputs_sha256`, `job_id`, ...). When a call failed, was held

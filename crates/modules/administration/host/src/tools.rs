@@ -169,6 +169,14 @@ pub async fn execute(
                         reply => reply,
                     }
                 }
+                // The audit freezes the user's own words, read server side before admission.
+                Some("finish") => {
+                    let intent = host.session_intent(sid).await?;
+                    if !intent.is_null() {
+                        request["intent"] = intent;
+                    }
+                    broker_call(host, sid, run_id, name, &request, cancel).await
+                }
                 _ => broker_call(host, sid, run_id, name, &request, cancel).await,
             }
         }
@@ -828,6 +836,31 @@ pub(crate) async fn board_call(request: &Value) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(5), exchange).await?
 }
 
+/// The raw user messages and task list the build broker freezes as an audit's intent.
+pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
+    let raw_messages: Vec<Value> = rows
+        .iter()
+        .filter(|row| row["role"] == "user")
+        .filter_map(|row| {
+            let text = match &row["content"] {
+                Value::String(text) => text.clone(),
+                Value::Object(map) => map
+                    .get("text")
+                    .or_else(|| map.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => String::new(),
+            };
+            (!text.trim().is_empty()).then(|| json!({"role": "user", "text": text}))
+        })
+        .collect();
+    let list = task_list
+        .and_then(|document| document["list"].as_object().cloned().map(Value::Object))
+        .unwrap_or_else(|| json!({}));
+    json!({"raw_messages": raw_messages, "task_list": list})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -841,5 +874,28 @@ mod tests {
         assert!(refused_with(&refused, "No current broker work"));
         let conflict = json!({"status":"failed","output":{"kind":"ownership_conflict"}});
         assert!(refused_with(&conflict, "ownership_conflict"));
+    }
+
+    #[test]
+    fn intent_record_keeps_only_the_users_words_and_the_task_list() {
+        let rows = vec![
+            json!({"role":"user","content":"Fix the docs"}),
+            json!({"role":"assistant","content":"Working on it"}),
+            json!({"role":"user","content":{"text":"Also update the index"}}),
+            json!({"role":"user","content":"   "}),
+        ];
+        let record = intent_record(
+            &rows,
+            Some(json!({"session_id":"s","list":{"sections":[{"id":"s1","title":"Fix docs"}]}})),
+        );
+        assert_eq!(
+            record["raw_messages"],
+            json!([
+                {"role":"user","text":"Fix the docs"},
+                {"role":"user","text":"Also update the index"}
+            ])
+        );
+        assert_eq!(record["task_list"]["sections"][0]["id"], "s1");
+        assert_eq!(intent_record(&rows, None)["task_list"], json!({}));
     }
 }

@@ -86,7 +86,8 @@
           "retry_verified_failed_release",
           "retry_packaging_release",
           "ui_waivers",
-          "accept_ui_failure"
+          "accept_ui_failure",
+          "evidence"
         ]
       },
       "archived": {
@@ -111,6 +112,25 @@
       "commit": {
         "type": "string",
         "pattern": "^[a-f0-9]{40}$"
+      },
+      "checks": {
+        "type": [
+          "array",
+          "object"
+        ],
+        "items": {
+          "type": "string"
+        }
+      },
+      "criterion": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "evidence": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
       },
       "detail": {
         "type": "string",
@@ -338,6 +358,9 @@
   "hints": {
     "arguments": {
       "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
+      "criterion": "criterion is one frozen intent criterion id from the audit record (for example s1.2 or task-1); evidence action only.",
+      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
+      "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned. Never invent one.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
       "label": "label is a lowercase hyphenated slug naming the outcome, 8 to 60 characters of letters, digits and hyphens, no leading or trailing hyphen (for example abilities-chart-refresh). It must be unique; pick another if it is taken.",
@@ -404,7 +427,8 @@
       "take_over": "take_over takes task_id (and reason as administrator, or when taking over another session's task). It reclaims a settled task for the caller at any time (no stall wait; a reply warning names a session active in the last two minutes): preserves draft, claims, revision and epoch, renews heartbeat, reconciles the task base against current source, and reports any promotion conflict before check/finish. No task_key or epoch guessing. Refused when jobs are active or have unreconciled live effects.",
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
-      "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait."
+      "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
+      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Once every frozen criterion has evidence, the broker starts the post-build auditor on its own; the auditor reads the evidence and the running result, and its verdict arrives as a notice."
     }
   },
   "match": {

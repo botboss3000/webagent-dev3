@@ -57,6 +57,7 @@ ui_policy_module=scheduler_module.sibling("ui_policy")
 ui_publication_module=scheduler_module.sibling("ui_publication")
 packaging_cache_module=scheduler_module.sibling("packaging_cache")
 image_reuse_module=scheduler_module.sibling("image_reuse")
+audit_module=scheduler_module.sibling("audit")
 
 SOURCE = Path(CONFIG["checkout_root"])
 
@@ -4226,6 +4227,7 @@ class Broker:
         self.performance = performance.Performance(self)
         self.production = production.Production(self, self.state, CONFIG["checkout_root"], executor_module.RUST, release)
         self.scheduler=scheduler_module.Scheduler(self,CONFIG)
+        self.audit=audit_module.AuditStore(self.work_dir / "audit.sqlite")
         self.resources=resource_module.Resources(self.state,self.runner,CONFIG.get("scheduler",{}))
         self.runner.resources=self.resources
         self.runner.retention_enabled=CONFIG.get("scheduler",{}).get("task_aware_cleanup",False)
@@ -7317,7 +7319,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if "paths" in args and action != "begin":
@@ -8188,6 +8190,162 @@ class Broker:
         state=json.loads(Path(path).read_bytes())
         if state["requests"].pop(receipt_key,None)is not None:self.scheduler.write_record(Path(path),state)
 
+    def _audit_config(self):
+        """The live auditor assignment setting, or None when the pipeline is off."""
+        return audit_module.assignments(SOURCE / "config/system/build-audit.json")
+
+    def _audit_enqueue_register(self, audit_id, role, config=None):
+        config = config if config is not None else self._audit_config() or {}
+        agent = config.get(role)
+        if not agent:
+            return None
+        return self.audit.enqueue_launch(audit_id, role, agent, "", kind="register")
+
+    def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
+        config = self._audit_config() or {}
+        agent = config.get(role)
+        if not agent:
+            return None
+        snap = self.audit.snapshot(audit_id)
+        record = self.audit.intent_record(audit_id)
+        message = audit_module.auditor_message(
+            role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
+            changed_paths=list(changed_paths or snap.get("tier_files") or []),
+            evidence=snap.get("evidence") if role != "prebuild" else None,
+        )
+        timeout = audit_module.AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
+        return self.audit.enqueue_launch(
+            audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
+        )
+
+    def _audit_advance(self, audit_id):
+        """Move a deployed audit toward its post-build and second-auditor launches."""
+        try:
+            snap = self.audit.snapshot(audit_id)
+        except Exception:
+            return
+        state, tier = snap["state"], snap["tier"]
+        config = self._audit_config() or {}
+        roles = {row["role"] for row in snap.get("auditors") or []}
+        evidence = {row["criterion"] for row in snap.get("evidence") or []}
+        criteria = [row["id"] for row in snap.get("criteria") or []]
+        if state == "deployed":
+            if "postbuild" not in roles:
+                self._audit_enqueue_register(audit_id, "postbuild", config)
+            if tier == "high" and "second" not in roles:
+                self._audit_enqueue_register(audit_id, "second", config)
+            ready = bool(criteria) and all(cid in evidence for cid in criteria)
+            ready = ready and "postbuild" in roles and (tier != "high" or "second" in roles)
+            if ready:
+                try:
+                    self.audit.start_postbuild(audit_id)
+                except audit_module.AuditError:
+                    return
+                snap = self.audit.snapshot(audit_id)
+                state = snap["state"]
+        if state == "postbuilding":
+            self._audit_enqueue_launch(audit_id, "postbuild")
+        elif state == "second_review":
+            self._audit_enqueue_launch(audit_id, "second")
+
+    def _audit_start_job(self, job):
+        """Open the pre-build auditor for an audited job before it builds."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not self._audit_config():
+            return
+        state = self.audit.snapshot(audit_id)["state"]
+        if state == "intent_frozen":
+            self.audit.start_build(audit_id)
+            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+        elif state == "revising":
+            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+        elif state in ("building", "prebuild_passed"):
+            return
+        else:
+            raise ValueError("build audit holds this job in state " + state)
+
+    def _audit_deploy_allowed(self, job):
+        """Check the pre-build gate before a release changes anything live."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not self._audit_config():
+            return True
+        gate = self.audit.deploy_gate(audit_id)
+        with self.lock:
+            job["audit_gate"] = gate
+            if gate.get("deploy"):
+                self._save(job)
+                return True
+            job["status"] = "cancelled" if gate.get("cancel_job") else "failed"
+            job["reason"] = (gate.get("reason") or
+                ("build audit stopped this release" if gate.get("cancel_job")
+                 else "build audit holds this release: " + str(gate.get("decision", "hold"))))
+            job["phase"] = "finished"
+            job["finished_at"] = time.time()
+            job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
+            self._save(job)
+            return False
+
+    def audit_request(self, request, args, trusted, workspace):
+        """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
+        action = args.get("action")
+        if action == "pending":
+            if set(args) - {"action"}:
+                raise ValueError("pending takes no arguments")
+            expired = self.audit.sweep_timeouts()
+            return {"launches": self.audit.pending_launches(), "expired": expired}
+        if action == "snapshot":
+            if set(args) - {"action", "audit_id", "task_id"}:
+                raise ValueError("snapshot takes audit_id or task_id")
+            audit_id = args.get("audit_id")
+            if not audit_id and isinstance(args.get("task_id"), str):
+                audit = self.audit.latest_for_task(args["task_id"])
+                if audit is None:
+                    raise ValueError("no audit for that task_id")
+                audit_id = audit["id"]
+            if not isinstance(audit_id, str) or not audit_id:
+                raise ValueError("audit_id or task_id required")
+            snap = self.audit.snapshot(audit_id)
+            if not self.administrator(trusted):
+                owned = any(item.get("audit_id") == audit_id and self._owned(item, trusted, workspace)
+                            for item in self.work.values())
+                if not owned:
+                    raise PermissionError("build audit snapshot denied")
+            return snap
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator build audit action required")
+        if action == "ack":
+            if set(args) - {"action", "launch_id", "session_id", "model", "family", "agent_id"}:
+                raise ValueError("ack takes launch_id, session_id, model and optional family and agent_id")
+            launch = self.audit.acknowledge_launch(
+                args.get("launch_id"), args.get("session_id"), args.get("model"),
+                args.get("family"), args.get("agent_id"),
+            )
+            self._audit_advance(launch["audit_id"])
+            return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "verdict":
+            if set(args) - {"action", "session_id", "verdict", "findings"}:
+                raise ValueError("verdict takes session_id, verdict and findings")
+            launch = self.audit.launch_for_session(args.get("session_id"))
+            if launch is None:
+                raise ValueError("no launched auditor session with that id")
+            result = self.audit.record_verdict(
+                launch["audit_id"], launch["stage"], launch["agent_id"],
+                args.get("verdict"), args.get("findings"),
+            )
+            self.audit.finish_launches(launch["audit_id"], launch["role"], "finished")
+            snap = self.audit.snapshot(launch["audit_id"])
+            try:
+                self.audit.record_shadow(
+                    launch["audit_id"],
+                    {"paths": snap.get("tier_files") or [], "diff_text": "", "diff_lines": 0, "coverage": 0.0},
+                    args.get("verdict"),
+                )
+            except Exception as error:
+                broker_log("audit shadow control failed: " + type(error).__name__)
+            self._audit_advance(launch["audit_id"])
+            return {"result": result, "audit": self.audit.snapshot(launch["audit_id"])}
+        raise ValueError("unsupported build audit action")
+
     def handle(self, request):
         """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
         result = self._handle(request)
@@ -8292,7 +8450,7 @@ class Broker:
                         self._start_next()
                 return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
-            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
+            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.
             task_work=name in {"build_work","v3_build_work","v3_cargo_task","v3_source_prepare","v3_source_apply","v3_source_apply_prepared","file_edit","file_write"}and args.get("action")not in {"reconcile_release","reload_resource_policy","reload_memory_policy"}
             if name not in read_names and args.get("action") not in read_actions and not task_work and not self._maintenance_allowed(trusted,args):raise PermissionError("Build service drained; new work disabled")
@@ -8302,6 +8460,8 @@ class Broker:
                 if not self.administrator(trusted):raise PermissionError("Administrator scheduler denied")
                 self._incoming_lease(trusted)
                 return self.scheduler.handle(args,trusted,workspace)
+            if name == "v3_build_audit":
+                return self.audit_request(request, args, trusted, workspace)
             if name == "build_work":
                 return self.unified_build(request, args)
             if name in ("file_list", "file_read", "file_search", "file_edit", "file_write"):
@@ -8885,7 +9045,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
@@ -8981,10 +9141,21 @@ class Broker:
                     return {"open_count": len(self._open_work()), "own": own,
                             "total_own": len(rows), "truncated": selected is None and len(rows) > len(own),
                             "busy": self.active is not None or self.active_ui is not None}
-                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over"):
+                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over", "evidence"):
                     raise ValueError("unsupported work action")
                 if action == "release_claims":
                     return self.unified_build(request, args)
+                if action == "evidence":
+                    task_id = args.get("task_id")
+                    key, item = self._task_lookup(task_id, trusted, workspace)
+                    if not item:
+                        raise ValueError("task_id not registered in this session")
+                    audit_id = item.get("audit_id")
+                    if not audit_id:
+                        raise ValueError("this task has no build audit")
+                    result = self.audit.submit_evidence(audit_id, args.get("criterion"), args.get("evidence"), args.get("checks"))
+                    self._audit_advance(audit_id)
+                    return {"task_id": task_id, "evidence": result, "audit": self.audit.snapshot(audit_id)}
                 task_id = args.get("task_id")
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                     raise ValueError("bounded stable task_id required")
@@ -9182,14 +9353,25 @@ class Broker:
                             os.close(directory)
                         item["workspace_path"] = str(folder / "v3")
                         item["base_inputs_sha256"] = context_digest(blob)[0]
+                    if not item.get("audit_id") and self._audit_config():
+                        created = self.audit.create_audit(
+                            task_id, workspace, None, tuple(args.get("paths") or ()),
+                            str(item.get("summary") or "")[:500],
+                        )
+                        item["audit_id"] = created["id"]
                     self.work[key] = item
                     self._save_work()
                     self.scheduler.ensure(item,trusted,workspace)
                     holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=key)
                                if intended else {})
+                    audit_view = None
+                    if item.get("audit_id"):
+                        snap = self.audit.snapshot(item["audit_id"])
+                        audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256"),
+                            **({"audit": audit_view} if audit_view else {}),
                             **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                 reason = None
                 if action in ("abandon", "suspend", "take_over") and ("task_key" in args or "reason" in args or (action == "take_over" and self.administrator(trusted))):
@@ -9523,6 +9705,27 @@ class Broker:
                     self._require_expected_plan(args,plan)
                     ui_only,plugin_only,index_only,host_only=plan["ui_only"],plan["plugin_only"],plan["index_only"],plan["host_only"]
                     lease_until, fingerprint = self._incoming_lease(trusted)
+                    audit_id = item.get("audit_id")
+                    config = self._audit_config()
+                    if not audit_id and config:
+                        created = self.audit.create_audit(task_id, workspace, None, tuple(current_changed), str(item.get("summary") or "")[:500])
+                        audit_id = created["id"]
+                        item["audit_id"] = audit_id
+                        self._save_work()
+                    if audit_id and config:
+                        snap = self.audit.snapshot(audit_id)
+                        if snap["state"] == "intent_draft":
+                            self.audit.recompute_tier(audit_id, current_changed)
+                            intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
+                            raw = [m for m in (intent.get("raw_messages") or [])
+                                   if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
+                            if not raw:
+                                raw = [{"role": "user", "text": str(item.get("summary") or task_id)}]
+                            task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
+                            self.audit.snapshot_intent(audit_id, raw, task_list)
+                            record = self.audit.intent_record(audit_id)
+                            criteria = audit_module.intent_criteria(record.get("task_list") or {}, record.get("raw_messages") or [], str(item.get("summary") or ""))
+                            self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id
                     private.mkdir(mode=0o700)
@@ -9533,6 +9736,7 @@ class Broker:
                            "user_id": trusted["user_id"], "workspace": workspace,
                            "administrator": trusted.get("administrator") is True,
                            "publication_policy_version":1 if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)else 0, "operation": plan["operation"], "task_id":task_id, "isolated": True, "inputs_sha256": current,
+                           **({'audit_id': audit_id} if audit_id else {}),
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",
                            "lease_until": max(lease_until, time.time() + 4 * 3600),
@@ -9880,6 +10084,8 @@ class Broker:
             raise ValueError("Independent engine replacement requires live mode; publish a coordinated core release")
         if self._has_unresolved_release(job["job_id"]):
             raise ValueError("uncertain release must be reconciled before UI switch")
+        if not self._audit_deploy_allowed(job):
+            return
         if not job.get("prepared_publication"):
             blob = self._rebase_after_ui(job, blob)
         with self.lock:
@@ -9933,6 +10139,12 @@ class Broker:
             job.setdefault("phase_history", []).append(
                 {"phase": "finished", "at": job["finished_at"]})
             self._save(job)
+        if job.get("status") == "completed" and job.get("audit_id"):
+            try:
+                self.audit.mark_deployed(job["audit_id"], job["job_id"])
+                self._audit_advance(job["audit_id"])
+            except Exception as error:
+                broker_log("audit deploy record failed: " + type(error).__name__)
         if self._closes_itself(job):
             self._rebuild_closeout(job)
 
@@ -10006,6 +10218,7 @@ class Broker:
                 job["status"] = "running"
                 job["started_at"] = time.time()
                 self._save(job)
+            self._audit_start_job(job)
             if job["operation"]=="host_service_deploy":
                 # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
                 authority={"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}
@@ -10075,6 +10288,8 @@ class Broker:
                     job["plugin_artifacts"]=self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"]))
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                if not self._audit_deploy_allowed(job):
+                    return
                 if self.ui_publication.enabled(job):
                     admitted=self.ui_publication.admit(job,blob,tested_runtime=job["operation"]=="build_deploy")
                     if admitted is None:return
@@ -10242,6 +10457,12 @@ class Broker:
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
+            if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                try:
+                    self.audit.mark_deployed(job["audit_id"], job["job_id"])
+                    self._audit_advance(job["audit_id"])
+                except Exception as error:
+                    broker_log("audit deploy record failed: " + type(error).__name__)
             if self._closes_itself(job):
                 self._rebuild_closeout(job)
         except Exception as error:

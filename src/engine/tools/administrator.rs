@@ -268,6 +268,15 @@ impl AdministrationHost for Host<'_> {
             Ok(session.and_then(|session| session["title"].as_str().map(str::to_owned)))
         })
     }
+    fn session_intent<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Value>> {
+        Box::pin(async move {
+            let (rows, _) = self.0.store.chat_snapshot(sid).await?;
+            let task_list = self.0.store.task_list_current(sid).await?;
+            Ok(webagent_administration_host::tools::intent_record(
+                &rows, task_list,
+            ))
+        })
+    }
     /// Decisions use the caller's own live membership (`store.live_access`) and each
     /// tool's ability as the loaded set.
     fn access<'a>(
@@ -566,7 +575,10 @@ pub async fn execute(
         policy_version,
     };
     let reply = webagent_administration_host::tools::execute(&Host(app), call, cancel).await?;
-    Box::pin(record_doc(app, sid, run_id, &run, name, args, pending_id, &reply)).await;
+    Box::pin(record_doc(
+        app, sid, run_id, &run, name, args, pending_id, &reply,
+    ))
+    .await;
     Ok(reply)
 }
 
@@ -630,8 +642,7 @@ async fn record_doc(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
-    let Ok(Some((next, changes))) =
-        webagent_chat::task_list::record_doc(&list, path, edited, now)
+    let Ok(Some((next, changes))) = webagent_chat::task_list::record_doc(&list, path, edited, now)
     else {
         return;
     };

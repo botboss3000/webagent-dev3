@@ -82,6 +82,8 @@ mod file_manager;
 #[path = "../../crates/modules/chat/host/api/followup_queue.rs"]
 pub(crate) mod followup_queue;
 // The root host helper is a Linux service reached over a Unix socket.
+#[path = "../../crates/modules/administration/host/api/audit_watch.rs"]
+pub(crate) mod audit_watch;
 #[path = "../../crates/modules/webapp/host/feedback.rs"]
 mod feedback;
 #[cfg(unix)]

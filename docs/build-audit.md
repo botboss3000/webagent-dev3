@@ -20,7 +20,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2–8.5 Planned |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3–8.5 Planned |
 
 ## Roles
 
@@ -345,10 +345,39 @@ roles together in one digest-fenced request. Browser coverage lives in
 `web/admin/pages/builds/builds.browser.test.mjs` (desktop and phone widths, dark and
 light themes).
 
-### 8.2–8.5 Broker hooks, audit cards, feedback and the live run — Planned
+### 8.2 Broker hooks — Current
 
-The broker does not yet read the auditor assignment or launch auditor sessions; the
-remaining wiring steps are planned.
+The broker reads `config/system/build-audit.json` for the three role assignments
+(`audit.assignments`); when the pre-build role is unassigned the pipeline is off and
+builds behave as before. `build_work begin` creates the audit record for the task and
+sets the deterministic starting tier from the task paths, recomputed as paths change
+until the intent is frozen. `build_work finish` snapshots the raw user messages and
+task list supplied by the server (never model-typed text) and freezes intent version 1
+before build admission; the audit database lives in the broker work directory.
+
+Auditor launches go through a launch queue in that database. A small app watcher
+(`crates/modules/administration/host/api/audit_watch.rs`) polls the broker every five
+seconds through `v3_build_audit`, opens a session with the assigned agent, sends the
+auditor message built by `audit.auditor_message` (role, raw request, frozen criteria,
+changed paths, any evidence and note) and acknowledges the launch with the session id,
+model id and model family. `build_work` gains an `evidence` action so the builder
+submits verification evidence per frozen criterion after deployment. `deploy_gate`
+holds deployment until the pre-build verdict is `pass`, lets `revise` reuse the running
+compile and cancels the job on `stop`. After deployment the post-build auditor is
+launched; the high tier adds the second auditor with a different model family when
+available. Auditor sessions run read/run only. Successful `prebuild_audit_verdict` and
+`postbuild_audit_verdict` tool results are forwarded to the broker by
+`src/ability_plugins.rs`, which records the verdict, finishes the launch and records
+the shadow controls. Launches time out by tier policy: `low` passes, `normal` and
+`high` hold for the user.
+
+Tests: `tests/test_build_audit_wiring.py` (assignments, intent criteria, auditor
+message, launch queue, deploy gate and the host `v3_build_audit` actions).
+
+### 8.3–8.5 Audit cards, feedback and the live run — Planned
+
+Audit cards in the builder chat, grouped `audit-feedback` Issues and the live low-tier
+docs run are planned.
 
 ## End-to-end demo audit
 

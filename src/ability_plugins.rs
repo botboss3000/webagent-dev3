@@ -37,17 +37,84 @@ pub(crate) async fn execute(
     )? {
         webagent_abilities::package::Invocation::Denied(value) => Ok(value),
         webagent_abilities::package::Invocation::Ready(trusted) => {
-            crate::tools::execute_trusted(
+            let result = crate::tools::execute_trusted(
                 "ability_plugin_invoke",
                 args,
                 sid,
                 &app.tool_socket,
                 Some(trusted),
-                cancel,
+                cancel.clone(),
             )
-            .await
+            .await?;
+            if matches!(name, "prebuild_audit_verdict" | "postbuild_audit_verdict")
+                && result["status"] == "success"
+            {
+                #[cfg(feature = "administrator")]
+                return forward_verdict(app, sid, name, result, cancel).await;
+            }
+            Ok(result)
         }
     }
+}
+
+/// Records a successful auditor verdict with the build broker through its audit tool.
+#[cfg(feature = "administrator")]
+async fn forward_verdict(
+    app: &App,
+    sid: &str,
+    name: &str,
+    result: Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let request = verdict_request(sid, &result);
+    let user = app.store.current_user_id();
+    let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
+    let session = webagent_administration::dashboard::DASHBOARD_SESSION;
+    let identity = webagent_administration_host::trusted(user, session, &fingerprint, true);
+    let response = crate::tools::execute_host_trusted(
+        "v3_build_audit",
+        &request,
+        session,
+        &app.build_socket,
+        Some(identity),
+        cancel,
+    )
+    .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(json!({
+                "status": "failed",
+                "error_kind": "broker_unavailable",
+                "output": format!(
+                    "The build broker could not be reached to record this verdict: {error}. Call {name} again to record it."
+                ),
+            }));
+        }
+    };
+    if response["status"] != "success" {
+        let reason = match &response["output"] {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        return Ok(json!({
+            "status": "failed",
+            "error_kind": "broker_refused",
+            "output": format!("The build broker did not record this verdict: {reason}"),
+        }));
+    }
+    Ok(result)
+}
+
+/// The broker request that records one auditor tool result's verdict.
+#[cfg(feature = "administrator")]
+fn verdict_request(sid: &str, result: &Value) -> Value {
+    json!({
+        "action": "verdict",
+        "session_id": sid,
+        "verdict": result["output"]["verdict"].as_str().unwrap_or_default(),
+        "findings": result["output"]["findings"].clone(),
+    })
 }
 
 #[cfg(test)]
@@ -57,6 +124,28 @@ mod tests {
         webagent_abilities::plugins_testing::tests::closed_schema_rejects_unknown_and_wrong_types::<
             crate::abilities::NativeHost,
         >();
+    }
+}
+#[cfg(all(test, feature = "administrator"))]
+mod verdict_tests {
+    use super::verdict_request;
+    use serde_json::json;
+
+    #[test]
+    fn verdict_request_forwards_the_recorded_verdict_and_findings() {
+        let result = json!({
+            "status": "success",
+            "output": {"verdict": "revise", "findings": [{"criterion": "t1"}]}
+        });
+        assert_eq!(
+            verdict_request("sid-1", &result),
+            json!({
+                "action": "verdict",
+                "session_id": "sid-1",
+                "verdict": "revise",
+                "findings": [{"criterion": "t1"}]
+            })
+        );
     }
 }
 #[cfg(test)]
