@@ -28,7 +28,11 @@ When a pre-build auditor answers revise, the broker stores the inputs digest tha
 
 The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
 
-An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. Any session without an auditor launch is refused.
+An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. Any session without an auditor launch is refused. The pre-build auditor reaches it through the `prebuild_audit_task_view` tool, which takes no arguments: `src/ability_plugins.rs` (`task_view_request`) sends only the caller's authenticated session id, so an auditor can never name another session.
+
+Every auditor call to the broker (`call_broker` in `src/ability_plugins.rs`, used by the verdict tools and the task view) waits at most 60 seconds; past that the tool fails with `error_kind` `broker_timeout` and a refusal saying nothing was recorded and to call once more, then report the timeout.
+
+The builder's failure notice (`ended_line` in `crates/modules/engine/src/runtime/build_tasks.rs`) cuts a failure reason to 300 characters, except a reason starting "pre-build audit asked for changes", which keeps up to 8000 so every finding reaches the builder.
 
 An `ask` verdict opens one card per criterion the auditor marked unclear or flagged as needing the user (`AuditStore._open_ask_cards`); when none is flagged, the first criterion gets the card. The card's question is the finding's evidence, or its required change. `AuditStore._recover_asks`, run from `AuditStore.sweep_timeouts`, gives any audit left awaiting the user with no open card the cards its latest ask verdict needed.
 
@@ -59,7 +63,9 @@ ability permission profile; auditors have no file-write or host-write tools.
 The broker snapshots the user's raw messages and the builder task list (including each
 task's verification steps). Version 1's criteria come only from the user's messages, one
 per message (`intent_criteria`); task-list sections and operator steering never become
-criteria, and a release with no user message is refused rather than audited. The
+criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
+role user rows with a `message_kind` of operator, agent_message, which includes background
+notices, or after_stop, and page events), and a release with no user message is refused rather than audited. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 

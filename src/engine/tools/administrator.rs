@@ -270,7 +270,10 @@ impl AdministrationHost for Host<'_> {
     }
     fn session_intent<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
-            let (rows, _) = self.0.store.chat_snapshot(sid).await?;
+            let (mut rows, _) = self.0.store.chat_snapshot(sid).await?;
+            // message_kind (operator, agent_message, after_stop) lives in message metadata;
+            // project it so intent_record can leave those rows out of the criteria.
+            crate::shared_projection::messages(self.0, &mut rows).await?;
             let task_list = self.0.store.task_list_current(sid).await?;
             Ok(webagent_administration_host::tools::intent_record(
                 &rows, task_list,

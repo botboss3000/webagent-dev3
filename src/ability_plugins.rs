@@ -46,11 +46,25 @@ pub(crate) async fn execute(
                 cancel.clone(),
             )
             .await?;
-            if matches!(name, "prebuild_audit_verdict" | "postbuild_audit_verdict")
-                && result["status"] == "success"
-            {
-                #[cfg(feature = "administrator")]
-                return forward_verdict(app, sid, name, result, cancel).await;
+            if result["status"] == "success" {
+                match name {
+                    "prebuild_audit_verdict" | "postbuild_audit_verdict" => {
+                        #[cfg(feature = "administrator")]
+                        return forward_verdict(app, sid, name, result, cancel).await;
+                    }
+                    "prebuild_audit_task_view" => {
+                        #[cfg(feature = "administrator")]
+                        return Ok(
+                            match call_broker(app, &task_view_request(sid), name, cancel).await {
+                                Ok(response) => {
+                                    json!({"status": "success", "output": response["output"]})
+                                }
+                                Err(failed) => failed,
+                            },
+                        );
+                    }
+                    _ => {}
+                }
             }
             Ok(result)
         }
@@ -66,44 +80,82 @@ async fn forward_verdict(
     result: Value,
     cancel: CancellationToken,
 ) -> Result<Value> {
-    let request = verdict_request(sid, &result);
+    match call_broker(app, &verdict_request(sid, &result), name, cancel).await {
+        Ok(_) => Ok(result),
+        Err(failed) => Ok(failed),
+    }
+}
+
+/// How long an auditor tool waits for the build broker before refusing with a clear reason.
+#[cfg(feature = "administrator")]
+const BROKER_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Sends one audit request to the build broker; a failed tool result when it is unreachable,
+/// slow or refuses.
+#[cfg(feature = "administrator")]
+async fn call_broker(
+    app: &App,
+    request: &Value,
+    name: &str,
+    cancel: CancellationToken,
+) -> std::result::Result<Value, Value> {
     let user = app.store.current_user_id();
     let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
     let session = webagent_administration::dashboard::DASHBOARD_SESSION;
     let identity = webagent_administration_host::trusted(user, session, &fingerprint, true);
-    let response = crate::tools::execute_host_trusted(
+    let call = crate::tools::execute_host_trusted(
         "v3_build_audit",
-        &request,
+        request,
         session,
         &app.build_socket,
         Some(identity),
         cancel,
-    )
-    .await;
-    let response = match response {
-        Ok(response) => response,
-        Err(error) => {
-            return Ok(json!({
+    );
+    let response = match tokio::time::timeout(BROKER_CALL_TIMEOUT, call).await {
+        Err(_) => return Err(broker_timeout(name)),
+        Ok(Err(error)) => {
+            return Err(json!({
                 "status": "failed",
                 "error_kind": "broker_unavailable",
                 "output": format!(
-                    "The build broker could not be reached to record this verdict: {error}. Call {name} again to record it."
+                    "The build broker could not be reached for {name}: {error}. Call {name} again."
                 ),
             }));
         }
+        Ok(Ok(response)) => response,
     };
     if response["status"] != "success" {
         let reason = match &response["output"] {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        return Ok(json!({
+        return Err(json!({
             "status": "failed",
             "error_kind": "broker_refused",
-            "output": format!("The build broker did not record this verdict: {reason}"),
+            "output": format!("The build broker refused {name}: {reason}"),
         }));
     }
-    Ok(result)
+    Ok(response)
+}
+
+/// The refusal an auditor reads when the build broker did not answer in time.
+#[cfg(feature = "administrator")]
+fn broker_timeout(name: &str) -> Value {
+    json!({
+        "status": "failed",
+        "error_kind": "broker_timeout",
+        "output": format!(
+            "The build broker did not answer {name} within {} seconds, so nothing was recorded. Call {name} once more; if it times out again, end your turn and say the broker timed out.",
+            BROKER_CALL_TIMEOUT.as_secs()
+        ),
+    })
+}
+
+/// The broker request for an auditor's read-only view of its own task: only the caller's
+/// authenticated session names it, never a model argument.
+#[cfg(feature = "administrator")]
+fn task_view_request(sid: &str) -> Value {
+    json!({"action": "task_view", "session_id": sid})
 }
 
 /// The broker request that records one auditor tool result's verdict.
@@ -128,8 +180,26 @@ mod tests {
 }
 #[cfg(all(test, feature = "administrator"))]
 mod verdict_tests {
-    use super::verdict_request;
+    use super::{broker_timeout, task_view_request, verdict_request};
     use serde_json::json;
+
+    #[test]
+    fn task_view_names_only_the_callers_own_session() {
+        assert_eq!(
+            task_view_request("auditor-sid"),
+            json!({"action": "task_view", "session_id": "auditor-sid"})
+        );
+    }
+
+    #[test]
+    fn a_broker_timeout_refuses_with_a_clear_reason() {
+        let refusal = broker_timeout("prebuild_audit_verdict");
+        assert_eq!(refusal["status"], "failed");
+        assert_eq!(refusal["error_kind"], "broker_timeout");
+        let text = refusal["output"].as_str().unwrap();
+        assert!(text.contains("did not answer prebuild_audit_verdict within 60 seconds"));
+        assert!(text.contains("nothing was recorded"));
+    }
 
     #[test]
     fn verdict_request_forwards_the_recorded_verdict_and_findings() {

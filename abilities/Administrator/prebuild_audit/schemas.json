@@ -1,6 +1,16 @@
 [
   {
     "type": "function",
+    "name": "prebuild_audit_task_view",
+    "description": "Read-only view of the task you are auditing: its latest checks and jobs, current draft diff and recorded evidence.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
     "name": "prebuild_audit_verdict",
     "description": "Validate and format one pre-build audit verdict mapped to the frozen intent criteria.",
     "parameters": {

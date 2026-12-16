@@ -841,6 +841,13 @@ pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
     let raw_messages: Vec<Value> = rows
         .iter()
         .filter(|row| row["role"] == "user")
+        // Operator steering, other agents' messages and background notices, and text after a
+        // Stop are stored as role user with a message_kind; only the user's own words count.
+        .filter(|row| {
+            row["message_kind"]
+                .as_str()
+                .is_none_or(|kind| kind == "user")
+        })
         .filter_map(|row| {
             let text = match &row["content"] {
                 Value::String(text) => text.clone(),
@@ -852,7 +859,8 @@ pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
                     .to_owned(),
                 _ => String::new(),
             };
-            (!text.trim().is_empty()).then(|| json!({"role": "user", "text": text}))
+            (!text.trim().is_empty() && !text.starts_with("[Page event] "))
+                .then(|| json!({"role": "user", "text": text}))
         })
         .collect();
     let list = task_list
@@ -897,5 +905,20 @@ mod tests {
         );
         assert_eq!(record["task_list"]["sections"][0]["id"], "s1");
         assert_eq!(intent_record(&rows, None)["task_list"], json!({}));
+    }
+
+    #[test]
+    fn intent_record_leaves_out_operator_agent_notice_and_page_event_messages() {
+        let rows = vec![
+            json!({"role":"user","content":"Fix the docs"}),
+            json!({"role":"user","message_kind":"operator","content":"Operator: keep going"}),
+            json!({"role":"user","message_kind":"agent_message","content":"Broker check ended"}),
+            json!({"role":"user","message_kind":"after_stop","content":"late text"}),
+            json!({"role":"user","content":"[Page event] clicked buy"}),
+        ];
+        assert_eq!(
+            intent_record(&rows, None)["raw_messages"],
+            json!([{"role":"user","text":"Fix the docs"}])
+        );
     }
 }

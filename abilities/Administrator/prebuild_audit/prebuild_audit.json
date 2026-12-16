@@ -13,6 +13,7 @@
     "administrator"
   ],
   "tools": [
+    "prebuild_audit_task_view",
     "prebuild_audit_verdict"
   ]
 }

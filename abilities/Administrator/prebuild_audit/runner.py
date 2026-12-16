@@ -7,6 +7,8 @@ import sys
 CRITERION_VERDICTS = ("met", "partly", "not met", "unclear", "out of scope")
 VERDICTS = ("pass", "revise", "ask", "stop")
 TOOL = "prebuild_audit_verdict"
+# Read-only view of the audited task; the app fills in the caller's own session.
+TASK_VIEW = "prebuild_audit_task_view"
 MAX_REQUEST_BYTES = 1024 * 1024
 
 
@@ -134,6 +136,10 @@ def respond(request):
     def reply(status, output):
         return {"protocol": 1, "invocation_id": invocation, "status": status, "output": output}
 
+    if request.get("tool") == TASK_VIEW:
+        if request.get("arguments") not in (None, {}):
+            return reply("failed", {"error": "prebuild_audit_task_view takes no arguments"})
+        return reply("success", {})
     if request.get("tool") != TOOL:
         return reply("failed", {"error": "unknown tool"})
     try:

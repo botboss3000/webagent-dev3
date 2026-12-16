@@ -8,6 +8,7 @@
   "schemas": "schemas.json",
   "effect": "write",
   "tools": [
+    "prebuild_audit_task_view",
     "prebuild_audit_verdict"
   ],
   "build": {
