@@ -262,7 +262,7 @@ async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
             &artifacts[0]["kind"],
             &artifacts[0]["title"]
         ),
-        (&json!("plan"), &json!("plan"), &json!("Standup note"))
+        (&json!("plan-1"), &json!("plan"), &json!("Standup note"))
     );
     assert_eq!(artifacts[0]["sections"][0]["value"], "Write a daily note");
     // The approved plan's checklist became the session task list's first section.
@@ -274,6 +274,7 @@ async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
         .unwrap();
     assert_eq!(tasks["list"]["sections"][0]["origin"], "user");
     assert_eq!(tasks["list"]["sections"][0]["plan"], true);
+    assert_eq!(tasks["list"]["sections"][0]["plan_id"], "plan-1");
     let requests = requests.lock().await;
     // The final reply left the plan's steps open and named no blocker, so it was reminded
     // twice before the turn ended (docs/task-progress.md). Each reminder is a task_list_read

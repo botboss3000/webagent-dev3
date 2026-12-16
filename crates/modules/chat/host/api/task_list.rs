@@ -89,18 +89,20 @@ pub(crate) async fn write(app: &App, sid: &str, body: &Value) -> Api {
     Ok(Json(saved))
 }
 
-/// Rewrite the session plan's checklist from its section's steps for the user's `request`.
+/// Rewrite the checklist of the plan that seeded `section` from its steps for the user's
+/// `request`.
 async fn plan_update(app: &App, sid: &str, request: &str, section: &rules::Section) -> Result<()> {
+    let id = rules::plan_artifact_id(section);
     let plan = app
         .store
         .session_artifacts(sid)
         .await?
         .into_iter()
-        .find(|artifact| artifact["id"] == "plan")
-        .ok_or_else(|| anyhow::anyhow!("The session has no plan"))?;
+        .find(|artifact| artifact["id"] == id)
+        .ok_or_else(|| anyhow::anyhow!("The session has no plan {id}"))?;
     let body = rules::plan_with_checklist(&plan, section)?;
     app.store
-        .session_artifact_user_write(sid, request, "plan", "plan", &body)
+        .session_artifact_user_write(sid, request, "plan", id, &body)
         .await?;
     Ok(())
 }
