@@ -82,6 +82,19 @@ class StateMachineTests(unittest.TestCase):
         self.store.mark_deployed(self.aid, "job-1")
         self.assertEqual(self.store.snapshot(self.aid)["state"], "deployed")
 
+    def test_changed_inputs_after_pass_send_the_audit_back(self):
+        self.intent()
+        self.store.start_build(self.aid, "a" * 64)
+        self.assertFalse(self.store.bind_inputs(self.aid, "a" * 64))
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.assertFalse(self.store.bind_inputs(self.aid, "a" * 64))
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertTrue(self.store.bind_inputs(self.aid, "b" * 64))
+        snap = self.store.snapshot(self.aid)
+        self.assertEqual((snap["state"], snap["audited_inputs"]), ("revising", "b" * 64))
+        with self.assertRaisesRegex(audit.AuditError, "not passed"):
+            self.store.before_deploy(self.aid)
+
     def test_finding_must_name_a_frozen_criterion(self):
         self.intent()
         with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):

@@ -446,6 +446,30 @@ class AuditBriefTests(unittest.TestCase):
         self.assertIn("## Diff summary\n+new line", text)
 
 
+class EvidenceNextTests(unittest.TestCase):
+    """A deployed audited release tells its builder which criteria still need evidence."""
+
+    def test_next_step_names_missing_criteria_until_evidence_arrives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = audit.AuditStore(Path(folder) / "audit.db")
+            aid = store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs")["id"]
+            store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}], {"steps": []})
+            store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+            store.start_build(aid, "a" * 64)
+            store.record_verdict(aid, "pre", "auditor", "pass",
+                                 [{"criterion": "guide", "verdict": "met", "evidence": "ok"}])
+            store.mark_deployed(aid, "job-1")
+            broker = FakeBroker(store)
+            broker.work = {"k": {"task_id": "task-1", "job_id": "job-1"}}
+            job = {"job_id": "job-1", "audit_id": aid, "status": "completed"}
+            step = host.Broker._audit_evidence_next(broker, job)
+            self.assertIn("broker_id task-1", step)
+            self.assertIn("guide: Write the guide", step)
+            store.submit_evidence(aid, "guide", "read the deployed file", ["test"])
+            self.assertIsNone(host.Broker._audit_evidence_next(broker, job))
+            store.close()
+
+
 class HostWithoutAuditTests(unittest.TestCase):
     """The broker starts before audit.py is installed; the first install of the tree that adds it copies audit.py later."""
 

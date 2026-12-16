@@ -227,6 +227,10 @@ class AuditStore:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
+        # Added after the first release: the inputs digest the pre-build auditor was given.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(audits)")}
+        if "audited_inputs" not in columns:
+            self.db.execute("ALTER TABLE audits ADD COLUMN audited_inputs TEXT")
         self.db.commit()
 
     def close(self):
@@ -504,14 +508,37 @@ class AuditStore:
             )
         return self.amendment(amendment_id)
 
-    def start_build(self, audit_id):
-        """Build starts only after the intent record is frozen."""
+    def start_build(self, audit_id, inputs=None):
+        """Build starts only after the intent record is frozen; inputs is the digest audited."""
         row = self._audit(audit_id)
         if row["state"] != "intent_frozen":
             raise AuditError("build starts once intent is frozen, from intent_frozen only")
         with self.db:
-            self.db.execute("UPDATE audits SET state='building',updated_at=? WHERE id=?", (_now(), audit_id))
+            self.db.execute("UPDATE audits SET state='building',audited_inputs=?,updated_at=? WHERE id=?",
+                            (inputs, _now(), audit_id))
         return self.snapshot(audit_id)
+
+    def bind_inputs(self, audit_id, inputs):
+        """Tie the pre-build audit to the exact inputs a release job carries.
+
+        Returns True when the pre-build auditor must run (again) on these inputs: the audit is
+        revising, or it was building or had passed on a different digest (the builder reopened
+        and changed the task after the verdict). A changed digest sends a passed audit back to
+        revising, so the final revision is the one audited."""
+        row = self._audit(audit_id)
+        state, audited = row["state"], row["audited_inputs"]
+        if state == "revising":
+            rerun = True
+        elif state in ("building", "prebuild_passed"):
+            rerun = bool(inputs) and audited is not None and audited != inputs
+        else:
+            return False
+        with self.db:
+            self.db.execute(
+                "UPDATE audits SET state=?,audited_inputs=?,updated_at=? WHERE id=?",
+                ("revising" if rerun and state == "prebuild_passed" else state,
+                 inputs or audited, _now(), audit_id))
+        return rerun
 
     def mark_deployed(self, audit_id, job_id=None):
         """Move a pre-build-passed audit to deployed, where post-build auditing applies."""
@@ -1448,6 +1475,7 @@ class AuditStore:
             "criteria": criteria, "held_criteria": held,
             "prebuild_verdict": row["prebuild_verdict"],
             "postbuild_verdict": row["postbuild_verdict"],
+            "audited_inputs": row["audited_inputs"],
             "rounds": json.loads(row["rounds"]),
             "auditors": self.auditors(audit_id), "evidence": self.evidence(audit_id),
             "intent_versions": self.intent_versions(audit_id), "amendments": self.amendments(audit_id),

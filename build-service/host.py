@@ -5975,6 +5975,10 @@ class Broker:
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
+        elif job.get("status") == "completed" and job.get("audit_id"):
+            step = self._audit_evidence_next(job)
+            if step:
+                view["next_step"] = step
         if job.get("status") == "needs_decision" and isinstance(job.get("synchronization"), dict):
             # A paused drift report was taken earlier; decide recomputes it and refuses a
             # stale digest. Name when it was taken instead of presenting it as current.
@@ -8314,15 +8318,38 @@ class Broker:
         if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
             return
         state = self.audit.snapshot(audit_id)["state"]
+        inputs = job.get("inputs_sha256")
         if state == "intent_frozen":
-            self.audit.start_build(audit_id)
+            self.audit.start_build(audit_id, inputs)
             self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
-        elif state == "revising":
-            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
-        elif state in ("building", "prebuild_passed"):
-            return
+        elif state in ("revising", "building", "prebuild_passed"):
+            # The verdict holds only for the inputs it judged: a job carrying other inputs
+            # (a reopened and changed task) sends the audit back to the pre-build auditor.
+            if self.audit.bind_inputs(audit_id, inputs):
+                self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
         else:
             raise ValueError("build audit holds this job in state " + state)
+
+    def _audit_evidence_next(self, job):
+        """After an audited release deploys, name each frozen criterion still missing evidence:
+        the post-build auditor starts only once every criterion has the builder's evidence."""
+        try:
+            snap = self.audit.snapshot(job["audit_id"])
+        except Exception:
+            return None
+        if snap["state"] != "deployed":
+            return None
+        done = {row["criterion"] for row in snap.get("evidence") or []}
+        missing = [c for c in snap.get("criteria") or [] if c["id"] not in done]
+        if not missing:
+            return None
+        task = next((i.get("task_id") for i in getattr(self, "work", {}).values()
+                     if i.get("job_id") == job["job_id"]), None) or job.get("task_id") or ""
+        listed = "; ".join(c["id"] + ": " + c["text"][:160] for c in missing[:12])
+        return ("The build audit's post-build auditor starts once you record verification evidence for each "
+                "frozen criterion. Check the deployed result, then for each one call build_work action=evidence "
+                "broker_id " + task + " criterion <id> evidence <what you checked and saw> checks <checks run>. "
+                "Missing: " + listed)
 
     def _audit_deploy_allowed(self, job):
         """Check the pre-build gate before a release changes anything live."""
