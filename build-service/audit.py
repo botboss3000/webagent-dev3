@@ -962,9 +962,16 @@ class AuditStore:
             ),
             "required_change": "", "user_input_needed": not low,
         }]
-        return self.record_verdict(
+        result = self.record_verdict(
             audit_id, stage, auditor, "pass" if low else "ask", findings, timed_out=True
         )
+        if not low:
+            # Normal and high tier hold for the user: give them a card to answer.
+            self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
+                           "The auditor did not answer in time; decide how to continue.",
+                           ["Proceed on best guess", "Stop this change"])
+            result["audit"] = self.snapshot(audit_id)
+        return result
 
     def open_card(self, audit_id, criterion, stage, question, choices, *, batch="stage"):
         """Queue a question visibly from the auditor, tied to one frozen criterion."""
@@ -1684,7 +1691,9 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         lines.append("- [" + item["id"] + "] " + item["text"])
     lines.append("")
     lines.append("## Changed paths")
-    paths = list(changed_paths or [])
+    # Broker archives name files under a virtual v3/ prefix; auditors read checkout paths.
+    paths = [path[3:] if isinstance(path, str) and path.startswith("v3/") else path
+             for path in changed_paths or []]
     lines.extend("- " + path for path in paths[:80])
     if not paths:
         lines.append("- (none reported)")

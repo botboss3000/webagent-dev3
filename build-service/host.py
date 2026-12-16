@@ -569,6 +569,10 @@ def task_session(item):
 # Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
 REVIEW_FILE_LINES = 80
 REVIEW_DIFF_BYTES = 6000
+# How often a release held by the build audit rechecks the gate, and how long past the
+# auditor timeout it waits before failing.
+AUDIT_HOLD_POLL_SECONDS = 10
+AUDIT_HOLD_GRACE_SECONDS = 300
 
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
@@ -8215,6 +8219,11 @@ class Broker:
             return None
         return module.assignments(SOURCE / "config/system/build-audit.json")
 
+    def _audit_applies(self, item):
+        """Audit in-app builders' tasks while auditors are assigned; local operator tasks are
+        reviewed by their operator and have no app chat to carry audit cards."""
+        return bool(self._audit_config()) and item.get("user_id") not in scheduler_module.LOCAL_OPERATORS
+
     def _audit_enqueue_register(self, audit_id, role, config=None):
         config = config if config is not None else self._audit_config() or {}
         agent = config.get(role)
@@ -8233,11 +8242,41 @@ class Broker:
             role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
             evidence=snap.get("evidence") if role != "prebuild" else None,
+            note=self._audit_diff(audit_id),
         )
         timeout = audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
         return self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
+
+    def _audit_diff(self, audit_id):
+        """The audited task's diff against its baseline, bounded like review, for the auditor
+        brief: auditors cannot open the builder's unreleased task tree themselves."""
+        try:
+            item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+            if item is None or not item.get("workspace_path"):
+                return ""
+            folder = Path(item["workspace_path"]).parent
+            baseline = release.entries((folder / "baseline.tar").read_bytes(), context_digest)
+            current = release.entries(release.snapshot(folder, TASK_CONTEXT, context_digest), context_digest)
+            patches, size = [], 0
+            for path in sorted(set(baseline) | set(current)):
+                if not release.source_differs(baseline.get(path), current.get(path)) or release.inspection_path(path):
+                    continue
+                old = baseline.get(path, (0, b""))[1].decode("utf-8", "replace")
+                new = current.get(path, (0, b""))[1].decode("utf-8", "replace")
+                lines = list(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                    fromfile="a/" + path, tofile="b/" + path))[:REVIEW_FILE_LINES]
+                patch = "".join(lines)
+                if size + len(patch) > REVIEW_DIFF_BYTES:
+                    patches.append("... more changes not shown; read the files after deployment\n")
+                    break
+                patches.append(patch)
+                size += len(patch)
+            return "".join(patches)
+        except Exception as error:
+            broker_log("audit diff unavailable: " + type(error).__name__)
+            return ""
 
     def _audit_advance(self, audit_id):
         """Move a deployed audit toward its post-build and second-auditor launches."""
@@ -8272,7 +8311,7 @@ class Broker:
     def _audit_start_job(self, job):
         """Open the pre-build auditor for an audited job before it builds."""
         audit_id = job.get("audit_id")
-        if not audit_id or not self._audit_config():
+        if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
             return
         state = self.audit.snapshot(audit_id)["state"]
         if state == "intent_frozen":
@@ -8288,9 +8327,23 @@ class Broker:
     def _audit_deploy_allowed(self, job):
         """Check the pre-build gate before a release changes anything live."""
         audit_id = job.get("audit_id")
-        if not audit_id or not self._audit_config():
+        if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
             return True
         gate = self.audit.deploy_gate(audit_id)
+        # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
+        # release; the auditor runs alongside the build and usually answers after it compiles.
+        tier = (self.audit.snapshot(audit_id) or {}).get("tier")
+        deadline = time.time() + audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(tier, 1800) + AUDIT_HOLD_GRACE_SECONDS
+        while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
+            with self.lock:
+                job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
+                self._save(job)
+            time.sleep(AUDIT_HOLD_POLL_SECONDS)
+            try:
+                self.audit.sweep_timeouts()
+            except Exception as error:
+                broker_log("audit timeout sweep failed: " + type(error).__name__)
+            gate = self.audit.deploy_gate(audit_id)
         with self.lock:
             job["audit_gate"] = gate
             if gate.get("deploy"):
@@ -9412,7 +9465,7 @@ class Broker:
                             os.close(directory)
                         item["workspace_path"] = str(folder / "v3")
                         item["base_inputs_sha256"] = context_digest(blob)[0]
-                    if not item.get("audit_id") and self._audit_config():
+                    if not item.get("audit_id") and self._audit_applies(item):
                         created = self.audit.create_audit(
                             task_id, workspace, None, tuple(args.get("paths") or ()),
                             str(item.get("summary") or "")[:500],
@@ -9765,8 +9818,9 @@ class Broker:
                     self._require_expected_plan(args,plan)
                     ui_only,plugin_only,index_only,host_only=plan["ui_only"],plan["plugin_only"],plan["index_only"],plan["host_only"]
                     lease_until, fingerprint = self._incoming_lease(trusted)
-                    audit_id = item.get("audit_id")
-                    config = self._audit_config()
+                    # A local operator task carries no audit, even one opened before audits skipped it.
+                    audit_id = item.get("audit_id") if self._audit_applies(item) else None
+                    config = self._audit_config() if self._audit_applies(item) else None
                     if not audit_id and config:
                         created = self.audit.create_audit(task_id, workspace, None, tuple(current_changed), str(item.get("summary") or "")[:500])
                         audit_id = created["id"]

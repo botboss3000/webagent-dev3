@@ -213,6 +213,17 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot(rid)["held_criteria"], ["feature"])
         self.assertFalse(self.store.deployment_allowed(rid))
 
+    def test_a_normal_tier_timeout_opens_a_card_the_user_can_answer(self):
+        other = self.store.create_audit("task-2", "session-2", None, ["src/feature.rs"], "code")
+        rid = other["id"]
+        self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
+        self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
+        self.store.record_timeout(rid, "pre", "auditor")
+        cards = [card for card in self.store.open_cards() if card["audit_id"] == rid]
+        self.assertEqual([card["choices"] for card in cards], [["Proceed on best guess", "Stop this change"]])
+        self.store.answer_card(cards[0]["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(rid)["state"], "prebuild_passed")
+
     def test_prebuild_can_only_raise_tier(self):
         raised = self.store.raise_tier(self.aid, "normal", "more than docs")
         self.assertEqual(raised["tier"], "normal")

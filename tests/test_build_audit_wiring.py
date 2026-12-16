@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -375,6 +377,73 @@ class HostAuditRequestTests(unittest.TestCase):
                               "answer": {"choice": "Stop this change"}})
         self.assertEqual(answered["card"]["status"], "answered")
         self.assertEqual(answered["audit"]["state"], "stopped")
+
+
+class DeployHoldTests(unittest.TestCase):
+    """A release held by the build audit waits for the verdict instead of failing."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}], {"steps": []})
+        self.store.freeze_intent(self.aid, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.store.start_build(self.aid)
+        broker = FakeBroker(self.store)
+        broker.lock = threading.RLock()
+        broker.saved = []
+        broker._save = lambda job: broker.saved.append(dict(job))
+        broker._audit_config = lambda: {"prebuild": "agent-pre"}
+        self.broker = broker
+        self.slept = 0
+        store, aid = self.store, self.aid
+
+        def sleep(seconds):
+            self.slept += 1
+            if self.slept == 2:  # the auditor answers while the release waits
+                store.record_verdict(aid, "pre", "auditor", "pass",
+                                     [{"criterion": "guide", "verdict": "met", "evidence": "ok"}])
+        self.patch = unittest.mock.patch.object(host.time, "sleep", sleep)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_a_hold_waits_for_the_pass_then_deploys(self):
+        job = {"audit_id": self.aid}
+        self.assertTrue(host.Broker._audit_deploy_allowed(self.broker, job))
+        self.assertEqual(self.slept, 2)
+        self.assertEqual(job["audit_gate"]["decision"], "allow")
+        self.assertIn("Waiting for the build audit", self.broker.saved[0]["progress_note"])
+
+    def test_a_local_operator_release_is_not_gated(self):
+        job = {"audit_id": self.aid, "user_id": "t480"}
+        self.assertTrue(host.Broker._audit_deploy_allowed(self.broker, job))
+        self.assertEqual(self.slept, 0)
+        self.assertNotIn("audit_gate", job)
+
+    def test_audits_apply_to_app_builders_only(self):
+        self.assertTrue(host.Broker._audit_applies(self.broker, {"user_id": "admin"}))
+        self.assertFalse(host.Broker._audit_applies(self.broker, {"user_id": "t480"}))
+
+    def test_a_cancelled_release_stops_waiting(self):
+        job = {"audit_id": self.aid, "cancel_request": {"requested_at": 1}}
+        self.assertFalse(host.Broker._audit_deploy_allowed(self.broker, job))
+        self.assertEqual(self.slept, 0)
+        self.assertEqual(job["status"], "failed")
+
+
+class AuditBriefTests(unittest.TestCase):
+    def test_the_brief_names_checkout_paths_and_carries_the_diff(self):
+        snap = {"id": "aud-1", "task_id": "t", "tier": "low", "tier_reasons": ["prose file"]}
+        text = audit.auditor_message("prebuild", snap, ["Fix the guide"],
+                                     [{"id": "guide", "text": "Fix the guide"}],
+                                     changed_paths=["v3/docs/a.md"], note="+new line")
+        self.assertIn("- docs/a.md", text)
+        self.assertNotIn("v3/docs", text)
+        self.assertIn("## Diff summary\n+new line", text)
 
 
 class HostWithoutAuditTests(unittest.TestCase):
