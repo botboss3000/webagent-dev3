@@ -52,14 +52,34 @@ async fn metrics(app: &App, days: u64) -> Result<Value, ApiError> {
             let Ok(agent) = crate::session_agent_id(app, &sid).await else {
                 continue;
             };
-            let model = super::audit_watch::auditor_model(app, &agent, Some(&sid))
-                .await
-                .ok();
+            let model = builder_model(app, &agent, &sid).await.ok();
             row["agent_id"] = json!(agent);
             row["model"] = json!(model);
         }
     }
     Ok(snapshot)
+}
+
+/// The model a builder chat runs on: its own model choice when it made one (the chat's model
+/// picker), else its agent's model for the chat's mode.
+async fn builder_model(app: &App, agent: &str, sid: &str) -> anyhow::Result<String> {
+    let chosen = app
+        .store
+        .get(&format!("session_chat_controls:{sid}"))
+        .await?
+        .and_then(|saved| saved["entry_id"].as_str().map(str::to_owned));
+    let Some(entry) = chosen else {
+        return super::audit_watch::auditor_model(app, agent, Some(sid)).await;
+    };
+    let plan = app
+        .store
+        .agent_model_catalog(agent)
+        .await?
+        .resolve_custom(agent, &entry)?;
+    plan.candidates
+        .first()
+        .map(|candidate| candidate.upstream_model.clone())
+        .ok_or_else(|| anyhow::anyhow!("The chat's model has no usable candidate"))
 }
 
 pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) -> Api {
