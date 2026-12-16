@@ -132,5 +132,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) |  | roadmap, not scheduled |
+| [Drafts instead of claim locks (roadmap)](roadmap/draft-merging-queue.md) | Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. | planned |
 | [Improvement reports: final design (roadmap)](roadmap/improvement-reports.md) |  | deferred |
 | [Schema-aware normalization of repeat-guard identity](roadmap/schema-aware-repeat-normalization.md) |  | proposed |
