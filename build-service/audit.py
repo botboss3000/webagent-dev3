@@ -257,6 +257,10 @@ class AuditStore:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(audits)")}
         if "audited_inputs" not in columns:
             self.db.execute("ALTER TABLE audits ADD COLUMN audited_inputs TEXT")
+        # Added after the first release: the builder session each auditor chat nests under.
+        launch_columns = {row[1] for row in self.db.execute("PRAGMA table_info(auditor_launches)")}
+        if "builder_session_id" not in launch_columns:
+            self.db.execute("ALTER TABLE auditor_launches ADD COLUMN builder_session_id TEXT")
         self.db.commit()
 
     def close(self):
@@ -756,6 +760,7 @@ class AuditStore:
             "session_id": row["session_id"], "model": row["model"], "family": row["family"],
             "created_at": row["created_at"], "deadline_at": row["deadline_at"],
             "acknowledged_at": row["acknowledged_at"], "finished_at": row["finished_at"],
+            "builder_session_id": row["builder_session_id"],
         }
 
     def enqueue_launch(self, audit_id, role, agent_id, message, *, kind="launch",
@@ -783,10 +788,10 @@ class AuditStore:
         with self.db:
             self.db.execute(
                 "INSERT INTO auditor_launches(id,audit_id,role,stage,agent_id,user_id,kind,"
-                "message,status,created_at,deadline_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "message,status,created_at,deadline_at,builder_session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (launch_id, audit_id, role, stage, agent_id.strip(), user_id, kind,
                  (message or "").strip(), "pending", now,
-                 now + timeout if kind == "launch" else None),
+                 now + timeout if kind == "launch" else None, row["session_id"]),
             )
         return self.launch_view(launch_id)
 
@@ -1520,6 +1525,13 @@ class AuditStore:
             "second_auditor_plan": self.second_auditor_plan(audit_id),
             "shadow_controls": self.shadow_controls(audit_id),
             "gaps": self.gaps(audit_id),
+            "launch_sessions": [
+                {"role": row["role"], "session_id": row["session_id"], "status": row["status"]}
+                for row in self.db.execute(
+                    "SELECT role,session_id,status FROM auditor_launches "
+                    "WHERE audit_id=? AND kind='launch' ORDER BY created_at,id", (audit_id,),
+                ).fetchall()
+            ],
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
@@ -2158,7 +2170,8 @@ CREATE TABLE IF NOT EXISTS auditor_launches (
   created_at REAL NOT NULL,
   deadline_at REAL,
   acknowledged_at REAL,
-  finished_at REAL
+  finished_at REAL,
+  builder_session_id TEXT
 );
 CREATE INDEX IF NOT EXISTS auditor_launches_status ON auditor_launches(status);
 """

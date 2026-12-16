@@ -163,6 +163,15 @@ class LaunchQueueTests(unittest.TestCase):
         self.store.finish_launches(aid, "prebuild")
         self.assertEqual(self.store.launch_view(first["id"])["status"], "finished")
 
+    def test_a_launch_names_the_builder_session_of_its_audit(self):
+        aid = self.store.create_audit("task-nest", session_id="builder-sess", title="Nest")["id"]
+        launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "Check")
+        self.assertEqual(launch["builder_session_id"], "builder-sess")
+        self.assertEqual(self.store.pending_launches()[0]["builder_session_id"], "builder-sess")
+        self.store.acknowledge_launch(launch["id"], "sess-pre", "model-a", "gpt")
+        sessions = self.store.snapshot(aid)["launch_sessions"]
+        self.assertEqual(sessions, [{"role": "prebuild", "session_id": "sess-pre", "status": "launched"}])
+
     def test_second_auditor_ack_on_high_tier_plans_a_model_from_another_family(self):
         aid = self.make_audit(("src/auth_gate.rs",), "task-high")
         self.store.register_auditor(aid, "postbuild", "agent-post", "postbuild_audit", "model-a", "family-a")
