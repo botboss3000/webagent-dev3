@@ -27,6 +27,10 @@ Call `prebuild_audit_verdict` with:
   verdict (`met`, `partly`, `not met`, `unclear` or `out of scope`), `evidence`
   (what you saw), `required_change` (empty unless something must change) and
   `user_input_needed` (true when only the user can settle the criterion).
+  A finding that is not met may add `cause` (unclear intent, missing guidance, missing
+  or weak tool, model limitation, auditor false positive) and `area` (where it sits,
+  such as docs or Builds page); the broker files one grouped audit-feedback Issue per
+  cause and area and adds later ones as occurrences.
 
 Rules the tool enforces:
 

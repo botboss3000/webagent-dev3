@@ -49,6 +49,58 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             tracing::error!(%error, "Build audit card delivery deferred");
         }
     }
+    for item in page["feedback"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = file_feedback(&caller, &item).await {
+            // The occurrence stays pending on the broker; the next poll files it again.
+            tracing::error!(%error, "Build audit feedback filing deferred");
+        }
+    }
+    Ok(())
+}
+
+/// Files one pending audit-feedback occurrence in the Issues tracker as the watching
+/// administrator: a new grouped Issue (`submit`) or an occurrence on the linked one, then
+/// tells the broker which entry it went to.
+async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
+    use webagent_issue_reporting as issues;
+    let occurrence_id = item["occurrence_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Audit feedback has no occurrence id"))?;
+    let args: issues::WriteArgs = serde_json::from_value(item["issue_request"].clone())?;
+    if let Some(reason) = issues::check_write(&args) {
+        anyhow::bail!("Audit feedback request refused: {reason}");
+    }
+    let tracker = issues::Issues::open(&app.store.root).await?;
+    let user = app.store.current_user_id();
+    let entry = if args.action == "occurrence" {
+        let entry = args.entry.unwrap_or_default();
+        tracker
+            .occurrence(
+                entry,
+                args.note.as_deref().unwrap_or(""),
+                args.error_signature.as_deref().unwrap_or(""),
+                "",
+                user,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No Issue is numbered {entry}"))?;
+        entry
+    } else {
+        let filed = tracker
+            .submit(&args, "", user)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Audit feedback Issue was not filed"))?;
+        filed["entry"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("Filed Issue returned no entry number"))?
+    };
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "feedback_filed", "occurrence_id": occurrence_id, "issue_entry": entry}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
     Ok(())
 }
 

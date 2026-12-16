@@ -83,6 +83,23 @@
               "user_input_needed": {
                 "type": "boolean",
                 "description": "Whether the user must decide before this criterion can be settled."
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "unclear intent",
+                  "missing guidance",
+                  "missing or weak tool",
+                  "model limitation",
+                  "auditor false positive"
+                ],
+                "description": "For a finding that is not met: the root cause, so the broker files one grouped audit-feedback Issue per cause and area. Omit when there is nothing to learn."
+              },
+              "area": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "description": "With cause: the feature or part of the app the root cause sits in, such as docs or Builds page."
               }
             },
             "required": [

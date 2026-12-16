@@ -35,6 +35,12 @@ def _criteria(items):
     return output
 
 
+FEEDBACK_CAUSES = (
+    "unclear intent", "missing guidance", "missing or weak tool",
+    "model limitation", "auditor false positive",
+)
+
+
 def _findings(items, ids):
     if not isinstance(items, list) or not items:
         raise Invalid("a verdict needs at least one finding")
@@ -57,10 +63,18 @@ def _findings(items, ids):
             raise Invalid("required_change must be text")
         if not isinstance(user_input, bool):
             raise Invalid("user_input_needed must be a boolean")
-        output.append({
+        row = {
             "criterion": criterion, "verdict": status, "evidence": evidence.strip(),
             "required_change": change.strip(), "user_input_needed": user_input,
-        })
+        }
+        cause, area = item.get("cause"), item.get("area")
+        if cause is not None or area is not None:
+            if cause not in FEEDBACK_CAUSES:
+                raise Invalid("finding cause must be one of: " + ", ".join(FEEDBACK_CAUSES))
+            if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
+                raise Invalid("a finding with a cause needs an area of 1-120 characters")
+            row["cause"], row["area"] = cause, area.strip()
+        output.append(row)
     return output
 
 

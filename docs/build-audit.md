@@ -20,7 +20,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4–8.5 Planned |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Planned |
 
 ## Roles
 
@@ -410,10 +410,27 @@ validation). The chat draws the card in `web/chat/panels/panels.js` with its cho
 a "Something else…" free-text row and no Dismiss button; the server refuses to dismiss an
 audit card.
 
-### 8.4–8.5 Feedback and the live run — Planned
+### 8.4 Feedback filing — Current
 
-Grouped `audit-feedback` Issues with `link_feedback` and the live low-tier docs run
-are planned.
+Each verdict finding may carry `cause` (one of `FEEDBACK_CAUSES`) and `area` (1-120
+characters); both verdict tools (`prebuild_audit_verdict`, `postbuild_audit_verdict`) and
+the broker check them. After recording a verdict the broker groups every finding with a
+cause that is not `met` (`record_verdict_feedback`). `pending` returns the feedback still
+to file (`pending_feedback`): one `submit` per unlinked record, from its first
+occurrence, and one `occurrence` per later occurrence once the record has its Issue;
+each request carries the error signature `audit-feedback:<cause>:<area>`. The app
+watcher files them in the Issues tracker as the watching administrator and reports the
+entry with `feedback_filed`, which links the record (`link_feedback`) on its first
+filing and marks the occurrence delivered (table `feedback_deliveries`). A filing that
+fails stays pending and is retried on the next poll.
+
+Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
+(`pending` feedback and `feedback_filed`).
+
+### 8.5 Live run — Planned
+
+The operator assigns the auditor agents and runs one low-tier docs change through the
+live pipeline.
 
 ## End-to-end demo audit
 
