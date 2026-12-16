@@ -686,9 +686,7 @@ impl<
         if !terminal || closing {
             return Ok(BuildPoll::Waiting(progress));
         }
-        let mut output = json!({"task_id":task,"job_id":job_id,"status":state,
-        "phase":job["phase"],"reason":job["reason"],"log":job["log"],"synchronization":job["synchronization"],
-        "stages":progress,"closeout":job["rebuild_closeout"]});
+        let mut output = ended_output(task, &job_id, state, job, progress);
         if state == "completed" {
             let health = crate::tools::transport::execute_host_trusted(
                 "v3_build_status",
@@ -1338,6 +1336,27 @@ fn job_title(follow: &Value) -> String {
     }
 }
 
+/// The ended job's result as the agent receives it. It carries the broker's `next_step` (the
+/// reopen call after a failed release, the evidence the build audit still needs after an
+/// audited one) and the failing tests and line that the failure notice tells the agent to read.
+fn ended_output(
+    task: Option<&str>,
+    job_id: &str,
+    state: &str,
+    job: &Value,
+    progress: Option<Value>,
+) -> Value {
+    let mut output = json!({"task_id":task,"job_id":job_id,"status":state,
+    "phase":job["phase"],"reason":job["reason"],"log":job["log"],"synchronization":job["synchronization"],
+    "stages":progress,"closeout":job["rebuild_closeout"]});
+    for key in ["next_step", "failing_tests", "failure_line"] {
+        if !job[key].is_null() {
+            output[key] = job[key].clone();
+        }
+    }
+    output
+}
+
 /// What a job's end leaves for the agent to do. A passed check never releases, so its
 /// notice names the finish that would ship the same inputs; the other ending states name
 /// the safe way on, so the agent need not recall it from the skill.
@@ -1909,6 +1928,22 @@ mod tests {
         let earlier = not_submitted_reason(&json!({"release_attempts":[{"job_id":"j"}]}));
         assert!(earlier.contains("earlier release attempt") && earlier.contains("job_id"));
         assert!(earlier.contains("never retry an uncertain attempt"));
+    }
+
+    #[test]
+    fn an_ended_job_keeps_the_brokers_next_step_and_failures() {
+        let job = json!({"phase":"finished","next_step":"Record evidence for s1",
+                         "failing_tests":["t::a"],"failure_line":"panicked"});
+        let output = ended_output(Some("task-1"), "j1", "completed", &job, None);
+        assert_eq!(output["next_step"], "Record evidence for s1");
+        assert_eq!(output["failing_tests"], json!(["t::a"]));
+        let follow = json!({"pending":{"arguments":{"action":"finish"}}});
+        assert_eq!(
+            next_step(&follow, &output).unwrap(),
+            "Record evidence for s1"
+        );
+        let plain = ended_output(None, "j2", "completed", &json!({}), None);
+        assert!(plain.get("next_step").is_none());
     }
 
     #[test]
