@@ -8314,9 +8314,17 @@ class Broker:
                 raise ValueError("pending takes no arguments")
             try:
                 expired = self.audit.sweep_timeouts()
+                launches = self.audit.pending_launches()
+                cards = self.audit.open_cards()
             except OSError:
-                return {"launches": [], "expired": []}
-            return {"launches": self.audit.pending_launches(), "expired": expired}
+                return {"launches": [], "expired": [], "cards": []}
+            owners = {}
+            for item in self.work.values():
+                if item.get("audit_id") and item.get("user_id"):
+                    owners.setdefault(item["audit_id"], item["user_id"])
+            for card in cards:
+                card["user_id"] = owners.get(card["audit_id"])
+            return {"launches": launches, "expired": expired, "cards": cards}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
                 raise ValueError("snapshot takes audit_id or task_id")
@@ -8335,6 +8343,22 @@ class Broker:
                 if not owned:
                     raise PermissionError("build audit snapshot denied")
             return snap
+        if action == "answer_card":
+            if set(args) - {"action", "card_id", "answer"}:
+                raise ValueError("answer_card takes card_id and answer")
+            card_id = args.get("card_id")
+            if not isinstance(card_id, str) or not card_id:
+                raise ValueError("card_id required")
+            card = self.audit.card(card_id)
+            if not self.administrator(trusted):
+                owned = any(item.get("audit_id") == card["audit_id"]
+                            and self._owned(item, trusted, workspace)
+                            for item in self.work.values())
+                if not owned:
+                    raise PermissionError("build audit card answer denied")
+            answered = self.audit.answer_card(card_id, args.get("answer"), trusted.get("user_id"))
+            self._audit_advance(card["audit_id"])
+            return {"card": answered, "audit": self.audit.snapshot(card["audit_id"])}
         if not self.administrator(trusted):
             raise PermissionError("Administrator build audit action required")
         if action == "ack":

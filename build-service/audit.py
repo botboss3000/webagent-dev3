@@ -818,6 +818,52 @@ class AuditStore:
                     (now, row["id"]),
                 )
             expired.append({"id": row["id"], "audit_id": row["audit_id"], "result": result})
+        expired.extend(self._sweep_cards(now))
+        return expired
+
+    def _sweep_cards(self, now):
+        """Expire unanswered cards on the low tier; normal and high keep holding deployment."""
+        rows = self.db.execute(
+            "SELECT c.*, a.tier FROM cards c JOIN audits a ON a.id=c.audit_id "
+            "WHERE c.status='open' ORDER BY c.created_at,c.id"
+        ).fetchall()
+        expired = []
+        for row in rows:
+            deadline = row["created_at"] + AUDITOR_TIMEOUT_SECONDS.get(row["tier"], 1800)
+            if deadline > now or row["tier"] != "low":
+                continue
+            chosen = "Proceed on best guess" if row["batch"] == "stage" else None
+            note = (
+                "low tier proceeded on its best guess without a user answer"
+                if row["batch"] == "stage"
+                else "low tier kept the frozen intent without a user answer"
+            )
+            outcome = _canonical({"choice": chosen, "text": note, "user_id": None, "automatic": True})
+            with self.db:
+                self.db.execute(
+                    "UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE id=?",
+                    (outcome, now, row["id"]),
+                )
+                if row["batch"] == "amendment":
+                    self.db.execute(
+                        "UPDATE amendments SET status='rejected',approver='broker',reason=?,"
+                        "decided_at=? WHERE card_id=? AND status='awaiting_user'",
+                        ("low tier proceeded on its best guess without an answer; "
+                         "the frozen intent is kept", now, row["id"]),
+                    )
+            if row["batch"] == "stage":
+                self._apply_stage_card_answer(row, chosen)
+                with self.db:
+                    self.db.execute(
+                        "INSERT INTO audit_gaps(id,audit_id,card_id,criterion,stage,note,created_at) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        ("gap-" + uuid.uuid4().hex[:12], row["audit_id"], row["id"],
+                         row["criterion"], row["stage"], note, now),
+                    )
+            expired.append({
+                "id": row["id"], "audit_id": row["audit_id"], "card_id": row["id"],
+                "result": {"criterion": row["criterion"], "stage": row["stage"], "note": note},
+            })
         return expired
 
     def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False):
@@ -982,7 +1028,33 @@ class AuditStore:
                     "UPDATE amendments SET status=?,approver=?,reason=?,decided_at=? WHERE id=?",
                     (status, approver, reason, _now(), pending["id"]),
                 )
+        if row["batch"] == "stage":
+            self._apply_stage_card_answer(row, choice)
         return self.card(card_id)
+
+    def _apply_stage_card_answer(self, row, choice):
+        """Apply a round-limit card answer: proceed to deploy or stop the change."""
+        audit_id = row["audit_id"]
+        now = _now()
+        if choice == "Stop this change":
+            with self.db:
+                self.db.execute(
+                    "UPDATE audits SET state='stopped',updated_at=? WHERE id=?", (now, audit_id)
+                )
+            return
+        if choice != "Proceed on best guess":
+            return
+        others = self.db.execute(
+            "SELECT 1 FROM cards WHERE audit_id=? AND status='open' AND id<>? LIMIT 1",
+            (audit_id, row["id"]),
+        ).fetchone()
+        if others is not None:
+            return
+        state = "prebuild_passed" if row["stage"] == "pre" else "complete"
+        with self.db:
+            self.db.execute(
+                "UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id)
+            )
 
     def card(self, card_id):
         row = self._row("cards", "id", card_id)
@@ -999,8 +1071,21 @@ class AuditStore:
         query += " ORDER BY created_at,id"
         return [_card_view(row) for row in self.db.execute(query, args)]
 
+    def open_cards(self):
+        """Every open audit card across audits, oldest first, for delivery to builder chats."""
+        rows = self.db.execute("SELECT * FROM cards WHERE status='open' ORDER BY created_at,id")
+        return [_card_view(row) for row in rows]
+
     def deploy_gate(self, audit_id):
         """Broker decision before deployment: allow, hold, revise in place or cancel the job."""
+        self._audit(audit_id)
+        if self.db.execute(
+            "SELECT 1 FROM cards WHERE audit_id=? AND status='open' LIMIT 1", (audit_id,)
+        ).fetchone() is not None:
+            return {
+                "decision": "hold", "deploy": False, "cancel_job": False,
+                "reason": "build audit is waiting for the user's answer on an audit card; deployment held",
+            }
         state = self._audit(audit_id)["state"]
         if state == "prebuild_passed":
             return {
@@ -1028,9 +1113,24 @@ class AuditStore:
         }
 
     def deployment_allowed(self, audit_id):
-        """Deploy only after a pre-build pass; an open ask or revise holds it."""
+        """Deploy only after a pre-build pass; an open ask, revise or card holds it."""
         row = self._audit(audit_id)
-        return row["state"] == "prebuild_passed"
+        if row["state"] != "prebuild_passed":
+            return False
+        return self.db.execute(
+            "SELECT 1 FROM cards WHERE audit_id=? AND status='open' LIMIT 1", (audit_id,)
+        ).fetchone() is None
+
+    def gaps(self, audit_id):
+        """Gaps flagged for the release notes, such as low-tier cards left unanswered."""
+        rows = self.db.execute(
+            "SELECT * FROM audit_gaps WHERE audit_id=? ORDER BY created_at,id", (audit_id,)
+        )
+        return [{
+            "id": row["id"], "audit_id": row["audit_id"], "card_id": row["card_id"],
+            "criterion": row["criterion"], "stage": row["stage"], "note": row["note"],
+            "created_at": row["created_at"],
+        } for row in rows]
 
     def before_deploy(self, audit_id):
         """Broker gate: refuse deployment until the persisted pre-build verdict is pass."""
@@ -1271,6 +1371,7 @@ class AuditStore:
             "second_verdict": self._latest_verdict(audit_id, "second"),
             "second_auditor_plan": self.second_auditor_plan(audit_id),
             "shadow_controls": self.shadow_controls(audit_id),
+            "gaps": self.gaps(audit_id),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
@@ -1577,6 +1678,16 @@ CREATE TABLE IF NOT EXISTS cards (
   created_at REAL NOT NULL,
   answered_at REAL
 );
+CREATE TABLE IF NOT EXISTS audit_gaps (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id),
+  card_id TEXT NOT NULL,
+  criterion TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_gaps_audit ON audit_gaps(audit_id);
 CREATE TABLE IF NOT EXISTS tier_decisions (
   id TEXT PRIMARY KEY,
   audit_id TEXT NOT NULL REFERENCES audits(id),

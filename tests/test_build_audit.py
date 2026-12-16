@@ -132,6 +132,75 @@ class StateMachineTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
             self.store.open_card(self.aid, "nope", "pre", "Which?", ["Yes"])
 
+    def test_a_stage_card_holds_deploy_until_answered_and_proceed_advances(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual((gate["decision"], gate["deploy"]), ("hold", False))
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], ["guide"])
+        self.assertEqual([item["id"] for item in self.store.open_cards()], [card["id"]])
+        self.store.answer_card(card["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "allow")
+        self.assertEqual(self.store.open_cards(), [])
+
+    def test_stop_on_a_stage_card_stops_and_never_deploys(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.store.answer_card(card["id"], {"choice": "Stop this change"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "stopped")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "cancel")
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_one_proceed_answer_waits_for_the_last_open_card(self):
+        self.intent()
+        first = self.store.open_card(self.aid, "guide", "pre", "First?",
+                                     ["Proceed on best guess", "Stop this change"])
+        second = self.store.open_card(self.aid, "guide", "pre", "Second?",
+                                      ["Proceed on best guess", "Stop this change"])
+        self.store.answer_card(first["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertNotEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertEqual([item["id"] for item in self.store.open_cards()], [second["id"]])
+        self.store.answer_card(second["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_low_tier_silence_proceeds_with_a_recorded_gap(self):
+        self.intent()
+        self.assertEqual(self.store.snapshot(self.aid)["tier"], "low")
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        expired = self.store.sweep_timeouts(audit._now() + 901)
+        self.assertEqual([item["card_id"] for item in expired], [card["id"]])
+        self.assertEqual(self.store.card(card["id"])["status"], "answered")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], [])
+        gaps = self.store.gaps(self.aid)
+        self.assertEqual([(gap["card_id"], gap["criterion"]) for gap in gaps],
+                         [(card["id"], "guide")])
+        self.assertEqual(self.store.open_cards(), [])
+
+    def test_normal_tier_card_stays_open_past_the_low_deadline(self):
+        other = self.store.create_audit("task-2", "session-2", None, ["src/feature.rs"], "code")
+        rid = other["id"]
+        self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
+        self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
+        card = self.store.open_card(rid, "feature", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        expired = self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertEqual([item for item in expired if item.get("card_id") == card["id"]], [])
+        self.assertEqual(self.store.card(card["id"])["status"], "open")
+        self.assertEqual(self.store.snapshot(rid)["held_criteria"], ["feature"])
+        self.assertFalse(self.store.deployment_allowed(rid))
+
     def test_prebuild_can_only_raise_tier(self):
         raised = self.store.raise_tier(self.aid, "normal", "more than docs")
         self.assertEqual(raised["tier"], "normal")
@@ -423,6 +492,20 @@ class AmendmentTests(unittest.TestCase):
         self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
         self.assertEqual(self.store.snapshot(self.aid)["criteria"],
                          [{"id": "guide", "text": "Write the guide"}])
+
+    def test_low_tier_silence_on_an_amendment_card_keeps_the_frozen_intent(self):
+        self.intent()
+        request = self.request([{"id": "guide", "text": "Write a short guide"}])
+        waiting = self.store.decide_amendment(
+            request["id"], "user_card", "prebuild-auditor", "what changes"
+        )
+        expired = self.store.sweep_timeouts(audit._now() + 901)
+        self.assertEqual([item["card_id"] for item in expired], [waiting["card_id"]])
+        self.assertEqual(self.store.amendment(request["id"])["status"], "rejected")
+        self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], [])
+        self.assertEqual(self.store.gaps(self.aid), [])
+        self.assertEqual(self.store.open_cards(), [])
 
 
 class PrebuildTests(unittest.TestCase):

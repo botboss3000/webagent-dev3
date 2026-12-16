@@ -334,6 +334,36 @@ class HostAuditRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported build audit action"):
             self.call({"action": "other"})
 
+    def test_pending_lists_open_cards_with_their_owner_and_answering_advances_the_audit(self):
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.broker.work["k"] = {"audit_id": self.aid, "user_id": "builder"}
+        page = self.call({"action": "pending"})
+        self.assertEqual([item["id"] for item in page["cards"]], [card["id"]])
+        self.assertEqual(page["cards"][0]["user_id"], "builder")
+        answered = self.call({"action": "answer_card", "card_id": card["id"],
+                              "answer": {"choice": "Proceed on best guess", "text": ""}}, USER)
+        self.assertEqual(answered["card"]["status"], "answered")
+        self.assertEqual(answered["audit"]["held_criteria"], [])
+        self.assertEqual(self.broker.advanced[-1], self.aid)
+        self.assertEqual(self.call({"action": "pending"})["cards"], [])
+        with self.assertRaisesRegex(ValueError, "answer_card takes card_id and answer"):
+            self.call({"action": "answer_card", "card_id": card["id"],
+                       "answer": {"text": "again"}, "extra": 1})
+
+    def test_answer_card_is_refused_for_a_stranger_but_not_an_administrator(self):
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.broker.work["k"] = {"audit_id": self.aid, "user_id": "builder"}
+        with self.assertRaisesRegex(PermissionError, "card answer denied"):
+            self.call({"action": "answer_card", "card_id": card["id"],
+                       "answer": {"choice": "Stop this change"}},
+                      {"user_id": "other", "session_id": "ws"})
+        answered = self.call({"action": "answer_card", "card_id": card["id"],
+                              "answer": {"choice": "Stop this change"}})
+        self.assertEqual(answered["card"]["status"], "answered")
+        self.assertEqual(answered["audit"]["state"], "stopped")
+
 
 class HostWithoutAuditTests(unittest.TestCase):
     """The broker starts before audit.py is installed; the first install of the tree that adds it copies audit.py later."""
