@@ -63,7 +63,8 @@ invent placeholder values.
 
 When a build audit is active, after your release deploys the broker asks for
 verification evidence on each frozen criterion. Call `evidence` once per criterion
-with what you verified and the checks that showed it; once every criterion has
+with what you verified and the checks that showed it; the release result's
+next_step lists the criteria still missing evidence. Once every criterion has
 evidence, the post-build auditor starts automatically and its verdict arrives as a
 notice.
 

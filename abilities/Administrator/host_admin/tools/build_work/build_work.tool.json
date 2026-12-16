@@ -358,8 +358,8 @@
   "hints": {
     "arguments": {
       "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
-      "criterion": "criterion is one frozen intent criterion id from the audit record (for example s1.2 or task-1); evidence action only.",
-      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
+      "criterion": "criterion is one frozen intent criterion id from the audit record (for example s1.2 or task-1); evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
+      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
       "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned. Never invent one.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
