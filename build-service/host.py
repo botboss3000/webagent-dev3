@@ -1234,34 +1234,153 @@ def missing_search_path(source, scope):
     return source_not_found("%s. Nearest existing folder '%s' contains: %s" % (message, shown, listed))
 
 
-def apply_text_edits(before, args):
-    """Apply file_edit's replacements to `before`: one old_text/new_text pair, or `edits`
-    (1 to MAX_TEXT_EDITS {old_text,new_text} pairs), never both. Every old_text is matched
-    against the original text, exactly once, and matched spans may not overlap; any
-    failure rejects the whole call, so the file gets all of the edits or none."""
+def unescaped_once(text):
+    """`text` with one level of backslash escaping removed (\\\\ to \\, \\" to ", \\' to '):
+    the usual mistake when a model copies a line that already holds escapes."""
+    return re.sub(r"\\([\\\"'])", r"\1", text)
+
+
+def loose_span(before, old):
+    """The span of the one run of whole lines in `before` that equals `old` line by line
+    once leading and trailing spaces are ignored, from the first line's first non-space
+    character to the last line's last one; None when there is no such run or several."""
+    want = [line.strip() for line in old.split("\n")]
+    while want and not want[0]:
+        want.pop(0)
+    while want and not want[-1]:
+        want.pop()
+    if not want:
+        return None
+    lines = before.split("\n")
+    starts, at = [], 0
+    for line in lines:
+        starts.append(at)
+        at += len(line) + 1
+    found = [i for i in range(len(lines) - len(want) + 1)
+             if all(lines[i + k].strip() == want[k] for k in range(len(want)))]
+    if len(found) != 1:
+        return None
+    first, last = found[0], found[0] + len(want) - 1
+    return (starts[first] + len(lines[first]) - len(lines[first].lstrip()),
+            starts[last] + len(lines[last].rstrip()))
+
+
+def bigrams(text):
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def closest_line_hint(before, old):
+    """For a zero match: the file line most like old_text's first non-blank line, and how
+    their backslashes differ, so the retry fixes the actual difference."""
+    probe = next((line.strip() for line in old.split("\n") if line.strip()), "")
+    want = bigrams(probe)
+    if len(want) < 3:
+        return ""
+    best, best_score = None, 0.0
+    for number, line in enumerate(before.split("\n"), 1):
+        have = bigrams(line.strip())
+        if have:
+            score = 2 * len(want & have) / (len(want) + len(have))
+            if score > best_score:
+                best, best_score = (number, line), score
+    if best is None or best_score < 0.5:
+        return ""
+    number, line = best
+    hint = " Closest is line %d: %s." % (number, line.strip()[:200])
+    sent, held = probe.count("\\"), line.count("\\")
+    if sent != held:
+        hint += (" That line has %d backslashes where your old_text has %d: copy backslashes "
+                 "exactly as file_read shows them, without escaping them again." % (held, sent))
+    return hint
+
+
+LINE_EDIT_HINT = (" Or replace by line number instead: start_line and end_line with new_text, "
+                  "plus expected_sha256 from your file_read.")
+
+
+def text_edit_span(before, label, old, new, notes):
+    """Where one old_text edit applies: an exact single match, else the same text with one
+    level of escaping removed (new_text unescaped too), else a match that ignores leading
+    and trailing spaces. Zero or several matches refuse with what to do next."""
+    matches = before.count(old)
+    if matches == 1:
+        at = before.index(old)
+        return at, at + len(old), new
+    if matches > 1:
+        raise ValueError("%s must match exactly once but matched %d times; no edit was applied. "
+                         "Add surrounding lines to old_text until it matches only once" % (label, matches))
+    plain = unescaped_once(old)
+    if plain != old and before.count(plain) == 1:
+        at = before.index(plain)
+        notes.append("%s matched after removing one level of backslash escaping; new_text was "
+                     "unescaped the same way" % label)
+        return at, at + len(plain), unescaped_once(new)
+    span = loose_span(before, old)
+    if span is not None:
+        notes.append("%s matched only when leading and trailing spaces were ignored" % label)
+        return span[0], span[1], new
+    raise ValueError("%s must match exactly once but matched 0 times; no edit was applied. "
+                     "Reread the file and copy old_text exactly, including whitespace.%s%s"
+                     % (label, closest_line_hint(before, old), LINE_EDIT_HINT))
+
+
+def line_edit_span(before, label, edit, hashed):
+    """Where one start_line/end_line edit applies: whole lines start_line to end_line
+    (counted from 1, inclusive). new_text replaces them; a final newline is kept when the
+    replaced lines had one. Needs expected_sha256 so the numbers match the file read."""
+    if not hashed:
+        raise ValueError("%s: a line-range edit needs expected_sha256 from the file_read the "
+                         "line numbers came from" % label)
+    first, last, new = edit.get("start_line"), edit.get("end_line"), edit.get("new_text")
+    lines = before.splitlines(True)
+    if (not isinstance(first, int) or not isinstance(last, int) or isinstance(first, bool)
+            or isinstance(last, bool) or not 1 <= first <= last <= len(lines)):
+        raise ValueError("%s: start_line and end_line must be line numbers with 1 <= start_line <= "
+                         "end_line <= %d (the file's line count)" % (label, len(lines)))
+    if not isinstance(new, str):
+        raise ValueError("%s: new_text must be text" % label)
+    start = sum(len(line) for line in lines[:first - 1])
+    end = start + sum(len(line) for line in lines[first - 1:last])
+    if new and not new.endswith("\n") and lines[last - 1].endswith("\n"):
+        new += "\n"
+    return start, end, new
+
+
+def apply_text_edits(before, args, notes=None):
+    """Apply file_edit's replacements to `before`: one edit given at the top level, or
+    `edits` (1 to MAX_TEXT_EDITS edits), never both. An edit is old_text/new_text or
+    start_line/end_line/new_text. Every edit is located in the original text and matched
+    spans may not overlap; any failure rejects the whole call, so the file gets all of the
+    edits or none. Fallback matches used are described in `notes`."""
+    notes = [] if notes is None else notes
+    edit_keys = ("old_text", "new_text", "start_line", "end_line")
     edits = args.get("edits")
     if edits is not None:
-        if args.get("old_text") is not None or args.get("new_text") is not None:
-            raise ValueError("file_edit takes edits or old_text/new_text, not both")
+        if any(args.get(key) is not None for key in edit_keys):
+            raise ValueError("file_edit takes edits or old_text/new_text (or start_line/end_line), not both")
         if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_TEXT_EDITS:
-            raise ValueError("edits must list 1 to %d {old_text,new_text} pairs" % MAX_TEXT_EDITS)
+            raise ValueError("edits must list 1 to %d edits" % MAX_TEXT_EDITS)
     else:
-        edits = [{"old_text": args.get("old_text"), "new_text": args.get("new_text")}]
+        edits = [{key: args.get(key) for key in edit_keys if args.get(key) is not None}]
+    hashed = args.get("expected_sha256") is not None
     spans = []
     for number, edit in enumerate(edits, 1):
-        label = "old_text" if len(edits) == 1 else "edits[%d].old_text" % number
-        if not isinstance(edit, dict) or set(edit) - {"old_text", "new_text"}:
-            raise ValueError("each edit takes only old_text and new_text")
-        old, new = edit.get("old_text"), edit.get("new_text")
-        if not isinstance(old, str) or not old or not isinstance(new, str):
-            raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
-        matches = before.count(old)
-        if matches != 1:
-            raise ValueError("%s must match exactly once but matched %d times; no edit was applied. %s" % (
-                label, matches, "Add surrounding lines to old_text until it matches only once" if matches
-                else "Reread the file and copy old_text exactly, including whitespace"))
-        at = before.index(old)
-        spans.append((at, at + len(old), new, label))
+        single = len(edits) == 1
+        if not isinstance(edit, dict) or set(edit) - set(edit_keys):
+            raise ValueError("each edit takes old_text and new_text, or start_line, end_line and new_text")
+        by_line = edit.get("start_line") is not None or edit.get("end_line") is not None
+        if by_line:
+            if edit.get("old_text") is not None:
+                raise ValueError("an edit takes old_text or start_line/end_line, not both")
+            label = "line edit" if single else "edits[%d]" % number
+            start, end, new = line_edit_span(before, label, edit, hashed)
+        else:
+            old, new = edit.get("old_text"), edit.get("new_text")
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
+            label = "old_text" if single else "edits[%d].old_text" % number
+            start, end, new = text_edit_span(before, label, old, new, notes)
+        spans.append((start, end, new, label))
     spans.sort()
     for (_, end, _, first), (start, _, _, second) in zip(spans, spans[1:]):
         if start < end:
@@ -6868,7 +6987,7 @@ class Broker:
             "file_list": {"task_id", "path", "offset", "limit"},
             "file_read": {"task_id", "path", "offset", "limit"},
             "file_search": {"task_id", "path", "query", "regex", "file_glob", "comments_only", "limit"},
-            "file_edit": {"task_id", "path", "old_text", "new_text", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
+            "file_edit": {"task_id", "path", "old_text", "new_text", "start_line", "end_line", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
             "file_write": {"task_id", "path", "content", "delete", "mode", "expected_inputs_sha256", "request_id"},
         }
         # What only the published-source readers can do; a private draft refuses it when asked for.
@@ -6969,6 +7088,7 @@ class Broker:
         delete = name == "file_write" and args.get("delete") is not None
         if delete and (args["delete"] is not True or args.get("content") is not None or not exists):
             raise ValueError("file_write delete requires delete: true, no content and an existing task file")
+        edit_notes = []
         if name == "file_edit":
             if not exists:
                 raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
@@ -6977,7 +7097,7 @@ class Broker:
                 raise ValueError(f"file changed since inspection; no edit was applied. Its current sha256 is {digest}: "
                                  "reread the file, make old_text match the current text, then retry with that "
                                  "expected_sha256 and a new request_id (or none)")
-            after = apply_text_edits(before, args)
+            after = apply_text_edits(before, args, edit_notes)
         elif delete:
             after = ""
         else:
@@ -7032,6 +7152,8 @@ class Broker:
         result["workspace_inputs_sha256"] = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         # Compact receipt: machine-checkable before the diff, survives response truncation.
         added, removed = source_patch_text_counts(patch)
+        if edit_notes:
+            result["edit_notes"] = edit_notes
         result["write_receipt"] = {
             "path": path,
             "mode": write_mode or ("delete" if delete else ("create" if not exists else "replace")),
