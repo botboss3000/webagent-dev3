@@ -29,7 +29,16 @@ def live_effect(job):
     complete, unless an operator confirmed it never went live (not-installed checks the served files) or
     adopted the served release as the queue base (adopt; a checkout promotion conflict may remain)."""
     return(bool(job.get("effects_started"))and job.get("status")!="completed"and not job.get("operator_not_installed_at")
-           and not job.get("operator_adopted_at"))
+           and not job.get("operator_adopted_at")and not never_installed(job))
+# The phases recorded with (or just before) effects_started: the first live install step of each lane.
+EFFECT_PHASES=frozenset({"installing_prepared_assets","switching_ui","stopping_loop"})
+def never_installed(job):
+    """A failed job whose recorded phases never reached a live install step changed nothing live, even if
+    its effects flag was set (a deploy-gate hold, such as the build audit, fails the job before installing).
+    Such a task's claims follow the failed-release rules, so it can be abandoned or reopened at once."""
+    history=job.get("phase_history")or[]
+    return(job.get("status")=="failed"and bool(history)
+           and not any(isinstance(row,dict)and row.get("phase")in EFFECT_PHASES for row in history))
 def unstarted_interruption(job):
     """An interrupted job that changed nothing live: a restart marks a job uncertain once its deployment
     effects begin, so an interrupted non-deploy job without effects stopped before deployment (or before

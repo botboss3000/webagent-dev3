@@ -2856,6 +2856,15 @@ class ObservationAuthorizationTests(MaintenanceTests):
   self.assertFalse(live({**job,'status':'completed'}))
   self.assertFalse(live({'status':'failed'}))
 
+ def test_failed_job_that_never_installed_has_no_live_effect(self):
+  live=fixtures.host.scheduler_module.live_effect
+  held={'status':'failed','effects_started':True,
+        'phase_history':[{'phase':'frontend_tests'},{'phase':'waiting_publication'},{'phase':'finished'}]}
+  self.assertFalse(live(held))
+  self.assertTrue(live({**held,'phase_history':held['phase_history']+[{'phase':'installing_prepared_assets'}]}))
+  self.assertTrue(live({**held,'phase_history':[{'phase':'stopping_loop'}]}))
+  self.assertTrue(live({**held,'status':'uncertain'}))
+
  def test_wait_state_and_expired_authority(self):
   job=self.install_job();job['status']='running';job['resource_waiting']={'state':'waiting','since':time.time(),'phase':'test'}
   result=self.call('v3_worker_job',{'job_id':job['job_id'],'log_cursor':0})
