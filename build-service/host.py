@@ -5417,7 +5417,9 @@ class Broker:
         return release.archive(entries, context_digest), sorted(set(changed) | {docs_index.INDEX_PATH})
 
     def _sync_job(self, job, live, candidate, changed):
-        # Recheck at admission and before the first external effect.
+        # Recheck at admission and before the first external effect. docs/index.md never
+        # pauses a release: the broker rewrites it from the candidate's documents.
+        changed = [path for path in changed if path != docs_index.INDEX_PATH]
         report = self._sync_report(live, candidate, changed, base=self._task_base(job))
         job["synchronization"] = report
         # Drift in files this release does not change never pauses it; the report still lists it.
@@ -6266,8 +6268,10 @@ class Broker:
 
     def _lease(self, job):
         if self.scheduler.mode=="enforce"and job.get("ownership_id"):self.scheduler.assert_job(job)
-        if job.get("revoked") or job.get("lease_until", 0) <= time.time():
-            raise PermissionError("host job authorization expired or revoked; no automatic replay")
+        if job.get("revoked"):
+            raise PermissionError("%s; no automatic replay" % job.get("revoke_reason", "host job authorization revoked"))
+        if job.get("lease_until", 0) <= time.time():
+            raise PermissionError("host job authorization expired; no automatic replay")
 
     def _batch_lease(self, job):
         self._lease(job)
@@ -8654,7 +8658,7 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {"id", "name", "arguments", "workspace", "timeout_seconds", "trusted"}:
             raise ValueError("invalid broker request")
         trusted, workspace, args = request.get("trusted"), request.get("workspace"), request.get("arguments", {})
-        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator"} or not isinstance(trusted.get("administrator", False), bool):
+        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator", "revoke_reason"} or not isinstance(trusted.get("administrator", False), bool):
             raise ValueError("trusted caller required")
         if not isinstance(trusted["user_id"], str) or not 1 <= len(trusted["user_id"]) <= 128 or "\0" in trusted["user_id"]:
             raise ValueError("invalid caller")
@@ -8940,8 +8944,12 @@ class Broker:
                 # entry under its own fingerprint. That lease is not build authority, so it
                 # neither revokes nor renews the session's build jobs, and a build renewal
                 # leaves a running operation's entry alone; only an explicit revoke ends it.
-                operation = bool(incoming) and any(
-                    job.get("workspace") == workspace and job["access_fingerprint"] == incoming[1]
+                # A revoke names why, and the job's failure shows it.
+                reason = trusted.get("revoke_reason")
+                reason = reason[:120] if isinstance(reason, str) and reason.startswith("revoked: ") else "revoked: host job authorization withdrawn"
+                presented = incoming[1] if incoming else trusted.get("access_fingerprint")
+                operation = any(
+                    job.get("workspace") == workspace and job["access_fingerprint"] == presented
                     for job in self.workspace_leases.values())
                 updated = self.performance.leases(trusted, workspace, incoming)
                 for job in list(self.workspace_leases.values()):
@@ -8951,7 +8959,8 @@ class Broker:
                         if job["lease_until"] > time.time() and job["access_fingerprint"] == incoming[1] and not job.get("revoked"):
                             job["lease_until"] = incoming[0]
                             updated += 1
-                    else:
+                    elif not operation or job["access_fingerprint"] == presented:
+                        # A cancelled workspace operation ends only its own entry.
                         job["revoked"] = True
                         updated += 1
                 if operation:
@@ -8968,6 +8977,7 @@ class Broker:
                             continue
                         if job.get("access_fingerprint") != fingerprint:
                             job["revoked"] = True
+                            job["revoke_reason"] = "revoked: build permission changed"
                             self._save(job)
                             updated += 1
                             continue
@@ -8979,6 +8989,7 @@ class Broker:
                         job["lease_until"] = max(job["lease_until"], deadline) if job.get("effects_started") or job.get("isolated") else deadline
                     else:
                         job["revoked"] = True
+                        job["revoke_reason"] = reason
                     self._save(job)
                     updated += 1
                 return {"updated": updated}

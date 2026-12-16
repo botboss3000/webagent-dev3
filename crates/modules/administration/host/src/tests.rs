@@ -536,6 +536,10 @@ async fn renewal_revokes_jobs_whose_authority_changed() {
     host.refuse = Some("revoked");
     watch::renew_jobs(&host).await.unwrap();
     assert_eq!(host.sent()[1].name, "administrator_host_revoke");
+    // The revoke names why, so the job's failure says what changed.
+    let reason = host.sent()[1].trusted.as_ref().unwrap()["revoke_reason"].clone();
+    assert!(reason.as_str().is_some_and(|r| r.starts_with("revoked: build ")));
+    assert!(host.sent()[0].trusted.as_ref().unwrap().get("revoke_reason").is_none());
     assert!(host
         .store
         .get(&format!("administrator_host:{SID}"))

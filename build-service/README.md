@@ -1717,3 +1717,27 @@ asset, ability, broker and service reservations retain their established rules.
 Shared workspace/build files and unknown paths use `module:workspace`; there is
 no global source fence. Cargo ownership does not replace
 explicit runtime/IPC component contracts or deployment lifecycle coordination.
+
+## Build leases and revocation
+
+An admitted job carries a lease and an access fingerprint. The app's lease watcher
+(`renew_jobs`) renews it while the fingerprint is unchanged and revokes it otherwise. For
+`build_work` the fingerprint covers only what decides building: caller, session, agent,
+admission, administrator flag, the build_work permission, the deploy gate, and whether
+Codebase Admin stays active, unsuppressed and loaded. Model choice, other mode settings,
+unrelated policy revisions and other abilities never revoke a build, and a session mode
+change keeps admitted builds.
+
+Every revoke records a `revoke_reason` on the job (`revoked: build permission changed`,
+`revoked: build access refused`, `revoked: session access restricted`, or the default
+`revoked: host job authorization withdrawn`); the job's failure shows it, and an expired
+lease says `host job authorization expired`. A trusted `revoke_reason` is accepted only
+with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
+revokes only its own `workspace_leases` entry, never the session's build jobs.
+
+## Release-time docs index
+
+At release the broker regenerates `docs/index.md` from the candidate's documents. The
+candidate starts from the live release plus the task's changes, so docs added by releases
+after the task's base keep their rows. Because the broker writes the index itself, a
+checkout difference in `docs/index.md` alone never pauses a release as `needs_decision`.

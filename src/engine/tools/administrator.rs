@@ -199,31 +199,35 @@ pub(crate) async fn host_fingerprint(
     // replaces the ability bundle while broker work (finish or check) is queued or
     // running: policy, activation and access stay in the fingerprint, but bundle bytes
     // alone cannot revoke broker work.
-    let bundle = if policy_name == "build_work" {
-        Value::Null
-    } else {
-        json!(scoped.abilities.live_version())
-    };
+    // Broker work keeps running while the turn goes on, so it tracks only what decides
+    // building: caller, admission, administrator, build_work permission, the deploy gate and
+    // whether Codebase Admin stays active, unsuppressed and loaded. Model choice, other mode
+    // settings, unrelated policy revisions and other abilities do not revoke build work.
+    if policy_name == "build_work" {
+        let has = |list: &Value| {
+            list.as_array()
+                .is_some_and(|a| a.iter().any(|id| id == "codebase_admin"))
+        };
+        return Ok(digest(&json!([
+            actor,
+            sid,
+            agent,
+            access.admitted(),
+            access.principal.administrator(),
+            has(&state["active"]),
+            has(&state["suppressed"]),
+            has(loaded),
+            format!("{work_permission:?}"),
+            format!("{deploy_gate:?}")
+        ])));
+    }
+    let bundle = json!(scoped.abilities.live_version());
     let generation = if performance {
         crate::optimization::generation()
     } else {
         None
     };
-    // Broker work keeps running while the turn goes on, so loading or activating an
-    // unrelated ability must not revoke it: build work tracks only whether Codebase Admin
-    // stays active, unsuppressed and loaded. Other tools track the whole ability state.
-    let (state, loaded) = if policy_name == "build_work" {
-        let has = |list: &Value| {
-            list.as_array()
-                .is_some_and(|a| a.iter().any(|id| id == "codebase_admin"))
-        };
-        (
-            json!([has(&state["active"]), has(&state["suppressed"])]),
-            json!(has(loaded)),
-        )
-    } else {
-        (state, loaded.clone())
-    };
+    let loaded = loaded.clone();
     Ok(digest(&json!([
         actor,
         sid,

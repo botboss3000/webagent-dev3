@@ -188,7 +188,8 @@ pub(crate) async fn stop_session_resources(
     let mut failed = false;
     if let Some(job) = host.as_ref().filter(|_| !keep_builds) {
         let trusted = json!({"user_id":app.store.current_user_id(),"session_id":sid,
-            "lease_until":crate::now()+30,"access_fingerprint":job["access_fingerprint"]});
+            "lease_until":crate::now()+30,"access_fingerprint":job["access_fingerprint"],
+            "revoke_reason":"revoked: session access restricted"});
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             crate::tools::execute_host_trusted(

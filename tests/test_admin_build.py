@@ -2725,6 +2725,41 @@ class BuildTests(unittest.TestCase):
         self.runner.block.set()
         self.assertEqual("completed", self.wait(submitted)["status"])
 
+    def test_cancelled_workspace_operation_revokes_only_its_own_lease(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        job = self.broker.jobs[submitted["job_id"]]
+        self.broker.workspace_leases["op"] = {
+            key: job[key] for key in ("user_id", "session_id", "workspace", "owner") if key in job}
+        self.broker.workspace_leases["op"].update(access_fingerprint="d" * 64, lease_until=time.time() + 30)
+        revoked = self.call("administrator_host_revoke", trusted={**self.trusted, "access_fingerprint": "d" * 64})
+        self.assertEqual(1, revoked["updated"])
+        self.assertTrue(self.broker.workspace_leases["op"].get("revoked"))
+        self.assertFalse(job.get("revoked"))
+        self.runner.block.set()
+        self.assertEqual("completed", self.wait(submitted)["status"])
+
+    def test_revocation_records_its_reason_on_the_job(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        self.call("administrator_host_revoke", trusted={**self.trusted, "revoke_reason": "revoked: session stopped"})
+        self.runner.block.set()
+        ended = self.wait(submitted)
+        self.assertEqual("cancelled", ended["status"])
+        self.assertEqual("revoked: session stopped", self.broker.jobs[submitted["job_id"]]["revoke_reason"])
+        self.assertIn("revoked: session stopped", ended["reason"])
+
+    def test_changed_fingerprint_records_build_permission_changed(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        changed = {**self.trusted, "access_fingerprint": "e" * 64, "lease_until": time.time() + 30}
+        self.call("administrator_host_lease", trusted=changed)
+        self.runner.block.set()
+        self.assertIn("revoked: build permission changed", self.wait(submitted)["reason"])
+
     def test_a_workspace_operation_lease_does_not_touch_build_authority(self):
         # A source report or workspace seed renews its own transient lease while it runs.
         # That lease is not build authority in either direction.
