@@ -212,8 +212,8 @@ async fn a_plus_owner_gets_free_and_plus_abilities_and_a_downgrade_pauses_them_o
     let live = app.store.live_access(&owner, &agent).await.unwrap();
     assert_ne!(live.ability_permission("web_access"), Permission::Off);
     assert_eq!(live.ability_permission("github"), Permission::Off);
-    // Paused, not removed: still shown with the tier reason, and every setting and record kept.
-    assert!(live.ability_offered("github"));
+    // Paused, not removed: hidden from the agent, every setting and record kept.
+    assert!(!live.ability_offered("github"));
     let levels = app.store.capability_levels(&agent).await.unwrap();
     assert_eq!(
         levels.levels["operator"].ability_exposure.get("github"),

@@ -400,10 +400,6 @@ impl<
         if !access.ability_offered(id) {
             return false;
         }
-        if access.tier_ability_permission(id) == access::Permission::Off {
-            // Tell the agent up front, so it can explain before a call fails.
-            entry["tier_note"] = json!("Unavailable on this agent owner's tier; tool calls fail");
-        }
         let Some(tools) = entry["tools"].as_array_mut() else {
             return false;
         };
@@ -434,10 +430,6 @@ impl<
         let id = entry["id"].as_str().unwrap_or("");
         if !access.ability_offered(id) {
             return false;
-        }
-        if access.tier_ability_permission(id) == access::Permission::Off {
-            // Tell the agent up front, so it can explain before a call fails.
-            entry["tier_note"] = json!("Unavailable on this agent owner's tier; tool calls fail");
         }
         let Some(tools) = entry["tools"].as_array_mut() else {
             return false;

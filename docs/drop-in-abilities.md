@@ -128,8 +128,8 @@ A tier also gets every ability a tier ranked below it gets (the access policy's
 `tier_order`, highest first), so a listed tier grants every tier above it and a new tier
 needs no manifest change; an unknown tier counts as the lowest one. The agent owner's tier
 decides: an ability the owner's
-tier lacks stays offered but its tools fail with the tier reason (its saved settings are
-kept and return on an upgrade). A `<tool>.tool.json` may declare its own `owner_tier`, which
+tier lacks is hidden from the agent with its tools, as if switched off (its saved settings
+are kept and return on an upgrade); dispatch still refuses a call with the tier reason. A `<tool>.tool.json` may declare its own `owner_tier`, which
 overrides its ability's list; a tool several abilities provide works through any the
 owner's tier allows. A manifest may also declare `role_access`, a hard limit on which
 built-in roles may have the ability. Administrator-group abilities must list exactly
