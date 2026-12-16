@@ -982,6 +982,12 @@ command: `restrict,from="<server>",command="/usr/bin/python3 -I
 `phase_pids_limit`, 256-16384), the `broker-sidekick-prune` timer (`sidekick_bootstrap.py prune`: compile
 cache cap, old crate stores and images), and the NUC's console dashboard.
 
+## Audit gate and progress notes
+
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the revise verdict; address its findings first". Only the latest revise digest is refused; a different digest reruns the pre-build auditor.
+
+`progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
+
 ## Production releases
 
 `production.py` publishes the app to the public repository `botboss3000/webagent`. Any agent

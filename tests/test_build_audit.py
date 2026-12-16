@@ -674,6 +674,49 @@ class PrebuildTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "pre-build audit has not passed"):
             self.store.before_deploy(self.aid)
 
+    def test_revise_refuses_a_release_carrying_the_same_inputs(self):
+        self.store.start_build(self.aid, "digest-a")
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [self.finding("not met", "Add a heading")],
+        )
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+            self.store.bind_inputs(self.aid, "digest-a")
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
+
+    def test_a_long_raw_request_keeps_criteria_and_evidence(self):
+        snapshot = {"id": "aud-1", "task_id": "task-1", "tier": "low", "tier_reasons": ["docs"],
+                    "intent_version": 1, "task_list": [{"title": "Write guide", "status": "done"}]}
+        criteria = [{"id": "guide", "text": "Write the guide"}, {"id": "gate", "text": "Gate the release"}]
+        evidence = [{"criterion": "guide", "evidence": "rendered the guide page"}]
+        raw = [{"text": "x" * 30000}, {"text": "second request"}]
+        message = audit.auditor_message(
+            "prebuild", snapshot, raw, criteria,
+            changed_paths=["v3/docs/a.md"], evidence=evidence, note="1 file",
+        )
+        self.assertIn("[guide] Write the guide", message)
+        self.assertIn("[gate] Gate the release", message)
+        self.assertIn("rendered the guide page", message)
+        self.assertIn("Write guide (done)", message)
+        self.assertIn("docs/a.md", message)
+        self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
+        self.assertLessEqual(len(message), 20000)
+
+    def test_an_ask_verdict_opens_a_card_and_a_stranded_ask_gets_one(self):
+        self.store.start_build(self.aid)
+        finding = [{"criterion": "guide", "verdict": "unclear", "evidence": "Which heading?",
+                    "required_change": "", "user_input_needed": True}]
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "ask", finding)
+        open_cards = self.store.db.execute(
+            "SELECT criterion FROM cards WHERE audit_id=? AND status='open'", (self.aid,)).fetchall()
+        self.assertEqual([row[0] for row in open_cards], ["guide"])
+        self.store.db.execute("UPDATE cards SET status='answered' WHERE audit_id=?", (self.aid,))
+        self.store.db.commit()
+        self.store.sweep_timeouts()
+        recovered = self.store.db.execute(
+            "SELECT criterion FROM cards WHERE audit_id=? AND status='open'", (self.aid,)).fetchall()
+        self.assertEqual([row[0] for row in recovered], ["guide"])
+
     def test_prebuild_stop_cancels_the_job_before_deploy(self):
         self.store.start_build(self.aid)
         result = self.store.record_verdict(

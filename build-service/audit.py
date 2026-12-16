@@ -257,6 +257,9 @@ class AuditStore:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(audits)")}
         if "audited_inputs" not in columns:
             self.db.execute("ALTER TABLE audits ADD COLUMN audited_inputs TEXT")
+        # Added for parked releases: the inputs digest that received the latest pre-build revise verdict.
+        if "revise_inputs" not in columns:
+            self.db.execute("ALTER TABLE audits ADD COLUMN revise_inputs TEXT")
         # Added after the first release: the builder session each auditor chat nests under.
         launch_columns = {row[1] for row in self.db.execute("PRAGMA table_info(auditor_launches)")}
         if "builder_session_id" not in launch_columns:
@@ -557,6 +560,8 @@ class AuditStore:
         revising, so the final revision is the one audited."""
         row = self._audit(audit_id)
         state, audited = row["state"], row["audited_inputs"]
+        if state == "revising" and inputs and inputs == row["revise_inputs"]:
+            raise AuditError("No changes since the revise verdict; address its findings first")
         if state == "revising":
             rerun = True
         elif state in ("building", "prebuild_passed"):
@@ -860,6 +865,39 @@ class AuditStore:
                 (status, _now(), audit_id, role),
             )
 
+    def _open_ask_cards(self, audit_id, stage, checked):
+        """Open one card per criterion the auditor could not judge or needs the user to decide."""
+        asked = ([item for item in checked if item["verdict"] == "unclear" or item.get("user_input_needed")]
+                 or checked[:1])
+        opened = []
+        for item in asked:
+            question = (item.get("evidence") or item.get("required_change")
+                        or "The auditor needs your answer on this criterion.")
+            self.open_card(audit_id, item["criterion"], stage, question[:200],
+                           ["Proceed on best guess", "Revise", "Stop this change"])
+            opened.append(item["criterion"])
+        return opened
+
+    def _recover_asks(self):
+        """Give an audit left awaiting the user without an open card the cards its latest ask verdict needed."""
+        recovered = []
+        rows = self.db.execute(
+            "SELECT id FROM audits WHERE state='awaiting_user' AND NOT EXISTS "
+            "(SELECT 1 FROM cards WHERE cards.audit_id=audits.id AND cards.status='open')"
+        ).fetchall()
+        for row in rows:
+            latest = self.db.execute(
+                "SELECT stage,findings FROM verdicts WHERE audit_id=? AND verdict='ask' "
+                "ORDER BY created_at DESC LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            if latest is None:
+                continue
+            stage = "post" if latest["stage"] in ("post", "second") else "pre"
+            for criterion in self._open_ask_cards(row["id"], stage, json.loads(latest["findings"])):
+                recovered.append({"audit_id": row["id"], "criterion": criterion})
+        return recovered
+
     def sweep_timeouts(self, now=None):
         """Apply the timeout policy to auditor launches past their deadline."""
         now = _now() if now is None else now
@@ -887,6 +925,7 @@ class AuditStore:
                 )
             expired.append({"id": row["id"], "audit_id": row["audit_id"], "result": result})
         expired.extend(self._sweep_cards(now))
+        expired.extend(self._recover_asks())
         return expired
 
     def _sweep_cards(self, now):
@@ -987,6 +1026,8 @@ class AuditStore:
             state = "revising"
         now = _now()
         with self.db:
+            if stage == "pre" and verdict == "revise":
+                self.db.execute("UPDATE audits SET revise_inputs=? WHERE id=?", (row["audited_inputs"], audit_id))
             self.db.execute(
                 "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
@@ -1004,7 +1045,8 @@ class AuditStore:
             self.open_card(audit_id, cid, card_stage,
                            "Maximum fix rounds reached; decide how to continue.",
                            ["Proceed on best guess", "Stop this change"])
-        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards,
+        ask_cards = self._open_ask_cards(audit_id, card_stage, checked) if verdict == "ask" and not timed_out else []
+        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
                 "findings": checked}
 
     def record_timeout(self, audit_id, stage, auditor):
@@ -1940,8 +1982,21 @@ def intent_criteria(task_list, raw_messages, fallback=""):
     return _validate_criteria(criteria)
 
 
+def _task_list_lines(task_list):
+    """The builder's task list as short bullet lines: section titles and their status."""
+    if isinstance(task_list, str):
+        try:
+            task_list = json.loads(task_list)
+        except ValueError:
+            return []
+    if not isinstance(task_list, list):
+        return []
+    rows = [item for item in task_list if isinstance(item, dict) and isinstance(item.get("title"), str)]
+    return ["- " + item["title"][:200] + " (" + str(item.get("status") or "open") + ")" for item in rows[:40]]
+
+
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note=""):
-    """The opening message for an auditor session: instructions, raw request, intent record, tier and change."""
+    """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
     record = audit_snapshot
     lines = [spec["instructions"], ""]
@@ -1949,12 +2004,6 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
                  + " for task " + record["task_id"] + ".")
     lines.append("Starting tier: " + record["tier"] + " ("
                  + "; ".join(record.get("tier_reasons") or []) + ").")
-    lines.append("")
-    lines.append("## Raw user request (authoritative)")
-    for message in raw_messages or []:
-        text = message.get("text") if isinstance(message, dict) else message
-        if isinstance(text, str) and text.strip():
-            lines.append("- " + text.strip())
     lines.append("")
     lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
     for item in criteria or []:
@@ -1976,9 +2025,19 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
                 lines.append("  checks: " + json.dumps(item["checks"], sort_keys=True)[:500])
     if isinstance(note, str) and note.strip():
         lines.extend(["", "## Diff summary", note.strip()[:6000]])
+    tasks = _task_list_lines(record.get("task_list"))
+    if tasks:
+        lines.extend(["", "## Builder task list"])
+        lines.extend(tasks)
     lines.extend(["", "Write your verdict by calling the " + spec["tools"][0]
-                  + " tool with the criteria, verdict and findings."])
-    return "\n".join(lines)[:20000]
+                  + " tool with the criteria, verdict and findings.", ""])
+    # The raw request comes last and each message is capped, so it can never push out the criteria.
+    raw = ["## Raw user request (authoritative, each message capped at 1500 characters)"]
+    for message in raw_messages or []:
+        text = message.get("text") if isinstance(message, dict) else message
+        if isinstance(text, str) and text.strip():
+            raw.append("- " + text.strip()[:1500])
+    return ("\n".join(lines) + "\n".join(raw))[:20000]
 
 
 SCHEMA = """
@@ -1996,6 +2055,7 @@ CREATE TABLE IF NOT EXISTS audits (
   raw_messages TEXT,
   task_list TEXT,
   prebuild_verdict TEXT,
+  revise_inputs TEXT,
   postbuild_verdict TEXT,
   rounds TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL,

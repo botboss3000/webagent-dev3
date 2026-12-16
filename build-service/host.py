@@ -818,12 +818,12 @@ PHASE_PROGRESS_NOTES = {
 
 def progress_note(job):
     """One short line saying what a broker job is doing now, for status and notices."""
-    if job.get("progress_note"):return job["progress_note"]
     status=job.get("status")
     if status in {"completed","failed","cancelled","stale","uncertain","interrupted","needs_decision"}:
         return {"completed":"Completed","failed":"Failed","cancelled":"Cancelled","stale":"Stale",
                 "uncertain":"Needs reconciliation","interrupted":"Interrupted",
                 "needs_decision":"Waiting for a decision"}.get(status,status.title())
+    if job.get("progress_note"):return job["progress_note"]
     phase=job.get("phase")or""
     for prefix in ("compile","build"):
         if phase.startswith(prefix):return"Building..."

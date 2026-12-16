@@ -103,8 +103,9 @@ class AuditorMessageTests(unittest.TestCase):
         self.assertIn("docs/guide.md", message)
         self.assertIn("Read the rendered page", message)
         self.assertIn("1 file changed", message)
-        self.assertTrue(message.rstrip().endswith(
-            "Write your verdict by calling the postbuild_audit_verdict tool with the criteria, verdict and findings."))
+        self.assertIn("Write your verdict by calling the postbuild_audit_verdict tool with the criteria, verdict and findings.",
+                      message)
+        self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
         self.assertLessEqual(len(message), 20000)
 
 
@@ -426,6 +427,36 @@ class DeployHoldTests(unittest.TestCase):
         self.assertEqual(self.slept, 2)
         self.assertEqual(job["audit_gate"]["decision"], "allow")
         self.assertIn("Waiting for the build audit", self.broker.saved[0]["progress_note"])
+
+    def test_revising_with_the_same_inputs_launches_no_auditor(self):
+        self.store.bind_inputs(self.aid, "digest-a")
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [{"criterion": "guide", "verdict": "not met", "evidence": "missing", "required_change": "Fix it",
+              "user_input_needed": False}],
+        )
+        launches = self.store.db.execute("SELECT COUNT(*) FROM auditor_launches").fetchone()[0]
+        job = {"audit_id": self.aid, "user_id": "builder", "inputs_sha256": "digest-a", "changed_paths": []}
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+            host.Broker._audit_start_job(self.broker, job)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auditor_launches").fetchone()[0], launches)
+
+    def test_a_newer_revise_refuses_only_its_own_digest(self):
+        finding = [{"criterion": "guide", "verdict": "not met", "evidence": "missing", "required_change": "Fix it",
+                    "user_input_needed": False}]
+        self.store.bind_inputs(self.aid, "digest-a")
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", finding)
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", finding)
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+            self.store.bind_inputs(self.aid, "digest-b")
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-a"))
+
+    def test_a_finished_job_drops_its_stored_progress_note(self):
+        finished = {"status": "completed", "progress_note": "Promoting source..."}
+        self.assertEqual(host.progress_note(finished), "Completed")
+        running = {"status": "running", "progress_note": "Promoting source..."}
+        self.assertEqual(host.progress_note(running), "Promoting source...")
 
     def test_a_local_operator_release_is_not_gated(self):
         job = {"audit_id": self.aid, "user_id": "t480"}

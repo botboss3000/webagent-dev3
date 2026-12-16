@@ -22,6 +22,14 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
 | 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Current (live run passed 2026-12-16; fixes in tasks audit-brief-diff, abandon-no-effect and audit-evidence-digest); 8.6 tests review and 8.7 performance tracker Current (released in tasks audit-tracker-broker and audit-tracker-app) |
 
+## Revise verdicts, repeat audits and ask cards
+
+When a pre-build auditor answers revise, the broker stores the inputs digest that verdict judged, in the audit's revise inputs column (written by `AuditStore.record_verdict`). A release that then arrives with that same digest while the audit is still revising is refused by `AuditStore.bind_inputs` with "No changes since the revise verdict; address its findings first", so no auditor is launched for it. A release with a different digest reruns the pre-build auditor; if that rerun also answers revise, the newer digest replaces the stored one, so only the latest revised inputs are refused.
+
+An `ask` verdict opens one card per criterion the auditor marked unclear or flagged as needing the user (`AuditStore._open_ask_cards`); when none is flagged, the first criterion gets the card. The card's question is the finding's evidence, or its required change. `AuditStore._recover_asks`, run from `AuditStore.sweep_timeouts`, gives any audit left awaiting the user with no open card the cards its latest ask verdict needed.
+
+The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence, the diff summary and the builder's task list (section titles and status) before the raw user request. Each raw request message is capped at 1500 characters and the raw section comes last, so a long request can no longer push the criteria out of the message.
+
 ## Roles
 
 - **Builder**: the user's session agent. It snapshots the raw request and task list and
