@@ -52,6 +52,57 @@ class ThreadTests(unittest.TestCase):
             self.assertEqual(result, {"launches": []})
 
 
+class TrackerTests(unittest.TestCase):
+    """The performance tracker counts problems, test reviews and auditor results deterministically."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "session-1", None, ["src/a.rs"], "code change")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Fix it"}], {"steps": []})
+        self.store.freeze_intent(self.aid, [{"id": "fix", "text": "Fix it"}], "broker", "frozen")
+        self.store.start_build(self.aid, "a" * 64)
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_problems_tests_and_fixes_are_counted(self):
+        weak = {"criterion": "fix", "verdict": "not met", "evidence": "no test", "required_change": "Add a test",
+                "cause": "missing guidance", "area": "tests",
+                "tests": {"coverage": "missing", "missing_cases": ["fails on empty input"]}}
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "revise", [weak])
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "pass", [{
+            "criterion": "fix", "verdict": "met", "evidence": "test added",
+            "tests": {"coverage": "adequate", "missing_cases": []}}])
+        snapshot = self.store.metrics(30)
+        self.assertEqual(snapshot["problems"]["total"], 1)
+        self.assertEqual(snapshot["problems"]["fixable"], 1)
+        self.assertEqual(snapshot["problems"]["by_cause"]["missing guidance"], 1)
+        self.assertEqual(snapshot["tests"]["missing"], 1)
+        self.assertEqual(snapshot["tests"]["adequate"], 1)
+        self.assertEqual(snapshot["tests"]["missing_cases"], 1)
+        self.assertEqual(snapshot["totals"]["resolved_by_builder"], 1)
+        self.assertEqual(snapshot["builders"][0]["session_id"], "session-1")
+        auditor = snapshot["auditors"][0]
+        self.assertEqual((auditor["role"], auditor["verdicts"]["revise"], auditor["verdicts"]["pass"]),
+                         ("prebuild", 1, 1))
+        self.assertEqual(self.store.metrics(30)["digest"], snapshot["digest"])
+        with self.assertRaisesRegex(audit.AuditError, "window_days"):
+            self.store.metrics(3)
+
+    def test_weak_tests_must_name_cases(self):
+        with self.assertRaisesRegex(audit.AuditError, "missing_cases"):
+            self.store.record_verdict(self.aid, "pre", "agent-pre", "pass", [{
+                "criterion": "fix", "verdict": "met", "evidence": "ok", "tests": {"coverage": "weak"}}])
+
+    def test_summary_record_is_returned_with_metrics(self):
+        digest = self.store.metrics(7)["digest"]
+        self.store.record_summary("sess-9", "agent-x", 7, digest)
+        self.assertEqual(self.store.metrics(7)["summary"]["session_id"], "sess-9")
+        self.assertIsNone(self.store.metrics(30)["summary"])
+
+
 class StateMachineTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -384,7 +435,8 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
                 "criteria": [{"id": "guide", "text": "Write the guide"}],
                 "verdict": "pass",
                 "findings": [{"criterion": "guide", "verdict": "met", "evidence": " checked ",
-                              "required_change": "", "user_input_needed": False}],
+                              "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}],
             },
         }
         result = self.run_runner(request)
@@ -409,13 +461,16 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
 
         self.assertIn("pass cannot include a not met", refused("pass", {
             "criterion": "guide", "verdict": "not met", "evidence": "missing",
-            "required_change": "Write it", "user_input_needed": False}))
+            "required_change": "Write it", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
         self.assertIn("revise needs a not met finding", refused("revise", {
             "criterion": "guide", "verdict": "met", "evidence": "ok",
-            "required_change": "", "user_input_needed": False}))
+            "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
         self.assertIn("frozen intent record", refused("pass", {
             "criterion": "invented", "verdict": "met", "evidence": "ok",
-            "required_change": "", "user_input_needed": False}))
+            "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
         unknown = self.run_runner({**base, "tool": "other", "arguments": {}})
         self.assertEqual(unknown["status"], "failed")
         self.assertEqual(unknown["output"]["error"], "unknown tool")
@@ -677,7 +732,8 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
                 "criteria": self.criteria, "verdict": verdict,
                 "findings": findings if findings is not None else [
                     {"criterion": "guide", "verdict": "met", "evidence": "read",
-                     "required_change": "", "user_input_needed": False}
+                     "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}
                 ],
             },
         }
@@ -714,17 +770,20 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
 
     def test_runner_refuses_unsupported_verdicts_and_unknown_tools(self):
         unmet = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
-                  "required_change": "fix", "user_input_needed": False}]
+                  "required_change": "fix", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
         failed = self.run_runner(self.request(verdict="pass", findings=unmet))
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["output"]["error"], "pass cannot include a not met criterion")
         no_change = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
-                      "required_change": "", "user_input_needed": False}]
+                      "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
         failed = self.run_runner(self.request(verdict="revise", findings=no_change))
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["output"]["error"], "revise needs a not met finding with a required change")
         unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
-                    "required_change": "", "user_input_needed": False}]
+                    "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
         failed = self.run_runner(self.request(findings=unknown))
         self.assertEqual(failed["status"], "failed")
         self.assertIn("frozen intent record", failed["output"]["error"])

@@ -8451,6 +8451,18 @@ class Broker:
             )
             self._audit_advance(launch["audit_id"])
             return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "metrics":
+            if set(args) - {"action", "window_days"}:
+                raise ValueError("metrics takes window_days")
+            snapshot = self.audit.metrics(args.get("window_days", 30))
+            # The app's summary picks its writer from the configured auditor agents.
+            snapshot["auditor_agents"] = self._audit_config() or {}
+            return snapshot
+        if action == "summary_record":
+            if set(args) - {"action", "session_id", "agent_id", "window_days", "metrics_digest"}:
+                raise ValueError("summary_record takes session_id, agent_id, window_days and metrics_digest")
+            return {"summary": self.audit.record_summary(args.get("session_id"), args.get("agent_id"),
+                                                         args.get("window_days"), args.get("metrics_digest"))}
         if action == "feedback_filed":
             if set(args) - {"action", "occurrence_id", "issue_entry"}:
                 raise ValueError("feedback_filed takes occurrence_id and issue_entry")

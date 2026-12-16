@@ -3,6 +3,7 @@
 The broker is the only writer. Auditors supply findings and verdicts; builders supply
 intent snapshots and card answers through the app. Nothing here calls a model.
 """
+import hashlib
 import json
 import re
 import sqlite3
@@ -28,6 +29,12 @@ FEEDBACK_CAUSES = (
     "model limitation", "auditor false positive",
 )
 FEEDBACK_LABEL = "audit-feedback"
+# A finding's review of the tests behind its criterion. weak and missing name the cases to add.
+TEST_COVERAGE = ("adequate", "weak", "missing", "not needed")
+# Root causes a better prompt, skill or tool can fix, as opposed to a model limitation or an
+# auditor mistake; the performance tracker counts problems by this split.
+FIXABLE_CAUSES = ("unclear intent", "missing guidance", "missing or weak tool")
+TRACKER_WINDOWS = (7, 30, 90, 365)
 ACCURACY_KINDS = ("user_override", "bug_after_pass")
 SHADOW_CONTROLS = ("path_rules", "permission_detectors", "coverage_gate", "diff_size_limit")
 SHADOW_DIFF_LIMIT = 400
@@ -199,8 +206,27 @@ def _validate_findings(findings, criteria):
             if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
                 raise AuditError("a finding with a cause needs an area of 1-120 characters")
             row["cause"], row["area"] = cause, area.strip()
+        tests = item.get("tests")
+        if tests is not None:
+            row["tests"] = _validate_tests(tests)
         output.append(row)
     return output
+
+
+def _validate_tests(tests):
+    """A finding's test review: coverage, and for weak or missing coverage the cases to add."""
+    if not isinstance(tests, dict) or set(tests) - {"coverage", "missing_cases"}:
+        raise AuditError("finding tests takes coverage and missing_cases")
+    coverage = tests.get("coverage")
+    if coverage not in TEST_COVERAGE:
+        raise AuditError("tests coverage must be one of: " + ", ".join(TEST_COVERAGE))
+    cases = tests.get("missing_cases", [])
+    if not isinstance(cases, list) or len(cases) > 8 or not all(
+            isinstance(case, str) and 1 <= len(case.strip()) <= 300 for case in cases):
+        raise AuditError("missing_cases must be up to 8 test cases of 1-300 characters")
+    if coverage in ("weak", "missing") and not cases:
+        raise AuditError("weak or missing test coverage must name the missing_cases to add")
+    return {"coverage": coverage, "missing_cases": [case.strip() for case in cases]}
 
 
 def _validate_choices(choices):
@@ -1487,6 +1513,200 @@ class AuditStore:
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
+    # ---- Performance tracker -------------------------------------------------------------
+    def metrics(self, window_days=30, now=None):
+        """Deterministic builder and auditor performance over the last window_days.
+
+        Every number is counted from the stored audits, launches, verdicts, cards, evidence and
+        accuracy records; nothing here is model-written. Builder rows are keyed by the builder
+        chat's session id (the app adds each chat's agent and model)."""
+        if window_days not in TRACKER_WINDOWS:
+            raise AuditError("window_days must be one of " + ", ".join(map(str, TRACKER_WINDOWS)))
+        now = _now() if now is None else now
+        since = now - window_days * 86400
+        audits = self.db.execute(
+            "SELECT * FROM audits WHERE created_at>=? ORDER BY created_at DESC", (since,)).fetchall()
+        ids = [row["id"] for row in audits]
+        marks = ",".join("?" * len(ids)) or "''"
+
+        def rows(sql):
+            return self.db.execute(sql.replace("{ids}", marks), ids).fetchall() if ids else []
+
+        verdicts = rows("SELECT * FROM verdicts WHERE audit_id IN ({ids}) ORDER BY created_at")
+        launches = rows("SELECT * FROM auditor_launches WHERE audit_id IN ({ids}) AND kind='launch'")
+        cards = rows("SELECT * FROM cards WHERE audit_id IN ({ids})")
+        accuracy = rows("SELECT * FROM accuracy WHERE audit_id IN ({ids})")
+        evidence = rows("SELECT audit_id,criterion FROM evidence WHERE audit_id IN ({ids})")
+        by_audit = {row["id"]: row for row in audits}
+        launch_by = {(row["audit_id"], row["agent_id"], row["stage"]): row for row in launches}
+        stage_role = {"pre": "prebuild", "post": "postbuild", "second": "second"}
+
+        def counter(keys):
+            return {key: 0 for key in keys}
+
+        auditors, problems = {}, {"total": 0, "fixable": 0, "model_limitation": 0,
+                                  "auditor_false_positive": 0, "unclassified": 0,
+                                  "by_cause": counter(FEEDBACK_CAUSES), "by_area": {}}
+        tests = counter(TEST_COVERAGE)
+        tests["unreviewed"] = 0
+        missing_cases = 0
+        per_audit = {aid: {"not_met": 0, "tests_missing": 0, "rounds": 0, "verdicts": []} for aid in ids}
+        first_pre, last_post = {}, {}
+        for verdict in verdicts:
+            launch = launch_by.get((verdict["audit_id"], verdict["auditor"], verdict["stage"]))
+            model = (launch["model"] if launch and launch["model"] else "unknown")
+            key = (stage_role[verdict["stage"]], model)
+            entry = auditors.setdefault(key, {
+                "role": key[0], "model": model, "launches": 0, "verdicts": counter(VERDICTS),
+                "timeouts": 0, "seconds": [], "findings": counter(CRITERION_VERDICTS),
+                "tests": {**counter(TEST_COVERAGE), "unreviewed": 0}, "missed_by_later_stage": 0,
+            })
+            entry["verdicts"][verdict["verdict"]] += 1
+            entry["timeouts"] += int(bool(verdict["timed_out"]))
+            if launch and launch["created_at"]:
+                entry["seconds"].append(max(0.0, verdict["created_at"] - launch["created_at"]))
+            findings = json.loads(verdict["findings"] or "[]")
+            per_audit[verdict["audit_id"]]["verdicts"].append(verdict["stage"] + ":" + verdict["verdict"])
+            for finding in findings:
+                entry["findings"][finding.get("verdict", "unclear")] = entry["findings"].get(finding.get("verdict", "unclear"), 0) + 1
+                review = finding.get("tests")
+                coverage = review["coverage"] if isinstance(review, dict) else "unreviewed"
+                entry["tests"][coverage] += 1
+                tests[coverage] += 1
+                if isinstance(review, dict):
+                    missing_cases += len(review.get("missing_cases") or [])
+                    if coverage in ("weak", "missing"):
+                        per_audit[verdict["audit_id"]]["tests_missing"] += 1
+                if finding.get("verdict") in ("not met", "partly"):
+                    per_audit[verdict["audit_id"]]["not_met"] += 1
+                    problems["total"] += 1
+                    cause = finding.get("cause")
+                    if cause in FIXABLE_CAUSES:
+                        problems["fixable"] += 1
+                    elif cause == "model limitation":
+                        problems["model_limitation"] += 1
+                    elif cause == "auditor false positive":
+                        problems["auditor_false_positive"] += 1
+                    else:
+                        problems["unclassified"] += 1
+                    if cause in problems["by_cause"]:
+                        problems["by_cause"][cause] += 1
+                    if finding.get("area"):
+                        problems["by_area"][finding["area"]] = problems["by_area"].get(finding["area"], 0) + 1
+                if verdict["stage"] == "pre":
+                    first_pre.setdefault((verdict["audit_id"], finding["criterion"]), (finding.get("verdict"), model))
+                if verdict["stage"] in ("post", "second"):
+                    last_post[(verdict["audit_id"], finding["criterion"])] = finding.get("verdict")
+        for launch in launches:
+            if launch["status"] in ("launched", "finished", "expired", "done") and launch["model"]:
+                key = (launch["role"], launch["model"])
+                if key in auditors:
+                    auditors[key]["launches"] += 1
+        # A criterion the pre-build auditor called met that a later stage found not met.
+        for (aid, criterion), (pre_verdict, model) in first_pre.items():
+            if pre_verdict == "met" and last_post.get((aid, criterion)) in ("not met", "partly"):
+                auditors[("prebuild", model)]["missed_by_later_stage"] += 1
+        for audit in audits:
+            per_audit[audit["id"]]["rounds"] = sum(json.loads(audit["rounds"] or "{}").values())
+        resolved = 0
+        for aid in ids:
+            # A criterion found not met that ended met: the builder fixed it.
+            seen = {}
+            for verdict in (v for v in verdicts if v["audit_id"] == aid):
+                for finding in json.loads(verdict["findings"] or "[]"):
+                    before = seen.get(finding["criterion"])
+                    if before in ("not met", "partly") and finding.get("verdict") == "met":
+                        resolved += 1
+                    seen[finding["criterion"]] = finding.get("verdict")
+        builders = {}
+        for audit in audits:
+            sid = audit["session_id"] or "unknown"
+            entry = builders.setdefault(sid, {"session_id": audit["session_id"], "audits": 0,
+                                              "complete": 0, "stopped": 0, "fix_rounds": 0,
+                                              "not_met": 0, "tests_missing": 0, "cards": 0,
+                                              "evidence_given": 0, "states": {}})
+            entry["audits"] += 1
+            entry["complete"] += int(audit["state"] == "complete")
+            entry["stopped"] += int(audit["state"] == "stopped")
+            entry["fix_rounds"] += per_audit[audit["id"]]["rounds"]
+            entry["not_met"] += per_audit[audit["id"]]["not_met"]
+            entry["tests_missing"] += per_audit[audit["id"]]["tests_missing"]
+            entry["states"][audit["state"]] = entry["states"].get(audit["state"], 0) + 1
+        for card in cards:
+            sid = by_audit[card["audit_id"]]["session_id"] or "unknown"
+            builders[sid]["cards"] += 1
+        for row in evidence:
+            sid = by_audit[row["audit_id"]]["session_id"] or "unknown"
+            builders[sid]["evidence_given"] += 1
+
+        def median(values):
+            values = sorted(values)
+            if not values:
+                return None
+            mid = len(values) // 2
+            return round(values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2, 1)
+
+        auditor_rows = []
+        for entry in auditors.values():
+            seconds = entry.pop("seconds")
+            entry["median_seconds"] = median(seconds)
+            entry["verdict_count"] = sum(entry["verdicts"].values())
+            auditor_rows.append(entry)
+        auditor_rows.sort(key=lambda row: (AUDITOR_ROLES.index(row["role"]), row["model"]))
+        states = {}
+        tiers = {}
+        for audit in audits:
+            states[audit["state"]] = states.get(audit["state"], 0) + 1
+            tiers[audit["tier"]] = tiers.get(audit["tier"], 0) + 1
+        recent = [{
+            "id": audit["id"], "task_id": audit["task_id"], "session_id": audit["session_id"],
+            "title": audit["title"][:160], "tier": audit["tier"], "state": audit["state"],
+            "prebuild": audit["prebuild_verdict"], "postbuild": audit["postbuild_verdict"],
+            "verdicts": per_audit[audit["id"]]["verdicts"], "fix_rounds": per_audit[audit["id"]]["rounds"],
+            "problems": per_audit[audit["id"]]["not_met"], "tests_missing": per_audit[audit["id"]]["tests_missing"],
+            "created_at": audit["created_at"],
+        } for audit in audits[:50]]
+        result = {
+            "window_days": window_days, "generated_at": now,
+            "totals": {"audits": len(audits), "states": states, "tiers": tiers,
+                       "cards": len(cards), "cards_open": sum(1 for c in cards if c["status"] == "open"),
+                       "user_overrides": sum(1 for a in accuracy if a["kind"] == "user_override"),
+                       "bugs_after_pass": sum(1 for a in accuracy if a["kind"] == "bug_after_pass"),
+                       "resolved_by_builder": resolved},
+            "problems": problems,
+            "tests": {**tests, "missing_cases": missing_cases},
+            "auditors": auditor_rows,
+            "builders": sorted(builders.values(), key=lambda row: -row["audits"]),
+            "audits": recent,
+        }
+        # The digest names the data, not when it was read: the same records give the same digest.
+        result["digest"] = hashlib.sha256(_canonical({k: v for k, v in result.items() if k != "generated_at"}).encode()).hexdigest()
+        result["summary"] = self.latest_summary(window_days)
+        return result
+
+    def record_summary(self, session_id, agent_id, window_days, metrics_digest):
+        """Remember the chat that writes the model summary of one metrics snapshot."""
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise AuditError("summary needs a session_id")
+        if window_days not in TRACKER_WINDOWS:
+            raise AuditError("window_days must be one of " + ", ".join(map(str, TRACKER_WINDOWS)))
+        if not isinstance(metrics_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", metrics_digest):
+            raise AuditError("metrics_digest must be the snapshot's digest")
+        record = {"id": "sum-" + uuid.uuid4().hex[:12], "session_id": session_id.strip(),
+                  "agent_id": agent_id, "window_days": window_days,
+                  "metrics_digest": metrics_digest, "created_at": _now()}
+        with self.db:
+            self.db.execute(
+                "INSERT INTO tracker_summaries(id,session_id,agent_id,window_days,metrics_digest,created_at) "
+                "VALUES(:id,:session_id,:agent_id,:window_days,:metrics_digest,:created_at)", record)
+        return record
+
+    def latest_summary(self, window_days):
+        row = self.db.execute(
+            "SELECT * FROM tracker_summaries WHERE window_days=? ORDER BY created_at DESC LIMIT 1",
+            (window_days,)).fetchone()
+        return dict(row) if row else None
+
 
 def evaluate_shadow_controls(paths, change=None):
     """Evaluate the deterministic controls in shadow and report what each would flag."""
@@ -1865,6 +2085,14 @@ CREATE TABLE IF NOT EXISTS feedback_occurrences (
   audit_id TEXT NOT NULL REFERENCES audits(id),
   criterion TEXT NOT NULL,
   note TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tracker_summaries (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  agent_id TEXT,
+  window_days INTEGER NOT NULL,
+  metrics_digest TEXT NOT NULL,
   created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS feedback_deliveries (
