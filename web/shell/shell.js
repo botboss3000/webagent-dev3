@@ -17,6 +17,7 @@ import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
 import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
+import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
@@ -120,10 +121,14 @@ let sidebarBack = null;
 // stage and come back here when the drawer closes.
 const drawerSidebar = document.getElementById('sidebar');
 const drawerBackdrop = document.getElementById('sidebar-backdrop');
-const sidebarHome = { parent: drawerSidebar?.parentNode, next: drawerSidebar?.nextSibling };
-const backdropHome = { parent: drawerBackdrop?.parentNode, next: drawerBackdrop?.nextSibling };
+const sidebarHome = {
+  panel: { parent: drawerSidebar?.parentNode, next: drawerSidebar?.nextSibling },
+  backdrop: { parent: drawerBackdrop?.parentNode, next: drawerBackdrop?.nextSibling },
+};
+// The shared slide-in shelf the sidebar drawer uses on phones and tablets up to 900 px.
+let sidebarShelf = null;
 
-function closeMenu() {
+function closeMenu({ immediate = false } = {}) {
   const back = sidebarBack;
   sidebarBack = null;
   back?.();
@@ -131,74 +136,13 @@ function closeMenu() {
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
   }
-  // The drawer keeps its place while it slides out, then returns to its own layout.
-  setTimeout(() => {
-    if (document.body.classList.contains('menu-open')) return;
-    restoreDrawer();
-    fitDrawerToCard(null);
-  }, 300);
+  sidebarShelf?.close({ immediate });
 }
 
-/* Puts the phone drawer and its backdrop back in the shell after a close, or when the window
-   leaves the drawer layout. */
-function restoreDrawer() {
-  if (drawerSidebar && sidebarHome.parent && drawerSidebar.parentNode !== sidebarHome.parent) {
-    sidebarHome.parent.insertBefore(drawerSidebar, sidebarHome.next);
-  }
-  drawerSidebar?.classList.remove('is-contained');
-  if (drawerBackdrop && backdropHome.parent && drawerBackdrop.parentNode !== backdropHome.parent) {
-    backdropHome.parent.insertBefore(drawerBackdrop, backdropHome.next);
-  }
-  drawerBackdrop?.classList.remove('is-contained');
-}
-
-/* On a phone the drawer opens inside the view on stage — the content panel or the shown
-   agent's chat card — so that card's corners, border and clip frame it like the session shelf. */
-function containDrawer(container) {
-  if (!container || !drawerSidebar || drawerSidebar.parentNode === container) return;
-  for (const node of [drawerBackdrop, drawerSidebar]) {
-    if (node) container.append(node);
-  }
-  drawerSidebar.classList.add('is-contained');
-  drawerBackdrop?.classList.add('is-contained');
-}
-
-/* Places the open drawer for the current width: contained in the active phone view, or fitted
-   to the card at tablet drawer widths. */
+/* Opens the drawer inside the card on stage, or moves an already open one to the new card. */
 function placeDrawer() {
-  if (!window.matchMedia('(max-width: 900px)').matches) {
-    restoreDrawer();
-    fitDrawerToCard(null);
-    return;
-  }
-  const frame = drawerFrame();
-  if (window.matchMedia(PHONE_VIEW).matches) {
-    fitDrawerToCard(null);
-    containDrawer(frame);
-    return;
-  }
-  restoreDrawer();
-  fitDrawerToCard(frame);
-}
-
-/* At tablet widths (801-900 px) the open drawer fits itself to the frame's leading corners and
-   the backdrop all four. `card` null clears the fit. On a phone the drawer is moved inside the
-   active view instead (containDrawer), so the view's own clip and per-agent geometry apply. */
-function fitDrawerToCard(card) {
-  const rect = card?.getBoundingClientRect();
-  const measured = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
-  // A frame that cannot be measured, or reports no corners, leaves the phone defaults in
-  // shell.css to the drawer rather than writing a square corner over them.
-  const radius = parseFloat(measured) > 0 ? measured : '';
-  for (const id of ['sidebar', 'sidebar-backdrop']) {
-    const element = document.getElementById(id);
-    if (!element) continue;
-    element.style.top = rect && radius ? `${rect.top}px` : '';
-    element.style.left = rect && radius ? `${rect.left}px` : '';
-    element.style.bottom = rect && radius ? `${window.innerHeight - rect.bottom}px` : '';
-    element.style.right = rect && radius && id === 'sidebar-backdrop' ? `${window.innerWidth - rect.right}px` : '';
-    element.style.borderRadius = !radius ? '' : id === 'sidebar' ? `${radius} 0 0 ${radius}` : radius;
-  }
+  if (!window.matchMedia('(max-width: 900px)').matches) return;
+  sidebarShelf?.open(drawerFrame());
 }
 
 /* The view whose corners the drawers open inside: the chat card the chat view (or, at tablet
@@ -350,6 +294,7 @@ function renderNav() {
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
         { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
         { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
+        { iconName: 'gauge', label: 'Performance tracker', href: '#/admin/performance' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
         { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
@@ -816,7 +761,9 @@ async function boot() {
   sidebarBackdrop?.addEventListener('click', closeMenu);
   // A rotation, a resize or the keyboard keeps the open drawer inside the view's corners.
   const refitDrawer = () => {
-    if (document.body.classList.contains('menu-open')) placeDrawer();
+    if (!document.body.classList.contains('menu-open')) return;
+    if (window.matchMedia('(max-width: 900px)').matches) placeDrawer();
+    else closeMenu({ immediate: true });
   };
   window.addEventListener('resize', refitDrawer);
   window.visualViewport?.addEventListener('resize', refitDrawer);
@@ -876,14 +823,17 @@ async function boot() {
     const token = ++settleToken;
     setTimeout(() => { if (token === settleToken) applyView(state.view); }, 280);
   };
-  addDrawer({
+  sidebarShelf = createShelf({
     side: 'left',
-    panel: document.getElementById('sidebar'),
+    panel: drawerSidebar,
     backdrop: sidebarBackdrop,
-    isOpen: () => document.body.classList.contains('menu-open'),
-    open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
-    close: closeMenu,
-    enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    home: sidebarHome,
+    swipe: {
+      isOpen: () => document.body.classList.contains('menu-open'),
+      open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
+      close: closeMenu,
+      enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    },
   });
   // On the phone chat page the left edge goes back to the saved main page instead: both views
   // travel as one strip, so the panel arriving is already beside the chat.
