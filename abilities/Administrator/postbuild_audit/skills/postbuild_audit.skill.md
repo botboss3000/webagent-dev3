@@ -30,11 +30,26 @@ Call `postbuild_audit_verdict` with:
   such as docs or Builds page); the broker files one grouped audit-feedback Issue per
   cause and area and adds later ones as occurrences.
 
+## Reviewing the tests
+
+Every finding carries `tests`: your review of the tests behind that criterion in the
+deployed change, judged the same way as before the build.
+
+- `adequate`: a test fails if this criterion breaks. Name it in `evidence`.
+- `weak`: tests exist but would miss a likely break. List each case to add in `missing_cases`.
+- `missing`: behaviour changed and nothing tests it. List each case to add.
+- `not needed`: prose, configuration values or other changes no automated test can check.
+
+Check that the tests the pre-build auditor asked for were added and that they test the
+criterion rather than the code as written. A deployed behaviour change still without a
+test is `partly`, with `required_change` naming the missing cases. Never write tests yourself.
+
 Rules the tool enforces:
 
 - Every finding must name a criterion in the frozen intent record.
 - `pass` may not contain a `not met` criterion.
 - `revise` needs at least one `not met` finding with a required change.
+- Every finding needs `tests`; `weak` or `missing` coverage needs `missing_cases`.
 
 The tool returns the validated verdict, the criteria covered and the unmet
 criteria. The broker records the verdict; you never write to its store.

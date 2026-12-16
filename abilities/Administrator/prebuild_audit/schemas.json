@@ -100,6 +100,37 @@
                 "minLength": 1,
                 "maxLength": 120,
                 "description": "With cause: the feature or part of the app the root cause sits in, such as docs or Builds page."
+              },
+              "tests": {
+                "type": "object",
+                "description": "Your review of the tests behind this criterion: adequate, weak, missing, or not needed (prose, config or other change no test can check). weak and missing name each test case to add.",
+                "properties": {
+                  "coverage": {
+                    "type": "string",
+                    "enum": [
+                      "adequate",
+                      "weak",
+                      "missing",
+                      "not needed"
+                    ],
+                    "description": "Whether a test would catch this criterion breaking later."
+                  },
+                  "missing_cases": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "description": "Each missing test case in one line: the input or situation and the expected result. Required for weak or missing; empty otherwise.",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    }
+                  }
+                },
+                "required": [
+                  "coverage",
+                  "missing_cases"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -107,7 +138,8 @@
               "verdict",
               "evidence",
               "required_change",
-              "user_input_needed"
+              "user_input_needed",
+              "tests"
             ],
             "additionalProperties": false
           }

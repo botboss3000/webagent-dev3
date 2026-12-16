@@ -1,6 +1,6 @@
 ---
 status: current
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, audit cards, tier rules, feedback and shadow controls
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, feedback, shadow controls and the performance tracker
 ---
 
 # Build audit pipeline
@@ -20,7 +20,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Planned |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Current (live run passed 2026-12-16; fixes in tasks audit-brief-diff, abandon-no-effect and audit-evidence-digest); 8.6 tests review and 8.7 performance tracker Current (released in tasks audit-tracker-broker and audit-tracker-app) |
 
 ## Roles
 
@@ -75,9 +75,16 @@ Stopping the job before deploy cancels it; when the verdict is `revise` the in-f
 compile may finish and be reused.
 
 Pre-build and post-build verdicts are `pass`, `revise`, `ask` or `stop`. Every finding
-has the form `{criterion, verdict, evidence, required_change, user_input_needed}`, where
+has the form `{criterion, verdict, evidence, required_change, user_input_needed, tests}`, where
 the criterion verdict is `met`, `partly`, `not met`, `unclear` or `out of scope`. A finding
-whose criterion is not in the frozen intent version is refused.
+whose criterion is not in the frozen intent version is refused. `tests` is the auditor's
+review of the tests behind the criterion (section 8.6).
+
+The pre-build verdict holds only for the inputs it judged: the broker stores the inputs
+digest when the build starts, and a later release job with different inputs (a reopened
+and changed task) sends a passed audit back to `revising` and the pre-build auditor runs
+again on the final revision. A rebase onto other releases' changes at deploy time leaves
+the builder's own diff unchanged and does not re-audit; a same-lines conflict fails the job.
 
 Each criterion gets at most three fix rounds. After a fourth `not met`, the broker opens
 one audit card for that criterion. A builder may rebut once with evidence: on low tier
@@ -427,12 +434,83 @@ fails stays pending and is retried on the next poll.
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`).
 
-### 8.5 Live run — Planned
+### 8.5 Live run — Current
 
 The operator assigns the auditor agents and runs one low-tier docs change through the
 live pipeline.
 
 The first live run used a low-tier docs change to exercise pre-build and post-build audits end to end.
+
+On 2026-12-16 an in-app builder chat released one sentence in this section (task
+`build-audit-live-run-doc-2`, job `53ad3ff6`). The pre-build auditor (Claude Opus 5.5)
+read the diff and passed it in 8 seconds; the release waited for that verdict, deployed,
+and the post-build auditor (Claude Opus 5.5) passed it after the builder recorded
+evidence. The run led to these fixes:
+
+- The auditor brief carries a bounded unified diff of the task, with checkout paths
+  (no `v3/` prefix), because an auditor cannot open the builder's unreleased copy.
+- The deploy gate waits for the verdict (it polls every 10 seconds, writes a "Waiting for
+  the build audit" progress note and gives up at the auditor timeout plus 5 minutes or on
+  cancel) instead of failing the job. A normal or high tier timeout opens a stage card
+  with "Proceed on best guess" and "Stop this change".
+- Releases by the local operators (`LOCAL_OPERATORS`) are not audited; the pipeline
+  covers in-app builder agents.
+- A completed audited release's `next_step` names each frozen criterion still missing
+  builder evidence and the `build_work action=evidence` call, since the post-build
+  auditor starts only once every criterion has evidence.
+- A failed job whose phase history never reached a live install step
+  (`installing_prepared_assets`, `switching_ui`, `stopping_loop`) is not a live effect,
+  so a task held by the deploy gate can be abandoned at once (Issue 147).
+
+### 8.6 Tests review — Current
+
+Every finding from either auditor carries `tests: {coverage, missing_cases}`. Coverage is
+`adequate` (a test fails if the criterion breaks), `weak` (tests would miss a likely
+break), `missing` (behaviour changed and nothing tests it) or `not needed` (prose,
+configuration or other changes no test can check). `weak` and `missing` list each test
+case to add, one line each, at most eight. Both `runner.py` files and `schemas.json`
+require the field; the broker accepts findings without it (records from before this
+step) and counts them as not reviewed.
+
+The pre-build auditor makes a code change with `missing` tests `not met`, naming the tests
+in `required_change`, so the builder writes them in a fix round before deployment. The
+post-build auditor checks that the asked-for tests were added and test the criterion
+rather than the code as written. Auditors never write tests.
+
+Tests: `tests/test_build_audit_tests_review.py`, `tests/test_build_audit.py`
+(`TrackerTests.test_weak_tests_must_name_cases`).
+
+### 8.7 Performance tracker — Current
+
+App → Performance tracker (`web/admin/pages/performance/`, route `#/admin/performance`)
+shows how builder agents and auditors perform over the last 7, 30, 90 or 365 days.
+
+Every number is counted by `AuditStore.metrics(window_days)` from the audit store
+(broker action `v3_build_audit metrics`, administrators only); none is model-written, and
+the snapshot's `digest` is the same for the same records:
+
+- Totals: audits by state and tier, audit cards (open), user overrides, bugs after a
+  pass, and criteria the builder fixed (found not met, later met).
+- Problems: not-met and partly-met findings split by root cause into fixable (unclear
+  intent, missing guidance, missing or weak tool), model limitation, auditor false
+  positive and unclassified, plus counts per area.
+- Tests: findings by coverage and the number of test cases asked for.
+- Auditors, per role and model: verdicts by kind, timeouts, median seconds from launch to
+  verdict, findings by verdict and tests, and criteria the pre-build auditor called met
+  that a later stage found not met.
+- Builders, per builder chat: audits, complete, stopped, problems, fix rounds, tests
+  missing, cards and evidence given. The app adds each chat's agent and model
+  (`crates/modules/administration/host/api/performance.rs`).
+- The 50 most recent audits.
+
+The written summary: **Write summary** (`POST /api/v3/admin/performance/summary`) starts a
+chat with the second auditor agent (else the post-build, else the pre-build auditor) whose
+one message carries the metrics and asks for a plain summary that uses only those numbers
+and ends with at most three changes to make. The chat is keyed by the metrics digest, so
+unchanged numbers reuse it. The broker records it (`summary_record`, table
+`tracker_summaries`) and the page shows its latest reply.
+
+Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests.
 
 ## End-to-end demo audit
 

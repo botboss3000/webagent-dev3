@@ -108,6 +108,9 @@ mod model_usage;
 pub(crate) mod notifications;
 #[path = "../../crates/modules/chat/host/api/panel_answer.rs"]
 pub(crate) mod panel_answer;
+#[cfg(all(unix, feature = "administrator"))]
+#[path = "../../crates/modules/administration/host/api/performance.rs"]
+mod performance;
 pub(crate) mod repository;
 #[path = "../../crates/modules/chat/host/api/saved_approvals_page.rs"]
 pub(crate) mod saved_approvals_page;
@@ -187,6 +190,14 @@ async fn context_config_put(State(app): State<App>, Json(body): Json<Value>) -> 
 }
 
 /// Host Admin decides the root host helper's requests, a Linux service on a Unix socket.
+/// Admin > Performance tracker; empty without the Administrator tier on Unix.
+fn performance_routes() -> Router<App> {
+    #[cfg(all(unix, feature = "administrator"))]
+    return performance::admin_router();
+    #[cfg(not(all(unix, feature = "administrator")))]
+    Router::new()
+}
+
 fn host_admin_routes() -> Router<App> {
     let routes = Router::new();
     #[cfg(unix)]
@@ -311,6 +322,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/admin/ability-drift/dismiss", post(ability_drift::dismiss))
         .route("/admin/ability-drift/rebuild", post(ability_drift::rebuild))
         .merge(build_dashboard::admin_router())
+        .merge(performance_routes())
         .merge(app_defaults::admin_router())
         .route("/admin/guard/probe", post(guard_probe))
         .merge(host_admin_routes())

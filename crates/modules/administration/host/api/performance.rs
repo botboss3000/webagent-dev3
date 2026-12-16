@@ -1,0 +1,175 @@
+#![cfg(all(unix, feature = "administrator"))]
+//! Admin > Performance tracker (docs/build-audit.md, "Performance tracker"): the build broker's
+//! deterministic builder and auditor metrics for a window of days, each builder chat's agent
+//! and model, and a written summary by an auditor agent. Every number comes from the broker's
+//! audit store; the summary chat only words them.
+use super::*;
+use crate::tools::administrator::Host;
+use webagent_administration_host::dashboard;
+
+/// The windows the broker counts over, in days.
+const WINDOWS: [u64; 4] = [7, 30, 90, 365];
+/// Recent audits sent to the summary chat; the page shows the full list.
+const SUMMARY_AUDITS: usize = 20;
+
+/// The tracker routes; the caller adds administrator authentication and CSRF.
+pub(super) fn admin_router() -> Router<App> {
+    Router::new()
+        .route("/admin/performance", get(read))
+        .route("/admin/performance/summary", post(summarize))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Window {
+    window_days: Option<u64>,
+}
+
+fn window(days: Option<u64>) -> Result<u64, ApiError> {
+    let days = days.unwrap_or(30);
+    if WINDOWS.contains(&days) {
+        Ok(days)
+    } else {
+        Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "window_days must be 7, 30, 90 or 365".into(),
+        ))
+    }
+}
+
+/// The broker's metrics with each builder row's agent and model added. A chat the signed-in
+/// administrator cannot read (deleted, or another account's) keeps null agent and model.
+async fn metrics(app: &App, days: u64) -> Result<Value, ApiError> {
+    let mut snapshot = dashboard::audit(
+        &Host(app),
+        json!({"action": "metrics", "window_days": days}),
+    )
+    .await?;
+    if let Some(rows) = snapshot["builders"].as_array_mut() {
+        for row in rows.iter_mut() {
+            let Some(sid) = row["session_id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(agent) = crate::session_agent_id(app, &sid).await else {
+                continue;
+            };
+            let model = super::audit_watch::auditor_model(app, &agent, Some(&sid))
+                .await
+                .ok();
+            row["agent_id"] = json!(agent);
+            row["model"] = json!(model);
+        }
+    }
+    Ok(snapshot)
+}
+
+pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) -> Api {
+    let days = window(query.window_days)?;
+    Ok(Json(metrics(&app, days).await?))
+}
+
+/// Starts (or, for unchanged numbers, reuses) a chat in which an auditor agent writes the
+/// summary of one metrics snapshot, and records it with the broker for the page to show.
+pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>) -> Api {
+    let days = window(query.window_days)?;
+    let mut snapshot = metrics(&app, days).await?;
+    let agents = snapshot["auditor_agents"].clone();
+    let agent = ["second", "postbuild", "prebuild"]
+        .iter()
+        .find_map(|role| agents[*role].as_str().filter(|id| !id.is_empty()))
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::CONFLICT,
+                "Assign an auditor agent on the Builds page first".into(),
+            )
+        })?
+        .to_owned();
+    let digest = snapshot["digest"].as_str().unwrap_or_default().to_owned();
+    if digest.len() != 64 {
+        return Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            "The broker returned metrics without a digest".into(),
+        ));
+    }
+    if let Some(audits) = snapshot["audits"].as_array_mut() {
+        audits.truncate(SUMMARY_AUDITS);
+    }
+    for key in ["summary", "auditor_agents"] {
+        if let Some(object) = snapshot.as_object_mut() {
+            object.remove(key);
+        }
+    }
+    let created = crate::api::chat_sessions::create_session(
+        State(app.clone()),
+        Json(json!({
+            "client_request_id": format!("tracker-summary-{days}-{}", &digest[..24]),
+            "title": format!("Performance summary, last {days} days"),
+            "agent_id": agent,
+        })),
+    )
+    .await?;
+    let sid = created.0["id"]
+        .as_str()
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Summary chat creation returned no id".into(),
+            )
+        })?
+        .to_owned();
+    let (_status, _reply) = crate::api::message_admission::send_message(
+        app.clone(),
+        sid.clone(),
+        json!({
+            "text": summary_request(days, &snapshot),
+            "client_message_id": format!("tracker-summary-message-{}", &digest[..24]),
+        }),
+    )
+    .await?;
+    let recorded = dashboard::audit(
+        &Host(&app),
+        json!({"action": "summary_record", "session_id": sid, "agent_id": agent,
+               "window_days": days, "metrics_digest": digest}),
+    )
+    .await?;
+    Ok(Json(
+        json!({"session_id": sid, "summary": recorded["summary"]}),
+    ))
+}
+
+/// The summary chat's one message: what to write, and the numbers it may use.
+fn summary_request(days: u64, snapshot: &Value) -> String {
+    format!(
+        "Write a short performance summary of the build audit pipeline for the last {days} \
+         days, for the app's administrator. Use only the numbers in the JSON below; do not \
+         call tools or read files, and do not record a verdict. Plain words, no jargon. \
+         Sections: Overall (audits, outcomes, open cards); Builders (per agent and model: \
+         problems found, fix rounds, tests missing, how many they fixed); Auditors (per role \
+         and model: verdicts, timeouts, time to verdict, criteria a later stage found it \
+         missed); Tests (how often coverage was adequate, weak or missing); Problems (fixable \
+         by better guidance or tools, versus model limitation, versus auditor false positive, \
+         and the areas they cluster in); What to change next (at most three concrete \
+         suggestions, each tied to a number). Say when there is too little data to judge.\n\n\
+         ```json\n{}\n```",
+        serde_json::to_string_pretty(snapshot).unwrap_or_default()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_broker_windows_are_accepted() {
+        assert_eq!(window(None).unwrap(), 30);
+        assert_eq!(window(Some(7)).unwrap(), 7);
+        assert!(window(Some(3)).is_err());
+    }
+
+    #[test]
+    fn the_summary_request_carries_the_numbers_and_forbids_tools() {
+        let text = summary_request(7, &json!({"totals": {"audits": 3}}));
+        assert!(text.contains("last 7 days"));
+        assert!(text.contains("\"audits\": 3"));
+        assert!(text.contains("do not call tools"));
+    }
+}

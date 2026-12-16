@@ -256,7 +256,11 @@ fn card_spec(card: &Value) -> Value {
 
 /// The model the auditor's chat runs on: the agent roster's model for the chat's execution
 /// mode (or the Default without a chat), resolved as message admission resolves it.
-async fn auditor_model(app: &App, agent_id: &str, sid: Option<&str>) -> anyhow::Result<String> {
+pub(crate) async fn auditor_model(
+    app: &App,
+    agent_id: &str,
+    sid: Option<&str>,
+) -> anyhow::Result<String> {
     let catalog = app.store.agent_model_catalog(agent_id).await?;
     let mode = match sid {
         Some(sid) => app

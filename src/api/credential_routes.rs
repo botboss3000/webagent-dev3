@@ -208,6 +208,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/models/catalog/entries/{entry_id}/credential/pending"),
     none("/api/v3/admin/models/catalog"),
     none("/api/v3/admin/issues"),
+    none("/api/v3/admin/performance"),
+    none("/api/v3/admin/performance/summary"),
     none("/api/v3/admin/issues/manage"),
     none("/api/v3/admin/issues/write"),
     none("/api/v3/admin/issues/{id}"),

@@ -74,8 +74,28 @@ def _findings(items, ids):
             if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
                 raise Invalid("a finding with a cause needs an area of 1-120 characters")
             row["cause"], row["area"] = cause, area.strip()
+        row["tests"] = _tests(item.get("tests"))
         output.append(row)
     return output
+
+
+TEST_COVERAGE = ("adequate", "weak", "missing", "not needed")
+
+
+def _tests(tests):
+    """Every finding reviews the tests behind its criterion; weak or missing names the cases."""
+    if not isinstance(tests, dict) or set(tests) - {"coverage", "missing_cases"}:
+        raise Invalid("each finding needs tests: {coverage, missing_cases}")
+    coverage = tests.get("coverage")
+    if coverage not in TEST_COVERAGE:
+        raise Invalid("tests coverage must be one of: " + ", ".join(TEST_COVERAGE))
+    cases = tests.get("missing_cases", [])
+    if not isinstance(cases, list) or len(cases) > 8 or not all(
+            isinstance(case, str) and 1 <= len(case.strip()) <= 300 for case in cases):
+        raise Invalid("missing_cases must be up to 8 test cases of 1-300 characters")
+    if coverage in ("weak", "missing") and not cases:
+        raise Invalid("weak or missing test coverage must name the missing_cases to add")
+    return {"coverage": coverage, "missing_cases": [case.strip() for case in cases]}
 
 
 def check(arguments):

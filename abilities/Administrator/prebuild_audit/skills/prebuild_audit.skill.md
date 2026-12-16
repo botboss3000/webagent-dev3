@@ -32,11 +32,29 @@ Call `prebuild_audit_verdict` with:
   such as docs or Builds page); the broker files one grouped audit-feedback Issue per
   cause and area and adds later ones as occurrences.
 
+## Reviewing the tests
+
+Every finding carries `tests`: your review of the tests behind that criterion.
+
+- `adequate`: a test in the diff or already in the codebase fails if this criterion breaks.
+  Name it in `evidence`.
+- `weak`: tests exist but would miss a likely break (only the happy path, asserts too little,
+  mocks the part that changed). List each case to add in `missing_cases`.
+- `missing`: behaviour changed and nothing tests it. List each case to add.
+- `not needed`: prose, configuration values or other changes no automated test can check.
+
+A code change whose criterion has `missing` tests is not ready: make that finding `not met`
+with `required_change` naming the tests to add, and verdict `revise`. `weak` is your call:
+`partly` with the cases named when a likely regression would slip through, else `met`.
+Write each missing case in one line as the situation and the expected result, so the builder
+can write it without guessing. Never write the tests yourself.
+
 Rules the tool enforces:
 
 - Every finding must name a criterion in the frozen intent record.
 - `pass` may not contain a `not met` criterion.
 - `revise` needs at least one `not met` finding with a required change.
+- Every finding needs `tests`; `weak` or `missing` coverage needs `missing_cases`.
 
 The tool returns the validated verdict, the criteria covered and the unmet
 criteria. The broker records the verdict: `pass` allows deployment, `revise`
