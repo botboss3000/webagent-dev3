@@ -8367,7 +8367,7 @@ class Broker:
         message = audit_sibling().auditor_message(
             role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
-            evidence=snap.get("evidence") if role != "prebuild" else None,
+            evidence=snap.get("evidence"),
             note=self._audit_diff(audit_id),
         )
         timeout = audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
@@ -8589,6 +8589,24 @@ class Broker:
             if set(args) - {"action", "occurrence_id", "issue_entry"}:
                 raise ValueError("feedback_filed takes occurrence_id and issue_entry")
             return {"feedback": self.audit.feedback_filed(args.get("occurrence_id"), args.get("issue_entry"))}
+        if action == "task_view":
+            # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
+            if set(args) - {"action", "session_id"}:
+                raise ValueError("task_view takes session_id")
+            launch = self.audit.launch_for_session(args.get("session_id"))
+            if launch is None:
+                raise PermissionError("task_view is only for a launched auditor session")
+            item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), None)
+            if item is None:
+                raise ValueError("the audited task is no longer open")
+            jobs = sorted((j for j in self.jobs.values() if j.get("task_id") == item.get("task_id")),
+                          key=lambda j: j.get("created_at", 0), reverse=True)[:8]
+            fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
+            return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
+                    "inputs_sha256": item.get("inputs_sha256"),
+                    "jobs": [{key: job.get(key) for key in fields} for job in jobs],
+                    "diff": self._audit_diff(launch["audit_id"]),
+                    "evidence": self.audit.snapshot(launch["audit_id"]).get("evidence") or []}
         if action == "verdict":
             if set(args) - {"action", "session_id", "verdict", "findings"}:
                 raise ValueError("verdict takes session_id, verdict and findings")
@@ -9995,11 +10013,11 @@ class Broker:
                             raw = [m for m in (intent.get("raw_messages") or [])
                                    if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
                             if not raw:
-                                raw = [{"role": "user", "text": str(item.get("summary") or task_id)}]
+                                raise ValueError(audit_sibling().NO_CRITERIA)
                             task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
                             self.audit.snapshot_intent(audit_id, raw, task_list)
                             record = self.audit.intent_record(audit_id)
-                            criteria = audit_sibling().intent_criteria(record.get("task_list") or {}, record.get("raw_messages") or [], str(item.get("summary") or ""))
+                            criteria = audit_sibling().intent_criteria(record.get("raw_messages") or [])
                             self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id

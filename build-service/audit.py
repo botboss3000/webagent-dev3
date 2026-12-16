@@ -560,8 +560,9 @@ class AuditStore:
         revising, so the final revision is the one audited."""
         row = self._audit(audit_id)
         state, audited = row["state"], row["audited_inputs"]
-        if state == "revising" and inputs and inputs == row["revise_inputs"]:
-            raise AuditError("No changes since the revise verdict; address its findings first")
+        if state == "revising" and inputs and self._revise_key(audit_id, inputs) == row["revise_inputs"]:
+            raise AuditError("No changes since the revise verdict; address its findings first: change the "
+                             "task, or record new evidence with build_work action=evidence, then finish again")
         if state == "revising":
             rerun = True
         elif state in ("building", "prebuild_passed"):
@@ -655,6 +656,29 @@ class AuditStore:
             )
             self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
         return _evidence_view(self._row("evidence", "id", record))
+
+    def _revise_key(self, audit_id, inputs):
+        """The inputs digest plus the builder's evidence count, so new evidence after a revise counts as a change."""
+        count = self.db.execute("SELECT COUNT(*) FROM evidence WHERE audit_id=?", (audit_id,)).fetchone()[0]
+        return (inputs or "") + "#" + str(count)
+
+    def revise_findings(self, audit_id):
+        """The latest pre-build revise verdict's unmet findings and required changes, as text for the builder."""
+        row = self.db.execute(
+            "SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' AND verdict='revise' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1", (audit_id,),
+        ).fetchone()
+        if row is None:
+            return ""
+        lines = []
+        for item in json.loads(row[0]):
+            if item.get("verdict") == "met":
+                continue
+            line = "- [" + str(item.get("criterion")) + "] " + str(item.get("verdict")) + ": " + str(item.get("evidence") or "")[:600]
+            if item.get("required_change"):
+                line += " Required change: " + str(item["required_change"])[:600]
+            lines.append(line)
+        return "\n".join(lines[:20])
 
     def evidence(self, audit_id):
         rows = self.db.execute(
@@ -1027,7 +1051,8 @@ class AuditStore:
         now = _now()
         with self.db:
             if stage == "pre" and verdict == "revise":
-                self.db.execute("UPDATE audits SET revise_inputs=? WHERE id=?", (row["audited_inputs"], audit_id))
+                self.db.execute("UPDATE audits SET revise_inputs=? WHERE id=?",
+                                (self._revise_key(audit_id, row["audited_inputs"]), audit_id))
             self.db.execute(
                 "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
@@ -1226,10 +1251,12 @@ class AuditStore:
                 "reason": "pre-build auditor is reviewing the latest inputs; deployment held",
             }
         if state == "revising":
-            return {
-                "decision": "revise", "deploy": False, "cancel_job": False,
-                "reason": "pre-build audit asked for changes; let the compile finish and reuse it",
-            }
+            findings = self.revise_findings(audit_id)
+            reason = "pre-build audit asked for changes; let the compile finish and reuse it"
+            if findings:
+                reason += (". Findings:\n" + findings + "\nAddress them (change the task, or record evidence "
+                           "with build_work action=evidence), then finish again.")
+            return {"decision": "revise", "deploy": False, "cancel_job": False, "reason": reason}
         if state in ("awaiting_user", "prebuild_hold"):
             return {
                 "decision": "hold", "deploy": False, "cancel_job": False,
@@ -1956,29 +1983,21 @@ def assignments(path):
     return {role: (agent or None) for role, agent in picked.items()}
 
 
-def intent_criteria(task_list, raw_messages, fallback=""):
-    """Deterministic frozen intent criteria from the builder task list, else the raw user messages."""
+NO_CRITERIA = ("No user request to freeze as build audit criteria, so the audit was not started. "
+               "State the request in the builder chat as a user message, then finish again.")
+
+
+def intent_criteria(raw_messages):
+    """Frozen intent criteria: one per user message; task-list sections and operator steering never become criteria."""
     criteria = []
-    sections = task_list.get("sections") if isinstance(task_list, dict) else None
-    for index, section in enumerate(sections if isinstance(sections, list) else []):
-        if not isinstance(section, dict):
+    for index, message in enumerate(raw_messages[:12] if isinstance(raw_messages, list) else []):
+        if isinstance(message, dict) and message.get("role", "user") != "user":
             continue
-        title = section.get("title")
-        if not isinstance(title, str) or not title.strip():
-            continue
-        raw_id = section.get("id") if isinstance(section.get("id"), str) else ""
-        cid = raw_id.strip().lower()
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", cid) or any(c["id"] == cid for c in criteria):
-            cid = "task-" + str(index + 1)
-        criteria.append({"id": cid, "text": title.strip()[:500]})
-    if not criteria and isinstance(raw_messages, list):
-        for index, message in enumerate(raw_messages[:12]):
-            text = message.get("text") if isinstance(message, dict) else message
-            if isinstance(text, str) and text.strip():
-                criteria.append({"id": "request-" + str(index + 1), "text": text.strip()[:500]})
+        text = message.get("text") if isinstance(message, dict) else message
+        if isinstance(text, str) and text.strip():
+            criteria.append({"id": "request-" + str(index + 1), "text": text.strip()[:500]})
     if not criteria:
-        text = fallback.strip() if isinstance(fallback, str) else ""
-        criteria.append({"id": "task-request", "text": (text or "Complete the user's request.")[:500]})
+        raise AuditError(NO_CRITERIA)
     return _validate_criteria(criteria)
 
 
@@ -1998,6 +2017,8 @@ def _task_list_lines(task_list):
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note=""):
     """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
+    if not criteria:
+        raise AuditError(NO_CRITERIA)
     record = audit_snapshot
     lines = [spec["instructions"], ""]
     lines.append("Role: " + spec["name"] + " (" + role + "). Audit " + record["id"]
@@ -2031,13 +2052,15 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         lines.extend(tasks)
     lines.extend(["", "Write your verdict by calling the " + spec["tools"][0]
                   + " tool with the criteria, verdict and findings.", ""])
-    # The raw request comes last and each message is capped, so it can never push out the criteria.
+    # The raw request comes last, each message capped, and only it is cut to fit the message limit,
+    # so criteria, changed paths and evidence always reach the auditor whole.
     raw = ["## Raw user request (authoritative, each message capped at 1500 characters)"]
     for message in raw_messages or []:
         text = message.get("text") if isinstance(message, dict) else message
         if isinstance(text, str) and text.strip():
             raw.append("- " + text.strip()[:1500])
-    return ("\n".join(lines) + "\n".join(raw))[:20000]
+    head = "\n".join(lines)
+    return head + "\n".join(raw)[:max(0, 20000 - len(head))]
 
 
 SCHEMA = """

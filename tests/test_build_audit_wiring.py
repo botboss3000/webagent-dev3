@@ -62,29 +62,20 @@ class AssignmentTests(unittest.TestCase):
 
 
 class IntentCriteriaTests(unittest.TestCase):
-    def test_task_list_sections_become_criteria_with_sanitized_ids(self):
-        task_list = {"sections": [
-            {"id": "s1", "title": " Wire the audit "},
-            {"id": "Bad ID!", "title": "Second"},
-            {"id": "s1", "title": "Duplicate id"},
-            {"id": "", "title": "   "},
-            {"title": "Broken " + "x" * 600},
-        ]}
-        criteria = audit.intent_criteria(task_list, [])
-        self.assertEqual([item["id"] for item in criteria], ["s1", "task-2", "task-3", "task-5"])
-        self.assertEqual(criteria[0]["text"], "Wire the audit")
-        self.assertEqual(len(criteria[3]["text"]), 500)
-
-    def test_raw_messages_are_the_fallback_and_task_request_the_last_resort(self):
+    def test_criteria_come_only_from_user_messages(self):
         criteria = audit.intent_criteria(
-            {}, [{"role": "user", "text": " Fix the typo "}, {"role": "user", "text": "  "},
-                 {"role": "user", "text": "Add the index"}],
+            [{"role": "user", "text": " Fix the typo "}, {"role": "user", "text": "  "},
+             {"role": "operator", "text": "Steer: also add edit tips"},
+             {"role": "user", "text": "Add the index " + "x" * 600}],
         )
-        self.assertEqual([(item["id"], item["text"]) for item in criteria],
-                         [("request-1", "Fix the typo"), ("request-3", "Add the index")])
-        fallback = audit.intent_criteria({}, [], " Docs change ")
-        self.assertEqual(fallback, [{"id": "task-request", "text": "Docs change"}])
-        self.assertEqual(audit.intent_criteria({}, [])[0]["text"], "Complete the user's request.")
+        self.assertEqual([item["id"] for item in criteria], ["request-1", "request-4"])
+        self.assertEqual(criteria[0]["text"], "Fix the typo")
+        self.assertEqual(len(criteria[1]["text"]), 500)
+
+    def test_no_user_message_refuses_with_a_clear_message(self):
+        for raw in ([], [{"role": "assistant", "text": "Done"}]):
+            with self.assertRaisesRegex(audit.AuditError, "No user request to freeze as build audit criteria"):
+                audit.intent_criteria(raw)
 
 
 class AuditorMessageTests(unittest.TestCase):
@@ -107,6 +98,26 @@ class AuditorMessageTests(unittest.TestCase):
                       message)
         self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
         self.assertLessEqual(len(message), 20000)
+
+    def test_a_huge_request_is_cut_but_criteria_paths_evidence_and_diff_stay_whole(self):
+        snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "normal", "tier_reasons": [], "intent_version": 1}
+        criteria = [{"id": "c" + str(n), "text": "Criterion " + str(n) + " " + "y" * 400} for n in range(12)]
+        message = audit.auditor_message(
+            "prebuild", snapshot, [{"role": "user", "text": "z" * 1500}] * 40, criteria,
+            changed_paths=["src/a.rs"], evidence=[{"criterion": "c0", "evidence": "check job 42 passed"}],
+            note="d" * 6000,
+        )
+        self.assertLessEqual(len(message), 20000)
+        for n in range(12):
+            self.assertIn("[c" + str(n) + "] Criterion " + str(n), message)
+        self.assertIn("check job 42 passed", message)
+        self.assertIn("d" * 6000, message)
+        self.assertIn("## Raw user request", message)
+
+    def test_no_criteria_refuses_the_launch(self):
+        snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "low", "tier_reasons": []}
+        with self.assertRaisesRegex(audit.AuditError, "No user request to freeze"):
+            audit.auditor_message("prebuild", snapshot, ["Fix it"], [])
 
 
 class LaunchQueueTests(unittest.TestCase):
@@ -440,6 +451,52 @@ class DeployHoldTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
             host.Broker._audit_start_job(self.broker, job)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auditor_launches").fetchone()[0], launches)
+
+    def test_evidence_after_a_revise_counts_as_a_change(self):
+        self.store.bind_inputs(self.aid, "digest-a")
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [{"criterion": "guide", "verdict": "not met", "evidence": "no test run", "required_change": "Run the test",
+              "user_input_needed": False}],
+        )
+        self.store.submit_evidence(self.aid, "guide", "check job 1234 passed test_guide", ["python_test"])
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-a"))
+        snap = self.store.snapshot(self.aid)
+        message = audit.auditor_message("prebuild", snap, ["Fix the guide"], snap["criteria"],
+                                        evidence=snap["evidence"])
+        self.assertIn("check job 1234 passed test_guide", message)
+
+    def test_a_revise_gate_names_its_findings_and_required_changes(self):
+        self.store.bind_inputs(self.aid, "digest-a")
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [{"criterion": "guide", "verdict": "not met", "evidence": "heading missing",
+              "required_change": "Add the Usage heading", "user_input_needed": False}],
+        )
+        reason = self.store.deploy_gate(self.aid)["reason"]
+        self.assertIn("[guide] not met: heading missing", reason)
+        self.assertIn("Required change: Add the Usage heading", reason)
+
+    def test_task_view_shows_only_the_auditors_own_task(self):
+        from types import SimpleNamespace
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "Check")
+        self.store.acknowledge_launch(launch["id"], "auditor-sess", "model-x")
+        fake = SimpleNamespace(
+            audit=self.store, administrator=lambda trusted: True,
+            work={"k": {"audit_id": self.aid, "task_id": "task-a", "inputs_sha256": "digest-a"},
+                  "o": {"audit_id": "other", "task_id": "task-b"}},
+            jobs={"j1": {"job_id": "j1", "task_id": "task-a", "operation": "check", "status": "completed",
+                         "created_at": 1, "log": "secret log"},
+                  "j2": {"job_id": "j2", "task_id": "task-b", "operation": "check", "created_at": 2}},
+            _audit_diff=lambda audit_id: "+draft line",
+        )
+        view = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess"}, {}, "w")
+        self.assertEqual(view["task_id"], "task-a")
+        self.assertEqual([job["job_id"] for job in view["jobs"]], ["j1"])
+        self.assertNotIn("log", view["jobs"][0])
+        self.assertEqual(view["diff"], "+draft line")
+        with self.assertRaisesRegex(PermissionError, "only for a launched auditor session"):
+            host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "builder-sess"}, {}, "w")
 
     def test_a_newer_revise_refuses_only_its_own_digest(self):
         finding = [{"criterion": "guide", "verdict": "not met", "evidence": "missing", "required_change": "Fix it",
