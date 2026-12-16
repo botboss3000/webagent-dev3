@@ -432,6 +432,8 @@ Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wi
 The operator assigns the auditor agents and runs one low-tier docs change through the
 live pipeline.
 
+The first live run used a low-tier docs change to exercise pre-build and post-build audits end to end.
+
 ## End-to-end demo audit
 
 `tests/test_build_audit_demo.py` runs one complete audit of a trivial docs change
