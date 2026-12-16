@@ -5023,6 +5023,16 @@ class Broker:
     def _open_work(self):
         return [item for item in self.work.values() if item["status"] == "open"]
 
+    # When the same chat session's previous task closed (released, completed or abandoned), or None.
+    def _previous_task_closed(self, item):
+        session = (item.get("provenance") or {}).get("session_id")
+        if not session:
+            return None
+        return max((other["finished_at"] for other in self.work.values()
+                    if other is not item and other.get("status") != "open"
+                    and (other.get("provenance") or {}).get("session_id") == session
+                    and isinstance(other.get("finished_at"), (int, float))), default=None)
+
     def _auto_schedule(self, item, trusted, workspace):
         if item.get("job_id") or self._open_work() or (self.active is not None or self.active_ui is not None):
             return item.get("job_id")
@@ -10023,6 +10033,8 @@ class Broker:
                             intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
                             raw = [m for m in (intent.get("raw_messages") or [])
                                    if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
+                            # Requests answered by the session's earlier task are not this task's criteria.
+                            raw = audit_sibling().messages_since(raw, self._previous_task_closed(item))
                             if not raw:
                                 raise ValueError(audit_sibling().NO_CRITERIA)
                             task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}

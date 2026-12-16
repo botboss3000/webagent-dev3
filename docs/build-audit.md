@@ -65,7 +65,14 @@ task's verification steps). Version 1's criteria come only from the user's messa
 per message (`intent_criteria`); task-list sections and operator steering never become
 criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
 role user rows with a `message_kind` of operator, agent_message, which includes background
-notices, or after_stop, and page events), and a release with no user message is refused rather than audited. The
+notices, or after_stop, and page events), and a release with no user message is refused rather than audited.
+Only messages sent after the same chat session's previous task closed (released, completed
+or abandoned: its latest `finished_at`, `Broker._previous_task_closed`) count, so a second
+task in one chat is not audited on the first task's requests; a session with no closed task
+uses every message (`messages_since` in `build-service/audit.py`). Each raw message's send
+time is its `at` field, in seconds or milliseconds; a message without one is kept. The app
+attaching `at` is In progress (not released, follow-up Rust task after
+`audit-criteria-since-last-task`); until it ships every message is kept. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 

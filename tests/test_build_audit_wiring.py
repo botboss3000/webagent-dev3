@@ -77,6 +77,28 @@ class IntentCriteriaTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.AuditError, "No user request to freeze as build audit criteria"):
                 audit.intent_criteria(raw)
 
+    def test_a_second_task_in_one_session_gets_only_requests_sent_after_the_first_closed(self):
+        first = {"task_id": "revoke", "status": "closed", "finished_at": 1_700_000_000.0,
+                 "provenance": {"session_id": "chat-1"}}
+        other_chat = {"task_id": "elsewhere", "status": "abandoned", "finished_at": 1_800_000_000.0,
+                      "provenance": {"session_id": "chat-2"}}
+        second = {"task_id": "docs", "status": "open", "provenance": {"session_id": "chat-1"}}
+        broker = type("Work", (), {"work": {"a": first, "b": other_chat, "c": second}})()
+        closed_at = host.Broker._previous_task_closed(broker, second)
+        self.assertEqual(closed_at, 1_700_000_000.0)
+        # Message times in seconds or milliseconds compare the same way.
+        raw = [{"role": "user", "text": "Revoke builds", "at": 1_699_999_000},
+               {"role": "user", "text": "Also revoke checks", "at": 1_699_999_500_000},
+               {"role": "user", "text": "Update the docs", "at": 1_700_000_100_000}]
+        criteria = audit.intent_criteria(audit.messages_since(raw, closed_at))
+        self.assertEqual([item["text"] for item in criteria], ["Update the docs"])
+        # The session's first task has no earlier closed task, so every request counts.
+        first["status"] = "open"
+        self.assertIsNone(host.Broker._previous_task_closed(broker, first))
+        self.assertEqual(audit.messages_since(raw, None), raw)
+        with self.assertRaisesRegex(audit.AuditError, "No user request to freeze"):
+            audit.intent_criteria(audit.messages_since(raw[:2], closed_at))
+
 
 class AuditorMessageTests(unittest.TestCase):
     def test_message_carries_role_request_criteria_paths_evidence_and_verdict_tool(self):

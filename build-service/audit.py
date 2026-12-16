@@ -1987,6 +1987,22 @@ NO_CRITERIA = ("No user request to freeze as build audit criteria, so the audit 
                "State the request in the builder chat as a user message, then finish again.")
 
 
+def messages_since(raw_messages, closed_at):
+    """Only the messages sent after the session's previous task closed; all of them when none closed.
+
+    Message times may be seconds or milliseconds; a message without a time is kept."""
+    if closed_at is None:
+        return list(raw_messages)
+    kept = []
+    for message in raw_messages:
+        at = message.get("at") if isinstance(message, dict) else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            if (at / 1000 if at > 1e11 else at) <= closed_at:
+                continue
+        kept.append(message)
+    return kept
+
+
 def intent_criteria(raw_messages):
     """Frozen intent criteria: one per user message; task-list sections and operator steering never become criteria."""
     criteria = []
