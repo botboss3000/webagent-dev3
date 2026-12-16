@@ -5,6 +5,7 @@
 import { el, request, button } from '../users/support.js';
 
 const WINDOWS = [7, 30, 90, 365];
+const STORAGE_KEY = 'webagent.performance.windowDays';
 const date = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '');
 const short = (id) => (id ? String(id).slice(0, 8) : '—');
 
@@ -67,6 +68,10 @@ async function summaryText(sessionId) {
 /** Mount the page in `host`. */
 export async function mountPerformance(host) {
   let days = 30;
+  try {
+    const stored = Number(localStorage.getItem(STORAGE_KEY));
+    if (WINDOWS.includes(stored)) days = stored;
+  } catch { /* storage may be blocked */ }
   let timer = null;
   host.replaceChildren(
     el('h2', '', 'Performance tracker'),
@@ -86,7 +91,7 @@ export async function mountPerformance(host) {
   status.setAttribute('role', 'status');
   const body = el('div', 'pt-body');
   host.append(controls, status, body);
-  choose.onchange = () => { days = Number(choose.value); load(); };
+  choose.onchange = () => { days = Number(choose.value); try { localStorage.setItem(STORAGE_KEY, String(days)); } catch { /* storage may be blocked */ } load(); };
 
   async function showSummary(box, summary) {
     clearTimeout(timer);
