@@ -40,6 +40,18 @@ class StartingTierTests(unittest.TestCase):
         self.assertEqual(audit.normalize_paths(["./docs//a.md", "docs/a.md"]), ["docs/a.md"])
 
 
+class ThreadTests(unittest.TestCase):
+    def test_a_store_opened_in_one_thread_serves_another(self):
+        import threading
+        with tempfile.TemporaryDirectory() as root:
+            store = audit.AuditStore(Path(root) / "audit.sqlite")
+            result = {}
+            worker = threading.Thread(target=lambda: result.update(launches=store.pending_launches()))
+            worker.start()
+            worker.join()
+            self.assertEqual(result, {"launches": []})
+
+
 class StateMachineTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

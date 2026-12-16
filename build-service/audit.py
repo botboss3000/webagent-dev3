@@ -213,7 +213,9 @@ class AuditStore:
 
     def __init__(self, path):
         self.path = str(path)
-        self.db = sqlite3.connect(self.path, timeout=30)
+        # The broker opens the store on first use in one request thread and serves later
+        # requests from others, always under its own lock, so the connection is shared.
+        self.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
