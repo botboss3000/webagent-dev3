@@ -132,7 +132,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) |  | roadmap, not scheduled |
-| [Drafts instead of claim locks (roadmap)](roadmap/draft-merging-queue.md) | Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. | planned |
+| [Drafts instead of claim locks (roadmap)](roadmap/draft-merging-queue.md) | Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking. | planned |
 | [Improvement reports: final design (roadmap)](roadmap/improvement-reports.md) |  | deferred |
 | [Schema-aware normalization of repeat-guard identity](roadmap/schema-aware-repeat-normalization.md) |  | proposed |
 | [Small-model support and escalation (roadmap)](roadmap/small-model-support.md) | Roadmap - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak. | planned |

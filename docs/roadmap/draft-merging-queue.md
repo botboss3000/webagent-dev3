@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other.
+summary: Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -69,10 +69,51 @@ instead of only posting a note:
   naming the cycle and the task it yielded to. It is re-queued and re-applied later.
 - Every resolution is recorded on the blocker board and in the job history.
 
+## Refinements (agreed 2026-12-16)
+
+These refine items 1, 2 and 4 above. Build them in the order listed.
+
+1. **Docs never block ships first, as its own release.** Item 2 needs no draft machinery:
+   Markdown under `docs/` and ability skills stops being claimed and is merged as text at
+   release. `docs/index.md` is never merged; the broker regenerates it.
+2. **Three-way merge on the stored base.** Every draft already keeps the base it started
+   from. Merge with base, draft and current source (as `git merge-file` does) instead of
+   matching a patch's context lines. A change whose neighbouring lines moved or shifted (an
+   edit meant for line 50 that is now at line 53) merges cleanly; only overlapping edits
+   conflict. This removes most false conflicts from edits within a few lines of each other.
+3. **Re-merge open drafts after every release.** When a release lands, the broker merges it
+   into every open draft in the background. Drafts stay close to current source, so agents
+   read current files, and a conflict is reported within minutes while its agent is still
+   working, not at that task's release.
+4. **Overlap notice.** When a landed release changed a file that an open draft also changes
+   (different lines, so it merged), the broker sends that task's chat a notice naming the
+   file, the other task and its changed hunks. This applies while the task is editing and
+   while its own build is queued or running: the agent reviews the effect of the other
+   change during the build and, if it finds a problem, cancels or revises before deploy.
+   The notice is information only; it never pauses the build.
+5. **Re-check only what can be affected.** After a re-merge, if the landed changes are in
+   crates the draft's crates do not depend on (and vice versa), the draft's earlier checks
+   still count. Otherwise run a quick `cargo check` of the affected crates first, then the
+   full test suite at build. Changes that merge cleanly but break together (a renamed function
+   and a new caller of the old name) fail in about a minute instead of after a full build.
+6. **Regenerate `Cargo.lock` on merge.** `Cargo.toml` dependency sections merge as text; the
+   broker then regenerates `Cargo.lock` offline from the merged manifests. Shared build files
+   that still cannot merge (`build.rs`, `Dockerfile`) stay exclusive.
+7. **One ordered queue instead of loop breaking.** With file claims advisory, the only
+   exclusive resources left are the build slot, the Rust compile token and the few files in
+   refinement 6. Granting them in a single queue order (oldest ready task first) cannot form
+   a wait cycle, so item 4's cycle-breaking logic is replaced by that order; `wait_cycles`
+   stays as a diagnostic only.
+
+These resolve both open questions: generated files (`docs/index.md`) are regenerated, never
+merged, and `Cargo.lock` is regenerated on merge.
+
 ## Open questions
 
-- Granularity of same-line conflict reporting for generated files.
-- Whether `Cargo.lock` can be regenerated on merge instead of staying exclusive.
+- Granularity of same-line conflict reporting for generated files: resolved by refinement 1;
+  `docs/index.md` is regenerated, never merged.
+- Whether `Cargo.lock` can be regenerated on merge instead of staying exclusive: resolved by
+  refinement 6; it is regenerated on merge.
 
 ## Where the code is
 
