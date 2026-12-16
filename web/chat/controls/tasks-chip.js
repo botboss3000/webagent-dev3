@@ -7,6 +7,7 @@
 // Everyone in the chat sees the list; those who can send in it edit.
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
+import {artifactCard} from './artifacts-chip.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
@@ -39,6 +40,29 @@ export function taskCounts(list) {
   return {done, total};
 }
 
+const planNumber = id => Number(/^plan-(\d+)$/.exec(id)?.[1] || 0);
+/** The session's saved plans (artifacts of kind plan), newest first. */
+export function planRows(artifacts) {
+  return (Array.isArray(artifacts) ? artifacts : [])
+    .filter(row => row?.kind === 'plan' && typeof row.id === 'string' && row.id)
+    .sort((a, b) => planNumber(b.id) - planNumber(a.id) || (b.created_at || 0) - (a.created_at || 0));
+}
+
+/** The plan a set_execution_mode call waiting for approval proposes, as a plan card row, or null. */
+export function draftPlan(runs) {
+  for (const run of Array.isArray(runs) ? runs : []) {
+    const plan = run?.pending?.arguments?.plan;
+    if (run.status !== 'waiting_approval' || run.pending.name !== 'set_execution_mode' || !plan || typeof plan !== 'object') continue;
+    const text = key => typeof plan[key] === 'string' ? plan[key] : '';
+    const steps = (Array.isArray(plan.checklist) ? plan.checklist : []).filter(step => typeof step?.label === 'string');
+    const sections = [['Goal', text('goal')], ['Done when', text('criteria')], ['Notes', text('notes')],
+      ['Checklist', steps.map((step, i) => (i + 1) + '. [ ] ' + step.label).join('\n')]]
+      .filter(([, value]) => value).map(([label, value]) => ({label, value}));
+    return {id: 'draft', kind: 'plan', title: text('title') || 'Plan', sections};
+  }
+  return null;
+}
+
 /**
  * Mounts the chip into the header session-tabs row and returns its session lifecycle.
  * `session()` names the open chat, `request(path, method, body)` calls the API and
@@ -50,7 +74,8 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-tasks'); chip.type = 'button'; chip.id = 'chat-tasks-chip';
   chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
-  let state = null, popup = null, view = 'tasks', busy = false;
+  let state = null, popup = null, view = 'tasks', busy = false, plans = [], draft = null, planKey = '';
+  const hasPlans = () => plans.length > 0 || !!draft;
   const path = () => '/sessions/' + encodeURIComponent(session()) + '/tasks';
 
   function close() { popup?.remove(); popup = null; chip.setAttribute('aria-expanded', 'false'); }
@@ -120,6 +145,16 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
       box.append(log.element);
     } catch (error) { box.append(el('p', 'task-history-empty', error.message)); }
   }
+  /** Plan: the draft waiting for approval first, then saved plans newest first; the top one opens. */
+  function planView(box) {
+    const rows = [...(draft ? [draft] : []), ...plans];
+    const list = createExpandList({label: 'Session plans', defaultOpen: task => task.id === rows[0]?.id,
+      onExpand: (item, open, slot) => slot.replaceChildren(...(open ? [artifactCard(item.row, null, {inline: true})] : []))});
+    list.update(rows.map(row => ({id: row.id, title: row.title || 'Plan', row, lazy: true, icon: 'ClipboardList',
+      status: row === draft ? 'in-progress' : 'pending', pill: row === draft ? 'Draft' : false,
+      badges: row.created_at ? [new Date(row.created_at * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'})] : []})));
+    box.append(list.element);
+  }
   /** The requests block: unfiled requests, then set-aside ones with their reasons and Undo. */
   function requestsView() {
     const {unfiled, setAside} = requestStates(state?.list, state?.requests);
@@ -149,13 +184,16 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
   function open() {
     const box = el('div', 'sub-chip-menu task-panel wa-scroll-gutter'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Session tasks');
     const switcher = el('div', 'task-tabs'); switcher.setAttribute('role', 'tablist');
-    for (const [id, label] of [['tasks', 'Tasks'], ['history', 'History']]) {
+    if (view === 'plan' && !hasPlans()) view = 'tasks';
+    const tabsShown = [['tasks', 'Tasks'], ...(hasPlans() ? [['plan', 'Plan']] : []), ['history', 'History']];
+    for (const [id, label] of tabsShown) {
       const tab = button('task-tab', label, '', () => { view = id; open(); });
       tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(view === id));
       switcher.append(tab);
     }
     box.append(switcher);
     if (view === 'history') void historyView(box);
+    else if (view === 'plan') planView(box);
     else {
       const sections = [...(state?.list?.sections || [])].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1));
       plan.update(sections.map(planTask)); if (sections.length) box.append(plan.element);
@@ -167,7 +205,7 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
     onChange();
     const sections = state?.list?.sections || [];
     const {unfiled, setAside} = requestStates(state?.list, state?.requests);
-    if (!sections.length && !unfiled.length && !setAside.length) { chip.remove(); close(); return; }
+    if (!sections.length && !unfiled.length && !setAside.length && !hasPlans()) { chip.remove(); close(); return; }
     const wrap = tabs?.querySelector('#chat-sub-scroll-wrap');
     if (wrap && chip.parentNode !== wrap) wrap.append(chip);
     const {done, total} = taskCounts(state.list);
@@ -179,7 +217,7 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
     chip.setAttribute('aria-label', chip.title);
     window.lucide?.createIcons();
   }
-  chip.addEventListener('click', e => { e.stopPropagation(); requestTouchVibration(e); if (popup) close(); else { view = 'tasks'; open(); } });
+  chip.addEventListener('click', e => { e.stopPropagation(); requestTouchVibration(e); if (popup) close(); else { view = state?.list?.sections?.length || !hasPlans() ? 'tasks' : 'plan'; open(); } });
   return {
     /** Takes the session snapshot's task list (`null` when there is none or it is not the caller's). */
     set(value) {
@@ -189,13 +227,21 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
       state = next; render();
       if (changed && popup && !busy) open();
     },
-    disconnect() { state = null; close(); render(); },
+    /** Takes the session snapshot's artifacts and runs: its saved plans and a draft waiting for approval. */
+    setPlans(artifacts, runs) {
+      plans = planRows(artifacts); draft = draftPlan(runs);
+      const key = JSON.stringify([plans.map(row => [row.id, row.revision]), draft]);
+      const changed = key !== planKey; planKey = key;
+      render();
+      if (changed && popup && !busy && view === 'plan') open();
+    },
+    disconnect() { state = null; plans = []; draft = null; planKey = ''; close(); render(); },
     /** Draws the task list into `host`. */
-    panel() { view = 'tasks'; open(); },
-    /** Whether there is anything to list: sections, or requests unfiled or set aside. */
+    panel() { view = state?.list?.sections?.length || !hasPlans() ? 'tasks' : 'plan'; open(); },
+    /** Whether there is anything to list: sections, plans, or requests unfiled or set aside. */
     has() {
       const {unfiled, setAside} = requestStates(state?.list, state?.requests);
-      return !!(state?.list?.sections?.length || unfiled.length || setAside.length);
+      return !!(state?.list?.sections?.length || unfiled.length || setAside.length || hasPlans());
     },
     /** The count a heading shows: steps done of all steps. */
     summary() {

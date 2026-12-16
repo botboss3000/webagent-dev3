@@ -153,6 +153,7 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
     update(data) {
       artifacts.set(data.artifacts);
       tasks.set(data.task_list);
+      tasks.setPlans(data.artifacts, data.runs);
     },
     published(item) {
       builds.published(item);
