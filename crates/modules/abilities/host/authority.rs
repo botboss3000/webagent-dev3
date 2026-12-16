@@ -32,9 +32,10 @@ mod tests {
             .await
             .unwrap()
             .capability_level;
-        level
-            .ability_permissions
-            .insert("app_control".into(), access::Permission::Auto);
+        level.ability_exposure.insert(
+            "app_control".into(),
+            webagent_access::capabilities::Exposure::Loaded,
+        );
         app.store
             .save_capability_level(
                 "shared_default",

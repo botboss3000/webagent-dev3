@@ -54,7 +54,10 @@ pub(crate) const ABILITY: &str = "main_notes";
 /// Whether agent `agent` has the Main Notes ability on.
 pub(crate) async fn ability_on(store: &Store, agent: &str) -> Result<bool> {
     let store = store.for_agent(agent).await?;
-    Ok(store.agent_abilities_for(agent).await?["visibility"][ABILITY] != "off")
+    let levels = store.capability_levels(agent).await?;
+    Ok(levels
+        .effective("operator")
+        .is_ok_and(|level| level.ability_enabled(ABILITY)))
 }
 /// Make agent `agent`'s Main Chat follow its Main Notes ability: on creates a Main Chat
 /// (starting from the current notes), off archives it. The caller has already authorized
@@ -87,11 +90,16 @@ pub(crate) async fn follow_ability(app: &App, agent: &str, on: bool) -> Result<(
 #[cfg(test)]
 pub(crate) async fn enable_ability_for_test(store: &Store, agent: &str) {
     let scoped = store.for_agent(agent).await.unwrap();
-    let mut value = scoped.agent_abilities_for(agent).await.unwrap();
-    let revision = value["revision"].as_u64().unwrap();
-    value["visibility"][ABILITY] = json!("on_request");
-    value["revision"] = json!(revision + 1);
-    scoped.save_agent_abilities(&value, revision).await.unwrap();
+    let levels = scoped.capability_levels(agent).await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    level.ability_exposure.insert(
+        ABILITY.into(),
+        webagent_access::capabilities::Exposure::Loaded,
+    );
+    scoped
+        .save_capability_level(agent, level, levels.revision)
+        .await
+        .unwrap();
 }
 #[cfg(test)]
 pub(crate) async fn guidance(app: &App, agent: &str, sid: &str) -> Result<Option<String>> {

@@ -548,17 +548,7 @@ async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() 
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
     // Only Base stays on, so the sent tool schemas stay small beside the folded history.
-    let mut visibility = app.store.agent_abilities().await.unwrap();
-    let revision = visibility["revision"].as_u64().unwrap();
-    for id in app.abilities.ids() {
-        if id != "base" {
-            visibility["visibility"][id] = json!("off");
-        }
-    }
-    app.store
-        .save_agent_abilities(&visibility, revision)
-        .await
-        .unwrap();
+    shrink_to_base(&app.store, "shared_default").await;
     config.tail_tokens = 100;
     config.summary_tokens = 100;
     // The 20,000-token request limit below must hold the summary reserve beside the history.
@@ -718,17 +708,7 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         // Over the ceiling: no background window, and a history past it needs a fold anyway.
         // Only Base stays on, so the sent tool schemas stay small beside a 20k-token limit.
         if over {
-            let mut visibility = app.store.agent_abilities().await.unwrap();
-            let revision = visibility["revision"].as_u64().unwrap();
-            for id in app.abilities.ids() {
-                if id != "base" {
-                    visibility["visibility"][id] = json!("off");
-                }
-            }
-            app.store
-                .save_agent_abilities(&visibility, revision)
-                .await
-                .unwrap();
+            shrink_to_base(&app.store, "shared_default").await;
         }
         let limit = over.then_some(20_000);
         standard_compaction_row(

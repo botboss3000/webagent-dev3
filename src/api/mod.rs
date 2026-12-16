@@ -473,10 +473,6 @@ pub(super) fn router(app: App) -> Router {
             put(ability_admin::member_set),
         )
         .route(
-            "/agents/{id}/abilities/{ability}/visibility",
-            put(ability_admin::visibility_set),
-        )
-        .route(
             "/agents/{id}/abilities/{ability}/skill-visibility",
             put(ability_admin::skill_set),
         )
@@ -740,10 +736,6 @@ pub(crate) fn core_tools_router() -> Router<App> {
             model_selection_api::router().merge(crate::agents_api::router()),
         )
         .route("/agents/{id}/abilities", get(ability_admin::read))
-        .route(
-            "/agents/{id}/abilities/{ability}/visibility",
-            put(ability_admin::visibility_set),
-        )
         .route(
             "/agents/{id}/abilities/{ability}/tools/{tool}/mode",
             put(ability_admin::tool_set),

@@ -619,12 +619,28 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
     let first = conversation(&app).await;
     let second = conversation(&app).await;
     let agent_uri = "/api/v3/agents/shared_default/abilities";
-    let visibility_uri = "/api/v3/agents/shared_default/abilities/codebase_admin/visibility";
+    let level_uri = "/api/v3/agents/shared_default/capability-levels/operator";
+    let baseline = app.store.capability_levels("shared_default").await.unwrap();
+    let levels_revision = baseline.revision;
+    let operator_revision = baseline.levels["operator"].revision;
     let first_uri = format!("/api/v3/sessions/{first}/abilities");
     let first_set_uri = format!("{first_uri}/codebase_admin");
     let second_uri = format!("/api/v3/sessions/{second}/abilities");
     let second_set_uri = format!("{second_uri}/codebase_admin");
-    let visible = json!({"visibility":"loaded","expected_revision":0});
+    let operator_body = |exposure: &str, expected_revision: u64, level_revision: u64| {
+        json!({
+            "expected_revision": expected_revision,
+            "level": {
+                "id": "operator",
+                "name": "Operator",
+                "revision": level_revision,
+                "ability_permissions": {},
+                "tool_permissions": {},
+                "ability_exposure": {"codebase_admin": exposure}
+            }
+        })
+    };
+    let visible = operator_body("loaded", levels_revision, operator_revision);
     let active = json!({"state":"active","expected_revision":0});
 
     assert_eq!(
@@ -637,7 +653,7 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         ability_request(
             &app,
             Method::PUT,
-            visibility_uri,
+            level_uri,
             Some(visible.clone()),
             None,
             None
@@ -651,7 +667,7 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         ability_request(
             &app,
             Method::PUT,
-            visibility_uri,
+            level_uri,
             Some(visible.clone()),
             Some(&cookie),
             None
@@ -678,7 +694,21 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         ability_request(&app, Method::GET, agent_uri, None, Some(&cookie), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(agent["revision"], 0);
-    assert_eq!(agent["abilities"][0]["visibility"], "on_request");
+    assert_eq!(agent["capability_levels"]["revision"], levels_revision);
+    let exposed = |view: &Value, id: &str| {
+        view["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ability| ability["id"] == id)
+            .map(|ability| ability["visibility"].clone())
+            .unwrap()
+    };
+    // Availability comes from manifests (Base and Task Progress loaded) and saved choices.
+    assert_eq!(exposed(&agent, "base"), "loaded");
+    assert_eq!(exposed(&agent, "task_progress"), "loaded");
+    assert_eq!(exposed(&agent, "codebase_admin"), "loaded");
+    assert_eq!(exposed(&agent, "browser_control"), "off");
     // Each row carries its declared default for the viewed level, shown read-only.
     for ability in agent["abilities"].as_array().unwrap() {
         assert!(ability["default"].is_string(), "{}", ability["id"]);
@@ -697,31 +727,81 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
     let (status, result) = ability_request(
         &app,
         Method::PUT,
-        visibility_uri,
+        level_uri,
         Some(visible.clone()),
         Some(&cookie),
         Some("ability-fixture"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["revision"], 1);
-    assert_eq!(result["visibility"]["codebase_admin"], "loaded");
+    assert_eq!(result["capability_levels"]["revision"], levels_revision + 1);
+    assert_eq!(
+        result["capability_levels"]["levels"]["operator"]["ability_exposure"]["codebase_admin"],
+        "loaded"
+    );
     let (status, same) = ability_request(
         &app,
         Method::PUT,
-        visibility_uri,
-        Some(json!({"visibility":"loaded","expected_revision":1})),
+        level_uri,
+        Some(operator_body(
+            "loaded",
+            levels_revision + 1,
+            operator_revision + 1,
+        )),
         Some(&cookie),
         Some("ability-fixture"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(same["revision"], 1);
+    assert_eq!(same["capability_levels"]["revision"], levels_revision + 2);
+    assert_eq!(
+        same["capability_levels"]["levels"]["operator"]["revision"],
+        operator_revision + 2
+    );
     assert_eq!(
         ability_request(
             &app,
             Method::PUT,
-            visibility_uri,
+            level_uri,
+            Some(operator_body(
+                "loaded",
+                levels_revision + 1,
+                operator_revision + 2
+            )),
+            Some(&cookie),
+            Some("ability-fixture")
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        ability_request(
+            &app,
+            Method::PUT,
+            level_uri,
+            Some(json!({
+                "expected_revision": levels_revision + 2,
+                "level": {
+                    "id": "member",
+                    "name": "Member",
+                    "revision": 1,
+                    "ability_permissions": {},
+                    "tool_permissions": {}
+                }
+            })),
+            Some(&cookie),
+            Some("ability-fixture")
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        ability_request(
+            &app,
+            Method::PUT,
+            level_uri,
             Some(visible),
             Some(&cookie),
             Some("ability-fixture")
@@ -734,34 +814,12 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         ability_request(
             &app,
             Method::PUT,
-            visibility_uri,
-            Some(json!({"visibility":"hidden","expected_revision":1})),
-            Some(&cookie),
-            Some("ability-fixture")
-        )
-        .await
-        .0,
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        ability_request(
-            &app,
-            Method::PUT,
-            "/api/v3/agents/shared_default/abilities/missing/visibility",
-            Some(json!({"visibility":"loaded","expected_revision":1})),
-            Some(&cookie),
-            Some("ability-fixture")
-        )
-        .await
-        .0,
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        ability_request(
-            &app,
-            Method::PUT,
-            "/api/v3/agents/missing/abilities/codebase_admin/visibility",
-            Some(json!({"visibility":"loaded","expected_revision":1})),
+            "/api/v3/agents/missing/capability-levels/operator",
+            Some(operator_body(
+                "loaded",
+                levels_revision + 2,
+                operator_revision + 2,
+            )),
             Some(&cookie),
             Some("ability-fixture")
         )
@@ -769,6 +827,10 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         .0,
         StatusCode::NOT_FOUND
     );
+    let (status, enabled) =
+        ability_request(&app, Method::GET, agent_uri, None, Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(exposed(&enabled, "codebase_admin"), "loaded");
 
     let (_, visibility, state) = ability_controls(&app, &second).await.unwrap();
     // Tools are discoverable by default: exposed once selected.
@@ -898,14 +960,25 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
     let (status, changed) = ability_request(
         &app,
         Method::PUT,
-        visibility_uri,
-        Some(json!({"visibility":"on_request","expected_revision":1})),
+        level_uri,
+        Some(operator_body(
+            "on_request",
+            levels_revision + 2,
+            operator_revision + 2,
+        )),
         Some(&cookie),
         Some("ability-fixture"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(changed["revision"], 2);
+    assert_eq!(
+        changed["capability_levels"]["revision"],
+        levels_revision + 3
+    );
+    assert_eq!(
+        changed["capability_levels"]["levels"]["operator"]["ability_exposure"]["codebase_admin"],
+        "on_request"
+    );
     let (_, visibility, second_state) = ability_controls(&app, &second).await.unwrap();
     // On request still sends every enabled tool's schema.
     assert!(app
@@ -1176,7 +1249,7 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
             .0,
         StatusCode::FORBIDDEN
     );
-    let level = json!({"id":"limited","name":"Limited","revision":1,"ability_permissions":{"codebase_admin":"auto","web_access":"auto"},"tool_permissions":{}});
+    let level = json!({"id":"limited","name":"Limited","revision":1,"ability_permissions":{},"tool_permissions":{},"ability_exposure":{"codebase_admin":"loaded","web_access":"loaded"}});
     let update = json!({"expected_revision":3,"level":level});
     let level_path = "/api/v3/agents/agent-a/capability-levels/limited";
     assert_eq!(
@@ -1238,18 +1311,18 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
             .ability_permission("codebase_admin"),
         access::Permission::Auto
     );
-    let visibility_path = format!("{path}/codebase_admin/visibility");
+    let (_, latest) = call(&app, &token, "a", "GET", path, Value::Null).await;
+    let mut operator = latest["capability_levels"]["levels"]["operator"].clone();
+    operator["ability_exposure"]["codebase_admin"] = json!("off");
+    let level_update = json!({
+        "expected_revision": latest["capability_levels"]["revision"],
+        "level": operator
+    });
+    let operator_path = "/api/v3/agents/agent-a/capability-levels/operator";
     assert_eq!(
-        call(
-            &app,
-            &token,
-            "a",
-            "PUT",
-            &visibility_path,
-            json!({"expected_revision":0,"visibility":"off"})
-        )
-        .await
-        .0,
+        call(&app, &token, "a", "PUT", operator_path, level_update)
+            .await
+            .0,
         StatusCode::OK
     );
     let (_, view) = call(&app, &token, "a", "GET", path, Value::Null).await;

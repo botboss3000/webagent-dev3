@@ -205,17 +205,7 @@ mod lifecycle_tests {
             let mut run = app.run(&id).await.unwrap();
             if compact {
                 // Only Base stays on, so the sent tool schemas stay small beside the history.
-                let mut visibility = app.store.agent_abilities().await.unwrap();
-                let revision = visibility["revision"].as_u64().unwrap();
-                for id in app.abilities.ids() {
-                    if id != "base" {
-                        visibility["visibility"][id] = json!("off");
-                    }
-                }
-                app.store
-                    .save_agent_abilities(&visibility, revision)
-                    .await
-                    .unwrap();
+                crate::runtime_tests::shrink_to_base(&app.store, "shared_default").await;
                 let mut config =
                     context_compaction::Config::read(&app.compaction_config_path).unwrap();
                 config.tail_tokens = 50;

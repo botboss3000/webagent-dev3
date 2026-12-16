@@ -246,7 +246,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/agents/{id}/abilities/{ability}/tools/{tool}/mode"),
     none("/api/v3/agents/{id}/abilities/{ability}/tools/{tool}/result-deduplication"),
     read("/api/v3/agents/{id}/abilities/{ability}/tools/{tool}/skill-content"),
-    none("/api/v3/agents/{id}/abilities/{ability}/visibility"),
     read("/api/v3/agents/{id}/abilities/effective"),
     read("/api/v3/agents/{id}/abilities"),
     none("/api/v3/agents/{id}/ability-permissions"),

@@ -293,11 +293,50 @@ pub(crate) async fn grant_fixture_levels(store: &Store, agent: &str) {
     let mut levels = store.capability_levels(agent).await.unwrap();
     for id in ["operator", "member", "visitor"] {
         let mut level = levels.levels[id].clone();
-        level.ability_permissions = [
-            ("codebase_admin".into(), crate::access::Permission::Auto),
-            ("web_access".into(), crate::access::Permission::Auto),
+        level.ability_exposure = [
+            (
+                "codebase_admin".into(),
+                crate::access::capabilities::Exposure::Loaded,
+            ),
+            (
+                "web_access".into(),
+                crate::access::capabilities::Exposure::Loaded,
+            ),
         ]
         .into();
+        levels = store
+            .save_capability_level(agent, level, levels.revision)
+            .await
+            .unwrap();
+    }
+}
+
+/// `build_work` is the Host Admin ability's tool: fixtures that drive broker calls save
+/// that ability's availability at every level, as an Operator enabling it would.
+pub(crate) async fn grant_host_admin(app: &App) {
+    let mut levels = app.store.capability_levels("shared_default").await.unwrap();
+    for id in ["operator", "member", "visitor"] {
+        let mut level = levels.levels[id].clone();
+        level.ability_exposure.insert(
+            "host_admin".into(),
+            crate::access::capabilities::Exposure::Loaded,
+        );
+        levels = app
+            .store
+            .save_capability_level("shared_default", level, levels.revision)
+            .await
+            .unwrap();
+    }
+}
+
+/// Shrink the effective tool set to Base alone: every level saves an explicit Off for all
+/// abilities, where the engine's capability decoration reads it. A raw agent-visibility
+/// off-save no longer narrows the tool set.
+pub(crate) async fn shrink_to_base(store: &Store, agent: &str) {
+    let mut levels = store.capability_levels(agent).await.unwrap();
+    for id in ["visitor", "member", "operator"] {
+        let mut level = levels.levels[id].clone();
+        level.ability_exposure = [("*".into(), crate::access::capabilities::Exposure::Off)].into();
         levels = store
             .save_capability_level(agent, level, levels.revision)
             .await
@@ -1258,35 +1297,26 @@ pub(crate) async fn live_context_default_stack_journey() {
 // Decision model or external worker; grants remain independent of discovery.
 pub(crate) async fn visibility_fixture_base_access(app: &App) {
     visibility_fixture_ability_access(app, "base").await;
-    let mut visibility = app.store.agent_abilities().await.unwrap();
-    let revision = visibility["revision"].as_u64().unwrap();
-    visibility["visibility"]["codebase_admin"] = json!("loaded");
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    level.ability_exposure.insert(
+        "codebase_admin".into(),
+        crate::access::capabilities::Exposure::Loaded,
+    );
     app.store
-        .save_agent_abilities(&visibility, revision)
+        .save_capability_level("shared_default", level, levels.revision)
         .await
         .unwrap();
 }
 /// Grant one ability to the admin on shared_default and make it and its skills visible.
 pub(crate) async fn visibility_fixture_ability_access(app: &App, id: &str) {
-    let mut level = app
-        .store
-        .live_access("admin", "shared_default")
-        .await
-        .unwrap()
-        .capability_level;
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut level = levels.levels["operator"].clone();
     level
-        .ability_permissions
-        .insert(id.into(), access::Permission::Auto);
+        .ability_exposure
+        .insert(id.into(), crate::access::capabilities::Exposure::Loaded);
     app.store
-        .save_capability_level(
-            "shared_default",
-            level,
-            app.store
-                .capability_levels("shared_default")
-                .await
-                .unwrap()
-                .revision,
-        )
+        .save_capability_level("shared_default", level, levels.revision)
         .await
         .unwrap();
     let mut visibility = app.store.agent_abilities().await.unwrap();
@@ -1378,25 +1408,7 @@ pub(crate) async fn late_single_tool_case(name: &str, action: &str, mutation: &s
     activate_codebase(&app, &sid).await;
     if name == "build_work" {
         set_tool_permission(&app, "build_work", access::Permission::Auto).await;
-        let revision = app
-            .store
-            .capability_levels("shared_default")
-            .await
-            .unwrap()
-            .revision;
-        let mut level = app
-            .store
-            .live_access("admin", "shared_default")
-            .await
-            .unwrap()
-            .capability_level;
-        level
-            .ability_permissions
-            .insert("codebase_admin".into(), access::Permission::Auto);
-        app.store
-            .save_capability_level("shared_default", level, revision)
-            .await
-            .unwrap();
+        grant_host_admin(&app).await;
     }
     let id = queued(&app, &sid).await;
     let args = if name == "build_work" {

@@ -34,10 +34,11 @@ existing non-owner Main Chat sessions are kept, not archived.
 On/off is the Main Notes ability (Abilities > Core, `abilities/Core/main_notes`), which
 owns `main_notes_read`/`main_notes_write`. Off removes the notes and their guidance from
 every session's context (`main_chat::ability_on`), hides the tools and archives Main Chat;
-on creates a new Main Chat from the current notes (`main_chat::follow_ability`, called by
-the ability visibility route and when a manager reads the settings). The ability is off
-until saved on (`controls::DEFAULT_OFF`); its tools then follow their own modes. The
-stored `enabled` setting follows the ability. The Main Chat settings panel
+on creates a new Main Chat from the current notes (`main_chat::follow_ability`, called when
+the Operator capability level's availability for Main Notes changes and when a manager
+reads the settings). Its manifest declares no `default_policy`, so it starts off; enabling
+it saves the Operator level's `ability_exposure`, and its tools then follow their own
+modes. The stored `enabled` setting follows the ability. The Main Chat settings panel
 (`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
 
 GET/PUT `/api/v3/main-chat` reads or changes account-wide `enabled`, `chat_name`,

@@ -293,20 +293,29 @@ class Harness:
         status, _, _ = self.owner.request("GET", "/api/v3/admin/access/tiers", statuses=(403,))
         self.check("ordinary owner cannot edit installation tier ceiling", status == 403)
         latest = self.owner.get("/api/v3/agents/" + agent + "/abilities")
-        denied = {"id": "api_acceptance_denied", "name": "API acceptance denied", "revision": latest["capability_levels"]["levels"].get("api_acceptance_denied", {}).get("revision", 1), "ability_permissions": {a: "deny" for a in ABILITIES}, "tool_permissions": {}}
+        denied = {"id": "api_acceptance_denied", "name": "API acceptance denied", "revision": latest["capability_levels"]["levels"].get("api_acceptance_denied", {}).get("revision", 1), "ability_permissions": {}, "tool_permissions": {}, "ability_exposure": {a: "off" for a in ABILITIES}}
         self.owner.put("/api/v3/agents/" + agent + "/capability-levels/api_acceptance_denied", {"expected_revision": latest["capability_levels"]["revision"], "level": denied})
         preview = self.owner.get("/api/v3/agents/" + agent + "/abilities/effective?level_id=api_acceptance_denied")
         self.check("denied level effective preview has no usable Administrator ability", not any(a["id"] in ABILITIES and a.get("available") for a in preview["abilities"]))
         latest = self.owner.get("/api/v3/agents/" + agent + "/abilities")
-        prior = latest.get("visibility", {}).get("remote_tunnel", "discoverable")
-        self.owner.put("/api/v3/agents/" + agent + "/abilities/remote_tunnel/visibility", {"expected_revision": latest["revision"], "visibility": "off"})
+        level_id = latest["capability_level_id"]
+        current_level = copy.deepcopy(latest["capability_levels"]["levels"][level_id])
+        prior_exposure = current_level.get("ability_exposure", {}).get("remote_tunnel")
+        disabled_level = copy.deepcopy(current_level)
+        disabled_level.setdefault("ability_exposure", {})["remote_tunnel"] = "off"
+        self.owner.put("/api/v3/agents/" + agent + "/capability-levels/" + level_id, {"expected_revision": latest["capability_levels"]["revision"], "level": disabled_level})
         try:
             disabled_sid = self.owner.post("/api/v3/sessions", {"client_request_id": "admin-api-disabled-" + secrets.token_hex(8), "title": "Disabled ability API acceptance", "agent_id": agent})["id"]
             disabled = self.owner.get("/api/v3/sessions/" + disabled_sid + "/abilities")["abilities"]
             self.check("agent disabled ability withdrawn from discovery", not any(a["id"] == "remote_tunnel" for a in disabled))
         finally:
             current = self.owner.get("/api/v3/agents/" + agent + "/abilities")
-            self.owner.put("/api/v3/agents/" + agent + "/abilities/remote_tunnel/visibility", {"expected_revision": current["revision"], "visibility": prior})
+            restored = copy.deepcopy(current["capability_levels"]["levels"][level_id])
+            if prior_exposure is None:
+                restored.get("ability_exposure", {}).pop("remote_tunnel", None)
+            else:
+                restored.setdefault("ability_exposure", {})["remote_tunnel"] = prior_exposure
+            self.owner.put("/api/v3/agents/" + agent + "/capability-levels/" + level_id, {"expected_revision": current["capability_levels"]["revision"], "level": restored})
         sid = self.session(self.owner, agent, {"terminal_control"})
         opened = self.run("persistent_terminal_open", self.owner, sid, "Call terminal_open with {\"command\": \"printf READY; sleep 120\"} then terminal_read until READY. Leave this terminal running; report terminal_running=true only when actual read says running=true.", {"terminal_open", "terminal_read"})
         self.check("API-created terminal persists beyond its completed run", opened.get("terminal_running") is True)

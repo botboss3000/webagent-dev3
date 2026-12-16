@@ -645,18 +645,34 @@ async fn ability_changes_keep_waiting_approvals_open_for_both_scopes() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
     let cookie = ability_auth(&app).await;
-    let agent_uri = "/api/v3/agents/shared_default/abilities/codebase_admin/visibility";
+    let level_uri = "/api/v3/agents/shared_default/capability-levels/operator";
     let session_uri = format!("/api/v3/sessions/{sid}/abilities/codebase_admin");
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut operator = levels.levels["operator"].clone();
+    operator.ability_exposure.insert(
+        "codebase_admin".into(),
+        crate::access::capabilities::Exposure::OnRequest,
+    );
     let (status, _) = ability_request(
         &app,
         Method::PUT,
-        agent_uri,
-        Some(json!({"visibility":"loaded","expected_revision":0})),
+        level_uri,
+        Some(json!({
+            "expected_revision": levels.revision,
+            "level": serde_json::to_value(&operator).unwrap(),
+        })),
         Some(&cookie),
         Some("ability-fixture"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let (mode_revision, visibility, state) = ability_controls(&app, &sid).await.unwrap();
+    let old_access = app
+        .store
+        .live_access("admin", "shared_default")
+        .await
+        .unwrap()
+        .revision;
     let rid = queued(&app, &sid).await;
     let args = json!({"path":"notes.txt","content":"test"});
     let mut run = app.run(&rid).await.unwrap();
@@ -666,19 +682,37 @@ async fn ability_changes_keep_waiting_approvals_open_for_both_scopes() {
         "name":"file_write","arguments":args.to_string()}]);
     run["pending"] = json!({"id":"old-visibility-approval","name":"file_write",
         "arguments":args,"call_id":"test-call","digest":digest(&args),
-        "mode_revision":0,"visibility_revision":1,
-        "ability_state_revision":0,"state":"waiting","decision":null});
+        "access_revision":old_access,"mode_revision":mode_revision,
+        "visibility_revision":visibility["revision"],
+        "ability_state_revision":state["revision"],"state":"waiting","decision":null});
     app.save(&mut run).await.unwrap();
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut operator = levels.levels["operator"].clone();
+    operator.ability_exposure.insert(
+        "codebase_admin".into(),
+        crate::access::capabilities::Exposure::Loaded,
+    );
     let (status, _) = ability_request(
         &app,
         Method::PUT,
-        agent_uri,
-        Some(json!({"visibility":"on_request","expected_revision":1})),
+        level_uri,
+        Some(json!({
+            "expected_revision": levels.revision,
+            "level": serde_json::to_value(&operator).unwrap(),
+        })),
         Some(&cookie),
         Some("ability-fixture"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let new_access = app
+        .store
+        .live_access("admin", "shared_default")
+        .await
+        .unwrap()
+        .revision;
+    assert_eq!(new_access.agent, old_access.agent + 1);
+    assert_eq!(new_access.capability_level, old_access.capability_level + 1);
     assert_eq!(app.run(&rid).await.unwrap()["status"], "waiting_approval");
     let _accepted = approval(
         State(app.clone()),
@@ -688,7 +722,11 @@ async fn ability_changes_keep_waiting_approvals_open_for_both_scopes() {
     .await
     .expect("an approval given after a settings change is accepted");
     let approved = app.run(&rid).await.unwrap();
-    assert_eq!(approved["pending"]["visibility_revision"], 2, "{approved}");
+    assert_eq!(
+        approved["pending"]["access_revision"],
+        serde_json::to_value(&new_access).unwrap(),
+        "{approved}"
+    );
 
     let (status, _) = ability_request(
         &app,
@@ -790,7 +828,6 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
     let message_path = format!("/api/v3/sessions/{sid}/messages");
     // Models follow the agent owner's tier (here the administrator's), not the caller's: the
     // refused side is `plus_tier_tests::the_owners_tier_decides_which_models_run_on_its_agent…`.
-    let granted_model = app.selection().await.unwrap().model;
     let response = router(app.clone())
         .oneshot(request(
             &admin_token,
