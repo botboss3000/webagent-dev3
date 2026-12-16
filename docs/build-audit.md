@@ -20,7 +20,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3–8.5 Planned |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4–8.5 Planned |
 
 ## Roles
 
@@ -89,12 +89,26 @@ in the release note); normal and high hold.
 
 ## Audit cards
 
-An audit card is a distinct card type in the builder session, visibly from the auditor
-and tied to one criterion, with one to four choices plus free text. Cards are batched per
-stage and also send a push notification. The builder sees only the outcome (amended
-intent or proceed) and which criteria are held, never the question wording. If the user
-does not answer, low tier proceeds on its best guess with the gap flagged in the release
-notes; normal and high hold deploy. Silence on `pass` sends nothing.
+An audit card is a distinct card type in the builder chat, visibly from the auditor
+and tied to one criterion, with one to four choices plus free text. The app watcher
+(`crates/modules/administration/host/api/audit_watch.rs`) polls the broker every five
+seconds and writes each open card once into its builder session as an `audit_card`
+component; the open chat receives the raised `component_revision` on its session
+stream and reloads its snapshot. The card's answer travels back through the broker:
+the app checks the choice is one of the displayed options (or free text of at most
+2000 characters), sends `answer_card` as the signed-in user, and settles the card
+without posting a chat message. The builder sees only the outcome (amended intent or
+proceed) and which criteria are held, never the question wording.
+
+Stage cards decide how to continue after the fix-round limit: `Proceed on best guess`
+moves the audit to `prebuild_passed` (pre-build) or `complete` (post-build) once no
+other card is open, and `Stop this change` stops it. Amendment cards approve or reject
+a change to the frozen intent. While any card is open the deploy gate holds
+deployment. If the user does not answer, the low tier expires the card after its
+timeout (900 seconds): a stage card proceeds on its best guess with the gap recorded
+on the audit (`gaps` in the snapshot), and an amendment card rejects the change and
+keeps the frozen intent; normal and high keep holding. Silence on `pass` sends
+nothing.
 
 The broker records the card's question, choices, stage, criterion and answer durably. The
 builder-facing snapshot omits auditor text.
@@ -374,10 +388,28 @@ the shadow controls. Launches time out by tier policy: `low` passes, `normal` an
 Tests: `tests/test_build_audit_wiring.py` (assignments, intent criteria, auditor
 message, launch queue, deploy gate and the host `v3_build_audit` actions).
 
-### 8.3–8.5 Audit cards, feedback and the live run — Planned
+### 8.3 Audit cards — Current
 
-Audit cards in the builder chat, grouped `audit-feedback` Issues and the live low-tier
-docs run are planned.
+The `v3_build_audit` broker action `pending` also returns every open card with its
+owner, and `answer_card` records the owning builder's (or an administrator's) answer
+and advances the audit. The app watcher delivers each card once into its builder
+session as an `audit_card` chat component; the open chat receives the raised
+`component_revision` on its session stream and reloads the snapshot. The card stays
+read-only after the answer; the builder receives only the outcome as a note with its
+next message and sees held criteria in the snapshot, never the auditor's wording.
+
+Tests: `tests/test_build_audit.py` (card delivery state, proceed/stop, low-tier
+silence and gap, normal-tier hold), `tests/test_build_audit_wiring.py` (`pending` cards
+and `answer_card` ownership), `crates/modules/administration/host/api/audit_watch.rs`
+(card spec and id rules) and `crates/modules/chat/host/api/panel_answer.rs` (answer
+validation). The chat draws the card in `web/chat/panels/panels.js` with its choices and
+a "Something else…" free-text row and no Dismiss button; the server refuses to dismiss an
+audit card.
+
+### 8.4–8.5 Feedback and the live run — Planned
+
+Grouped `audit-feedback` Issues with `link_feedback` and the live low-tier docs run
+are planned.
 
 ## End-to-end demo audit
 

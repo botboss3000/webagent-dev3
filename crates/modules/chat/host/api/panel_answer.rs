@@ -132,6 +132,10 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
     if panel["revision"].as_u64() != Some(revision) {
         return Err(conflict("Panel changed; reload it before answering"));
     }
+    #[cfg(all(unix, feature = "administrator"))]
+    if card["type"] == "audit_card" {
+        return answer_audit_card(&app, &sid, &cid, card, &body["answer"]).await;
+    }
     let text = webagent_native_tools::task::answer_text(card, &body["answer"])
         .map_err(|error| bad(&error.to_string()))?;
     let mut message = json!({"text":text,"client_message_id":request_id,
@@ -145,6 +149,58 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
         .base_component_changed(&sid, &cid, revision + 1)
         .await;
     Ok(sent)
+}
+
+/// Longest free-text answer to an audit card, in characters (the broker's own limit).
+#[cfg(all(unix, feature = "administrator"))]
+const MAX_AUDIT_TEXT: usize = 2000;
+
+/// Checks an audit card answer: `{choice, text}` with the choice one of the displayed ones
+/// (or absent) and at most [`MAX_AUDIT_TEXT`] characters of text, at least one given.
+#[cfg(all(unix, feature = "administrator"))]
+fn audit_answer(card: &Value, answer: &Value) -> std::result::Result<Value, ApiError> {
+    only_fields(answer, &["choice", "text"])?;
+    let choice = &answer["choice"];
+    let text = answer["text"].as_str().unwrap_or("");
+    if !(answer["text"].is_null() || answer["text"].is_string()) {
+        return Err(bad("text must be a string"));
+    }
+    if !choice.is_null()
+        && !card["data"]["choices"]
+            .as_array()
+            .is_some_and(|choices| choices.contains(choice))
+    {
+        return Err(bad("Choose one of the displayed options"));
+    }
+    if text.chars().count() > MAX_AUDIT_TEXT {
+        return Err(bad("Answer text must be 2000 characters or fewer"));
+    }
+    if choice.is_null() && text.trim().is_empty() {
+        return Err(bad("Choose an option or write an answer"));
+    }
+    Ok(json!({"choice": choice, "text": text}))
+}
+
+/// Answers an audit card through the build broker and settles it without a chat message;
+/// the builder reads only the outcome with its next message.
+#[cfg(all(unix, feature = "administrator"))]
+async fn answer_audit_card(
+    app: &App,
+    sid: &str,
+    cid: &str,
+    card: &Value,
+    answer: &Value,
+) -> Answer {
+    let answer = audit_answer(card, answer)?;
+    let output = crate::api::audit_watch::answer_card(app, sid, card, &answer)
+        .await
+        .map_err(|error| conflict(&error.to_string()))?;
+    let note = crate::api::audit_watch::answer_note(&output);
+    app.store
+        .base_component_settle(sid, cid, &answer, &note)
+        .await
+        .map_err(|error| bad(&error.to_string()))?;
+    Ok((StatusCode::OK, Json(json!({"status":"answered"}))))
 }
 
 /// `POST /sessions/{id}/compact`: fold the oldest history now and keep the agent's tail. With
@@ -284,6 +340,21 @@ mod tests {
                 .await
                 .is_err());
         }
+    }
+
+    /// An audit card answer is one displayed choice or bounded free text, never neither.
+    #[cfg(all(unix, feature = "administrator"))]
+    #[test]
+    fn an_audit_card_answer_is_checked_against_the_card() {
+        let card = json!({"type":"audit_card","data":{"choices":["Proceed on best guess","Stop this change"]}});
+        let ok = audit_answer(&card, &json!({"choice":"Stop this change"})).unwrap();
+        assert_eq!(ok, json!({"choice":"Stop this change","text":""}));
+        assert!(audit_answer(&card, &json!({"text":"Keep the old wording"})).is_ok());
+        assert!(audit_answer(&card, &json!({"choice":"Something else"})).is_err());
+        assert!(audit_answer(&card, &json!({"text":"  "})).is_err());
+        assert!(audit_answer(&card, &json!({"text":"x".repeat(2001)})).is_err());
+        assert!(audit_answer(&card, &json!({"choice":"Stop this change","extra":1})).is_err());
+        assert!(audit_answer(&card, &json!({"text":7})).is_err());
     }
 
     /// A dismissal sends nothing; the agent reads it with the next message, once.

@@ -1,7 +1,7 @@
 #![cfg(all(unix, feature = "administrator"))]
-//! App-side build-audit bridge: starts the auditor chats the build broker asks for and
-//! acknowledges them with the agent's model. The broker records verdicts through the audit
-//! tools themselves; this watch only launches sessions.
+//! App-side build-audit bridge: starts the auditor chats the build broker asks for,
+//! acknowledges them with the agent's model and delivers open audit cards into builder
+//! chats. The broker records verdicts through the audit tools themselves.
 use crate::tools::administrator::Host;
 use crate::{App, State};
 use axum::Json;
@@ -43,7 +43,163 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             tracing::error!(%error, "Build audit launch deferred");
         }
     }
+    for card in page["cards"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = deliver_card(app, &card).await {
+            // The card stays open on the broker; the next poll retries its delivery.
+            tracing::error!(%error, "Build audit card delivery deferred");
+        }
+    }
     Ok(())
+}
+
+/// Delivers one open audit card into its builder chat as a server-built `audit_card`
+/// component; a card whose delivery fails stays in the broker's list and is retried.
+async fn deliver_card(app: &App, card: &Value) -> anyhow::Result<()> {
+    let id = card["id"].as_str().unwrap_or_default().to_owned();
+    let sid = card["session_id"].as_str().unwrap_or_default().to_owned();
+    let owner = card["user_id"].as_str().unwrap_or_default();
+    if !component_id(&id) || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Build audit card is missing its session or owner");
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    if builder.store.base_component(&sid, &id).await?.is_some() {
+        return Ok(());
+    }
+    let (_, after_seq) = builder.store.chat_snapshot(&sid).await?;
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    let document = json!({
+        "schema_version": 1, "revision": 1, "kind": "component", "id": &id,
+        "session_id": &sid, "updated_by_run": "audit", "created_at": created_at,
+        "after_seq": after_seq, "origin": {"run_id": null, "call_id": null},
+        "artifact": card_spec(card),
+    });
+    builder
+        .store
+        .put(&format!("base_component:{sid}:{id}"), &document)
+        .await?;
+    builder.store.base_component_changed(&sid, &id, 1).await?;
+    Ok(())
+}
+
+/// Sends one audit card's answer to the build broker as the signed-in user and returns
+/// the broker's `{card, audit}` outcome.
+pub(crate) async fn answer_card(
+    app: &App,
+    sid: &str,
+    card: &Value,
+    answer: &Value,
+) -> anyhow::Result<Value> {
+    let request = answer_request(card, answer)?;
+    let user = app.store.current_user_id();
+    let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
+    let identity = webagent_administration_host::trusted(user, sid, &fingerprint, false);
+    let response = crate::tools::execute_host_trusted(
+        "v3_build_audit",
+        &request,
+        sid,
+        &app.build_socket,
+        Some(identity),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await?;
+    if response["status"] != "success" {
+        anyhow::bail!(
+            "Broker refused the audit card answer: {}",
+            response["output"].as_str().unwrap_or("unknown refusal")
+        );
+    }
+    Ok(response["output"].clone())
+}
+
+/// The broker request carrying one audit card's answer, refused when the card does not
+/// answer through the build audit broker.
+fn answer_request(card: &Value, answer: &Value) -> anyhow::Result<Value> {
+    let action = &card["server_action"];
+    let card_id = action["card_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Audit card has no card id"))?;
+    if action["tool"] != "v3_build_audit" || action["action"] != "answer_card" {
+        anyhow::bail!("Audit card does not answer through the build audit broker");
+    }
+    Ok(json!({"action": "answer_card", "card_id": card_id, "answer": answer}))
+}
+
+/// The note the builder reads with its next message after an audit card is answered:
+/// the outcome and which criteria are still held, never the auditor's question.
+pub(crate) fn answer_note(output: &Value) -> String {
+    let outcome = &output["card"]["outcome"];
+    let chosen = outcome["choice"]
+        .as_str()
+        .filter(|choice| !choice.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            outcome["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "answered".to_owned());
+    let state = output["audit"]["state"].as_str().unwrap_or("unknown");
+    let held: Vec<&str> = output["audit"]["held_criteria"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let held = if held.is_empty() {
+        "none".to_owned()
+    } else {
+        held.join(", ")
+    };
+    format!("[Audit card answered: {chosen}. Build audit state: {state}. Held criteria: {held}.]")
+}
+
+/// Whether `id` fits a chat component id.
+fn component_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether `sid` fits a session id.
+fn session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 128
+        && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The chat component for one audit card: visibly from the auditor, tied to one criterion,
+/// one to four choices plus free text, and answered back through the broker.
+fn card_spec(card: &Value) -> Value {
+    let id = card["id"].as_str().unwrap_or_default();
+    let criterion = card["criterion"].as_str().unwrap_or_default();
+    let choices: Vec<Value> = card["choices"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|choice| choice.is_string())
+                .take(4)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "id": id,
+        "type": "audit_card",
+        "title": format!("Audit card — {criterion}"),
+        "placement": "inline",
+        "authority": "user_reply",
+        "data": {"from": "auditor", "audit_id": card["audit_id"], "criterion": criterion,
+            "stage": card["stage"], "prompt": card["question"], "choices": choices},
+        "server_action": {"tool": "v3_build_audit", "action": "answer_card", "card_id": id},
+        "lifecycle": {},
+    })
 }
 
 /// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
@@ -128,7 +284,30 @@ fn model_family(model: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::model_family;
+    use super::{card_spec, component_id, model_family, session_id};
+    use serde_json::json;
+
+    #[test]
+    fn an_audit_card_spec_is_from_the_auditor_and_answers_through_the_broker() {
+        let card = json!({"id":"card-abc123","audit_id":"audit-1","session_id":"s-1",
+            "criterion":"guide","stage":"pre",
+            "question":"Maximum fix rounds reached; decide how to continue.",
+            "choices":["Proceed on best guess","Stop this change"]});
+        let spec = card_spec(&card);
+        assert_eq!(spec["id"], "card-abc123");
+        assert_eq!(spec["type"], "audit_card");
+        assert_eq!(spec["authority"], "user_reply");
+        assert_eq!(spec["title"], "Audit card — guide");
+        assert_eq!(spec["data"]["from"], "auditor");
+        assert_eq!(spec["data"]["criterion"], "guide");
+        assert_eq!(spec["data"]["prompt"], card["question"]);
+        assert_eq!(spec["data"]["choices"], card["choices"]);
+        assert_eq!(spec["server_action"]["tool"], "v3_build_audit");
+        assert_eq!(spec["server_action"]["action"], "answer_card");
+        assert_eq!(spec["server_action"]["card_id"], "card-abc123");
+        assert!(component_id("card-abc123") && !component_id("bad id") && !component_id(""));
+        assert!(session_id("s-1") && !session_id("s 1") && !session_id(""));
+    }
 
     #[test]
     fn model_family_uses_the_first_word_of_the_short_model_name() {

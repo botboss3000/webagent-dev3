@@ -267,6 +267,10 @@ impl Store {
         if document["session_id"] != sid || card["authority"] != "user_reply" {
             return Err(anyhow!("Only choice and form panels can be dismissed"));
         }
+        // An audit card holds the build until it is answered; dismissing it would hide the hold.
+        if answer.is_null() && card["type"] == "audit_card" {
+            return Err(anyhow!("Audit cards are answered, not dismissed"));
+        }
         if card["type"] == "choice"
             && !answer.is_null()
             && !card["data"]["options"]
