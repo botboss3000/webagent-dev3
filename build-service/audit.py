@@ -1168,6 +1168,16 @@ class AuditStore:
                 "decision": "cancel", "deploy": False, "cancel_job": True,
                 "reason": "pre-build audit stopped the change before deployment",
             }
+        if state == "revising" and self.db.execute(
+            "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' "
+            "AND status IN ('pending','launched') LIMIT 1", (audit_id,)
+        ).fetchone() is not None:
+            # A re-audit is running (changed inputs or a fix round): wait for its verdict
+            # instead of failing the job as if the auditor had already asked for changes.
+            return {
+                "decision": "hold", "deploy": False, "cancel_job": False,
+                "reason": "pre-build auditor is reviewing the latest inputs; deployment held",
+            }
         if state == "revising":
             return {
                 "decision": "revise", "deploy": False, "cancel_job": False,

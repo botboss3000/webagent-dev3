@@ -146,6 +146,16 @@ class StateMachineTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "not passed"):
             self.store.before_deploy(self.aid)
 
+    def test_gate_holds_while_a_reaudit_runs_and_revises_after_its_verdict(self):
+        self.intent()
+        self.store.start_build(self.aid, "a" * 64)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.assertTrue(self.store.bind_inputs(self.aid, "b" * 64))
+        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "brief")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
+        self.store.finish_launches(self.aid, "prebuild", "finished")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise")
+
     def test_finding_must_name_a_frozen_criterion(self):
         self.intent()
         with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
