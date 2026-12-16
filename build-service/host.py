@@ -8316,15 +8316,16 @@ class Broker:
                 expired = self.audit.sweep_timeouts()
                 launches = self.audit.pending_launches()
                 cards = self.audit.open_cards()
+                feedback = self.audit.pending_feedback()
             except OSError:
-                return {"launches": [], "expired": [], "cards": []}
+                return {"launches": [], "expired": [], "cards": [], "feedback": []}
             owners = {}
             for item in self.work.values():
                 if item.get("audit_id") and item.get("user_id"):
                     owners.setdefault(item["audit_id"], item["user_id"])
             for card in cards:
                 card["user_id"] = owners.get(card["audit_id"])
-            return {"launches": launches, "expired": expired, "cards": cards}
+            return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
                 raise ValueError("snapshot takes audit_id or task_id")
@@ -8370,6 +8371,10 @@ class Broker:
             )
             self._audit_advance(launch["audit_id"])
             return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "feedback_filed":
+            if set(args) - {"action", "occurrence_id", "issue_entry"}:
+                raise ValueError("feedback_filed takes occurrence_id and issue_entry")
+            return {"feedback": self.audit.feedback_filed(args.get("occurrence_id"), args.get("issue_entry"))}
         if action == "verdict":
             if set(args) - {"action", "session_id", "verdict", "findings"}:
                 raise ValueError("verdict takes session_id, verdict and findings")
@@ -8381,6 +8386,12 @@ class Broker:
                 args.get("verdict"), args.get("findings"),
             )
             self.audit.finish_launches(launch["audit_id"], launch["role"], "finished")
+            try:
+                # Findings that name a root cause become grouped audit-feedback Issues, filed by
+                # the app watcher from `pending`.
+                self.audit.record_verdict_feedback(launch["audit_id"], result.get("findings") or [])
+            except Exception as error:
+                broker_log("audit feedback grouping failed: " + type(error).__name__)
             snap = self.audit.snapshot(launch["audit_id"])
             try:
                 self.audit.record_shadow(

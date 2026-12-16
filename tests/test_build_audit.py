@@ -725,6 +725,46 @@ class FeedbackTests(unittest.TestCase):
         self.store.close()
         self.temp.cleanup()
 
+    def test_verdict_findings_with_a_cause_queue_one_issue_then_occurrences(self):
+        findings = [
+            {"criterion": "guide", "verdict": "not met", "evidence": "no template",
+             "required_change": "add it", "cause": "missing guidance", "area": "docs"},
+        ]
+        result = self.store.record_verdict(self.aid, "pre", "auditor", "revise", findings)
+        self.assertEqual(result["findings"][0]["cause"], "missing guidance")
+        self.store.record_verdict_feedback(self.aid, result["findings"])
+        self.store.record_verdict_feedback(self.aid, result["findings"])
+        pending = self.store.pending_feedback()
+        # The second occurrence waits until the first has filed the Issue.
+        self.assertEqual([item["issue_request"]["action"] for item in pending], ["submit"])
+        self.assertEqual(pending[0]["issue_request"]["error_signature"],
+                         "audit-feedback:missing guidance:docs")
+        self.assertEqual(pending[0]["labels"], ["audit-feedback"])
+        self.store.feedback_filed(pending[0]["occurrence_id"], 41)
+        again = self.store.pending_feedback()
+        self.assertEqual([(item["issue_request"]["action"], item["issue_request"]["entry"])
+                          for item in again], [("occurrence", 41)])
+        self.store.feedback_filed(again[0]["occurrence_id"], 41)
+        self.assertEqual(self.store.pending_feedback(), [])
+        self.assertEqual(self.store.feedback()[0]["issue_entry"], 41)
+
+    def test_met_findings_and_findings_without_a_cause_file_nothing(self):
+        findings = [{"criterion": "guide", "verdict": "met", "evidence": "fine",
+                     "cause": "auditor false positive", "area": "docs"},
+                    {"criterion": "guide", "verdict": "partly", "evidence": "half"}]
+        result = self.store.record_verdict(self.aid, "pre", "auditor", "pass", findings)
+        self.assertEqual(self.store.record_verdict_feedback(self.aid, result["findings"]), [])
+        self.assertEqual(self.store.pending_feedback(), [])
+
+    def test_a_finding_cause_must_be_known_and_carry_an_area(self):
+        bad = [{"criterion": "guide", "verdict": "not met", "evidence": "x", "cause": "bad luck",
+                "area": "docs"}]
+        with self.assertRaisesRegex(audit.AuditError, "finding cause"):
+            self.store.record_verdict(self.aid, "pre", "auditor", "stop", bad)
+        bad[0].update(cause="missing guidance", area=" ")
+        with self.assertRaisesRegex(audit.AuditError, "needs an area"):
+            self.store.record_verdict(self.aid, "pre", "auditor", "stop", bad)
+
     def test_one_grouped_issue_per_cause_and_area_adds_occurrences(self):
         first = self.store.record_audit_feedback(
             self.aid, "guide", "missing guidance", "docs", "no template"

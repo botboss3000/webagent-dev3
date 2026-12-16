@@ -188,10 +188,18 @@ def _validate_findings(findings, criteria):
             raise AuditError("required_change must be text")
         if not isinstance(user_input, bool):
             raise AuditError("user_input_needed must be a boolean")
-        output.append({
+        row = {
             "criterion": criterion, "verdict": status, "evidence": evidence.strip(),
             "required_change": change.strip(), "user_input_needed": user_input,
-        })
+        }
+        cause, area = item.get("cause"), item.get("area")
+        if cause is not None or area is not None:
+            if cause not in FEEDBACK_CAUSES:
+                raise AuditError("finding cause must be one of: " + ", ".join(FEEDBACK_CAUSES))
+            if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
+                raise AuditError("a finding with a cause needs an area of 1-120 characters")
+            row["cause"], row["area"] = cause, area.strip()
+        output.append(row)
     return output
 
 
@@ -938,7 +946,8 @@ class AuditStore:
             self.open_card(audit_id, cid, card_stage,
                            "Maximum fix rounds reached; decide how to continue.",
                            ["Proceed on best guess", "Stop this change"])
-        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards}
+        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards,
+                "findings": checked}
 
     def record_timeout(self, audit_id, stage, auditor):
         """Apply the auditor timeout policy: low tier passes, normal and high hold for the user."""
@@ -1226,6 +1235,72 @@ class AuditStore:
                 (issue_entry, _now(), feedback_id),
             )
         return self.feedback_item(feedback_id)
+
+    def record_verdict_feedback(self, audit_id, findings):
+        """Group every finding that names a root cause (all but `met`) into audit feedback."""
+        recorded = []
+        for item in findings:
+            if item.get("cause") and item.get("verdict") != "met":
+                recorded.append(self.record_audit_feedback(
+                    audit_id, item["criterion"], item["cause"], item["area"],
+                    item.get("evidence", "")[:2000],
+                ))
+        return recorded
+
+    def pending_feedback(self):
+        """Feedback the app still has to file: one Issue per unlinked record (from its first
+        occurrence) and one Issue occurrence for each later occurrence once the record is linked."""
+        rows = self.db.execute(
+            "SELECT o.id AS occurrence_id, o.note, o.created_at, f.* FROM feedback_occurrences o "
+            "JOIN feedback f ON f.id=o.feedback_id "
+            "LEFT JOIN feedback_deliveries d ON d.occurrence_id=o.id "
+            "WHERE d.occurrence_id IS NULL ORDER BY o.created_at,o.id"
+        ).fetchall()
+        pending, submitting = [], set()
+        for row in rows:
+            signature = "audit-feedback:" + row["cause"] + ":" + row["area"]
+            if row["issue_entry"]:
+                request = {
+                    "action": "occurrence", "entry": row["issue_entry"],
+                    "note": (row["cause"] + " / " + row["area"]
+                             + (": " + row["note"] if row["note"] else ""))[:2000],
+                    "error_signature": signature,
+                }
+            elif row["id"] in submitting:
+                continue  # later occurrences wait until the first one has filed the Issue
+            else:
+                submitting.add(row["id"])
+                request = {
+                    "action": "submit", "kind": "improvement", "feature": row["area"],
+                    "title": row["title"],
+                    "proposed_change": "Fix the recurring audit root cause '" + row["cause"]
+                                       + "' in " + row["area"] + ".",
+                    "benefit": "A finding with root cause '" + row["cause"] + "' in "
+                               + row["area"] + " stops recurring.",
+                    "error_signature": signature,
+                }
+            pending.append({
+                "feedback_id": row["id"], "occurrence_id": row["occurrence_id"],
+                "labels": [FEEDBACK_LABEL], "issue_request": request,
+            })
+        return pending
+
+    def feedback_filed(self, occurrence_id, issue_entry):
+        """The app filed one pending occurrence as Issue entry `issue_entry`: link the record
+        on its first filing and mark the occurrence delivered."""
+        row = self._row("feedback_occurrences", "id", occurrence_id)
+        if row is None:
+            raise AuditError("unknown audit feedback occurrence")
+        if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
+            raise AuditError("issue_entry must be a positive tracker entry number")
+        if not self.feedback_item(row["feedback_id"])["issue_entry"]:
+            self.link_feedback(row["feedback_id"], issue_entry)
+        with self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO feedback_deliveries(occurrence_id,issue_entry,delivered_at) "
+                "VALUES(?,?,?)", (occurrence_id, issue_entry, _now()),
+            )
+        return self.feedback_item(row["feedback_id"])
 
     def feedback_item(self, feedback_id):
         row = self._row("feedback", "id", feedback_id)
@@ -1754,6 +1829,11 @@ CREATE TABLE IF NOT EXISTS feedback_occurrences (
   criterion TEXT NOT NULL,
   note TEXT NOT NULL,
   created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback_deliveries (
+  occurrence_id TEXT PRIMARY KEY REFERENCES feedback_occurrences(id),
+  issue_entry INTEGER NOT NULL,
+  delivered_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS accuracy (
   id TEXT PRIMARY KEY,

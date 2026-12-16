@@ -351,6 +351,18 @@ class HostAuditRequestTests(unittest.TestCase):
             self.call({"action": "answer_card", "card_id": card["id"],
                        "answer": {"text": "again"}, "extra": 1})
 
+    def test_pending_lists_feedback_and_feedback_filed_links_the_issue(self):
+        self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "docs", "no template")
+        page = self.call({"action": "pending"})
+        self.assertEqual([item["issue_request"]["action"] for item in page["feedback"]], ["submit"])
+        filed = self.call({"action": "feedback_filed",
+                           "occurrence_id": page["feedback"][0]["occurrence_id"], "issue_entry": 7})
+        self.assertEqual(filed["feedback"]["issue_entry"], 7)
+        self.assertEqual(self.call({"action": "pending"})["feedback"], [])
+        with self.assertRaisesRegex(PermissionError, "Administrator build audit action required"):
+            self.call({"action": "feedback_filed", "occurrence_id": "x", "issue_entry": 7},
+                      {"user_id": "other", "session_id": "ws"})
+
     def test_answer_card_is_refused_for_a_stranger_but_not_an_administrator(self):
         card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
                                     ["Proceed on best guess", "Stop this change"])
