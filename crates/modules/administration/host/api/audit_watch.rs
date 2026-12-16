@@ -202,6 +202,26 @@ fn card_spec(card: &Value) -> Value {
     })
 }
 
+/// The model the auditor's chat runs on: the agent roster's model for the chat's execution
+/// mode (or the Default without a chat), resolved as message admission resolves it.
+async fn auditor_model(app: &App, agent_id: &str, sid: Option<&str>) -> anyhow::Result<String> {
+    let catalog = app.store.agent_model_catalog(agent_id).await?;
+    let mode = match sid {
+        Some(sid) => app
+            .engine()
+            .session_mode(sid)
+            .await
+            .ok()
+            .and_then(|mode| mode["execution_mode"].as_str().map(str::to_owned)),
+        None => None,
+    };
+    let plan = catalog.resolve_mode(agent_id, mode.as_deref())?;
+    plan.candidates
+        .first()
+        .map(|candidate| candidate.upstream_model.clone())
+        .ok_or_else(|| anyhow::anyhow!("Auditor agent has no usable text model"))
+}
+
 /// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
 /// registration, then acknowledges the launch with the broker.
 async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
@@ -210,9 +230,6 @@ async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
     let role = launch["role"].as_str().unwrap_or("auditor");
     let audit_id = launch["audit_id"].as_str().unwrap_or_default();
     let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
-    let model = app.store.for_agent(&agent_id).await?.agent_model().await?;
-    let model_name = model["model"].as_str().unwrap_or_default().to_owned();
-    let family = model_family(&model_name);
     let mut session_id = Value::Null;
     if kind == "launch" {
         let created = crate::api::chat_sessions::create_session(
@@ -241,6 +258,8 @@ async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!(error.1))?;
         session_id = json!(sid);
     }
+    let model_name = auditor_model(app, &agent_id, session_id.as_str()).await?;
+    let family = model_family(&model_name);
     let request = json!({
         "action": "ack",
         "launch_id": id,

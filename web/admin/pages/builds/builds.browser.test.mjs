@@ -37,7 +37,7 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null});return;}
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
- if(url.pathname==='/api/v3/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
+ if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
   if(req.method==='PUT'){
    const body=await new Promise((resolve,reject)=>{let raw='';req.on('data',chunk=>raw+=chunk);req.on('end',()=>resolve(JSON.parse(raw)));req.on('error',reject);});
@@ -57,10 +57,12 @@ const server=http.createServer(async(req,res)=>{
    {id:'base',available:true}
   ]});return;
  }
- const modelMatch=/^\/api\/v3\/agents\/([^/]+)\/model$/.exec(url.pathname);
+ // The agent roster: the auto chat mode's model wins over the Default, as the auditor's chat runs.
+ const modelMatch=/^\/api\/v3\/models\/agents\/([^/]+)\/model-draft$/.exec(url.pathname);
  if(modelMatch){
   const id=decodeURIComponent(modelMatch[1]);const model=models[id]||{provider:'openai_api',model:'gpt-6.3-astra'};
-  reply({...model,id});return;
+  reply({agent_id:id,draft:{roster:{roles:{standard:{entry_id:'entry-default'}},mode_models:{auto:'entry-auto'}}},
+   models:{'entry-default':{name:'other/never-used'},'entry-auto':{name:model.model}}});return;
  }
  if(url.pathname==='/fixture'){
   res.setHeader('content-type','text/html');

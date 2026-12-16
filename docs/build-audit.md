@@ -349,10 +349,14 @@ is `crates/modules/configuration/src/build_audit.rs`.
 
 Administrator → Builds shows an **Auditors** section with three dropdowns (Pre-build
 auditor, Post-build auditor, Second auditor (high tier)), each listing **None** and the
-signed-in user's current agents. A warning beside a choice names a missing ability
+signed-in user's current agents (`GET /api/v3/models/agents`). A warning beside a choice names a missing ability
 (`prebuild_audit` for the pre-build role, `postbuild_audit` for the post-build and
 second roles); the second auditor also warns when its model family matches the
-post-build auditor's model family. The model family is derived from the model id as the
+post-build auditor's model family. The page reads each auditor's model from its roster
+(`GET /api/v3/models/agents/{id}/model-draft`): the model for the `auto` chat mode, else
+the Default. The app watcher records the model the auditor chat actually runs on: the
+roster's model for the new chat's execution mode, resolved as message admission resolves
+it (`audit_watch.rs` `auditor_model`). The model family is derived from the model id as the
 first segment of the model name after any provider prefix (`gpt-6.3-astra` → `gpt`,
 `claude-opus-5-5` → `claude`). Warnings do not block saving. The page saves all three
 roles together in one digest-fenced request. Browser coverage lives in

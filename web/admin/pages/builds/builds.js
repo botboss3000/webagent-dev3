@@ -376,7 +376,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     try {
       const [settingResponse, rosterResponse] = await Promise.all([
         fetch('/api/v3/admin/configuration/build_audit', {credentials: 'same-origin', cache: 'no-store'}),
-        fetch('/api/v3/agents', {credentials: 'same-origin', cache: 'no-store'})
+        fetch('/api/v3/models/agents', {credentials: 'same-origin', cache: 'no-store'})
       ]);
       if (!settingResponse.ok) throw Error('Auditor settings unavailable (' + settingResponse.status + ')');
       const setting = await settingResponse.json();
@@ -425,8 +425,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
   function loadAuditorModel(id) {
     if (!id) return Promise.resolve(null);
     if (!auditorModels.has(id)) {
-      auditorModels.set(id, fetch('/api/v3/agents/' + encodeURIComponent(id) + '/model', {credentials: 'same-origin', cache: 'no-store'})
-        .then(response => response.ok ? response.json() : null).catch(() => null));
+      // The roster's model for the default (auto) chat mode, else its Default, as {model}.
+      auditorModels.set(id, fetch('/api/v3/models/agents/' + encodeURIComponent(id) + '/model-draft', {credentials: 'same-origin', cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null)
+        .then(data => {
+          const roster = data?.draft?.roster || {};
+          const entry = roster.mode_models?.auto || roster.roles?.standard?.entry_id;
+          const name = entry && data?.models?.[entry]?.name;
+          return typeof name === 'string' && name ? {model: name} : null;
+        }).catch(() => null));
     }
     return auditorModels.get(id);
   }
