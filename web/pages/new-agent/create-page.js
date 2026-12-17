@@ -1,22 +1,7 @@
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createConfigList,createTextRow,createLongTextRow,createSelectRow} from '../../components/config-rows/config-rows.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
-// Chat style templates (templates/index.json): each holds a saved agent's `web` chat overlay.
-// "none" and "default" both leave the overlay empty, so the agent follows the app's JSON configuration.
-const templatesUrl=new URL('./templates/',import.meta.url);
-const templateOptions=[['none','No template'],['default','WebAgent default']];
-async function loadTemplates(){
-  const response=await fetch(new URL('index.json',templatesUrl));
-  if(!response.ok)throw Error('Templates unavailable');
-  return (await response.json()).templates.map(t=>[t.id,t.name+' — '+t.description]);
-}
-async function applyTemplate(request,agentId,template){
-  if(template==='none'||template==='default')return;
-  const response=await fetch(new URL(encodeURIComponent(template)+'.json',templatesUrl));
-  if(!response.ok)throw Error('Template unavailable');
-  const {overlay}=await response.json();
-  await request('/agents/'+encodeURIComponent(agentId)+'/chat-config/web','PATCH',{patch:overlay,expected_revision:0});
-}
+import {builtInTemplates as templateOptions,loadTemplates,applyTemplateToNewAgent as applyTemplate} from './templates.js';
 const requestId=()=>globalThis.crypto?.randomUUID?.()||'create-'+Date.now()+'-'+Math.random().toString(16).slice(2);
 /** One request ID per draft: a retried submit is idempotent, a changed draft gets a new ID. */
 export function renderCreateAgent(host,request,{onCreated,templates=loadTemplates}) {

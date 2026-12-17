@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Chat style templates on the Create agent page — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay
+summary: Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay
 ---
 
 # Chat style templates for new agents
@@ -21,6 +21,16 @@ validator, 64 KiB limit and contrast warnings apply. If that save fails the agen
 and the page says the chat style was not applied; the look can then be set under
 Identity → Chat configurator. A copy of the full resolved app values is not used for WebAgent
 default because the overlay validator refuses resolved-only keys.
+
+## Changing an existing agent's style
+
+Identity → Profile (`web/pages/agent/identity/page.js`) has a **Chat style template** row for
+agents the caller can manage. Choosing an entry asks for confirmation, then replaces the
+agent's whole chat look: the current `web` overlay is reset (`DELETE …/chat-config/web`) and the
+template's overlay is saved onto it (`PATCH`, fenced by the returned revision). No template and
+WebAgent default only reset it. The row always returns to "Choose a template…", because the
+agent's look can drift from the template once edited in the Chat configurator. The shared
+helpers are in `web/pages/new-agent/templates.js`.
 
 ## Template files
 

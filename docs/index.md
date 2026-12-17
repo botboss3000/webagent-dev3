@@ -11,7 +11,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | --- | --- | --- |
 | [V3 ability migration inventory](ability-migration.md) | v2→v3 ability migration inventory | inventory |
 | [V3 Administrator coding contracts](administrator-coding.md) | Coding contracts for the seven Administrator abilities in this development slice | living |
-| [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay | living |
+| [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
 | [Build audit pipeline](build-audit.md) | Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, feedback, shadow controls and the performance tracker | current |
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) | Unified plan gates every new build is checked against | living gate |
