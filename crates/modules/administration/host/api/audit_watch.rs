@@ -178,7 +178,9 @@ fn verdict_note(verdict: &Value) -> String {
         "stop" => "Stop work on this change and tell the user why the auditor stopped it.",
         _ => "Read the audit snapshot for what to do next.",
     };
-    let mut note = format!("[Build audit {audit_id}: {review} verdict: {result}. {next}");
+    let mut note = format!(
+        "[From the build auditor, not the user. Build audit {audit_id}: {review} verdict: {result}. {next}"
+    );
     if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
         note.push_str(&format!(" Findings: {}", summary.trim()));
     }
@@ -665,6 +667,7 @@ mod tests {
     #[test]
     fn a_post_build_verdict_note_names_the_verdict_and_next_step() {
         let pass = verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "pass"}));
+        assert!(pass.starts_with("[From the build auditor, not the user."));
         assert!(pass.contains("aud-1") && pass.contains("Post-build review verdict: pass"));
         assert!(!pass.contains("Findings"));
         let revise = verdict_note(&json!({"audit_id": "aud-2", "stage": "second",

@@ -563,7 +563,7 @@ class DeployHoldTests(unittest.TestCase):
             jobs={"j1": {"job_id": "j1", "task_id": "task-a", "operation": "check", "status": "completed",
                          "created_at": 1, "log": "secret log"},
                   "j2": {"job_id": "j2", "task_id": "task-b", "operation": "check", "created_at": 2}},
-            _audit_diff=lambda audit_id: "+draft line",
+            _audit_diff=lambda audit_id, path=None: "+draft line",
         )
         view = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess"}, {}, "w")
         self.assertEqual(view["task_id"], "task-a")
@@ -739,6 +739,38 @@ class AuditBriefTests(unittest.TestCase):
         self.assertIn("- docs/a.md", text)
         self.assertNotIn("v3/docs", text)
         self.assertIn("## Diff summary\n+new line", text)
+
+    def test_a_large_diff_keeps_every_file_and_marks_trimmed_ones(self):
+        big = "".join("code line " + str(n) + "\n" for n in range(3000))
+        files = [("v3/src/a" + str(n) + ".rs", "", big) for n in range(5)]
+        files.append(("v3/docs/roadmap.md", "old\n", "R5 narrowing\nR6 open decision\n"))
+        diff = audit.bounded_diff(files)
+        self.assertLessEqual(len(diff), audit.AUDIT_DIFF_BYTES + 6 * 300)
+        self.assertIn("+R5 narrowing", diff)
+        self.assertIn("+R6 open decision", diff)
+        self.assertIn("... trimmed:", diff)
+        self.assertIn('prebuild_audit_task_view path "src/a0.rs"', diff)
+        self.assertNotIn("trimmed: 0", diff)
+        whole = audit.bounded_diff(files, path="src/a0.rs")
+        self.assertIn("+code line 2999", whole)
+        self.assertNotIn("src/a1.rs", whole)
+        self.assertIn("does not change", audit.bounded_diff(files, path="src/none.rs"))
+        paths = ["v3/src/f" + str(n) + ".rs" for n in range(120)] + ["v3/docs/roadmap.md"]
+        snap = {"id": "aud-1", "task_id": "t", "tier": "normal", "tier_reasons": []}
+        text = audit.auditor_message("prebuild", snap, ["x" * 1500] * 30, [{"id": "c1", "text": "Doc"}],
+                                     changed_paths=paths, evidence=[{"criterion": "c1", "evidence": "job f1 completed"}],
+                                     note=diff)
+        self.assertIn("- docs/roadmap.md", text)
+        self.assertIn("- src/f119.rs", text)
+        self.assertIn("+R6 open decision", text)
+        self.assertLess(text.index("## Builder verification evidence"), text.index("## Diff summary"))
+        self.assertLessEqual(len(text), 20000)
+
+    def test_prebuild_instructions_accept_docs_released_separately(self):
+        text = audit.PREBUILD_AUDITOR_INSTRUCTIONS
+        self.assertIn("never call that a split", text)
+        self.assertIn("docs/index.md", text)
+        self.assertIn("prebuild_audit_task_view", text)
 
 
 class EvidenceNextTests(unittest.TestCase):

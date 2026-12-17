@@ -55,7 +55,7 @@ pub(crate) async fn execute(
                     "prebuild_audit_task_view" => {
                         #[cfg(feature = "administrator")]
                         return Ok(
-                            match call_broker(app, &task_view_request(sid), name, cancel).await {
+                            match call_broker(app, &task_view_request(sid, args), name, cancel).await {
                                 Ok(response) => {
                                     json!({"status": "success", "output": response["output"]})
                                 }
@@ -152,10 +152,15 @@ fn broker_timeout(name: &str) -> Value {
 }
 
 /// The broker request for an auditor's read-only view of its own task: only the caller's
-/// authenticated session names it, never a model argument.
+/// authenticated session names it, never a model argument; the model may only pick one file's
+/// whole diff with `path`.
 #[cfg(feature = "administrator")]
-fn task_view_request(sid: &str) -> Value {
-    json!({"action": "task_view", "session_id": sid})
+fn task_view_request(sid: &str, args: &Value) -> Value {
+    let mut request = json!({"action": "task_view", "session_id": sid});
+    if let Some(path) = args["path"].as_str() {
+        request["path"] = json!(path);
+    }
+    request
 }
 
 /// The broker request that records one auditor tool result's verdict.
@@ -186,8 +191,12 @@ mod verdict_tests {
     #[test]
     fn task_view_names_only_the_callers_own_session() {
         assert_eq!(
-            task_view_request("auditor-sid"),
+            task_view_request("auditor-sid", &json!({"session_id": "other"})),
             json!({"action": "task_view", "session_id": "auditor-sid"})
+        );
+        assert_eq!(
+            task_view_request("auditor-sid", &json!({"path": "docs/a.md"})),
+            json!({"action": "task_view", "session_id": "auditor-sid", "path": "docs/a.md"})
         );
     }
 

@@ -13,6 +13,18 @@ every criterion against the raw user request; the raw request wins. Judge
 whether the planned change and the build's verification steps will satisfy
 each criterion. You may raise the starting tier with a reason, never lower it.
 
+The brief lists every changed path. Its diff gives each file an even share; a
+file cut short ends with a `... trimmed:` line. That file is not missing: call
+`prebuild_audit_task_view` with `path` set to it and read its whole diff before
+judging it.
+
+A code change need not carry its doc in the same release. Accept it when the doc
+already describes the behaviour in the checkout (released earlier), or the
+evidence cites the doc's release or the task that will release it (precedent:
+mixed release 19bd1c45); never call that a split. `docs/index.md` is regenerated
+by the broker: never ask to revert or hand-edit it. A check job with status
+`completed` is evidence, not missing evidence.
+
 When the plan is unclear, run your own read-only checks. Do not ask the
 builder questions and do not relay card wording; the broker routes audit
 cards to the user.

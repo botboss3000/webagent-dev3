@@ -29,7 +29,7 @@ When a pre-build auditor answers revise, the broker stores the inputs digest tha
 
 The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
 
-An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. Any session without an auditor launch is refused. The pre-build auditor reaches it through the `prebuild_audit_task_view` tool, which takes no arguments: `src/ability_plugins.rs` (`task_view_request`) sends only the caller's authenticated session id, so an auditor can never name another session.
+An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. With an optional `path` (one changed file) the diff is that file's whole patch, capped at `AUDIT_FULL_DIFF_BYTES` (60000 characters), so the auditor can read a file the brief trimmed. Any session without an auditor launch is refused. The pre-build auditor reaches it through the `prebuild_audit_task_view` tool, whose only argument is that optional `path`: `src/ability_plugins.rs` (`task_view_request`) sends the caller's authenticated session id and the path, never a model-supplied session, so an auditor can never name another session.
 
 Every auditor call to the broker (`call_broker` in `src/ability_plugins.rs`, used by the verdict tools and the task view) waits at most 60 seconds; past that the tool fails with `error_kind` `broker_timeout` and a refusal saying nothing was recorded and to call once more, then report the timeout.
 
@@ -37,7 +37,9 @@ The builder's failure notice (`ended_line` in `crates/modules/engine/src/runtime
 
 An `ask` verdict opens one card per criterion the auditor marked unclear or flagged as needing the user (`AuditStore._open_ask_cards`); when none is flagged, the first criterion gets the card. The card's question is the finding's evidence, or its required change. `AuditStore._recover_asks`, run from `AuditStore.sweep_timeouts`, gives any audit left awaiting the user with no open card the cards its latest ask verdict needed.
 
-The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Each raw request message is capped at 1500 characters and only the raw section is cut to fit the 20000-character message, so criteria, paths and evidence always arrive whole. An audit with no criteria is refused with "No user request to freeze as build audit criteria, so the audit was not started."
+The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Every changed path is listed (no count cap), and the diff summary comes after the paths, evidence and task list. The diff is built by `bounded_diff` (`build-service/audit.py`, called from `_audit_diff` in `build-service/host.py`): every changed file gets an even share of `AUDIT_DIFF_BYTES` (12000 characters, at least 300 each), and a file cut short ends with a `... trimmed: N more diff lines of <path>` line telling the auditor to call `prebuild_audit_task_view` with that path. Each raw request message is capped at 1500 characters and only the raw section is cut to fit the 20000-character message, so criteria, paths and evidence always arrive whole.
+
+The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `prebuild_audit` skill) accept a code change whose doc went out in an earlier release or will follow in a task the evidence names (precedent: mixed release 19bd1c45) instead of calling it a split, treat `docs/index.md` as broker-generated, and count a completed check job as evidence. An audit with no criteria is refused with "No user request to freeze as build audit criteria, so the audit was not started."
 
 ## Parked releases
 
@@ -521,7 +523,9 @@ verdicts land after that job finished. `pending` therefore also returns `verdict
 `session_id`, the owner's `user_id` (from the task's work item) and a short `summary` of
 the findings that are not `met`. The app watcher (`audit_watch.rs` `deliver_verdict`)
 sends one message into the builder chat as its owner, with client message id
-`audit-verdict-<verdict id>` so a retry never posts twice, naming the verdict and, for
+`audit-verdict-<verdict id>` so a retry never posts twice. The message starts with
+"[From the build auditor, not the user." so neither the builder nor the user reads it as
+a user message (`verdict_note`); it names the verdict and, for
 `revise`, `ask` or `stop`, what to do next; it then calls the administrator action
 `verdict_delivered`, which marks the verdict delivered (repeats are no-ops). A delivery
 that fails stays pending and is retried on the next poll; verdicts recorded before this

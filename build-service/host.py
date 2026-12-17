@@ -8515,9 +8515,9 @@ class Broker:
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
 
-    def _audit_diff(self, audit_id):
-        """The audited task's diff against its baseline, bounded like review, for the auditor
-        brief: auditors cannot open the builder's unreleased task tree themselves."""
+    def _audit_diff(self, audit_id, path=None):
+        """The audited task's diff against its baseline for the auditor brief (each file trimmed to
+        its share), or one file's whole diff with path: auditors cannot open the unreleased tree."""
         try:
             item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
             if item is None or not item.get("workspace_path"):
@@ -8525,21 +8525,13 @@ class Broker:
             folder = Path(item["workspace_path"]).parent
             baseline = release.entries((folder / "baseline.tar").read_bytes(), context_digest)
             current = release.entries(release.snapshot(folder, TASK_CONTEXT, context_digest), context_digest)
-            patches, size = [], 0
-            for path in sorted(set(baseline) | set(current)):
-                if not release.source_differs(baseline.get(path), current.get(path)) or release.inspection_path(path):
+            files = []
+            for name in sorted(set(baseline) | set(current)):
+                if not release.source_differs(baseline.get(name), current.get(name)) or release.inspection_path(name):
                     continue
-                old = baseline.get(path, (0, b""))[1].decode("utf-8", "replace")
-                new = current.get(path, (0, b""))[1].decode("utf-8", "replace")
-                lines = list(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
-                    fromfile="a/" + path, tofile="b/" + path))[:REVIEW_FILE_LINES]
-                patch = "".join(lines)
-                if size + len(patch) > REVIEW_DIFF_BYTES:
-                    patches.append("... more changes not shown; read the files after deployment\n")
-                    break
-                patches.append(patch)
-                size += len(patch)
-            return "".join(patches)
+                files.append((name, baseline.get(name, (0, b""))[1].decode("utf-8", "replace"),
+                              current.get(name, (0, b""))[1].decode("utf-8", "replace")))
+            return audit_sibling().bounded_diff(files, path=path)
         except Exception as error:
             broker_log("audit diff unavailable: " + type(error).__name__)
             return ""
@@ -8911,8 +8903,11 @@ class Broker:
             return {"verdict": self.audit.verdict_delivered(args.get("verdict_id"))}
         if action == "task_view":
             # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
-            if set(args) - {"action", "session_id"}:
-                raise ValueError("task_view takes session_id")
+            if set(args) - {"action", "session_id", "path"}:
+                raise ValueError("task_view takes session_id and an optional path")
+            path = args.get("path")
+            if path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 400):
+                raise ValueError("task_view path must be one changed file path")
             launch = self.audit.launch_for_session(args.get("session_id"))
             if launch is None:
                 raise PermissionError("task_view is only for a launched auditor session")
@@ -8925,7 +8920,7 @@ class Broker:
             return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
                     "inputs_sha256": item.get("inputs_sha256"),
                     "jobs": [{key: job.get(key) for key in fields} for job in jobs],
-                    "diff": self._audit_diff(launch["audit_id"]),
+                    "diff": self._audit_diff(launch["audit_id"], path.strip() if path else None),
                     "evidence": self.audit.snapshot(launch["audit_id"]).get("evidence") or []}
         if action == "verdict":
             if set(args) - {"action", "session_id", "verdict", "findings"}:
