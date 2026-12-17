@@ -1463,15 +1463,10 @@ fn passed_check_next(follow: &Value) -> Option<String> {
         ),
         _ => "build_work action=finish with this task's broker_id".to_owned(),
     };
-    // Cargo checks claim the shared Rust roots; a UI test claims only the changed paths.
-    let claims = if args["check"] == "ui_test" {
-        ""
-    } else {
-        " Until then the task keeps src, Cargo.toml and Cargo.lock claimed, so other tasks' edits to them queue."
-    };
     Some(format!(
         "The check passed but did not release, so the task stays open. To ship these inputs, call \
-         {finish}; otherwise keep editing and check again.{claims}"
+         {finish}; otherwise keep editing and check again. Its claims are advisory: other tasks \
+         edit and release the same files in parallel, and nothing queues behind it."
     ))
 }
 
@@ -2484,16 +2479,19 @@ mod tests {
     }
 
     #[test]
-    fn a_passed_rust_check_names_the_claims_it_keeps_and_a_ui_test_does_not() {
+    fn a_passed_check_says_its_claims_are_advisory_and_never_queue_others() {
         let kept = "keeps src, Cargo.toml and Cargo.lock claimed";
+        let advisory = "nothing queues behind it";
         let follow = |check: &str| {
             serde_json::json!({"pending":{"arguments":{"action":"check","check":check,
                 "expected_inputs_sha256":"ab"}}})
         };
         let rust = passed_check_next(&follow("test")).unwrap();
-        assert!(rust.contains(kept), "{rust}");
+        assert!(!rust.contains(kept), "{rust}");
+        assert!(rust.contains(advisory), "{rust}");
         assert!(rust.contains("expected_inputs_sha256 ab"), "{rust}");
         let ui = passed_check_next(&follow("ui_test")).unwrap();
         assert!(!ui.contains(kept), "{ui}");
+        assert!(ui.contains(advisory), "{ui}");
     }
 }

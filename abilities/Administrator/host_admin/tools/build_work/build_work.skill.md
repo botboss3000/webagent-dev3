@@ -210,8 +210,15 @@ A forced refresh is limited to one a day; one preparation runs at a time.
 
 ## Waiting for claims
 
-A file edit refused with `ownership_conflict` is not lost: your task is queued for
-those files and the broker keeps the edit. Do not tell the user you are blocked or ask
+Most claims are advisory: another task holding or editing the same text file never
+blocks you. Edit, check and release in parallel; separate-line changes merge, and a
+same-line clash is reported at promotion for you to fix then. Never call `wait`,
+pause your edits or hold a finish because another task touches the same files; a
+passed check's claims never queue anyone. Only exclusive claims (root build files
+such as `Cargo.toml`, `Cargo.lock`, `Dockerfile`, and binary files) refuse an edit.
+
+A file edit refused with `ownership_conflict` (an exclusive claim) is not lost: your
+task is queued for those files and the broker keeps the edit. Do not tell the user you are blocked or ask
 them to say retry; call `wait` with your `broker_id` (no `job_id`) as the refusal says,
 and end your turn. The wait sends your refused edit again about once a minute, which
 keeps your place; its notice wakes you when the task holds its claims and says what
