@@ -29,6 +29,25 @@ def installation_entry(folder):
   if candidate.is_symlink():raise PermissionError("Installer entry symlink")
   if candidate.is_file():return candidate
  raise FileNotFoundError("Reviewed lifecycle installer unavailable")
+# Broker steward events (docs/broker-steward.md): root never opens the broker's SQLite (a root-owned journal would lock
+# the broker out), so it leaves one JSON file in <state>/coordination/events-spool that the broker records each minute.
+# Copied in docker_retention.py and artifact_prune.py: each runs standalone, so none imports another.
+def steward_spool(state_root,kind,detail):
+ """Leave one event for the broker's event log, never following a link; best effort, never raises."""
+ fds=[]
+ try:
+  for part in (str(state_root),"coordination","events-spool"):
+   fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fds[-1] if fds else None))
+  folder=fds[-1];info=os.fstat(folder);name="%d-%s"%(time.time_ns(),os.urandom(8).hex())
+  fd=os.open("."+name+".tmp",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+  try:
+   if os.geteuid()==0:os.fchown(fd,info.st_uid,info.st_gid)
+   os.write(fd,json.dumps({"kind":kind,"at":time.time(),"detail":detail},default=str).encode())
+  finally:os.close(fd)
+  os.rename("."+name+".tmp",name+".json",src_dir_fd=folder,dst_dir_fd=folder)
+ except Exception:pass
+ finally:
+  for fd in fds:os.close(fd)
 def committed_blobs(checkout,name):
  """Git blob ids build-service/<name> has had in the checkout's history up to HEAD; empty when git fails."""
  out=subprocess.run(["git","-c","safe.directory="+str(checkout),"-C",str(checkout),"log","--format=","--raw","--no-abbrev",
@@ -225,12 +244,15 @@ def install(args):
   value={k:v for k,v in cfg.load(args.config).items() if k in value}
   checkout=Path(value["checkout_root"]);install_root=Path(value["install_root"])
  unit_name="webagent-build-"+value["instance"]+".service"
+ steward_spool(value["state_root"],"install_requested",{"tree":args.install_tree})
  if subprocess.run(["systemctl","is-active","--quiet",unit_name]).returncode==0:raise RuntimeError("Drain and stop the service before installing reviewed code")
  for receipt in Path(value["state_root"]).glob("*.json"):
   if receipt.name=="maintenance.json":continue
   job=json.loads(receipt.read_text())
   # Jobs queued behind the drain have not started; isolated ones survive the restart.
-  if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):raise RuntimeError("Build queue must be idle before installation")
+  if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):
+   steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"build queue not idle","job":job.get("job_id"),"status":job.get("status")})
+   raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
  replaced=[];merged=None;tree_dir=reviewed.parent.parent
@@ -242,12 +264,16 @@ def install(args):
     # Another open task's uncommitted install merges into a separate root-owned copy instead of blocking; only a text conflict refuses.
     secure_dirs(Path(value["install_root"])/"merged");merged=Path(value["install_root"])/"merged"/args.install_tree
     failed=merge_holders(tree_dir,installed,conflict["stale"],merged)
-    if failed:raise RuntimeError(stale_refusal(installed.name,failed))
+    if failed:
+     # Every holder is named, untruncated: the steward notes each owner.
+     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"another task's uncommitted install changes the same lines","holders":failed})
+     raise RuntimeError(stale_refusal(installed.name,failed))
     # The installer reads task trees as the service account's files; give the merged copy the same owner.
     svc=pwd.getpwnam(value["service_account"])
     for p in merged.iterdir():
      if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
     reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
+    steward_spool(value["state_root"],"install_merged",{"tree":args.install_tree,"holders":conflict["stale"]})
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
@@ -325,6 +351,7 @@ def install(args):
  board=install_board(value,value["service_dir"])
  nightly=install_nightly_tests(value,value["service_dir"],value.get("source_owner")or owner)
  print(json.dumps({"installed":True,"version":release,"config":str(config_path),"unit":unit_name,"boot_host":boot_host,"board":board,"nightly_tests":nightly}))
+ steward_spool(value["state_root"],"install_done",{"tree":args.install_tree,"version":release})
 def resource_policy(config_path,candidate_path,task_id,dry_run=False):
  """Atomically change only protected CPU/memory policy; reload broker/helper without a restart."""
  if os.geteuid()!=0:raise PermissionError("Memory policy installation requires root")

@@ -333,6 +333,24 @@ class Retention:
                 report["teardown"]=guard.cleanup(apply=True,force=True)
         return report
 
+# Broker steward events (docs/broker-steward.md): root never opens the broker's SQLite, so it leaves one JSON file in
+# <state>/coordination/events-spool that the broker records each minute. Same helper as lifecycle.py (copied, not imported).
+def steward_spool(state_root,kind,detail):
+    """Leave one event for the broker's event log, never following a link; best effort, never raises."""
+    fds=[]
+    try:
+        for part in (str(state_root),"coordination","events-spool"):
+            fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fds[-1] if fds else None))
+        folder=fds[-1];info=os.fstat(folder);name="%d-%s"%(time.time_ns(),os.urandom(8).hex())
+        fd=os.open("."+name+".tmp",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+        try:
+            if os.geteuid()==0:os.fchown(fd,info.st_uid,info.st_gid)
+            os.write(fd,json.dumps({"kind":kind,"at":time.time(),"detail":detail},default=str).encode())
+        finally:os.close(fd)
+        os.rename("."+name+".tmp",name+".json",src_dir_fd=folder,dst_dir_fd=folder)
+    except Exception:pass
+    finally:
+        for fd in fds:os.close(fd)
 def main():
     """Run only the configured installed root-owned guard; default to a read-only deletion preview."""
     p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--force",action="store_true");p.add_argument("--acceptance-probe",action="store_true");args=p.parse_args()
@@ -340,6 +358,8 @@ def main():
     s=importlib.util.spec_from_file_location("cleanup_config",Path(__file__).with_name("config.py"));c=importlib.util.module_from_spec(s);s.loader.exec_module(c)
     config=c.load("/etc/webagent/development/build-service.json")
     if Path(__file__).resolve()!=Path(config["service_dir"])/"docker_retention.py":raise PermissionError("Installed cleanup required")
+    # docker-disk-guard.timer fires every 15 minutes; the steward flags two missed periods.
+    if not args.acceptance_probe:steward_spool(config["state_root"],"timer_heartbeat",{"timer":"docker-disk-guard","period_seconds":900,"apply":args.apply})
     try:
         guard=Retention(config)
         if args.acceptance_probe:

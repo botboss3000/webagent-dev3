@@ -4390,6 +4390,17 @@ class Broker:
         self.performance = performance.Performance(self)
         self.production = production.Production(self, self.state, CONFIG["checkout_root"], executor_module.RUST, release)
         self.scheduler=scheduler_module.Scheduler(self,CONFIG)
+        # Steward event log (docs/broker-steward.md); root-run scripts leave their events in the spool folder.
+        self.event_spool=self.work_dir/"events-spool"
+        self._job_seen=None
+        self._event_lock=threading.Lock()
+        try:
+            self.events=scheduler_module.ownership.EventLog(self.work_dir/"events.sqlite")
+            if self.event_spool.is_symlink():raise PermissionError("Event spool symlink")
+            self.event_spool.mkdir(mode=0o700,exist_ok=True)
+        except Exception as error:  # noqa: BLE001 - the broker runs without its event log rather than not at all
+            self.events=None
+            print("Steward event log unavailable: "+type(error).__name__,flush=True)
         self._audit = None
         self.resources=resource_module.Resources(self.state,self.runner,CONFIG.get("scheduler",{}))
         self.runner.resources=self.resources
@@ -4413,6 +4424,9 @@ class Broker:
                 raise ValueError("invalid durable job")
             self.jobs[job["job_id"]] = job
             self.requests[job["request_key"]] = job["job_id"]
+        # Seed what the event log has seen, so a restart logs only the changes recovery makes, not every old job.
+        self._job_seen={job_id:scheduler_module.ownership.job_snapshot(job)for job_id,job in self.jobs.items()}
+        self.log_event("broker_restart",detail={"jobs":len(self.jobs),"queued":sum(j.get("status")=="queued"for j in self.jobs.values())})
         if recover:
             adopted = sorted((job for job in self.jobs.values()
                               if job.get("operator_adopted_at")),
@@ -4505,6 +4519,72 @@ class Broker:
             os.fsync(directory)
         finally:
             os.close(directory)
+        # Called on the class so a bare broker without the event log (tests, tools) still saves.
+        Broker._job_event(self, job)
+
+    @staticmethod
+    def event_owner(item):
+        """The task label and owning session an event names for a task item; empty without one."""
+        if not item:return {}
+        fields={"task":item.get("task_id"),"session_name":task_session(item),
+                "session_id":(item.get("provenance")or{}).get("session_id")or item.get("workspace")}
+        return {k:v for k,v in fields.items()if v}
+
+    def log_event(self,kind,item=None,job=None,detail=None,**names):
+        """Append one steward event naming the task and its owning session; never raises, returns the event id or None."""
+        if getattr(self,"events",None)is None:return None
+        try:
+            if item is None and job is not None:item=self.work.get(job.get("ownership_id"))
+            fields={**self.event_owner(item),**{k:v for k,v in names.items()if k in {"task","session_name","session_id"}and v}}
+            if job is not None:
+                fields.setdefault("task",job.get("task_id"));fields.setdefault("session_id",job.get("workspace"))
+            return self.events.record(kind,job=job.get("job_id")if job else None,detail=detail,**fields)
+        except Exception:  # noqa: BLE001 - evidence only
+            return None
+
+    def _job_event(self,job):
+        """Log what a saved job changed: created, queued (and behind what), stage start and end, terminal, revoked."""
+        if getattr(self,"_job_seen",None)is None:return
+        try:
+            with self._event_lock:
+                events,current=scheduler_module.ownership.job_events(self._job_seen.get(job["job_id"]),job)
+                self._job_seen[job["job_id"]]=current
+            for kind,detail in events:self.log_event(kind,job=job,detail=detail)
+        except Exception:  # noqa: BLE001 - a save never fails on its event
+            pass
+
+    def steward_tick(self):
+        """Once a minute: record the installer and timer events left in the spool folder, then age out old events."""
+        if getattr(self,"events",None)is None:return 0
+        def owner(detail):
+            tree=detail.get("tree")
+            return self.event_owner(self.work.get(tree)if isinstance(tree,str)else None)
+        count=self.events.ingest(self.event_spool,resolve=owner)
+        self.events.prune()
+        return count
+
+    STEWARD_APP_KINDS={"approval_opened","approval_decided","turn_needs_input","provider_error_stop"}
+    def steward_request(self,name,trusted,workspace,args):
+        """broker_events: administrators page the event log. steward_event: the app reports a chat event of the caller's own
+        session; turn and provider-error events are kept only while that session owns an open task."""
+        if name=="broker_events":
+            if not self.administrator(trusted):raise PermissionError("Administrator event log read required")
+            if set(args)-{"since","kind","task_id","job_id","session_id","limit","offset"}:
+                raise ValueError("broker_events takes since, kind, task_id, job_id, session_id, limit and offset")
+            if self.events is None:raise ValueError("Steward event log unavailable")
+            return self.events.read(since=args.get("since"),kind=args.get("kind"),task=args.get("task_id"),job=args.get("job_id"),
+                                    session_id=args.get("session_id"),limit=args.get("limit",50),offset=args.get("offset",0))
+        if set(args)-{"kind","detail"}or args.get("kind")not in self.STEWARD_APP_KINDS:
+            raise ValueError("steward_event takes kind ("+", ".join(sorted(self.STEWARD_APP_KINDS))+") and optional detail")
+        detail=args.get("detail",{})
+        if not isinstance(detail,dict)or len(canonical(detail))>4096:raise ValueError("steward_event detail is an object of at most 4 KB")
+        with self.lock:
+            owned=[i for k,i in self.work.items()if i.get("workspace")==workspace and i.get("user_id")==trusted["user_id"]and self.scheduler.live(k)]
+        if not owned and args["kind"]in {"turn_needs_input","provider_error_stop"}:return {"recorded":False}
+        item=max(owned,key=lambda i:i.get("last_activity_at")or 0)if owned else None
+        event=self.log_event(args["kind"],item=item,detail={**detail,"open_tasks":[i.get("task_id")for i in owned][:10]},
+                             session_name=session_name(trusted),session_id=workspace)
+        return {"recorded":event is not None,**({"id":event}if event is not None else{})}
 
     @staticmethod
     def _work_content(item):
@@ -7887,7 +7967,7 @@ class Broker:
     def host_source_scope(self):
         """Broker modules and their docs/tests that the host-only lane may publish."""
         review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py"}
-        allowed={"v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
+        allowed={"v3/tests/test_broker_events.py","v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
                  "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
                  "v3/build-service/boot_host.py","v3/tests/test_boot_supervisor.py","v3/tests/test_boot_transport.py",
@@ -9079,6 +9159,8 @@ class Broker:
             raise ValueError("arguments must be an object")
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
+        # Steward event log requests work while drained: they neither start nor change build work.
+        if name in {"broker_events","steward_event"}:return self.steward_request(name,trusted,workspace,args)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         # The normalized recursive call carries legacy task_id and cannot create/select again.
@@ -9150,6 +9232,8 @@ class Broker:
                     fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                     with os.fdopen(fd,"w") as stream:json.dump(state,stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary,self.maintenance_file)
+                    self.log_event("maintenance_drain"if state["drained"]else"maintenance_resume",detail={"task_id":state["task_id"],"local":bool(trusted.get("local_caller"))},
+                                   session_name=session_name(trusted),session_id=trusted["session_id"])
                     if not state["drained"]:
                         self._start_next()
                 return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
@@ -11625,6 +11709,10 @@ def main():
                         print("Live file edits committed as " + commit[:12], flush=True)
                 except Exception:
                     print("Live file commit deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "steward_tick", broker.steward_tick)
+                except Exception:
+                    print("Steward event spool deferred", flush=True)
                 try:
                     await asyncio.to_thread(call_labelled, "stall_watch", broker.stall_watch)
                 except Exception:

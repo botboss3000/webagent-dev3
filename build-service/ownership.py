@@ -651,3 +651,122 @@ class Ownership:
             current=self.update(db,destination,state="owned",scopes=value["scopes"],requested=[],heartbeat=self.clock())
             return {"previous":original,"task":current}
         return self.mutate(request,["transfer",task,owner,revision,epoch,target,new_owner,administrator,reason],operation)
+
+# Broker steward event log (docs/broker-steward.md). It lives in this module, not a new file, because a broker
+# install runs the previously installed installer, which copies only the modules it already lists.
+EVENT_RETENTION_DAYS=30
+EVENT_KINDS={
+    "job_created","job_queued","job_status","stage_start","stage_end","job_terminal","job_revoked",
+    "claim_requested","claim_granted","claim_waited","claim_released",
+    "install_requested","install_refused","install_merged","install_done",
+    "note_posted","note_cleared","wait_cycle",
+    "approval_opened","approval_decided","turn_needs_input","provider_error_stop",
+    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action"}
+# Kinds root-run scripts (the installer, cleanup timers) may leave in the spool folder for the broker to record.
+SPOOL_KINDS={"install_requested","install_refused","install_merged","install_done","timer_heartbeat"}
+SPOOL_NAME=re.compile(r"[0-9]{1,20}-[0-9a-f]{16}\.json")
+SPOOL_BYTES=65536
+EVENT_DETAIL_BYTES=16384
+TERMINAL_JOB={"completed","failed","cancelled","uncertain","interrupted"}
+
+def job_snapshot(job):
+    """The parts of a job record whose changes the event log reports."""
+    return (job.get("status"),job.get("phase"),str(job.get("waiting_reason")or"")[:200],bool(job.get("revoked")))
+def job_events(previous,job):
+    """Events a saved job record adds since its previous snapshot (None for a new job), and its new snapshot."""
+    current=job_snapshot(job)
+    if previous==current:return [],current
+    old=previous or (None,None,"",False)
+    status,phase,waiting,revoked=current
+    out=[]
+    if previous is None:out.append(("job_created",{"operation":job.get("operation"),"status":status}))
+    if old[0]=="running"and old[1]and(old[1]!=phase or status!="running"):out.append(("stage_end",{"phase":old[1],"status":status}))
+    if status=="queued"and(old[0]!="queued"or old[2]!=waiting):out.append(("job_queued",{"waiting_reason":waiting or None}))
+    elif status=="running"and phase and(phase!=old[1]or old[0]!="running"):out.append(("stage_start",{"phase":phase}))
+    elif status in TERMINAL_JOB and old[0]!=status:out.append(("job_terminal",{"status":status,"phase":phase,"reason":str(job.get("reason")or"")[:500]or None}))
+    elif status!=old[0]and status not in {"queued","running"}:out.append(("job_status",{"status":status,"phase":phase}))
+    if revoked and not old[3]:out.append(("job_revoked",{"reason":str(job.get("revoke_reason")or"")[:500]or None,"status":status}))
+    return out,current
+
+# Append-only coordination events in their own SQLite file; writes never raise and old rows age out.
+class EventLog:
+    """Rows of (time, kind, task, owning session name and id, job, detail); kept EVENT_RETENTION_DAYS."""
+    def __init__(self,path,clock=time.time,retention_days=EVENT_RETENTION_DAYS):
+        self.path=Path(path);self.clock=clock;self.retention=retention_days*86400;self.last_prune=0.
+        if self.path.is_symlink():raise PermissionError("Event log symlink")
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        fd=os.open(self.path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600);info=os.fstat(fd);os.close(fd)
+        if not stat.S_ISREG(info.st_mode)or info.st_nlink!=1 or info.st_uid!=os.getuid()or info.st_mode&0o077:raise PermissionError("Event log identity")
+        with self.connect()as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at REAL NOT NULL,kind TEXT NOT NULL,task TEXT,
+              session_name TEXT,session_id TEXT,job TEXT,detail TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_at ON events(at);
+            CREATE INDEX IF NOT EXISTS events_kind ON events(kind,at);
+            CREATE INDEX IF NOT EXISTS events_task ON events(task,at);
+            """)
+    def connect(self):
+        """One bounded-wait connection per call; callers on several threads never share one."""
+        db=sqlite3.connect(self.path,timeout=5,factory=Connection);db.row_factory=sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000");return db
+    def record(self,kind,task=None,session_name=None,session_id=None,job=None,detail=None,at=None):
+        """Append one event and return its id; an unknown kind or a storage failure records nothing and returns None."""
+        try:
+            if kind not in EVENT_KINDS:return None
+            text=json.dumps(detail if detail is not None else {},sort_keys=True,separators=(",",":"),default=str)
+            if len(text)>EVENT_DETAIL_BYTES:text=json.dumps({"truncated":True,"head":text[:EVENT_DETAIL_BYTES-200]})
+            names=[None if v is None else str(v)[:200]for v in (task,session_name,session_id,job)]
+            when=at if isinstance(at,(int,float))and not isinstance(at,bool)else self.clock()
+            with self.connect()as db:
+                return db.execute("INSERT INTO events(at,kind,task,session_name,session_id,job,detail)VALUES(?,?,?,?,?,?,?)",(when,kind,*names,text)).lastrowid
+        except Exception:  # noqa: BLE001 - the log is evidence only; no broker path may fail on it
+            return None
+    def read(self,since=None,kind=None,task=None,job=None,session_id=None,limit=50,offset=0):
+        """A newest-first page of events matching every given filter."""
+        if not isinstance(limit,int)or isinstance(limit,bool)or not 1<=limit<=200:raise ValueError("limit is 1 to 200")
+        if not isinstance(offset,int)or isinstance(offset,bool)or offset<0:raise ValueError("offset is 0 or more")
+        where=[];values=[]
+        if since is not None:
+            if not isinstance(since,(int,float))or isinstance(since,bool):raise ValueError("since is a Unix time in seconds")
+            where.append("at>=?");values.append(float(since))
+        for column,value in (("kind",kind),("task",task),("job",job),("session_id",session_id)):
+            if value is None:continue
+            if not isinstance(value,str)or not 1<=len(value)<=200:raise ValueError(column+" must be a string of 1 to 200 characters")
+            where.append(column+"=?");values.append(value)
+        sql="SELECT * FROM events"+(" WHERE "+" AND ".join(where)if where else"")+" ORDER BY id DESC LIMIT ? OFFSET ?"
+        with self.connect()as db:rows=db.execute(sql,[*values,limit+1,offset]).fetchall()
+        more=len(rows)>limit
+        events=[{**{k:r[k]for k in ("id","at","kind","task","session_name","session_id","job")},"detail":json.loads(r["detail"])}for r in rows[:limit]]
+        return {"events":events,"next_offset":offset+limit if more else None,"has_more":more,"retention_days":self.retention//86400}
+    def prune(self,every=3600):
+        """Delete events past the retention window, at most once per `every` seconds; returns rows removed."""
+        now=self.clock()
+        if now-self.last_prune<every:return 0
+        self.last_prune=now
+        try:
+            with self.connect()as db:return db.execute("DELETE FROM events WHERE at<?",(now-self.retention,)).rowcount
+        except sqlite3.Error:return 0
+    def ingest(self,folder,resolve=None,limit=500):
+        """Record, then delete, the event files root-run scripts left in folder; an unreadable or unknown file is dropped.
+        resolve(detail) may return task, session_name and session_id for the event."""
+        folder=Path(folder);count=0
+        try:names=sorted(e.name for e in os.scandir(folder)if SPOOL_NAME.fullmatch(e.name))[:limit]
+        except OSError:return 0
+        for name in names:
+            path=folder/name
+            try:
+                fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+                with os.fdopen(fd,"rb")as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError("not a file")
+                    value=json.loads(stream.read(SPOOL_BYTES+1))
+                detail=value.get("detail",{})if isinstance(value,dict)else None
+                if isinstance(detail,dict)and value.get("kind")in SPOOL_KINDS:
+                    at=value.get("at")
+                    if not isinstance(at,(int,float))or isinstance(at,bool)or not 0<at<=self.clock()+60:at=None
+                    names_for={k:v for k,v in (resolve(detail)if resolve else {}).items()if k in {"task","session_name","session_id"}}
+                    if self.record(value["kind"],detail=detail,at=at,**names_for)is not None:count+=1
+            except (OSError,ValueError,TypeError,AttributeError):pass
+            try:path.unlink()
+            except OSError:pass
+        return count

@@ -1747,6 +1747,51 @@ then removes its own images through the same eligibility checks. Real release
 metadata and application containers are not changed.
 
 
+### Steward event log
+
+The broker keeps an append-only log of coordination events for the broker steward
+(`docs/broker-steward.md`) in `coordination/events.sqlite` (service account, mode 0600, WAL).
+Each row holds the time, kind, task label, owning session name and id, job, and a JSON
+detail of at most 16 KB (a longer one keeps a bounded head). Rows older than 30 days are
+deleted hourly. The code lives in `ownership.py` (`EventLog`, `job_events`), not a new
+module, because a broker install runs the previously installed installer, which copies only
+the modules it already lists. A failure to write the log never fails the operation that
+logged it; if the file cannot be opened at start the broker runs without it.
+
+Writers:
+
+- Jobs: `Broker._save` compares each saved job with the status, phase, waiting reason and
+  revocation it last logged (seeded at start, so a restart logs only what recovery changes):
+  `job_created`, `job_queued` (with `waiting_reason`), `stage_start`, `stage_end`,
+  `job_terminal`, `job_status` (parked, needs_decision) and `job_revoked`.
+- Claims: the scheduler wraps the claim store's acquire and release calls:
+  `claim_requested`, `claim_granted`, `claim_waited` (each holder's task, session and
+  scopes) and `claim_released`.
+- Board: every note the broker posts or removes through `BoardClient` (`note_posted`,
+  `note_cleared`). Notes posted straight to the board service while the broker is down are
+  not logged.
+- Wait cycles: housekeeping logs `wait_cycle` when a queued task's cycle appears or changes.
+- `maintenance_drain`, `maintenance_resume`, and `broker_restart` at start.
+- Root-run scripts never open the SQLite file (a root-owned journal would lock the broker
+  out). The installer (`lifecycle.py`: `install_requested`, `install_refused` naming every
+  holder, `install_merged`, `install_done`), `docker_retention.py` and `artifact_prune.py`
+  (`timer_heartbeat`) each write one JSON file into `coordination/events-spool/`, which the
+  broker creates; the writer opens each folder without following links and gives the file
+  the folder's owner. The broker records and deletes the files each minute, beside
+  `stall_watch`. Install events start with the install after the one that ships them,
+  because `broker_install` runs the previously installed `lifecycle.py`.
+- The app: `steward_event` (any app caller; kinds `approval_opened`, `approval_decided`,
+  `turn_needs_input`, `provider_error_stop`; detail at most 4 KB). The broker names the
+  caller's session from its trusted identity and attaches its open task; turn and
+  provider-error events from a session that owns no open task are dropped.
+
+Reading: `broker_events` (administrators only; `since`, `kind`, `task_id`, `job_id`,
+`session_id`, `limit` 1-200 default 50, `offset`) returns newest-first `events`,
+`next_offset`, `has_more` and `retention_days`. Both requests work while the broker is
+drained. Not logged yet: keepalive-type units other than the two cleanup timers, and the
+supply-chain scan timer.
+
+
 ### Task-partitioned review storage
 
 The protected host uses a per-task mutable review database and a separate

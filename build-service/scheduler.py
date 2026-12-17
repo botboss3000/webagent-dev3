@@ -74,6 +74,8 @@ class BoardClient:
     def __init__(self,socket_path,call=None):
         self.socket_path=socket_path;self.last_push=0.
         self._call=call or self._socket_call
+        # Called with (request, result) after each successful board call; the scheduler logs steward events with it.
+        self.on_event=None
     def _socket_call(self,request):
         # Loaded on first use: the release that introduces board_host.py is installed by the previous
         # installer, which does not copy it yet, and the broker must still start without it.
@@ -81,8 +83,12 @@ class BoardClient:
         if not hasattr(self,"_board_host"):self._board_host=sibling("board_host")
         return self._board_host.call(self.socket_path,request)
     def call(self,request):
-        try:return self._call(request)
+        try:result=self._call(request)
         except OSError as error:raise ValueError("Board service unavailable: "+str(error)[:120])
+        if self.on_event:
+            try:self.on_event(request,result)
+            except Exception:pass  # noqa: BLE001 - the event log is evidence only
+        return result
     def notes(self,label,limit=10,archived=False):
         """Open (or archived) notes on one task; never consumes notices. None when the board is away."""
         try:return self._call({"action":"list","task":label,"limit":limit,"archived":archived})
@@ -124,6 +130,57 @@ class Scheduler:
         self.store=ownership.Ownership(broker.work_dir/"ownership.sqlite")
         # The board's socket sits beside the broker's runtime folder (board_host.paths).
         self.board=BoardClient(Path(config.get("runtime_root","/tmp/webagent-runtime/build")).parent/"board"/"board.sock")
+        # Steward event log writers (docs/broker-steward.md): board notes, claims and wait cycles.
+        self.board.on_event=self.board_event
+        self.log_claims()
+        self.cycles_seen={}
+    def steward_log(self,kind,item=None,detail=None):
+        """Log one steward event through the broker, when it keeps an event log."""
+        log=getattr(self.broker,"log_event",None)
+        if callable(log):log(kind,item=item,detail=detail)
+    def board_event(self,request,result):
+        """Log each board note the broker posts or clears, naming the task it is on."""
+        action=request.get("action")
+        if action=="post":
+            target=next((i for i in self.broker.work.values()if i.get("task_id")==request.get("to_task")),None)
+            note=result if isinstance(result,dict)else{}
+            self.steward_log("note_posted",target,{"to_task":request.get("to_task"),"note_id":note.get("id"),"from_task":request.get("from_task"),
+                "from_session":request.get("session"),"author":request.get("author"),"text":str(request.get("text")or"")[:300]})
+        elif action=="remove":
+            self.steward_log("note_cleared",None,{"note_id":request.get("id"),"kind":request.get("kind"),"author":request.get("author"),"reason":str(request.get("reason")or"")[:300]})
+    CLAIM_CALLS=("acquire","release_scopes","release_frozen_scopes","release_deployed_scopes","retire")
+    def log_claims(self):
+        """Wrap the claim store's acquire and release calls so each logs a steward event; the store itself is unchanged."""
+        def scopes(values):
+            values=list(values or [])
+            return {"scopes":values[:50],"count":len(values)}
+        for name in self.CLAIM_CALLS:
+            original=getattr(self.store,name)
+            def logged(*args,_name=name,_original=original,**kwargs):
+                item=self.broker.work.get(args[0]if args else kwargs.get("task"))
+                if _name=="acquire":self.steward_log("claim_requested",item,scopes(args[4]if len(args)>4 else kwargs.get("scopes")))
+                result=_original(*args,**kwargs)
+                if _name=="acquire"and result.get("acquired"):self.steward_log("claim_granted",item,scopes(result["task"]["scopes"]))
+                elif _name=="acquire":
+                    self.steward_log("claim_waited",item,{**scopes(result["task"]["requested"]),"holders":[{"task_id":b.get("label"),"session":self.session(b.get("task_id")),
+                        "state":b.get("state"),"scopes":list(b.get("scopes")or[])[:50]}for b in result.get("blockers",[])]})
+                elif _name=="retire":self.steward_log("claim_released",item,{"via":_name,"scopes":"all","reason":str(args[1]if len(args)>1 else kwargs.get("reason")or"")[:300]})
+                else:self.steward_log("claim_released",item,{"via":_name,**scopes(args[4]if len(args)>4 else kwargs.get("scopes"))})
+                return result
+            setattr(self.store,name,logged)
+    def log_wait_cycles(self):
+        """Log each wait cycle (tasks queued behind each other) once when it appears or changes."""
+        seen={}
+        for key,item in list(self.broker.work.items()):
+            if item.get("mode")!="isolated":continue
+            try:
+                if not self.store.get(key)["requested"]:continue
+                cycles=self.broker.wait_cycles(key)
+            except Exception:continue  # noqa: BLE001 - evidence only
+            if not cycles:continue
+            seen[key]=ownership.canonical(cycles)
+            if self.cycles_seen.get(key)!=seen[key]:self.steward_log("wait_cycle",item,{"cycles":cycles})
+        self.cycles_seen=seen
     @staticmethod
     def owner(trusted,workspace):
         """Caller identity is sealed by Unix-peer or Rust transport, not model arguments."""
@@ -783,7 +840,7 @@ class Scheduler:
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry();self.release_orphan_claims()
+        self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())if self.live(i.get("key"))])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
