@@ -70,9 +70,8 @@ Only messages sent after the same chat session's previous task closed (released,
 or abandoned: its latest `finished_at`, `Broker._previous_task_closed`) count, so a second
 task in one chat is not audited on the first task's requests; a session with no closed task
 uses every message (`messages_since` in `build-service/audit.py`). Each raw message's send
-time is its `at` field, in seconds or milliseconds; a message without one is kept. The app
-attaching `at` is In progress (not released, follow-up Rust task after
-`audit-criteria-since-last-task`); until it ships every message is kept. The
+time is its `at` field, in seconds or milliseconds, which `intent_record` copies from the
+chat row's `created_at`; a message without one is kept. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 
