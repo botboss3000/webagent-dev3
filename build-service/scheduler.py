@@ -39,6 +39,20 @@ def never_installed(job):
     history=job.get("phase_history")or[]
     return(job.get("status")=="failed"and bool(history)
            and not any(isinstance(row,dict)and row.get("phase")in EFFECT_PHASES for row in history))
+# Release dependencies whose live bytes moved since a release, ignoring embedded docs a later broker-only release changed.
+def dependency_moves(closure,files,active,later_jobs):
+    """Closure paths that differ between the release and live source and so block its closeout.
+
+    A later completed broker release (host_service_deploy) changes broker files plus updated docs; a
+    docs path it changed is excused, also when this release changed the same doc, since the released
+    bytes are already built and a doc cannot alter what this release compiled. Any other moved path
+    still blocks."""
+    excused=set()
+    for later in later_jobs:
+        if later.get("operation")=="host_service_deploy":
+            excused.update(p for p in later.get("changed_paths")or[]if p.startswith("v3/docs/"))
+    return sorted(n for n in closure if files.get(n)!=active.get(n)and n not in excused)
+
 def unstarted_interruption(job):
     """An interrupted job that changed nothing live: a restart marks a job uncertain once its deployment
     effects begin, so an interrupted non-deploy job without effects stopped before deployment (or before
@@ -678,8 +692,13 @@ class Scheduler:
                 if scope.startswith("module:ability:"):
                     name=scope.removeprefix("module:ability:")+"/"
                     closure.update(p for p in files if p.startswith("v3/abilities/"+name))
-        for name in closure:
-            if not historical and files.get(name)!=active.get(name):raise ValueError("Release dependency changed; revalidate a current generation")
+        if not historical:
+            later=[j for j in self.broker.jobs.values()if j.get("status")=="completed"and j.get("job_id")!=job["job_id"]and(j.get("finished_at")or 0)>=(job.get("created_at")or 0)]
+            moved=dependency_moves(closure,files,active,later)
+            if moved:
+                raise ValueError("Release dependency changed; revalidate a current generation: "+", ".join(p.removeprefix("v3/")for p in moved[:6])
+                                 +" changed after release "+job["job_id"]+". Next: build_work action=abandon broker_id "+item["task_id"]
+                                 +" retries this closeout; if it refuses again and the released bytes are committed, an administrator runs build_work action=abandon task_id "+str(job.get("task_id"))+" with a reason naming that commit, which frees the claims (job "+job["job_id"]+").")
         self.broker.scheduler_verify_health()
         checks=job.get("rust_tests",{"status":"not_required"})
         if checks.get("status")not in {"passed","not_required"}:raise ValueError("Release checks incomplete")

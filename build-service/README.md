@@ -1273,6 +1273,14 @@ task; use it only when the closeout cannot succeed, for example when the
 release's artifact folder was pruned, and name the commit that holds the
 released files in the reason.
 
+Closeout re-verifies every release dependency against live source (`Scheduler.verified`,
+`dependency_moves` in `scheduler.py`). A `docs/` path that a later completed broker release
+(`host_service_deploy`) changed is excused, also when this release changed the same doc (seen
+12-16: both changed `docs/build-audit.md`): such a release changes only broker files and docs,
+and the released bytes are already built, so a doc cannot alter what this release built. Any other moved path still refuses with "Release dependency
+changed; revalidate a current generation", followed by the moved paths, the owner's next step
+(`abandon` on the task retries the closeout) and the administrator fallback above.
+
 Blockers in conflict errors, `reservations` rows and `takeover_preview` carry
 `session`: the owning session's name from `session=<name>` in the task summary
 provenance (for example `[origin=claude; session=Broker updates]`), or null.
