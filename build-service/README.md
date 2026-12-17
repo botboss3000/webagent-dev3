@@ -988,6 +988,32 @@ A release waiting on the pre-build auditor's revise verdict is refused, without 
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
+### Parked releases
+
+A built release whose pre-build audit has not decided when it reaches deploy parks instead of
+holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `host.py`). It gets
+status `parked` and phase `parked_for_audit`, keeps its built images and its task's claims, and
+the slot serves other queued work. Merged batches and hot UI releases cannot park; they poll the
+gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) for at most `park_after_minutes`.
+
+`_resume_parked` runs from `_start_next` and from a timer thread (`_parked_watch`, every
+`PARK_WATCH_SECONDS`, started by `_watch_parked` only while a release is parked). Once the gate
+is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"`: before other
+queued work; `"end"`: after it), skips the build and the audit start, and `_rebase_resumed`
+rebases it onto current source if the live release moved. Changed inputs go back to the
+pre-build auditor and the release parks again; a rebase that would change compiled inputs drops
+the parked build and the release rebuilds. Parked releases survive a broker restart.
+
+`scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
+release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
+(set by `_audit_enqueue_launch`), and how long an ordinary failed release keeps its claims. It
+replaced `failure_grace_seconds` (still accepted in config, ignored) and the old 5-minute hold
+grace. A release still parked at its deadline fails as "Parked release expired, not deployed"
+(`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
+broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds
+`PARK_EXTENSION_SECONDS` (5 min), up to `PARK_MAX_SECONDS` (60 min) after parking. A parked
+release can be cancelled like a queued one.
+
 ## Production releases
 
 `production.py` publishes the app to the public repository `botboss3000/webagent`. Any agent
@@ -1099,8 +1125,8 @@ not task completion, an administrator takeover, or authorization to deploy.
 ## Failed releases, reopen and abandon
 
 A task whose latest release failed, was cancelled or went stale before any
-deployment effect keeps its claims for `scheduler.failure_grace_seconds`
-(default 1800, range 300–7200) so its owner can fix it on the same task. Send
+deployment effect keeps its claims for `scheduler.park_after_minutes`
+(default 15, range 5–60) so its owner can fix it on the same task. Send
 `buildctl schedule` action `reopen` with task_id, request_id and the current
 expected_revision/expected_epoch: the task becomes open again with its tree,
 baseline and held claims, and the failed job is listed under `failed_jobs`.
@@ -1123,7 +1149,7 @@ keeps that release's job folder and task tree (its report lists them under
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is
-orphaned, or `scheduler.failure_grace_seconds` ends, housekeeping frees its claims and records
+orphaned, or `scheduler.park_after_minutes` ends, housekeeping frees its claims and records
 `closeout_waived` with `by: broker`; the task keeps its draft and tree. The reason names the
 release whose commit was never verified, so the served bytes can be checked against it.
 

@@ -1,7 +1,7 @@
 {
   "mode": "observe",
   "orphan_after_seconds": 300,
-  "failure_grace_seconds": 1800,
+  "park_after_minutes": 15,
   "closeout_grace_seconds": 604800,
   "failed_scratch_retention_seconds": 86400,
   "cargo_download_retention_seconds": 1209600,

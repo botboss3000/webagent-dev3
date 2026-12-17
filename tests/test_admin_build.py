@@ -198,6 +198,11 @@ class BuildTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.state = Path(self.temp.name) / "jobs"
         self.runner = FakeRunner()
+        # These tests cover builds, not the build audit: keep the live auditor assignments out of every broker they start.
+        import unittest.mock
+        audit_off = unittest.mock.patch.object(host.Broker, "_audit_config", lambda self: None)
+        audit_off.start()
+        self.addCleanup(audit_off.stop)
         self.broker = host.Broker(self.state, self.runner)
         self.workspace = str(uuid.uuid4())
         self.trusted = {"user_id": "fixture-user", "session_id": self.workspace, "lease_until": time.time() + 30, "access_fingerprint": "f" * 64}

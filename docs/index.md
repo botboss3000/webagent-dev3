@@ -13,7 +13,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [V3 Administrator coding contracts](administrator-coding.md) | Coding contracts for the seven Administrator abilities in this development slice | living |
 | [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
-| [Build audit pipeline](build-audit.md) | Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, feedback, shadow controls and the performance tracker | current |
+| [Build audit pipeline](build-audit.md) | Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls and the performance tracker | current |
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) | Unified plan gates every new build is checked against | living gate |
 | [Capacity: how the server's processors, memory and run limits are shared](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) |
 | [Chat transcript scrolling](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living |

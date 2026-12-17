@@ -264,7 +264,7 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot(self.aid)["tier"], "low")
         card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
                                     ["Proceed on best guess", "Stop this change"])
-        expired = self.store.sweep_timeouts(audit._now() + 901)
+        expired = self.store.sweep_timeouts(audit._now() + audit.AUDITOR_TIMEOUT_SECONDS["low"] + 1)
         self.assertEqual([item["card_id"] for item in expired], [card["id"]])
         self.assertEqual(self.store.card(card["id"])["status"], "answered")
         self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
@@ -600,7 +600,7 @@ class AmendmentTests(unittest.TestCase):
         waiting = self.store.decide_amendment(
             request["id"], "user_card", "prebuild-auditor", "what changes"
         )
-        expired = self.store.sweep_timeouts(audit._now() + 901)
+        expired = self.store.sweep_timeouts(audit._now() + audit.AUDITOR_TIMEOUT_SECONDS["low"] + 1)
         self.assertEqual([item["card_id"] for item in expired], [waiting["card_id"]])
         self.assertEqual(self.store.amendment(request["id"])["status"], "rejected")
         self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
