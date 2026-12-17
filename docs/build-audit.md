@@ -615,3 +615,13 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests
   completes.
 - Shadow deterministic controls are then recorded for the change: all four controls
   stay untriggered and agree with the `pass` verdict.
+
+## Where the code is
+
+- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls
+- `abilities/Administrator/prebuild_audit/runner.py`: `respond`
+- `abilities/Administrator/postbuild_audit/runner.py`: `respond`
+- `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
+- `crates/modules/configuration/src/build_audit.rs`: `ROLES`, `DOCS_AUDITOR_MODEL`, `validate`
+- `config/system/build-audit.json`: the auditor assignments, including the `docs` role
+- `web/admin/pages/builds/builds.js`: the Auditors section of the Builds page
