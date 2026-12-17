@@ -1,0 +1,591 @@
+'use strict';
+
+// Identity → Chat designer: the agent's chat look, edited by clicking the chat itself. A sample
+// chat (chat/preview, the real chat on a fixed conversation) sits beside a Theme panel; a click on
+// any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
+// panels, the widget's launcher and window) opens a pop-up with every option that part has
+// (designer-model.js lists them from the app files and the server's rules). On a phone the pop-up
+// is a sheet from the bottom.
+//
+// Each option shows one row per value: Common (and the layouts that follow it) and, once a layout
+// is ticked, that layout's own row. Every edit goes into a draft that redraws the sample; the save
+// shelf sends the draft as one merge patch to the agent's `web` overlay (PATCH /agents/{id}/
+// chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
+
+import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
+import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, parseBox, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
+import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
+import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
+import {draftFiles, lookOf} from '../appearance.js';
+import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, partOf, partOptions,
+  resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf} from './designer-model.js';
+
+const CSS = new URL('./designer.css', import.meta.url).href;
+const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+const WINDOW_CSS = new URL('../../../../chat/widget/window.css', import.meta.url).href;
+const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']];
+const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your messages',
+  'bubble.agent': 'Agent messages', composer: 'Message box', controls: 'Message box controls', chips: 'Chips',
+  'widget.window': 'Widget window', 'widget.launcher': 'Widget launcher', styles: 'Style'};
+// The parts the list under the sample offers, for keyboards and for parts that are hard to hit.
+const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['bubble-agent', ''], ['bubble-user', ''],
+  ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['launcher', ''], ['window', '']];
+const sheet = () => window.matchMedia('(max-width: 800px)').matches;
+
+const node = (tag, className = '', text = '') => {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+};
+const button = (label, onClick, className = 'ac-btn ac-btn-sm') => {
+  const element = node('button', className, label);
+  element.type = 'button';
+  element.style.webkitTapHighlightColor = 'transparent';
+  element.addEventListener('click', event => { requestTouchVibration(event); onClick(element, event); });
+  return element;
+};
+const linkCss = href => { if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href})); };
+const describe = value => {
+  if (value === undefined || value === null) return 'not set';
+  if (isNone(value)) return 'none';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+};
+
+export function renderChatDesigner(stage, request, {agentId, canManage}) {
+  const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
+  body.dataset.chatDesigner = agentId;
+  body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
+    + 'starts from. Each option starts as one Common value; tick Desktop, Mobile or Widget to give that layout its own.'));
+  if (!canManage) { body.append(node('p', 'ac-hint', 'Only people who manage this agent can change its chats.')); return; }
+  linkCss(CSS);
+  linkCss(SHELF_CSS);
+  linkCss(WINDOW_CSS);
+  const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
+
+  const status = node('p', 'ac-hint cd-status');
+  status.setAttribute('role', 'status');
+  const banner = node('div', 'cd-banner');
+  banner.hidden = true;
+  banner.setAttribute('role', 'alert');
+  banner.append(node('span', '', 'This agent’s chat look was changed elsewhere. Reload to see it; your edits stay in the draft.'),
+    button('Reload', () => load()));
+  const warnings = node('ul', 'cd-warnings');
+  warnings.setAttribute('aria-label', 'Contrast warnings');
+  warnings.hidden = true;
+  const layout = node('div', 'cd-layout');
+  const themePanel = node('aside', 'cd-theme');
+  themePanel.setAttribute('aria-label', 'Theme');
+  const preview = node('section', 'cd-preview');
+  preview.setAttribute('aria-label', 'Sample chat');
+  layout.append(preview, themePanel);
+  body.append(banner, status, layout, warnings);
+
+  let web = null; // the saved document: overlay, inherited, effective, revision
+  let draft = {}; // the overlay as edited here
+  let effective = null; // the draft resolved over the app's values
+  let looks = [];
+  let view = sheet() ? 'mobile' : 'desktop';
+  const memory = new Map(); // option id → the layout rows the person split (designer-model.rowsOf)
+
+  // ---- the draft
+  const titled = path => {
+    if (path[0] === 'styles') return 'Style ' + path.slice(1).map(titleOf).join(' › ');
+    const [component, layer, ...rest] = path;
+    return (COMPONENT_TITLES[component] || titleOf(component)) + ' › ' + rest.map(titleOf).join(' › ') + ' (' + (PROFILE_TITLES[layer] || layer) + ')';
+  };
+  function changed({redraw = true} = {}) {
+    effective = draftEffective(web.inherited, draft, web.effective);
+    shelf.set({changes: diffPaths(web.overlay, draft).map(path => ({label: titled(path),
+      undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))});
+    if (redraw) { drawTheme(); popover.refresh(); }
+    schedulePreview();
+  }
+  const shelf = mountSaveShelf(body, {
+    leavePrompt: 'The chat designer has unsaved changes. Leave it?',
+    async onReset() { draft = structuredClone(web.overlay); memory.clear(); changed(); },
+    async onSave() {
+      try {
+        web = await request(webPath, 'PATCH', {patch: draftPatch(web.overlay, draft), expected_revision: web.revision});
+        draft = structuredClone(web.overlay);
+        banner.hidden = true;
+        showWarnings(web.warnings);
+        changed();
+        status.textContent = 'Saved for this agent.';
+      } catch (failure) {
+        if (failure.status === 409) { banner.hidden = false; throw Error('This agent’s chat look changed elsewhere: reload, then save again.'); }
+        throw failure;
+      }
+    },
+  });
+  const showWarnings = list => {
+    warnings.replaceChildren(...(list || []).map(text => node('li', '', text)));
+    warnings.hidden = !(list || []).length;
+  };
+
+  // ---- one option: its rows, each with a control and the layout ticks
+  function optionBlock(option, {compact = false} = {}) {
+    const element = node('div', 'cd-option');
+    element.dataset.option = option.id;
+    const rerender = () => element.replaceWith(optionBlock(option, {compact}));
+    const rows = rowsOf(option, draft, effective, memory);
+    const head = node('div', 'cd-option-head');
+    const title = node('span', 'cd-option-title', option.title);
+    head.append(title);
+    if (rows.some(row => row.own)) head.append(Object.assign(node('span', 'cd-dot'), {title: 'Changed for this agent'}));
+    if (option.commonOnly) head.append(node('span', 'cd-same', 'Same on every layout'));
+    element.append(head);
+    rows.forEach((row, index) => {
+      const line = node('div', 'cd-row');
+      line.dataset.rowKind = row.kind;
+      const valueBox = node('div', 'cd-row-value');
+      if (rows.length > 1) {
+        valueBox.append(node('span', 'cd-row-label', row.kind === 'common'
+          ? 'Common' + (row.layers.length ? ' · ' + row.layers.map(layer => PROFILE_TITLES[layer]).join(', ') : ' · no layout uses it now')
+          : row.layers.map(layer => PROFILE_TITLES[layer]).join(', ')));
+      }
+      const commit = value => { setRowValue(option, row, value, draft); changed({redraw: false}); rerender(); drawThemeLater(); };
+      const live = value => { setRowValue(option, row, value, draft); changed({redraw: false}); };
+      const control = node('div', 'cd-control');
+      control.append(...controlFor(option, row, commit, live));
+      if (row.own) {
+        const reset = button('↺', () => { resetRow(option, row, draft); changed({redraw: false}); rerender(); }, 'cd-reset');
+        reset.title = 'Use the app’s value';
+        reset.setAttribute('aria-label', 'Use the app’s value for ' + option.title);
+        control.append(reset);
+      } else control.append(Object.assign(node('span', 'cd-app', 'App'), {title: 'The app’s value: ' + describe(row.value)}));
+      valueBox.append(control);
+      line.append(valueBox);
+      if (!option.commonOnly) line.append(ticksFor(option, rows, index, rerender));
+      element.append(line);
+    });
+    return element;
+  }
+  function ticksFor(option, rows, index, rerender) {
+    const row = rows[index];
+    const box = node('div', 'cd-ticks');
+    for (const layer of ['common', ...PROFILES]) {
+      const label = node('label', 'cd-tick');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.checked = layer === 'common' ? row.kind === 'common' : row.kind === 'split' && row.layers.includes(layer);
+      input.disabled = layer === 'common' && row.kind === 'common';
+      input.dataset.layer = layer;
+      input.setAttribute('aria-label', PROFILE_TITLES[layer] + (layer === 'common' ? '' : ' only') + ': ' + option.title);
+      input.title = layer === 'common' ? (row.kind === 'common' ? 'This row is the Common value' : 'Use this value on every layout')
+        : PROFILE_TITLES[layer] + ' only';
+      input.addEventListener('click', event => requestTouchVibration(event));
+      input.addEventListener('change', () => {
+        memory.set(option.id, tick(option, rows, index, layer, input.checked, draft, effective));
+        changed({redraw: false});
+        rerender();
+        drawThemeLater();
+      });
+      label.append(input, node('span', 'cd-tick-mark'));
+      box.append(label);
+    }
+    return box;
+  }
+
+  // ---- the control for one value
+  function controlFor(option, row, commit, live) {
+    const {spec} = option;
+    const value = row.value;
+    const name = option.title + (row.kind === 'split' ? ' (' + row.layers.map(layer => PROFILE_TITLES[layer]).join(', ') + ')' : '');
+    const named = element => { element.setAttribute('aria-label', name); return element; };
+    const problem = node('span', 'cd-problem');
+    problem.setAttribute('role', 'alert');
+    const guarded = parse => text => {
+      problem.textContent = '';
+      try { commit(parse(text)); } catch (failure) { problem.textContent = failure.message; }
+    };
+    const select = (options, current, onChange) => {
+      const element = named(node('select', 'ac-input ac-input-sm cd-select'));
+      for (const [key, label] of options) element.append(Object.assign(node('option', '', label), {value: key}));
+      if (![...element.options].some(item => item.value === current)) element.append(Object.assign(node('option', '', current), {value: current}));
+      element.value = current;
+      element.addEventListener('change', () => onChange(element.value));
+      return element;
+    };
+    const unset = [['', 'Not set']];
+    const noneOption = option.noneAllowed ? [['$none', 'None']] : [];
+    const fromWord = word => (word === '' ? undefined : word === '$none' ? {$none: true} : word);
+    const wordOf = current => (current === undefined || current === null ? '' : isNone(current) ? '$none' : String(current));
+    switch (spec.kind) {
+      case 'number': {
+        if (isNone(value)) return [select([...unset, ['$none', 'None'], ['set', 'Set a value']], '$none', next => commit(next === 'set' ? spec.min : fromWord(next)))];
+        const range = named(node('input', 'cd-range'));
+        Object.assign(range, {type: 'range', min: spec.min, max: spec.max, step: spec.step});
+        range.value = typeof value === 'number' ? value : spec.min;
+        if (typeof value !== 'number') range.classList.add('is-unset');
+        const field = node('input', 'ac-input ac-input-sm cd-number');
+        Object.assign(field, {type: 'number', min: spec.min, max: spec.max, step: spec.step, value: typeof value === 'number' ? value : '', placeholder: '–'});
+        field.setAttribute('aria-label', name + ' value');
+        range.addEventListener('input', () => { field.value = range.value; range.classList.remove('is-unset'); live(Number(range.value)); });
+        range.addEventListener('change', () => commit(Number(range.value)));
+        field.addEventListener('change', () => commit(field.value === '' ? undefined : Math.min(spec.max, Math.max(spec.min, Number(field.value)))));
+        const out = [range, field];
+        if (spec.unit) out.push(node('span', 'cd-unit', spec.unit));
+        return out;
+      }
+      case 'select': return [select([...unset, ...noneOption, ...spec.options], wordOf(value), next => commit(fromWord(next)))];
+      case 'style': {
+        const names = Object.keys(effective?.styles || {}).sort();
+        return [select([...unset, ...noneOption, ...names.map(item => [item, titleOf(item)])], wordOf(value), next => commit(fromWord(next)))];
+      }
+      case 'toggle': {
+        const label = node('label', 'conn-toggle-wrap');
+        const input = named(node('input', 'conn-toggle'));
+        input.type = 'checkbox';
+        input.checked = value === true;
+        input.addEventListener('change', () => commit(input.checked));
+        label.append(input, Object.assign(node('span', 'conn-toggle-track'), {ariaHidden: 'true'}));
+        return [label];
+      }
+      case 'colour': {
+        const choice = colourChoice(value);
+        const words = [...COLOUR_TONES.map(tone => [tone, titleOf(tone)]), ...(spec.words || []).map(word => [word, titleOf(word)])];
+        const current = choice.mode === 'pair' ? 'custom' : choice.mode === 'none' ? '$none' : choice.mode === 'word' ? choice.word : '';
+        const out = [select([...unset, ...noneOption, ...words, ['custom', 'Custom colour…']], current, next => {
+          if (next !== 'custom') { commit(fromWord(next)); return; }
+          commit({light: '#ffffff', dark: '#1f1f1f'});
+        })];
+        if (choice.mode === 'pair') {
+          for (const side of ['light', 'dark']) {
+            const swatch = node('input', 'cd-swatch');
+            swatch.type = 'color';
+            swatch.value = pickerHex(choice[side]) || (side === 'light' ? '#ffffff' : '#1f1f1f');
+            swatch.title = (side === 'light' ? 'Light' : 'Dark') + ' theme colour';
+            swatch.setAttribute('aria-label', name + ': ' + side + ' theme colour');
+            swatch.addEventListener('input', () => live({...{light: choice.light, dark: choice.dark}, [side]: swatch.value}));
+            swatch.addEventListener('change', () => commit({light: choice.light, dark: choice.dark, [side]: swatch.value}));
+            out.push(swatch);
+          }
+        }
+        return out;
+      }
+      case 'radius': {
+        const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+        Object.assign(field, {value: Array.isArray(value) ? value.join(' ') : value ?? '', placeholder: '12, pill or 4 corners'});
+        field.addEventListener('change', () => (field.value.trim() === '' ? commit(undefined) : guarded(parseRadius)(field.value)));
+        return [field, problem];
+      }
+      case 'box': {
+        const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+        Object.assign(field, {value: boxText(value), placeholder: '8 or 0 8 8 8'});
+        field.addEventListener('change', () => (field.value.trim() === '' ? commit(undefined)
+          : guarded(text => parseBox(text, {min: spec.min, max: spec.max}))(field.value)));
+        return [field, problem];
+      }
+      case 'json': case 'readonly': {
+        if (Array.isArray(value) && value.every(item => typeof item === 'string') && spec.kind === 'readonly') {
+          const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+          Object.assign(field, {value: value.join(', '), placeholder: 'a, b, c'});
+          field.addEventListener('change', () => commit(parseList(field.value)));
+          return [field];
+        }
+        const area = named(node('textarea', 'ac-input ac-input-sm cd-json'));
+        area.rows = 3;
+        area.value = value === undefined || value === null ? '' : JSON.stringify(value);
+        if (spec.hint) area.placeholder = spec.hint;
+        area.addEventListener('change', () => (area.value.trim() === '' ? commit(undefined) : guarded(JSON.parse)(area.value)));
+        return [area, problem];
+      }
+      default: {
+        const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+        field.value = value === undefined || value === null || isNone(value) ? '' : String(value);
+        field.placeholder = isNone(value) ? 'none' : 'Not set';
+        field.addEventListener('change', () => commit(field.value.trim() === '' ? undefined : spec.free ? freeValue(field.value) : field.value));
+        return [field];
+      }
+    }
+  }
+
+  // ---- a group of options, with a heading for each nested block (Surface, Backdrop, …)
+  function groupBody(group, host) {
+    let last = '';
+    for (const option of group.options) {
+      const inner = option.group.slice((group.prefix || []).length).filter(key => !/^(user|agent|appearance)$/.test(key));
+      const heading = inner.map(titleOf).join(' › ');
+      if (heading && heading !== last) host.append(node('div', 'cd-subhead', heading));
+      last = heading;
+      host.append(optionBlock(option));
+    }
+  }
+
+  // ---- the Theme panel: recipes, then the whole-chat values every part inherits
+  let themeTimer = 0;
+  const drawThemeLater = () => { clearTimeout(themeTimer); themeTimer = setTimeout(drawTheme, 0); };
+  function drawTheme() {
+    if (!web) return;
+    const open = new Set([...themePanel.querySelectorAll('details[open]')].map(item => item.dataset.group));
+    themePanel.replaceChildren(node('h3', 'cd-heading', 'Theme'),
+      node('p', 'ac-hint', 'Pick a recipe to start from, then adjust it. Every part inherits these; click a part to fine-tune it.'));
+    const recipes = node('div', 'cd-recipes');
+    recipes.setAttribute('role', 'radiogroup');
+    recipes.setAttribute('aria-label', 'Recipes');
+    const current = lookOf(draft, looks);
+    for (const look of [{id: 'default', label: 'Default', description: 'The app’s own look, with nothing of this agent’s.'}, ...looks]) {
+      const tile = button('', () => {
+        draft = look.id === 'default' ? {} : mergeLook(structuredClone(draft), look.patch);
+        memory.clear();
+        changed();
+      }, 'cd-recipe');
+      tile.setAttribute('role', 'radio');
+      tile.setAttribute('aria-checked', String(current === look.id));
+      tile.dataset.look = look.id;
+      tile.append(node('span', 'cd-recipe-name', look.label || titleOf(look.id)), node('span', 'cd-recipe-text', look.description || ''));
+      recipes.append(tile);
+    }
+    if (current === 'custom') recipes.append(node('p', 'ac-hint cd-recipe-custom', 'Custom: your changes don’t match one recipe.'));
+    themePanel.append(recipes);
+    for (const group of themeOptions(web.inherited)) {
+      const section = node('details', 'cd-group');
+      section.dataset.group = group.title;
+      section.open = open.size ? open.has(group.title) : !group.more;
+      section.append(node('summary', 'cd-group-title', group.title));
+      groupBody(group, section);
+      themePanel.append(section);
+    }
+  }
+  // A recipe's patch laid over the draft, path by path (as the server's look save does).
+  function mergeLook(target, patch) {
+    for (const path of diffPaths({}, patch)) setAt(target, path, getAt(patch, path));
+    return target;
+  }
+
+  // ---- the sample chat
+  const toolbar = node('div', 'cd-toolbar');
+  const views = node('div', 'cd-views');
+  views.setAttribute('role', 'radiogroup');
+  views.setAttribute('aria-label', 'Layout');
+  const viewButtons = VIEWS.map(([id, label]) => {
+    const item = button(label, () => { view = id; paintViews(); popover.close(); schedulePreview(0); }, 'cd-view');
+    item.dataset.view = id;
+    item.setAttribute('role', 'radio');
+    return item;
+  });
+  const paintViews = () => {
+    for (const item of viewButtons) item.setAttribute('aria-checked', String(item.dataset.view === view));
+    canvas.dataset.view = view;
+  };
+  views.append(...viewButtons);
+  toolbar.append(views, node('span', 'ac-hint cd-tip', 'Click any part of the chat.'));
+  const canvas = node('div', 'cd-canvas');
+  const device = node('div', 'cd-device');
+  device.dataset.designerFrame = '';
+  const host = node('div', 'cd-host');
+  device.append(host);
+  const launcherSlot = node('div', 'cd-launcher');
+  launcherSlot.dataset.designerLauncher = '';
+  const hover = node('div', 'cd-outline');
+  const picked = node('div', 'cd-outline is-picked');
+  hover.hidden = picked.hidden = true;
+  canvas.append(device, launcherSlot, hover, picked);
+  const parts = node('div', 'cd-parts');
+  parts.setAttribute('aria-label', 'Parts of the chat');
+  for (const [part, sub] of PART_LIST) {
+    const item = button(PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : ''), element => {
+      popover.open({part, sub, element: null}, element.getBoundingClientRect());
+    }, 'cd-part');
+    item.dataset.part = part;
+    parts.append(item);
+  }
+  preview.append(toolbar, canvas, parts);
+  paintViews();
+
+  // Every press inside the sample picks a part instead of working the chat; scrolling still works.
+  const inside = target => canvas.contains(target);
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'contextmenu',
+    'dragstart', 'submit', 'keydown', 'input', 'change']) {
+    canvas.addEventListener(type, event => {
+      if (!inside(event.target)) return;
+      if (type === 'keydown' && event.key === 'Tab') return;
+      event.stopPropagation();
+      // Mouse down would focus the field; the rest would act. Touches and keys go on to scrolling and clicks.
+      if (['mousedown', 'dblclick', 'contextmenu', 'dragstart', 'submit'].includes(type)) event.preventDefault();
+    }, {capture: true});
+  }
+  canvas.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    requestTouchVibration(event);
+    const keyed = event.detail === 0;
+    const found = (keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device};
+    const at = keyed ? (found.element || event.target).getBoundingClientRect() : {left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY};
+    popover.open(found, at);
+  }, {capture: true});
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse') return;
+    const found = partAt(canvas, event.clientX, event.clientY, event.target);
+    outline(hover, found?.element);
+  });
+  canvas.addEventListener('pointerleave', () => { hover.hidden = true; });
+  function outline(box, element) {
+    if (!element || !canvas.contains(element)) { box.hidden = true; return; }
+    const a = element.getBoundingClientRect();
+    const b = canvas.getBoundingClientRect();
+    Object.assign(box.style, {left: a.left - b.left + 'px', top: a.top - b.top + 'px', width: a.width + 'px', height: a.height + 'px'});
+    box.hidden = false;
+  }
+
+  let savedFiles = null;
+  async function loadSavedFiles() {
+    const files = [...AGENT_FILES, 'chat-widget.json'];
+    const entries = await Promise.all(PROFILES.map(async profile => [profile,
+      Object.fromEntries(await Promise.all(files.map(async file => [file, await loadChatConfig(file, {agent: agentId, profile, fresh: true})])))]));
+    savedFiles = Object.fromEntries(entries);
+  }
+  const meta = () => ({name: document.querySelector('.identity-profile-name')?.textContent || agentId, avatar_color: ''});
+  let previewTimer = 0;
+  let drawing = Promise.resolve();
+  function schedulePreview(delay = 250) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { drawing = drawing.then(drawPreview).catch(failure => { status.textContent = 'The sample chat could not draw: ' + failure.message; }); }, delay);
+  }
+  async function drawPreview() {
+    if (!web || !body.isConnected) return;
+    if (!savedFiles) await loadSavedFiles();
+    const overlay = structuredClone(draft);
+    const now = effective;
+    const docs = profile => draftFiles(savedFiles[profile] || {}, now, overlay, profile);
+    const scroller = host.querySelector('#chat-messages');
+    const top = scroller ? scroller.scrollTop : null;
+    const {mountSample} = await import('../../../../chat/preview/preview.js');
+    await mountSample(host, view, {agentId, meta: meta(), docs});
+    // The sample shows, but nothing in it takes the keyboard.
+    for (const field of host.querySelectorAll('textarea, input')) { field.readOnly = true; field.tabIndex = -1; }
+    const next = host.querySelector('#chat-messages');
+    if (next && top !== null) next.scrollTop = top;
+    const windowLook = docs('widget')['chat-widget.json']?.window || {};
+    device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
+    await drawLauncher(docs);
+    if (popover.current?.element && !popover.current.element.isConnected) picked.hidden = true;
+  }
+  let launcher = null;
+  async function drawLauncher(docs) {
+    launcher?.destroy();
+    launcher = null;
+    launcherSlot.replaceChildren();
+    if (view !== 'widget') return;
+    const {createChatLauncher, themedProfile} = await import('../../../../chat/widget/window.js');
+    const light = document.body.classList.contains('light-mode');
+    launcher = createChatLauncher({profile: themedProfile(docs('widget')['chat-widget.json'] || {}, light),
+      storageKey: 'webagent.designer.launcher'});
+    launcherSlot.append(launcher.element);
+  }
+
+  // ---- the pop-up (a sheet from the bottom on a phone)
+  const popover = (() => {
+    const panel = node('div', 'cd-pop');
+    panel.setAttribute('role', 'dialog');
+    panel.tabIndex = -1;
+    panel.hidden = true;
+    const scrim = node('div', 'cd-scrim');
+    scrim.hidden = true;
+    scrim.addEventListener('click', () => api.close());
+    const api = {current: null, anchor: null,
+      open(found, anchor) {
+        api.current = found;
+        api.anchor = anchor;
+        if (!panel.isConnected) document.body.append(scrim, panel);
+        api.refresh(true);
+        panel.hidden = false;
+        scrim.hidden = !sheet();
+        place();
+        outline(picked, found.element);
+        panel.focus({preventScroll: true});
+      },
+      refresh(fresh = false) {
+        if (!api.current || (panel.hidden && !fresh) || !web) return;
+        const {part, sub} = api.current;
+        const keep = panel.querySelector('.cd-pop-body')?.scrollTop || 0;
+        const open = new Set([...panel.querySelectorAll('details[open]')].map(item => item.dataset.group));
+        let groups = partOptions(part, web.inherited, sub);
+        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited), ...groups];
+        const title = PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+        panel.setAttribute('aria-label', title);
+        panel.dataset.part = part;
+        const head = node('div', 'cd-pop-head');
+        const titles = node('div', 'cd-pop-titles');
+        titles.append(node('h3', 'cd-heading', title), node('p', 'ac-hint', PARTS[part].hint));
+        head.append(titles, button('Close', () => api.close(), 'ac-btn ac-btn-sm cd-pop-close'));
+        const columns = node('div', 'cd-columns');
+        columns.append(node('span', 'cd-columns-label', 'Value'));
+        const marks = node('div', 'cd-ticks cd-ticks-head');
+        for (const layer of ['common', ...PROFILES]) marks.append(Object.assign(node('span', '', PROFILE_TITLES[layer].charAt(0)), {title: PROFILE_TITLES[layer]}));
+        columns.append(marks);
+        const scroll = node('div', 'cd-pop-body');
+        if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the Theme sets its look.'));
+        groups.forEach((group, index) => {
+          const section = node('details', 'cd-group');
+          section.dataset.group = group.title;
+          section.open = fresh ? index === 0 : open.has(group.title);
+          section.append(node('summary', 'cd-group-title', group.title + ' (' + group.options.length + ')'));
+          section.addEventListener('toggle', () => { if (section.open && !section.dataset.drawn) { section.dataset.drawn = '1'; groupBody(group, section); } });
+          if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
+          scroll.append(section);
+        });
+        panel.replaceChildren(head, columns, scroll);
+        if (!fresh) scroll.scrollTop = keep;
+      },
+      close() {
+        api.current = null;
+        panel.hidden = true;
+        scrim.hidden = true;
+        picked.hidden = true;
+      },
+    };
+    function place() {
+      panel.classList.toggle('is-sheet', sheet());
+      if (sheet()) { Object.assign(panel.style, {left: '', top: '', right: '', bottom: ''}); return; }
+      const width = Math.min(480, window.innerWidth - 24);
+      const height = Math.min(panel.scrollHeight, window.innerHeight - 24);
+      const a = api.anchor || {left: 0, right: 0, top: 0, bottom: 0};
+      // Beside the sample where there is room, so the part being changed stays in view.
+      const room = canvas.getBoundingClientRect();
+      let left = room.right + 12;
+      if (left + width > window.innerWidth - 12) left = room.left - width - 12;
+      if (left < 12) {
+        left = a.right + 16;
+        if (left + width > window.innerWidth - 12) left = Math.max(12, a.left - width - 16);
+      }
+      const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12));
+      Object.assign(panel.style, {left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto'});
+    }
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && api.current) api.close(); });
+    document.addEventListener('pointerdown', event => {
+      if (!api.current || sheet() || panel.contains(event.target) || canvas.contains(event.target) || parts.contains(event.target)) return;
+      if (event.target.closest?.('.ctl-list, [role="listbox"]')) return;
+      api.close();
+    }, true);
+    window.addEventListener('resize', () => { if (api.current) place(); });
+    // Leaving the page takes the pop-up with it.
+    window.addEventListener('hashchange', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
+    window.addEventListener('popstate', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
+    return api;
+  })();
+
+  // ---- loading: a reload keeps the draft and compares it with the latest saved document
+  async function load() {
+    status.textContent = '';
+    try {
+      const first = !web;
+      const [next, presets] = await Promise.all([request(webPath),
+        first ? fetch('/config/web/looks.json', {cache: 'no-store'}).then(r => r.json()).catch(() => ({looks: []})) : null]);
+      if (presets) looks = presets.looks || [];
+      if (first) draft = structuredClone(next.overlay || {});
+      web = {...next, overlay: next.overlay || {}};
+      banner.hidden = true;
+      showWarnings(web.warnings);
+      changed();
+      schedulePreview(0);
+    } catch (failure) {
+      status.textContent = 'This agent’s chat look could not load: ' + failure.message;
+    }
+  }
+  load();
+  return {body};
+}

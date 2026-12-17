@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the phone session shelf and sidebar drawer opening inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the phone session shelf and sidebar drawer opening inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -497,6 +497,31 @@ styles), the JSON pointer (`/<layer>/<keys…>`) and the value (a bare `null` fo
 asks the agent to edit them by hand in a broker task, keep their formatting, then check, finish and
 report the commit. **Copy hand-off** copies the same text to paste into an agent chat, and it is
 shown when the chat cannot start. The agent's overlay is untouched.
+
+### The Chat designer page
+
+**Agents → the agent → Identity → Chat designer** (`web/pages/agent/identity/chat-designer/`;
+`identitySection=chat-designer` opens it) edits the same `chat-config/web` overlay by pointing at
+the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
+files) in a Desktop, Phone or Widget frame; in the Widget frame the launcher sits under the
+window. Pressing any part of the sample, or its name in the list under it, opens that part's
+options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
+
+- **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
+  header button, agent messages, your messages, message box, text field, each message-box button,
+  chips above the box, and panels. Each part lists every key its components hold in any layer,
+  every `surface` expanded to the full surface schema and every `appearance` block to the
+  validator's schema. Composer stages and header rows are structure and are left out.
+- **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
+  then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
+- **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
+  **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
+  current value; ticking a layout on a split row moves it there, unticking drops its own value,
+  and ticking Common on a split row makes that row's value everyone's. `appearance` keys other
+  than `shape` exist only in the common layer and show "Same on every layout".
+- **Saving**: every change is a draft held in the page, counted on the save shelf with undo and
+  Reset. Save sends one PATCH with the loaded `expected_revision`; a 409 shows a banner and keeps
+  the draft until Reload. There is no Save to JSON here.
 
 ## Live look updates
 

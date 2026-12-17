@@ -1,0 +1,137 @@
+/* Identity → Chat designer: the theme panel, the clickable sample chat and its pop-up. */
+.cd-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 8px; }
+.cd-theme { flex: 1 1 260px; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.cd-preview { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cd-heading { margin: 0; font-size: 14px; font-weight: 650; color: var(--fg-1); }
+.cd-status:empty { display: none; }
+.cd-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-md);
+  border: var(--border-width) solid var(--accent-line); background: var(--accent-soft); color: var(--fg-1); font-size: 13px; }
+.cd-warnings { margin: 8px 0 0; padding-left: 18px; color: var(--fg-2); font-size: 12px; }
+
+.cd-theme button, .cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
+
+/* Recipes: one tile per whole look. */
+.cd-recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+.cd-recipe { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; cursor: pointer;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-md); background: var(--bg-1); color: var(--fg-1); font: inherit; }
+.cd-recipe:hover { background: var(--bg-tint); }
+.cd-recipe[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.cd-recipe-name { font-size: 13px; font-weight: 600; }
+.cd-recipe-text { font-size: 11px; line-height: 1.35; color: var(--fg-3); }
+.cd-recipe-custom { grid-column: 1 / -1; margin: 0; }
+
+/* Groups of options, in the theme panel and the pop-up. */
+.cd-group { border-top: var(--border-width) solid var(--border-soft); padding: 6px 0; }
+.cd-group-title { cursor: pointer; padding: 6px 0; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--fg-2); }
+.cd-subhead { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-3); }
+
+/* One option: a title, then a row per value with its control and the layout ticks. */
+.cd-option { padding: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.cd-option + .cd-option { border-top: var(--border-width) dashed var(--border-soft); }
+.cd-option-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cd-option-title { font-size: 13px; color: var(--fg-1); min-width: 0; overflow-wrap: anywhere; }
+.cd-dot { width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--accent); flex: none; }
+.cd-same { margin-left: auto; font-size: 11px; color: var(--fg-3); }
+.cd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.cd-row[data-row-kind="split"] { padding-left: 8px; border-left: 2px solid var(--accent-line); }
+.cd-row-value { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cd-row-label { font-size: 11px; color: var(--fg-3); }
+.cd-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.cd-select { max-width: 100%; min-width: 0; flex: 1 1 140px; }
+.cd-text { flex: 1 1 140px; min-width: 0; }
+.cd-json { flex: 1 1 100%; min-width: 0; font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; }
+.cd-range { flex: 1 1 90px; min-width: 70px; accent-color: var(--accent); }
+.cd-range.is-unset { opacity: 0.45; }
+.cd-number { width: 68px; flex: none; }
+.cd-unit { font-size: 11px; color: var(--fg-3); }
+.cd-swatch { width: 32px; height: 26px; padding: 0; border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: none; cursor: pointer; }
+.cd-app { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-4); padding: 1px 5px;
+  border: var(--border-width) solid var(--border-soft); border-radius: var(--r-pill); }
+.cd-reset { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); border-radius: var(--r-pill);
+  width: 26px; height: 26px; padding: 0; cursor: pointer; font: inherit; font-size: 13px; }
+.cd-reset:hover { color: var(--fg-1); background: var(--bg-tint); }
+.cd-problem { flex: 1 1 100%; font-size: 11px; color: var(--fg-2); }
+.cd-problem:empty { display: none; }
+
+/* The layout ticks: Common, Desktop, Mobile, Widget. */
+.cd-ticks { display: grid; grid-template-columns: repeat(4, 30px); justify-items: center; align-items: center; }
+.cd-tick { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; cursor: pointer; }
+.cd-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.cd-tick input:disabled { cursor: default; opacity: 0.7; }
+.cd-tick-mark { display: none; }
+.cd-columns { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 4px 16px 6px;
+  border-bottom: var(--border-width) solid var(--border-soft); }
+.cd-columns-label { font-size: 11px; color: var(--fg-3); }
+.cd-ticks-head span { font-size: 11px; font-weight: 650; color: var(--fg-3); cursor: default; }
+.cd-theme .cd-ticks { grid-template-columns: repeat(4, 26px); }
+.cd-theme .cd-tick { width: 26px; }
+
+/* The sample chat. */
+.cd-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
+.cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
+  border-radius: var(--r-pill); cursor: pointer; }
+.cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+.cd-tip { margin: 0; }
+.cd-canvas { position: relative; display: flex; justify-content: center; padding: 16px; border-radius: var(--r-lg);
+  background: var(--bg-tint); overflow: hidden; min-height: 300px; }
+.cd-device { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 680px; height: 640px; overflow: hidden;
+  border-radius: var(--r-lg); background: var(--bg-0); }
+.cd-canvas[data-view="mobile"] .cd-device { width: 375px; max-width: 100%; height: 720px; border-radius: 36px;
+  border: 6px solid var(--fg-1); background: var(--bg-0); }
+.cd-canvas[data-view="widget"] { padding-bottom: 92px; }
+.cd-canvas[data-view="widget"] .cd-device { width: 400px; max-width: 100%; height: 600px; border-radius: 16px;
+  border: var(--border-width) solid var(--border); box-shadow: 0 12px 40px color-mix(in srgb, var(--bg-0) 60%, transparent); }
+.cd-host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cd-host > .chat-surface { flex: 1; min-height: 0; }
+.cd-host .chat-panel-head .sidebar-button { pointer-events: auto; }
+.cd-canvas, .cd-canvas * { cursor: pointer; }
+.cd-launcher { position: absolute; right: 22px; bottom: 18px; }
+.cd-launcher:empty { display: none; }
+.cd-launcher .wa-chat-launcher { position: relative !important; inset: auto !important; z-index: auto; }
+.cd-outline { position: absolute; z-index: 20; pointer-events: none; border: 2px dashed var(--accent); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.cd-outline.is-picked { border-style: solid; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cd-parts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cd-part { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); font: inherit; font-size: 12px;
+  padding: 4px 10px; border-radius: var(--r-pill); cursor: pointer; }
+.cd-part:hover { color: var(--fg-1); background: var(--bg-tint); }
+
+/* The pop-up beside the click; a sheet from the bottom on a phone. */
+.cd-pop { position: fixed; z-index: 10050; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
+  flex-direction: column; background: var(--bg-elev); color: var(--fg-1); border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--r-lg); box-shadow: 0 18px 50px color-mix(in srgb, var(--bg-0) 55%, transparent); }
+.cd-pop[hidden] { display: none; }
+.cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
+.cd-pop-titles { flex: 1; min-width: 0; }
+.cd-pop-titles .ac-hint { margin: 2px 0 0; }
+.cd-pop-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+.cd-pop.is-sheet { left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important; width: 100%; max-height: 82vh;
+  border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+.cd-scrim { position: fixed; inset: 0; z-index: 10049; background: color-mix(in srgb, var(--bg-0) 55%, transparent); }
+.cd-scrim[hidden] { display: none; }
+
+@media (max-width: 800px) {
+  .cd-canvas { padding: 8px; }
+  .cd-device { height: 70vh; }
+  .cd-canvas[data-view="mobile"] .cd-device { height: 70vh; border-width: 4px; border-radius: 28px; }
+  .cd-canvas[data-view="widget"] .cd-device { height: 65vh; }
+  .cd-pop.is-sheet .cd-columns { padding: 4px 14px 6px; }
+  .cd-pop.is-sheet .cd-pop-body { padding: 0 14px 16px; }
+  .cd-pop.is-sheet .cd-number { width: 54px; }
+  .cd-pop.is-sheet .cd-range { min-width: 50px; }
+}
+
+/* The popover sits on the page body, outside the Identity page's styles, so its buttons carry their own. */
+.cd-pop .ac-btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 0 12px;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-md);
+  background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 500;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.cd-pop .ac-btn:hover { background: var(--bg-tint); border-color: var(--border-strong); }
+.cd-pop .ac-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cd-pop:focus { outline: none; }
+/* Native boxes and menus follow the app's theme, as #page-body does. */
+.cd-pop { color-scheme: dark; }
+body.light-mode .cd-pop { color-scheme: light; }
