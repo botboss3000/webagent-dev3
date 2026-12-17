@@ -297,6 +297,22 @@ try{
   assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  // A picked part moves with a drag, which sets its margin, and resizes with Ctrl and the wheel.
+  await page.keyboard.press('Escape');await wait(300);
+  await openPart('Header');await wait(500);
+  const head=await page.locator('.cd-host .chat-panel-head').boundingBox();
+  await page.mouse.move(head.x+head.width/2,head.y+head.height/2);await page.mouse.down();
+  await page.mouse.move(head.x+head.width/2+20,head.y+head.height/2+15,{steps:6});
+  assert.match(await page.locator('.cd-gesture-tip').textContent(),/^Margin \d+ \d+ \d+ \d+ px$/,'the drag shows the margin it sets');
+  await page.mouse.up();await wait(400);
+  assert.equal(await page.locator('.cd-gesture-tip').isHidden(),true);
+  assert.equal(await pop.getAttribute('data-part'),'header','letting go picks nothing else');
+  await page.mouse.move(head.x+head.width/2,head.y+head.height/2);
+  await page.keyboard.down('Control');await page.mouse.wheel(0,-80);await page.keyboard.up('Control');await wait(700);
+  await save();
+  const band=(await lastCall()).body.patch.header.common;
+  assert.ok(Array.isArray(band.band.surface.margin_px)&&band.band.surface.margin_px[0]>=15&&band.band.surface.margin_px[3]>=20,'the drag writes the margin');
+  assert.equal(typeof band.title.size_px,'number','the wheel writes the title size');
   assert.deepEqual(errors,[]);
   await context.close();
  }

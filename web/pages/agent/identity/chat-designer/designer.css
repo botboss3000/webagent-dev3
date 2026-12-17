@@ -87,7 +87,15 @@
 .cd-host { position: relative; z-index: 0; isolation: isolate; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cd-host > .chat-surface { flex: 1; min-height: 0; }
 .cd-host .chat-panel-head .sidebar-button { pointer-events: auto; }
-.cd-canvas, .cd-canvas * { cursor: pointer; }
+.cd-canvas, .cd-canvas * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* A press in the sample picks a part: no grey flash from the phone, no text selection or callout. */
+.cd-canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cd-canvas .is-gesturing { transition: none !important; cursor: grabbing; }
+.cd-gesture-tip { position: absolute; z-index: 30; pointer-events: none; transform: translateX(-50%); padding: 3px 8px;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: color-mix(in srgb, var(--bg-0) 90%, transparent);
+  color: var(--fg-1); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--bg-0) 50%, transparent); }
+.cd-gesture-tip[hidden] { display: none; }
 .cd-launcher { position: absolute; right: 22px; bottom: 18px; }
 .cd-launcher:empty { display: none; }
 .cd-launcher .wa-chat-launcher { position: relative !important; inset: auto !important; z-index: auto; }
@@ -98,7 +106,11 @@
 .cd-clip { position: absolute; left: 0; right: 0; top: 0; z-index: 20; pointer-events: none; overflow: hidden; }
 .cd-clip[hidden] { display: none; }
 .cd-outline.is-picked { border: 1.5px solid hsl(0 80% 68% / .7); background: hsl(0 80% 68% / .07);
-  box-shadow: 0 0 8px 1px hsl(0 80% 68% / .35); animation: cd-hue 6s linear infinite, cd-glow 1.8s ease-in-out infinite; }
+  box-shadow: 0 0 8px 1px hsl(0 80% 68% / .35); animation: cd-hue 6s linear infinite, cd-glow 1.8s ease-in-out infinite;
+  transition: scale .24s cubic-bezier(.2, .9, .3, 1.15), opacity .24s ease-out; }
+/* Moving to another part: the old glow shrinks to nothing, then the new one grows from nothing. */
+.cd-outline.is-picked.is-out { scale: 0; opacity: 0; transition: scale .16s ease-in, opacity .16s ease-in; }
+.cd-outline.is-picked.is-from { scale: 0; opacity: 0; transition: none; }
 @keyframes cd-hue { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
 @keyframes cd-glow {
   0%, 100% { box-shadow: 0 0 6px 1px hsl(0 80% 68% / .3); }

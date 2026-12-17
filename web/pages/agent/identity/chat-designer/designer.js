@@ -556,6 +556,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (board.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (gestured) return;
     requestTouchVibration(event);
     const keyed = event.detail === 0;
     const found = wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
@@ -563,7 +564,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     popover.open(found, at);
   }, {capture: true});
   canvas.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'mouse') return;
+    if (event.pointerType !== 'mouse' || gesture) return;
     if (board.contains(event.target)) { hover.hidden = true; return; }
     const found = wholeFirst(partAt(canvas, event.clientX, event.clientY, event.target));
     outline(hover, found?.element);
@@ -618,22 +619,297 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     clip.hidden = false;
   }
   // While a part is picked the glow follows it each frame, through the sample's resize and any
-  // scroll inside the chat.
+  // scroll inside the chat. When the pick moves to another part, the old glow shrinks away and the
+  // new one grows in where it lands; the sample's own redraws move it without either.
   let following = 0;
+  let glowOn = null; // the element the glow sits on now
+  let glowKey = ''; // the pick it stands for
+  let leaving = 0; // the old glow is shrinking away
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const glowKeyOf = () => {
+    const current = popover.current;
+    return current ? [current.part, current.sub, popover.mode, popover.layout?.cell, popover.layout?.control].join('|') : '';
+  };
+  function grow(element, key) {
+    glowOn = element;
+    glowKey = key;
+    picked.classList.remove('is-out');
+    picked.classList.add('is-from');
+    trace(element);
+    void picked.offsetWidth;
+    picked.classList.remove('is-from');
+  }
+  function shrink() {
+    if (leaving) return;
+    picked.classList.add('is-out');
+    leaving = setTimeout(() => {
+      leaving = 0;
+      glowOn = null;
+      glowKey = '';
+      clip.hidden = true;
+      picked.classList.remove('is-out');
+    }, 170);
+  }
   function follow(get) {
     cancelAnimationFrame(following);
+    const key = glowKeyOf();
     const step = () => {
       const element = get();
-      if (!element?.isConnected) { clip.hidden = true; return; }
-      trace(element);
+      // Gone in a redraw: the glow waits where it was for the part to be found again.
+      if (!element?.isConnected) return;
+      const moved = glowOn && element !== glowOn && !clip.hidden && (glowOn.isConnected || key !== glowKey);
+      if (leaving || (moved && !still())) {
+        shrink();
+        if (glowOn?.isConnected) trace(glowOn);
+      } else if (clip.hidden && !still()) grow(element, key);
+      else { glowOn = element; glowKey = key; trace(element); }
       following = requestAnimationFrame(step);
     };
     step();
   }
   function unfollow() {
     cancelAnimationFrame(following);
-    clip.hidden = true;
+    if (!clip.hidden && !still()) {
+      shrink();
+      // The glow keeps to its part while it shrinks.
+      const element = glowOn;
+      const step = () => { if (leaving && element?.isConnected) { trace(element); following = requestAnimationFrame(step); } };
+      step();
+    } else { clip.hidden = true; glowOn = null; glowKey = ''; }
   }
+
+  // ---- drag and pinch on the picked part
+  // A part with a margin takes a drag (press, hold and drag with a finger): where it is let go
+  // sets its margin. A part with a size (its text, its height, or the widget window's width and
+  // height) takes a two-finger pinch, or Ctrl and the scroll wheel. Each writes the layout shown.
+  const tip = node('div', 'cd-gesture-tip');
+  tip.hidden = true;
+  tip.setAttribute('aria-live', 'polite');
+  canvas.append(tip);
+  function gestureOptions(part, sub) {
+    if (!web || !part || !PARTS[part]) return {margin: null, size: []};
+    const options = partOptions(part, web.inherited, sub, extras()).flatMap(group => group.options);
+    const numeric = option => option.spec.kind === 'number';
+    const margin = options.find(option => option.path.at(-1) === 'margin_px' && option.spec.kind === 'box') || null;
+    let size;
+    if (part === 'window') size = ['width', 'height'].map(key => options.find(option => option.path.at(-1) === key && numeric(option)));
+    else if (part.endsWith('-control')) size = [options.find(option => option.path.join('.').endsWith('surface.height_px'))];
+    else size = [options.find(option => ['size_px', 'font_size_px'].includes(option.path.at(-1)) && numeric(option))
+      || options.find(option => option.path.at(-1) === 'height_px' && numeric(option))];
+    return {margin, size: size.filter(Boolean)};
+  }
+  // The row a gesture writes: the one the layout on show follows.
+  // How the sample's gestures work on a part, for its options' hint.
+  function gestureHint(part, sub) {
+    const {margin, size} = gestureOptions(part, sub);
+    const touch = matchMedia('(pointer: coarse)').matches;
+    const drag = margin ? (touch ? 'Press, hold and drag it in the sample to set its margin.' : 'Drag it in the sample to set its margin.') : '';
+    const pinch = size.length ? (touch ? 'Pinch it with two fingers to change its ' : 'Pinch on a trackpad, or hold Ctrl and scroll, to change its ')
+      + (size.length > 1 ? 'size.' : sizeName(size[0]).toLowerCase() + '.') : '';
+    return [drag, pinch].filter(Boolean).map(text => ' ' + text).join('');
+  }
+  function rowNow(option) {
+    const rows = rowsOf(option, draft, effective, memory);
+    return rows.find(row => row.kind === 'split' && row.layers.includes(view)) || rows.find(row => row.kind === 'common');
+  }
+  function marginOf(value, element) {
+    if (typeof value === 'number') return [value, value, value, value];
+    if (Array.isArray(value) && value.length && value.every(item => typeof item === 'number')) {
+      const [top, right = top, bottom = top, left = right] = value;
+      return [top, right, bottom, left];
+    }
+    const style = getComputedStyle(element);
+    return ['Top', 'Right', 'Bottom', 'Left'].map(side => Math.max(0, Math.round(parseFloat(style['margin' + side]) || 0)));
+  }
+  function sizeOf(option, element) {
+    const value = rowNow(option)?.value;
+    if (typeof value === 'number') return value;
+    const key = option.path.at(-1);
+    if (key === 'width') return element.offsetWidth;
+    if (key === 'height' || key === 'height_px') return element.offsetHeight;
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT,
+      {acceptNode: text => (text.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)});
+    return Math.round(parseFloat(getComputedStyle(walker.nextNode()?.parentElement || element).fontSize) || 14);
+  }
+  const sizeName = option => ({width: 'Width', height: 'Height', height_px: 'Height'}[option.path.at(-1)] || 'Text size');
+  function clampSize(option, value) {
+    const key = option.path.at(-1);
+    const low = Math.max(option.spec.min ?? 0, key === 'width' || key === 'height' ? 200 : key === 'height_px' ? 0 : 6);
+    return Math.max(low, Math.min(option.spec.max ?? 4000, Math.round(value)));
+  }
+  let gesture = null;
+  let held = null; // a part whose drag or pinch shows until the sample redraws
+  let gestured = false; // the click that ends a gesture picks nothing
+  const settleClick = () => { gestured = true; setTimeout(() => { gestured = false; }, 400); };
+  function gestureTarget() {
+    const current = popover.current;
+    if (!current || !board.hidden) return null;
+    const element = current.part === 'window' ? device : current.element;
+    if (!element?.isConnected || !canvas.contains(element)) return null;
+    const {margin, size} = gestureOptions(current.part, current.sub);
+    return margin || size.length ? {element, margin, size} : null;
+  }
+  const within = (element, x, y) => {
+    const box = element.getBoundingClientRect();
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  };
+  function showTip(element, text) {
+    const a = element.getBoundingClientRect();
+    const b = canvas.getBoundingClientRect();
+    tip.textContent = text;
+    tip.hidden = false;
+    const above = a.top - b.top - tip.offsetHeight - 8;
+    Object.assign(tip.style, {left: Math.min(b.width - tip.offsetWidth / 2 - 4, Math.max(tip.offsetWidth / 2 + 4, a.left - b.left + a.width / 2)) + 'px',
+      top: (above > 4 ? above : Math.min(b.height - tip.offsetHeight - 4, a.bottom - b.top + 8)) + 'px'});
+  }
+  function dragStart(target, x, y) {
+    gesture = {kind: 'drag', ...target, x, y, base: marginOf(rowNow(target.margin)?.value, target.element), value: null};
+    target.element.classList.add('is-gesturing');
+    hover.hidden = true;
+    dragMove(x, y);
+  }
+  function dragMove(x, y) {
+    const {base, element, margin} = gesture;
+    const dx = Math.round(x - gesture.x);
+    const dy = Math.round(y - gesture.y);
+    const keep = value => Math.max(margin.spec.min ?? 0, Math.min(margin.spec.max ?? 64, value));
+    const [top, right, bottom, left] = base;
+    gesture.value = [keep(top + dy), keep(right - dx), keep(bottom - dy), keep(left + dx)];
+    element.style.translate = dx + 'px ' + dy + 'px';
+    showTip(element, 'Margin ' + gesture.value.join(' ') + ' px');
+  }
+  function pinchStart(target) {
+    gesture = {kind: 'pinch', ...target, bases: target.size.map(option => sizeOf(option, target.element)), scale: 1, values: null};
+    target.element.classList.add('is-gesturing');
+    hover.hidden = true;
+  }
+  function pinchMove(scale) {
+    const {size, bases, element} = gesture;
+    gesture.scale = Math.max(0.25, Math.min(4, scale));
+    gesture.values = size.map((option, index) => clampSize(option, bases[index] * gesture.scale));
+    element.style.scale = String(Math.round(gesture.values[0] / bases[0] * 1000) / 1000);
+    showTip(element, size.length > 1 ? 'Size ' + gesture.values.join(' × ') + ' px' : sizeName(size[0]) + ' ' + gesture.values[0] + ' px');
+  }
+  function gestureEnd(commit) {
+    const done = gesture;
+    gesture = null;
+    if (!done) return;
+    clearTimeout(wheelTimer);
+    tip.hidden = true;
+    done.element.classList.remove('is-gesturing');
+    let wrote = false;
+    if (commit && done.kind === 'drag' && done.value && !same(done.value, done.base)) {
+      const value = done.value.every(item => item === done.value[0]) ? done.value[0] : done.value;
+      const row = rowNow(done.margin);
+      if (row) { setRowValue(done.margin, row, value, draft); wrote = true; }
+    }
+    if (commit && done.kind === 'pinch' && done.values && !same(done.values, done.bases)) {
+      done.size.forEach((option, index) => {
+        const row = rowNow(option);
+        if (row) { setRowValue(option, row, done.values[index], draft); wrote = true; }
+      });
+    }
+    if (wrote) {
+      // The moved part stays where it was let go until the sample draws it there.
+      held = done.element;
+      changed();
+      schedulePreview(0);
+    } else done.element.style.translate = done.element.style.scale = '';
+  }
+  const same = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
+  function letGo() { if (held) { held.style.translate = held.style.scale = ''; held = null; } }
+  // A mouse drags the picked part once it moves a few pixels from the press.
+  let press = null;
+  canvas.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const target = gestureTarget();
+    press = target?.margin && within(target.element, event.clientX, event.clientY) ? {target, x: event.clientX, y: event.clientY} : null;
+  }, {capture: true});
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse') return;
+    if (gesture?.kind === 'drag') { dragMove(event.clientX, event.clientY); return; }
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) {
+      dragStart(press.target, press.x, press.y);
+      press = null;
+      dragMove(event.clientX, event.clientY);
+    }
+  }, {capture: true});
+  // On the window's capture side, ahead of the sample's own listeners, which stop presses there.
+  window.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'mouse') return;
+    press = null;
+    if (gesture?.kind === 'drag') { gestureEnd(true); settleClick(); }
+  }, {capture: true});
+  // A finger holds the picked part a moment to drag it; moving sooner scrolls the chat. Two
+  // fingers pinch it, and the page does not zoom.
+  let hold = null;
+  const apart = touches => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  canvas.addEventListener('touchstart', event => {
+    if (board.contains(event.target)) return;
+    if (event.touches.length >= 2) {
+      clearTimeout(hold?.timer);
+      hold = null;
+      const target = gesture?.kind === 'drag' ? null : gestureTarget();
+      if (gesture?.kind === 'drag') { event.preventDefault(); return; }
+      if (!target?.size.length) return;
+      event.preventDefault();
+      pinchStart(target);
+      gesture.from = apart(event.touches) || 1;
+      return;
+    }
+    const target = gestureTarget();
+    const touch = event.touches[0];
+    if (!target?.margin || !within(target.element, touch.clientX, touch.clientY)) return;
+    hold = {x: touch.clientX, y: touch.clientY, timer: setTimeout(() => {
+      if (!hold) return;
+      const {x, y} = hold;
+      hold = null;
+      requestTouchVibration(event);
+      dragStart(target, x, y);
+    }, 300)};
+  }, {capture: true, passive: false});
+  canvas.addEventListener('touchmove', event => {
+    if (gesture?.kind === 'pinch') {
+      event.preventDefault();
+      if (event.touches.length >= 2) pinchMove(apart(event.touches) / gesture.from);
+      return;
+    }
+    if (gesture?.kind === 'drag') {
+      event.preventDefault();
+      dragMove(event.touches[0].clientX, event.touches[0].clientY);
+      return;
+    }
+    if (hold && Math.hypot(event.touches[0].clientX - hold.x, event.touches[0].clientY - hold.y) > 8) { clearTimeout(hold.timer); hold = null; }
+  }, {capture: true, passive: false});
+  const touchDone = event => {
+    if (hold) { clearTimeout(hold.timer); hold = null; }
+    if (!gesture) return;
+    if (gesture.kind === 'pinch' && event.touches.length >= 2) return;
+    if (gesture.kind === 'drag' && event.touches.length) return;
+    gestureEnd(event.type === 'touchend');
+    settleClick();
+  };
+  canvas.addEventListener('touchend', touchDone, {capture: true});
+  canvas.addEventListener('touchcancel', touchDone, {capture: true});
+  // A trackpad's pinch, or Ctrl and the scroll wheel, resizes the picked part.
+  let wheelTimer = 0;
+  canvas.addEventListener('wheel', event => {
+    if (!event.ctrlKey) return;
+    if (gesture && gesture.kind !== 'pinch') return;
+    const target = gesture || gestureTarget();
+    if (!target?.size.length) return;
+    event.preventDefault();
+    if (!gesture) pinchStart(target);
+    pinchMove(gesture.scale * Math.exp(-event.deltaY / 400));
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => gestureEnd(true), 450);
+  }, {passive: false});
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !gesture) return;
+    event.stopImmediatePropagation();
+    press = null;
+    gestureEnd(false);
+  }, {capture: true});
   // Scrolls the transcript, gently, so the picked message shows whole between header and message
   // box (its top, if it is taller than that room).
   function reveal(element) {
@@ -672,6 +948,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const top = scroller ? scroller.scrollTop : null;
     const {mountSample} = await import('../../../../chat/preview/preview.js');
     await mountSample(host, view, {agentId, meta: meta(), docs, label: false});
+    letGo();
     // The sample shows, but nothing in it takes the keyboard.
     for (const field of host.querySelectorAll('textarea, input')) { field.readOnly = true; field.tabIndex = -1; }
     const next = host.querySelector('#chat-messages');
@@ -685,7 +962,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (picked?.element && !picked.element.isConnected) {
       const many = ['bubble-agent', 'bubble-user', 'panels'].includes(picked.part) && !picked.listed;
       const again = many ? null : elementOf(picked.part, picked.sub);
-      if (again) { picked.element = again; follow(() => popover.focus()); } else clip.hidden = true;
+      if (again) { picked.element = again; follow(() => popover.focus()); } else unfollow();
     }
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
   }
@@ -841,7 +1118,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
           : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
         const hint = control ? 'One control in the ' + bar + '. Back returns to the ' + bar + '’s grid.'
           : layingOut ? 'What sits where in the ' + bar + '. Tap a cell in the sample to add or remove controls, press, hold and drag a control to move it, or tap it to change it.'
-            : PARTS[part].hint;
+            : PARTS[part].hint + gestureHint(part, sub);
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
         panel.dataset.mode = LAYOUT_PARTS.has(api.current.part) ? api.mode : '';
@@ -1340,7 +1617,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && api.current) api.close(); });
     document.addEventListener('pointerdown', event => {
-      if (!api.current || sheet() || panel.contains(event.target) || canvas.contains(event.target) || parts.contains(event.target)) return;
+      if (!api.current || sheet() || panel.contains(event.target) || canvas.contains(event.target) || partPicker.contains(event.target)) return;
       if (event.target.closest?.('.ctl-list, [role="listbox"]')) return;
       api.close();
     }, true);

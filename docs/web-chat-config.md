@@ -575,8 +575,21 @@ Every change redraws the sample at once, before Save.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
   colours. It follows the part through the resize and any scroll; over a message it is cut at the
   header's lower edge and the message box's upper edge, and once the sample has resized the
-  transcript scrolls so the picked message shows whole in the room between them. Reduced motion
-  keeps the glow still and the resize immediate.
+  transcript scrolls so the picked message shows whole in the room between them. When the pick
+  moves to another part the old glow shrinks to nothing and the new one grows from nothing where
+  it lands; a redraw of the sample moves it without either. Reduced motion keeps the glow still,
+  the move and the resize immediate. Presses in the sample show no tap flash and select no text.
+- **Drag and pinch**: the picked part can be changed in the sample itself. A part with a
+  `margin_px` (messages, the header's band, the message box, the field, the chips, the chat card,
+  each control) moves with a drag, with a mouse once it moves a few pixels and with a finger after
+  a short hold (moving sooner scrolls the chat); where it is let go sets its margin, top and left
+  growing as right and bottom shrink, within the option's range. A part with a size takes a
+  two-finger pinch, or a trackpad pinch or Ctrl and the scroll wheel: its text size (messages,
+  the header's title, the message box, the field, panels), its surface height (controls, the chips
+  and the chat card, which have no text size) or the widget window's width and height. A tip
+  over the part shows the value while the gesture runs; letting go writes the row that the layout
+  on show follows (its own split row, or Common) and the sample redraws. Escape cancels. The
+  options' hint says which gestures the part takes. The Content mode's grid keeps its own drag.
 - **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
   **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
   current value; ticking a layout on a split row moves it there, unticking drops its own value,
