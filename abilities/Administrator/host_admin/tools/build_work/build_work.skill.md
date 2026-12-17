@@ -249,6 +249,13 @@ ready `note` call for anything more. Notes you wrote are archived when your task
 `notes` with `archived` shows who removed each note and why. `reservations` shows `waiting_behind` on a task
 others queue behind: if it is yours, finish soon or release what they need.
 
+The broker logs coordination events (jobs, claims, installs, notes, approval cards, turns
+ending on a question while you own an open task) for the broker steward
+(`docs/broker-steward.md`). A note or message from the steward names an incident and
+the wait it saw: act on it like any board note (answer, release, or finish), and never
+end a turn on a question to your user while your task holds claims others wait for
+without offering the choice that removes the wait.
+
 ## Ownership and cleanup
 
 Call reservations or reserve before editing. A completed release commits exactly the
