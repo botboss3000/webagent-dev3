@@ -100,7 +100,8 @@ class Scheduler:
         policy=config.get("scheduler",{})
         self.mode=policy.get("mode","observe")
         self.orphan_after=policy.get("orphan_after_seconds",300)
-        self.failure_grace=policy.get("failure_grace_seconds",1800)
+        # park_after_minutes is the broker's one waiting limit: a failed release keeps its claims that long too.
+        self.failure_grace=policy.get("park_after_minutes",15)*60
         self.closeout_grace=policy.get("closeout_grace_seconds",604800)
         self.registry_retention=policy.get("registry_retention_seconds",604800)
         self.registry_keep=policy.get("registry_keep_finished",200)
@@ -177,7 +178,10 @@ class Scheduler:
                 self.store.retire(item["key"],"Closed task keeps no queued requests")
             elif self.failed_release(item):
                 job=self.broker.jobs[item["job_id"]]
-                if value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
+                # A parked release that expired frees its claims at once (host._resume_parked sets park_expired).
+                if job.get("park_expired"):
+                    self.store.retire(item["key"],"Parked release "+job["job_id"][:8]+" expired before its build audit decided")
+                elif value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
                     self.store.retire(item["key"],"Failed release "+job["job_id"][:8]+" was not reopened within the grace window")
             elif self.closeout_failed(item):
                 # A failed closeout may be retried (abandon) for closeout_grace; after that its claims expire

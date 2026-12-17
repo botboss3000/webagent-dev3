@@ -742,6 +742,35 @@ def make_source_parents(root, path):
         parent.chmod(0o2775)
 
 
+# The release-generated docs index: never drift, never a promotion conflict.
+DOCS_INDEX = "v3/docs/index.md"
+
+
+# Merge two line-based edits of the same base text; None when they touch the same lines differently.
+def merge3(base, ours, theirs):
+    if ours == theirs or theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    if base is None or ours is None or theirs is None:
+        return None
+    import difflib
+    lines = base.splitlines(keepends=True)
+    def hunks(other):
+        other = other.splitlines(keepends=True)
+        return [(i1, i2, b"".join(other[j1:j2])) for tag, i1, i2, j1, j2 in
+                difflib.SequenceMatcher(None, lines, other, autojunk=False).get_opcodes() if tag != "equal"]
+    first = hunks(ours)
+    merged, pos, last_start = [], 0, None
+    for i1, i2, text in sorted(first + [h for h in hunks(theirs) if h not in first]):
+        if i1 < pos or (i1 == pos and last_start == pos):
+            return None
+        merged.append(b"".join(lines[pos:i1]) + text)
+        pos, last_start = i2, i1
+    merged.append(b"".join(lines[pos:]))
+    return b"".join(merged)
+
+
 def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None):
     """Copy a healthy release's changed files into the shared source checkout.
 
@@ -778,7 +807,17 @@ def promote_checkout(root, before_blob, after_blob, changed, validate, standalon
         source = base if base is not None and is_live(name, patterns) else before
         before_body = source[name][1] if name in source else None
         after_body = after[name][1] if name in after else None
-        if current_body not in (before_body, after_body):
+        if name == DOCS_INDEX:
+            # The broker regenerates the index for every release; a checkout copy is never kept.
+            pass
+        elif current_body not in (before_body, after_body):
+            merged = merge3(before_body, current_body, after_body)
+            if merged is not None and target is not None:
+                # The release already holds (or cleanly merges with) the checkout's own change.
+                target = (target[0], merged)
+                if current != target:
+                    actions.append((path, target))
+                continue
             if skipped is None:
                 raise ValueError("checkout changed during release: " + name)
             skipped.append(name)
@@ -1002,7 +1041,7 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         # edited in place by design, so they are never drift.
         return {name: (mode & 0o100, body)
                 for name, (mode, body) in files.items()
-                if name.startswith("v3/") and not name.startswith("v3/data/")
+                if name.startswith("v3/") and not name.startswith("v3/data/") and name != DOCS_INDEX
                 and (not is_live(name, patterns) or name in held)}
     live, checkout, candidate = (source(live_entries), source(entries(checkout_blob, validate)),
                                  source(entries(candidate_blob, validate)))
@@ -1022,15 +1061,26 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         previous, current, target = live.get(name), checkout.get(name), candidate.get(name)
         if current == previous:
             continue
+        # Judged on content: the draft already holding the checkout's text, or merging
+        # cleanly with it (base, checkout, draft), needs no decision.
+        body = lambda value: value[1] if value is not None else None
+        clean = current == target or (current is not None and target is not None
+            and merge3(body(previous), body(current), body(target)) is not None)
         rows.append({"path": name.removeprefix("v3/"),
             "kind": "missing" if current is None else "checkout_only" if previous is None else "modified",
             "affected_by_build": name in changed,
-            "promotion_conflict": name in changed and current not in (previous, target),
+            "promotion_conflict": name in changed and not clean,
+            "merges_cleanly": clean,
             "matches_candidate": current == target})
-    digest = hashlib.sha256(json.dumps([fingerprint(live), fingerprint(checkout),
-        fingerprint(candidate), sorted(changed)], separators=(",", ":")).encode()).hexdigest()
+    # The digest covers only the files that need a decision and their bytes, so a proceed
+    # with it stays valid while unrelated files (or the regenerated index) change.
+    deciding = [row for row in rows if row["promotion_conflict"]]
+    digest = hashlib.sha256(json.dumps([[row["path"],
+        hashlib.sha256(body(checkout.get("v3/" + row["path"])) or b"").hexdigest(),
+        hashlib.sha256(body(candidate.get("v3/" + row["path"])) or b"").hexdigest()] for row in deciding],
+        separators=(",", ":")).encode()).hexdigest()
     return {"status": "drift" if rows else "synchronized", "digest": digest,
-        "total": len(rows), "affected": sum(row["affected_by_build"] for row in rows),
+        "total": len(rows), "affected": len(deciding),
         "promotion_conflicts": sum(row["promotion_conflict"] for row in rows),
         "files": rows[offset:offset+40], "offset": offset,
         "next_offset": offset+40 if len(rows)>offset+40 else None,

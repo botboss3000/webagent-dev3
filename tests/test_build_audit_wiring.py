@@ -77,6 +77,28 @@ class IntentCriteriaTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.AuditError, "No user request to freeze as build audit criteria"):
                 audit.intent_criteria(raw)
 
+    def test_a_second_task_in_one_session_gets_only_requests_sent_after_the_first_closed(self):
+        first = {"task_id": "revoke", "status": "closed", "finished_at": 1_700_000_000.0,
+                 "provenance": {"session_id": "chat-1"}}
+        other_chat = {"task_id": "elsewhere", "status": "abandoned", "finished_at": 1_800_000_000.0,
+                      "provenance": {"session_id": "chat-2"}}
+        second = {"task_id": "docs", "status": "open", "provenance": {"session_id": "chat-1"}}
+        broker = type("Work", (), {"work": {"a": first, "b": other_chat, "c": second}})()
+        closed_at = host.Broker._previous_task_closed(broker, second)
+        self.assertEqual(closed_at, 1_700_000_000.0)
+        # Message times in seconds or milliseconds compare the same way.
+        raw = [{"role": "user", "text": "Revoke builds", "at": 1_699_999_000},
+               {"role": "user", "text": "Also revoke checks", "at": 1_699_999_500_000},
+               {"role": "user", "text": "Update the docs", "at": 1_700_000_100_000}]
+        criteria = audit.intent_criteria(audit.messages_since(raw, closed_at))
+        self.assertEqual([item["text"] for item in criteria], ["Update the docs"])
+        # The session's first task has no earlier closed task, so every request counts.
+        first["status"] = "open"
+        self.assertIsNone(host.Broker._previous_task_closed(broker, first))
+        self.assertEqual(audit.messages_since(raw, None), raw)
+        with self.assertRaisesRegex(audit.AuditError, "No user request to freeze"):
+            audit.intent_criteria(audit.messages_since(raw[:2], closed_at))
+
 
 class AuditorMessageTests(unittest.TestCase):
     def test_message_carries_role_request_criteria_paths_evidence_and_verdict_tool(self):
@@ -530,6 +552,129 @@ class DeployHoldTests(unittest.TestCase):
         self.assertFalse(host.Broker._audit_deploy_allowed(self.broker, job))
         self.assertEqual(self.slept, 0)
         self.assertEqual(job["status"], "failed")
+
+    def parked_broker(self):
+        """Give the fake broker the queue state parking reads and park one built release."""
+        broker = self.broker
+        broker._park_job = lambda job, gate: host.Broker._park_job(broker, job, gate)
+        broker._watch_parked = lambda: None
+        broker.jobs, broker.active_jobs, broker.active, broker.active_ui = {}, set(), None, None
+        broker.state = Path(self.temp.name)
+        broker.submitted = []
+        broker._run = lambda job, candidate: None
+        broker.pool = unittest.mock.Mock(submit=lambda *call: broker.submitted.append(call))
+        job = {"job_id": "job-1", "audit_id": self.aid, "user_id": "builder"}
+        (broker.state / "job-1").mkdir()
+        (broker.state / "job-1" / "candidate.tar").write_bytes(b"candidate")
+        broker.jobs["job-1"] = job
+        self.assertFalse(host.Broker._audit_deploy_allowed(broker, job, park=True))
+        return broker, job
+
+    def test_a_held_release_parks_without_waiting(self):
+        broker, job = self.parked_broker()
+        self.assertEqual(self.slept, 0)
+        self.assertEqual(job["status"], "parked")
+        minutes = host.CONFIG["scheduler"].get("park_after_minutes", 15)
+        self.assertEqual(job["park_expires_at"] - job["parked_at"], minutes * 60)
+
+    def test_a_parked_release_resumes_once_the_audit_passes(self):
+        broker, job = self.parked_broker()
+        self.assertTrue(host.Broker._resume_parked(broker, False))
+        self.assertEqual(broker.submitted, [])
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass",
+                                  [{"criterion": "guide", "verdict": "met", "evidence": "ok"}])
+        host.Broker._resume_parked(broker, False)
+        self.assertEqual(len(broker.submitted), 1)
+        self.assertEqual(broker.submitted[0][2], b"candidate")
+        self.assertEqual(job["status"], "queued")
+        self.assertTrue(job["audit_resume"])
+        self.assertIn("job-1", broker.active_jobs)
+
+    def resumed_broker(self, rebase):
+        """A stand-in broker whose live source moved since the job was built; rebase plays _rebase_after_ui."""
+        broker = unittest.mock.MagicMock()
+        broker._current_release_blob.return_value = b"live"
+        broker._rebase_after_ui.side_effect = rebase
+        broker._park_job = lambda job, gate: job.update(status="parked", audit_gate=gate)
+        job = {"job_id": "job-1", "audit_id": "aud", "audit_resume": True, "base_inputs_sha256": "old",
+               "inputs_sha256": "built", "changed_paths": ["web/x.js"]}
+        return broker, job
+
+    def test_a_resumed_release_on_unmoved_source_deploys_as_built(self):
+        broker, job = self.resumed_broker(None)
+        with unittest.mock.patch.object(host, "context_digest", return_value=("old",)):
+            self.assertEqual(host.Broker._rebase_resumed(broker, job, b"built"), (b"built", True))
+        broker._rebase_after_ui.assert_not_called()
+
+    def test_a_rebased_resume_sends_changed_inputs_back_to_the_prebuild_audit(self):
+        def rebase(job, blob, tested_runtime=False):
+            job["inputs_sha256"] = "rebased"
+            return b"rebased"
+        broker, job = self.resumed_broker(rebase)
+        broker.audit.bind_inputs.return_value = True
+        with unittest.mock.patch.object(host, "context_digest", return_value=("new",)):
+            blob, proceed = host.Broker._rebase_resumed(broker, job, b"built")
+        self.assertEqual((blob, proceed), (b"rebased", False))
+        broker.audit.bind_inputs.assert_called_once_with("aud", "rebased")
+        broker._audit_enqueue_launch.assert_called_once_with("aud", "prebuild", ["web/x.js"])
+        self.assertEqual(job["status"], "parked")
+
+    def test_a_resume_whose_compiled_inputs_moved_rebuilds(self):
+        def rebase(job, blob, tested_runtime=False):
+            raise ValueError("Compiler-attested runtime input changed during rebase")
+        broker, job = self.resumed_broker(rebase)
+        with unittest.mock.patch.object(host, "context_digest", return_value=("new",)):
+            self.assertEqual(host.Broker._rebase_resumed(broker, job, b"built"), (b"built", True))
+        self.assertNotIn("audit_resume", job)
+        self.assertIn("rebuilding on current source", job["rebuild_on_resume"])
+
+    def test_a_parked_release_expires_after_its_deadline(self):
+        broker, job = self.parked_broker()
+        job["park_expires_at"] = job["parked_at"] - 1
+        host.Broker._resume_parked(broker, False)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("Parked release expired, not deployed", job["reason"])
+        self.assertTrue(job["park_expired"])
+        self.assertEqual(broker.submitted, [])
+
+    def test_an_expired_parked_release_frees_its_claims_at_once(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("park_scheduler", Path(host.__file__).with_name("scheduler.py"))
+        scheduler = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scheduler)
+        retired = []
+        sched = unittest.mock.Mock(failure_grace=1800)
+        sched.store.list.return_value = [{"id": "k", "scopes": ["build-service/host.py"], "requested": [], "state": "active"}]
+        sched.store.clock = time.time
+        sched.store.retire = lambda key, reason, **kw: retired.append((key, reason))
+        sched.broker.work = {"t": {"key": "k", "mode": "isolated", "status": "closed", "job_id": "job-12345"}}
+        sched.broker.jobs = {"job-12345": {"job_id": "job-12345", "finished_at": time.time(), "park_expired": True}}
+        sched.settled.return_value = True
+        sched.failed_release.return_value = True
+        scheduler.Scheduler.settle(sched)
+        self.assertEqual([key for key, _ in retired], ["k"])
+        self.assertIn("expired before its build audit decided", retired[0][1])
+        retired.clear()
+        del sched.broker.jobs["job-12345"]["park_expired"]
+        scheduler.Scheduler.settle(sched)
+        self.assertEqual(retired, [])
+
+    def test_every_audit_tier_has_the_same_auditor_timeout(self):
+        self.assertEqual(len(set(host.audit_sibling().AUDITOR_TIMEOUT_SECONDS.values())), 1)
+
+    def test_five_more_minutes_extends_a_parked_release_up_to_the_limit(self):
+        broker, job = self.parked_broker()
+        broker._incoming_lease = lambda trusted: (0, None)
+        broker.administrator = lambda trusted: True
+        before = job["park_expires_at"]
+        result = host.Broker._extend_park(broker, {"job_id": "job-1"}, {"user_id": "admin"}, "ws")
+        self.assertAlmostEqual(result["park_expires_at"], before + host.PARK_EXTENSION_SECONDS, delta=2)
+        job["park_expires_at"] = job["parked_at"] + host.PARK_MAX_SECONDS
+        with self.assertRaisesRegex(ValueError, "longest parking"):
+            host.Broker._extend_park(broker, {"job_id": "job-1"}, {"user_id": "admin"}, "ws")
+        job["status"] = "running"
+        with self.assertRaisesRegex(ValueError, "not parked"):
+            host.Broker._extend_park(broker, {"job_id": "job-1"}, {"user_id": "admin"}, "ws")
 
 
 class AuditBriefTests(unittest.TestCase):

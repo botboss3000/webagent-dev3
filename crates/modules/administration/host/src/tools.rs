@@ -859,8 +859,14 @@ pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
                     .to_owned(),
                 _ => String::new(),
             };
-            (!text.trim().is_empty() && !text.starts_with("[Page event] "))
-                .then(|| json!({"role": "user", "text": text}))
+            (!text.trim().is_empty() && !text.starts_with("[Page event] ")).then(|| {
+                let mut message = json!({"role": "user", "text": text});
+                // The send time lets the broker drop requests from the session's earlier task.
+                if row["created_at"].is_number() {
+                    message["at"] = row["created_at"].clone();
+                }
+                message
+            })
         })
         .collect();
     let list = task_list
@@ -919,6 +925,21 @@ mod tests {
         assert_eq!(
             intent_record(&rows, None)["raw_messages"],
             json!([{"role":"user","text":"Fix the docs"}])
+        );
+    }
+
+    #[test]
+    fn intent_record_sends_each_messages_send_time() {
+        let rows = vec![
+            json!({"role":"user","content":"Revoke builds","created_at":1_699_999_000}),
+            json!({"role":"user","content":"Update the docs","created_at":1_700_000_100}),
+        ];
+        assert_eq!(
+            intent_record(&rows, None)["raw_messages"],
+            json!([
+                {"role":"user","text":"Revoke builds","at":1_699_999_000},
+                {"role":"user","text":"Update the docs","at":1_700_000_100}
+            ])
         );
     }
 }

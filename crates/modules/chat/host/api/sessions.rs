@@ -1068,7 +1068,9 @@ async fn change_session_mode_authorized(
     app.store
         .atomic_docs_event(docs, &id, "session_mode_changed", &next)
         .await?;
-    phase3_api::stop_session_runs(&app, &id).await?;
+    // A mode change keeps admitted builds: the lease watcher revokes one only if its
+    // build permission or deploy gate actually changed.
+    phase3_api::stop_session_resources(&app, &id, true).await?;
     Ok(Json(next))
 }
 pub(crate) async fn archive_session_api(

@@ -988,6 +988,32 @@ A release waiting on the pre-build auditor's revise verdict is refused, without 
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
+### Parked releases
+
+A built release whose pre-build audit has not decided when it reaches deploy parks instead of
+holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `host.py`). It gets
+status `parked` and phase `parked_for_audit`, keeps its built images and its task's claims, and
+the slot serves other queued work. Merged batches and hot UI releases cannot park; they poll the
+gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) for at most `park_after_minutes`.
+
+`_resume_parked` runs from `_start_next` and from a timer thread (`_parked_watch`, every
+`PARK_WATCH_SECONDS`, started by `_watch_parked` only while a release is parked). Once the gate
+is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"`: before other
+queued work; `"end"`: after it), skips the build and the audit start, and `_rebase_resumed`
+rebases it onto current source if the live release moved. Changed inputs go back to the
+pre-build auditor and the release parks again; a rebase that would change compiled inputs drops
+the parked build and the release rebuilds. Parked releases survive a broker restart.
+
+`scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
+release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
+(set by `_audit_enqueue_launch`), and how long an ordinary failed release keeps its claims. It
+replaced `failure_grace_seconds` (still accepted in config, ignored) and the old 5-minute hold
+grace. A release still parked at its deadline fails as "Parked release expired, not deployed"
+(`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
+broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds
+`PARK_EXTENSION_SECONDS` (5 min), up to `PARK_MAX_SECONDS` (60 min) after parking. A parked
+release can be cancelled like a queued one.
+
 ## Production releases
 
 `production.py` publishes the app to the public repository `botboss3000/webagent`. Any agent
@@ -1099,8 +1125,8 @@ not task completion, an administrator takeover, or authorization to deploy.
 ## Failed releases, reopen and abandon
 
 A task whose latest release failed, was cancelled or went stale before any
-deployment effect keeps its claims for `scheduler.failure_grace_seconds`
-(default 1800, range 300–7200) so its owner can fix it on the same task. Send
+deployment effect keeps its claims for `scheduler.park_after_minutes`
+(default 15, range 5–60) so its owner can fix it on the same task. Send
 `buildctl schedule` action `reopen` with task_id, request_id and the current
 expected_revision/expected_epoch: the task becomes open again with its tree,
 baseline and held claims, and the failed job is listed under `failed_jobs`.
@@ -1123,7 +1149,7 @@ keeps that release's job folder and task tree (its report lists them under
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is
-orphaned, or `scheduler.failure_grace_seconds` ends, housekeeping frees its claims and records
+orphaned, or `scheduler.park_after_minutes` ends, housekeeping frees its claims and records
 `closeout_waived` with `by: broker`; the task keeps its draft and tree. The reason names the
 release whose commit was never verified, so the served bytes can be checked against it.
 
@@ -1717,3 +1743,51 @@ asset, ability, broker and service reservations retain their established rules.
 Shared workspace/build files and unknown paths use `module:workspace`; there is
 no global source fence. Cargo ownership does not replace
 explicit runtime/IPC component contracts or deployment lifecycle coordination.
+
+## Build leases and revocation
+
+An admitted job carries a lease and an access fingerprint. The app's lease watcher
+(`renew_jobs`) renews it while the fingerprint is unchanged and revokes it otherwise. For
+`build_work` the fingerprint covers only what decides building: caller, session, agent,
+admission, administrator flag, the build_work permission, the deploy gate, and whether
+Codebase Admin stays active, unsuppressed and loaded. Model choice, other mode settings,
+unrelated policy revisions and other abilities never revoke a build, and a session mode
+change keeps admitted builds.
+
+Every revoke records a `revoke_reason` on the job (`revoked: build permission changed`,
+`revoked: build access refused`, `revoked: session access restricted`, or the default
+`revoked: host job authorization withdrawn`); the job's failure shows it, and an expired
+lease says `host job authorization expired`. A trusted `revoke_reason` is accepted only
+with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
+revokes only its own `workspace_leases` entry, never the session's build jobs.
+
+## Release-time docs index
+
+At release the broker regenerates `docs/index.md` from the candidate's documents. The
+candidate starts from the live release plus the task's changes, so docs added by releases
+after the task's base keep their rows. Because the broker writes the index itself, a
+checkout difference in `docs/index.md` alone never pauses a release as `needs_decision`.
+ `docs/index.md` is
+never part of a draft (task writes to it are refused), never listed as drift, and promotion
+always writes the regenerated copy over the checkout's, so a checkout change to it during a
+release never stops promotion or leaves the release `uncertain`.
+
+## Drift judged on content
+
+`release.checkout_drift` lists every checkout file that differs from the deployed release
+(for a held live file, from the task's base). A listed file needs a decision only when the
+release changes it and a line-based three-way merge (`release.merge3`: base, checkout,
+draft) conflicts. A draft that already holds the checkout's text plus its own change, or
+merges cleanly with it, is reported with `merges_cleanly: true` and does not pause; at
+promotion `promote_checkout` writes the merged text instead of stopping.
+
+The report `digest` covers only the files that need a decision and their checkout and draft
+bytes. A `proceed` with the reported digest therefore stays valid while unrelated files or
+the regenerated index change, and the job does not pause again on the same drift.
+
+## Dropping a file from a draft
+
+`file_write` with `delete: true` on a file the draft changed restores the live checkout
+text, dropping the change (the result's `edit_notes` says so). On a file that already
+matches the live text, or that the draft added, it deletes the file as before; to delete a
+changed file, delete it twice.

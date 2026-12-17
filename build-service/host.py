@@ -569,10 +569,15 @@ def task_session(item):
 # Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
 REVIEW_FILE_LINES = 80
 REVIEW_DIFF_BYTES = 6000
-# How often a release held by the build audit rechecks the gate, and how long past the
-# auditor timeout it waits before failing.
+# How often a release that cannot park rechecks the build audit gate while it waits (at most park_after_minutes).
 AUDIT_HOLD_POLL_SECONDS = 10
-AUDIT_HOLD_GRACE_SECONDS = 300
+# Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
+RESUME_POSITION = "next"
+# One "+5 min" extension of a parked release's deadline, and the longest a release may stay parked in all.
+PARK_EXTENSION_SECONDS = 300
+PARK_MAX_SECONDS = 3600
+# How often the broker checks parked releases for a decided audit or a passed deadline.
+PARK_WATCH_SECONDS = 15
 
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
@@ -4426,6 +4431,7 @@ class Broker:
                     self._mirror_batch(job)
             self.scheduler.migrate_legacy()
             self._start_next()
+            self._watch_parked()
 
     scheduler_entries=staticmethod(lambda blob:release.entries(blob,context_digest))
     scheduler_extract=staticmethod(lambda root,blob:release.extract(root,blob,context_digest))
@@ -5023,6 +5029,16 @@ class Broker:
     def _open_work(self):
         return [item for item in self.work.values() if item["status"] == "open"]
 
+    # When the same chat session's previous task closed (released, completed or abandoned), or None.
+    def _previous_task_closed(self, item):
+        session = (item.get("provenance") or {}).get("session_id")
+        if not session:
+            return None
+        return max((other["finished_at"] for other in self.work.values()
+                    if other is not item and other.get("status") != "open"
+                    and (other.get("provenance") or {}).get("session_id") == session
+                    and isinstance(other.get("finished_at"), (int, float))), default=None)
+
     def _auto_schedule(self, item, trusted, workspace):
         if item.get("job_id") or self._open_work() or (self.active is not None or self.active_ui is not None):
             return item.get("job_id")
@@ -5417,7 +5433,9 @@ class Broker:
         return release.archive(entries, context_digest), sorted(set(changed) | {docs_index.INDEX_PATH})
 
     def _sync_job(self, job, live, candidate, changed):
-        # Recheck at admission and before the first external effect.
+        # Recheck at admission and before the first external effect. docs/index.md never
+        # pauses a release: the broker rewrites it from the candidate's documents.
+        changed = [path for path in changed if path != docs_index.INDEX_PATH]
         report = self._sync_report(live, candidate, changed, base=self._task_base(job))
         job["synchronization"] = report
         # Drift in files this release does not change never pauses it; the report still lists it.
@@ -5620,6 +5638,7 @@ class Broker:
         if self.stopping or self._show_queue_hold()or (not controlled and(self.active is not None or self.active_ui is not None)):
             return
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
+        if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release.
         pending = sorted(self.jobs.values(), key=lambda value: (
             value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
@@ -5730,6 +5749,8 @@ class Broker:
                            finished_at=time.time(), **failure_fields(error))
                 self._record_admission_conflict(job, error)
                 self._save(job)
+        if RESUME_POSITION == "end":
+            self._resume_parked(controlled)
 
     def _record_admission_conflict(self, job, error):
         """Store a structured, truthful conflict report instead of a stale 'synchronized' one."""
@@ -5929,10 +5950,10 @@ class Broker:
         expected = args["expected_job_ids"]
         if not isinstance(expected, list) or not 1 <= len(expected) <= 8 or any(not isinstance(value, str) for value in expected):
             raise ValueError("bounded expected job IDs required")
-        if parent["status"] in ("queued", "running", "needs_decision", "preparing_retry") and not parent.get("cancel_request") and sorted(expected) != sorted(affected):
+        if parent["status"] in ("queued", "running", "needs_decision", "preparing_retry", "parked") and not parent.get("cancel_request") and sorted(expected) != sorted(affected):
             raise ValueError("Build batch changed; refresh affected jobs before requesting stop")
         # A merged candidate is one tested unit: cancellation stops all members.
-        if not parent.get("cancel_request") and parent["status"] in ("queued", "running", "needs_decision", "preparing_retry"):
+        if not parent.get("cancel_request") and parent["status"] in ("queued", "running", "needs_decision", "preparing_retry", "parked"):
             parent["cancel_request"] = {"request_id": args["request_id"],
                 "requested_by": trusted["user_id"], "requested_at": time.time(),
                 "affected_job_ids": affected}
@@ -6266,8 +6287,10 @@ class Broker:
 
     def _lease(self, job):
         if self.scheduler.mode=="enforce"and job.get("ownership_id"):self.scheduler.assert_job(job)
-        if job.get("revoked") or job.get("lease_until", 0) <= time.time():
-            raise PermissionError("host job authorization expired or revoked; no automatic replay")
+        if job.get("revoked"):
+            raise PermissionError("%s; no automatic replay" % job.get("revoke_reason", "host job authorization revoked"))
+        if job.get("lease_until", 0) <= time.time():
+            raise PermissionError("host job authorization expired; no automatic replay")
 
     def _batch_lease(self, job):
         self._lease(job)
@@ -7085,10 +7108,22 @@ class Broker:
         if not created and expected is None:
             raise ValueError("existing task writes require expected_inputs_sha256 from a task read or review")
         # Providers that require every field send null for unused ones.
+        if "v3/" + path == docs_index.INDEX_PATH:
+            raise ValueError("docs/index.md is regenerated by the broker at release and is never part of a draft; edit the docs' front matter instead")
         delete = name == "file_write" and args.get("delete") is not None
-        if delete and (args["delete"] is not True or args.get("content") is not None or not exists):
+        # Dropping a changed file from a draft restores the live checkout text; delete only removes an unchanged or new file.
+        live_body = release.entries(self.runner.snapshot(), context_digest).get("v3/" + path) if delete else None
+        live_body = live_body[1] if live_body is not None else None
+        restore = delete and live_body is not None and original != live_body
+        if delete and (args["delete"] is not True or args.get("content") is not None or not (exists or restore)):
             raise ValueError("file_write delete requires delete: true, no content and an existing task file")
         edit_notes = []
+        if restore:
+            if len(live_body) > 1024 * 1024 or b"\0" in live_body:
+                raise ValueError("task edit exceeds text bound")
+            delete = False
+            args = {**args, "content": live_body.decode("utf-8")}
+            edit_notes.append("dropped this file's draft change: restored the live text (delete again to remove the file)")
         if name == "file_edit":
             if not exists:
                 raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
@@ -7121,7 +7156,7 @@ class Broker:
             raise ValueError("mode append cannot be combined with delete")
         # Shrink guard: a whole-file replacement that loses most of the file needs an explicit mode.
         guard = "n/a"
-        if name == "file_write" and exists and not delete:
+        if name == "file_write" and exists and not delete and not restore:
             size_before, size_after = len(original), len(after.encode())
             shrink = size_after * 2 < size_before and (size_before - size_after) >= 4096
             if shrink and write_mode != "replace":
@@ -8370,7 +8405,9 @@ class Broker:
             evidence=snap.get("evidence"),
             note=self._audit_diff(audit_id),
         )
-        timeout = audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(snap.get("tier"), 1800)
+        # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
+        timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
         return self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
@@ -8473,7 +8510,7 @@ class Broker:
                 "broker_id " + task + " criterion <id> evidence <what you checked and saw> checks <checks run>. "
                 "Missing: " + listed)
 
-    def _audit_deploy_allowed(self, job):
+    def _audit_deploy_allowed(self, job, park=False):
         """Check the pre-build gate before a release changes anything live."""
         audit_id = job.get("audit_id")
         if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
@@ -8481,8 +8518,12 @@ class Broker:
         gate = self.audit.deploy_gate(audit_id)
         # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
         # release; the auditor runs alongside the build and usually answers after it compiles.
-        tier = (self.audit.snapshot(audit_id) or {}).get("tier")
-        deadline = time.time() + audit_sibling().AUDITOR_TIMEOUT_SECONDS.get(tier, 1800) + AUDIT_HOLD_GRACE_SECONDS
+        if park and gate.get("decision") == "hold" and not job.get("cancel_request"):
+            # A built release parks instead of holding its build slot while the auditor works.
+            self._park_job(job, gate)
+            return False
+        # Releases that cannot park (merged batches, hot UI) wait at most park_after_minutes, the same one limit.
+        deadline = time.time() + CONFIG["scheduler"].get("park_after_minutes", 15) * 60
         while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
             with self.lock:
                 job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
@@ -8507,6 +8548,119 @@ class Broker:
             job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
             self._save(job)
             return False
+
+    def _park_job(self, job, gate):
+        """Set aside a built release whose audit has not decided, so its build slot serves other work."""
+        now = time.time()
+        with self.lock:
+            job.update(status="parked", phase="parked_for_audit", parked_at=now, audit_resume=True, audit_gate=gate,
+                       park_expires_at=now + CONFIG["scheduler"].get("park_after_minutes", 15) * 60,
+                       progress_note="Parked until the build audit decides: " + str(gate.get("reason", ""))[:200])
+            job.setdefault("phase_history", []).append({"phase": "parked_for_audit", "at": now})
+            self._save(job)
+        self._watch_parked()
+
+    def _watch_parked(self):
+        """Start the parked-release timer only while a release is parked; it ends once none is left."""
+        with self.lock:
+            if getattr(self, "_parked_watcher", None) is not None and self._parked_watcher.is_alive():
+                return
+            if not any(job.get("status") == "parked" for job in self.jobs.values()):
+                return
+            self._parked_watcher = threading.Thread(target=self._parked_watch, name="parked-releases", daemon=True)
+            self._parked_watcher.start()
+
+    def _resume_parked(self, controlled):
+        """Restart parked releases whose audit decided and fail those past their deadline; False once no slot is free."""
+        parked = sorted((job for job in self.jobs.values() if job.get("status") == "parked"),
+                        key=lambda job: job.get("parked_at", 0))
+        if not parked:
+            return True
+        try:
+            self.audit.sweep_timeouts()
+        except Exception as error:
+            broker_log("audit timeout sweep failed: " + type(error).__name__)
+        for job in parked:
+            gate = self.audit.deploy_gate(job["audit_id"])
+            if gate.get("decision") == "hold":
+                if time.time() < job.get("park_expires_at", 0):
+                    continue
+                now = time.time()
+                minutes = round((job.get("park_expires_at", now) - job.get("parked_at", now)) / 60)
+                # An expired release is not deployed; its build stays on disk and its claims are freed at once.
+                job.update(status="failed", phase="finished", finished_at=now, audit_gate=gate, park_expired=True,
+                           reason="Parked release expired, not deployed: the build audit did not decide within "
+                                  + str(minutes) + " min; its claims are freed, begin or reopen the task to finish again",
+                           progress_note="Parked release expired, not deployed")
+                job.setdefault("phase_history", []).append({"phase": "finished", "at": now})
+                self._save(job)
+                continue
+            if controlled and len(self.active_jobs) >= CONFIG["scheduler"]["max_phases"]:
+                return False
+            if not controlled and (self.active is not None or self.active_ui is not None):
+                return False
+            candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
+            job.update(status="queued", phase="resuming_after_audit")
+            self._save(job)
+            self.active_jobs.add(job["job_id"])
+            self.active = next(iter(self.active_jobs))
+            self.pool.submit(self._run, job, candidate)
+        return True
+
+    def _rebase_resumed(self, job, blob):
+        """Rebase a resumed release onto current source; changed inputs go back to the pre-build audit, and a
+        rebase that touches compiled inputs drops the parked build so the release rebuilds. Returns (blob, proceed)."""
+        base = job.get("base_inputs_sha256")
+        if not base or context_digest(self._current_release_blob())[0] == base:
+            return blob, True
+        try:
+            blob = self._rebase_after_ui(job, blob, tested_runtime=True)
+        except ValueError as error:
+            with self.lock:
+                job.pop("audit_resume", None)
+                job["rebuild_on_resume"] = "Source moved while parked; rebuilding on current source: " + str(error)[:200]
+                job["progress_note"] = "Rebuilding on current source after parking"
+                self._save(job)
+            return blob, True
+        audit_id = job.get("audit_id")
+        if audit_id and self.audit.bind_inputs(audit_id, job["inputs_sha256"]):
+            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+            job["rebased_on_resume"] = job["inputs_sha256"]
+            self._park_job(job, {"decision": "hold", "reason": "rebased onto current source; the pre-build audit checks the changed inputs"})
+            return blob, False
+        return blob, True
+
+    def _extend_park(self, args, trusted, workspace):
+        """Give a parked release five more minutes before it expires, within the longest parking allowed."""
+        if set(args) != {"job_id"} or not isinstance(args["job_id"], str):
+            raise ValueError("extend_park requires job_id")
+        self._incoming_lease(trusted)
+        with self.lock:
+            job = self.jobs.get(args["job_id"])
+            if not job or job.get("status") != "parked":
+                raise ValueError("Job is not parked")
+            if not self.administrator(trusted) and not self._owned(job, trusted, workspace):
+                raise PermissionError("parked release extension denied")
+            limit = job["parked_at"] + PARK_MAX_SECONDS
+            if job["park_expires_at"] >= limit:
+                raise ValueError("This release has reached the longest parking allowed")
+            job["park_expires_at"] = min(max(job["park_expires_at"], time.time()) + PARK_EXTENSION_SECONDS, limit)
+            job.setdefault("park_extensions", []).append({"by": trusted["user_id"], "at": time.time()})
+            self._save(job)
+            return {"job_id": job["job_id"], "status": job["status"], "park_expires_at": job["park_expires_at"]}
+
+    def _parked_watch(self):
+        """Check parked releases on a timer, since nothing else wakes the queue when an audit decides or a deadline passes."""
+        while not self.stopping:
+            time.sleep(PARK_WATCH_SECONDS)
+            try:
+                with self.lock:
+                    if not any(job.get("status") == "parked" for job in self.jobs.values()):
+                        self._parked_watcher = None
+                        return
+                    self._start_next()
+            except Exception as error:
+                broker_log("parked release check failed: " + type(error).__name__)
 
     def audit_request(self, request, args, trusted, workspace):
         """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
@@ -8654,7 +8808,7 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {"id", "name", "arguments", "workspace", "timeout_seconds", "trusted"}:
             raise ValueError("invalid broker request")
         trusted, workspace, args = request.get("trusted"), request.get("workspace"), request.get("arguments", {})
-        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator"} or not isinstance(trusted.get("administrator", False), bool):
+        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator", "revoke_reason"} or not isinstance(trusted.get("administrator", False), bool):
             raise ValueError("trusted caller required")
         if not isinstance(trusted["user_id"], str) or not 1 <= len(trusted["user_id"]) <= 128 or "\0" in trusted["user_id"]:
             raise ValueError("invalid caller")
@@ -8795,6 +8949,8 @@ class Broker:
                         or workspace != LOCAL_WORKSPACE or set(args) != {"job_id"}):
                     raise PermissionError("local release reconciliation required")
                 return self._mark_not_installed(args["job_id"])
+            if name == "v3_build_extend_park":
+                return self._extend_park(args, trusted, workspace)
             if name == "v3_build_cancel":
                 return self._cancel_job(args, trusted, workspace)
             if name == "v3_build_reconcile":
@@ -8940,8 +9096,12 @@ class Broker:
                 # entry under its own fingerprint. That lease is not build authority, so it
                 # neither revokes nor renews the session's build jobs, and a build renewal
                 # leaves a running operation's entry alone; only an explicit revoke ends it.
-                operation = bool(incoming) and any(
-                    job.get("workspace") == workspace and job["access_fingerprint"] == incoming[1]
+                # A revoke names why, and the job's failure shows it.
+                reason = trusted.get("revoke_reason")
+                reason = reason[:120] if isinstance(reason, str) and reason.startswith("revoked: ") else "revoked: host job authorization withdrawn"
+                presented = incoming[1] if incoming else trusted.get("access_fingerprint")
+                operation = any(
+                    job.get("workspace") == workspace and job["access_fingerprint"] == presented
                     for job in self.workspace_leases.values())
                 updated = self.performance.leases(trusted, workspace, incoming)
                 for job in list(self.workspace_leases.values()):
@@ -8951,7 +9111,8 @@ class Broker:
                         if job["lease_until"] > time.time() and job["access_fingerprint"] == incoming[1] and not job.get("revoked"):
                             job["lease_until"] = incoming[0]
                             updated += 1
-                    else:
+                    elif not operation or job["access_fingerprint"] == presented:
+                        # A cancelled workspace operation ends only its own entry.
                         job["revoked"] = True
                         updated += 1
                 if operation:
@@ -8968,6 +9129,7 @@ class Broker:
                             continue
                         if job.get("access_fingerprint") != fingerprint:
                             job["revoked"] = True
+                            job["revoke_reason"] = "revoked: build permission changed"
                             self._save(job)
                             updated += 1
                             continue
@@ -8979,6 +9141,7 @@ class Broker:
                         job["lease_until"] = max(job["lease_until"], deadline) if job.get("effects_started") or job.get("isolated") else deadline
                     else:
                         job["revoked"] = True
+                        job["revoke_reason"] = reason
                     self._save(job)
                     updated += 1
                 return {"updated": updated}
@@ -10012,6 +10175,8 @@ class Broker:
                             intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
                             raw = [m for m in (intent.get("raw_messages") or [])
                                    if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
+                            # Requests answered by the session's earlier task are not this task's criteria.
+                            raw = audit_sibling().messages_since(raw, self._previous_task_closed(item))
                             if not raw:
                                 raise ValueError(audit_sibling().NO_CRITERIA)
                             task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
@@ -10511,7 +10676,12 @@ class Broker:
                 job["status"] = "running"
                 job["started_at"] = time.time()
                 self._save(job)
-            self._audit_start_job(job)
+            if job.get("audit_resume"):
+                blob, proceed = self._rebase_resumed(job, blob)
+                if not proceed:
+                    return
+            if not job.get("audit_resume"):
+                self._audit_start_job(job)
             if job["operation"]=="host_service_deploy":
                 # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
                 authority={"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}
@@ -10527,7 +10697,8 @@ class Broker:
             if job["operation"] in HOT_OPERATIONS and self.runner.ui_hot_swappable():
                 self._run_ui_hot(job, blob)
                 return
-            if job["operation"] in ("build", "build_deploy"):
+            # A release resumed after parking keeps the images it built before it parked.
+            if job["operation"] in ("build", "build_deploy") and not job.get("audit_resume"):
                 if job.get("isolated") and job["operation"]=="build_deploy" and not job.get("packaging_resume"):
                     previous=sorted((prior for prior in self.jobs.values()
                         if prior["job_id"]!=job["job_id"] and prior.get("task_id")==job.get("task_id")
@@ -10581,7 +10752,7 @@ class Broker:
                     job["plugin_artifacts"]=self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"]))
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
-                if not self._audit_deploy_allowed(job):
+                if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
                     return
                 if self.ui_publication.enabled(job):
                     admitted=self.ui_publication.admit(job,blob,tested_runtime=job["operation"]=="build_deploy")

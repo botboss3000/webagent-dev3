@@ -23,7 +23,9 @@ AUDITOR_ROLES = ("prebuild", "postbuild", "second")
 AUDITOR_ABILITIES = {
     "prebuild": "prebuild_audit", "postbuild": "postbuild_audit", "second": "postbuild_audit",
 }
-AUDITOR_TIMEOUT_SECONDS = {"low": 900, "normal": 1800, "high": 1800}
+# Every tier gives an auditor the same time: the broker's park_after_minutes (default 15). The host
+# sets these before each launch (Broker._audit_enqueue_launch); this is the default until then.
+AUDITOR_TIMEOUT_SECONDS = dict.fromkeys(TIERS, 900)
 FEEDBACK_CAUSES = (
     "unclear intent", "missing guidance", "missing or weak tool",
     "model limitation", "auditor false positive",
@@ -1985,6 +1987,22 @@ def assignments(path):
 
 NO_CRITERIA = ("No user request to freeze as build audit criteria, so the audit was not started. "
                "State the request in the builder chat as a user message, then finish again.")
+
+
+def messages_since(raw_messages, closed_at):
+    """Only the messages sent after the session's previous task closed; all of them when none closed.
+
+    Message times may be seconds or milliseconds; a message without a time is kept."""
+    if closed_at is None:
+        return list(raw_messages)
+    kept = []
+    for message in raw_messages:
+        at = message.get("at") if isinstance(message, dict) else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            if (at / 1000 if at > 1e11 else at) <= closed_at:
+                continue
+        kept.append(message)
+    return kept
 
 
 def intent_criteria(raw_messages):

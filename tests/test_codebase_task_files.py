@@ -340,6 +340,21 @@ class TaskFileTests(unittest.TestCase):
             self.call("file_write", {"task_id":read["task_id"],"path":"docs/missing.md","delete":True,
                 "request_id":"delete-bad-02","expected_inputs_sha256":current})
 
+    def test_delete_of_a_changed_file_restores_live_text_and_index_is_refused(self):
+        read=self.read()
+        folder=Path(next(iter(self.broker.work.values()))["workspace_path"])
+        live=(folder/"docs/example.md").read_bytes()
+        changed=self.call("file_write", {"task_id":read["task_id"],"path":read["path"],"content":"draft change\n",
+            "request_id":"drop-request-01","expected_inputs_sha256":read["workspace_inputs_sha256"]})
+        dropped=self.call("file_write", {"task_id":read["task_id"],"path":read["path"],"delete":True,
+            "request_id":"drop-request-02","expected_inputs_sha256":changed["workspace_inputs_sha256"]})
+        self.assertEqual(dropped["status"],"success")
+        self.assertEqual((folder/"docs/example.md").read_bytes(),live)
+        self.assertNotIn("deleted file mode",dropped.get("diff",""))
+        with self.assertRaisesRegex(ValueError,"never part of a draft"):
+            self.call("file_write", {"task_id":read["task_id"],"path":"docs/index.md","content":"x\n",
+                "request_id":"drop-request-03","expected_inputs_sha256":dropped["workspace_inputs_sha256"]})
+
     def test_binary_text_guard_and_wrong_task_id(self):
         self.read();item=next(iter(self.broker.work.values()))
         folder=Path(item["workspace_path"])
