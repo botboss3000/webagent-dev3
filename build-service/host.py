@@ -3334,6 +3334,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             return self.command([*git, "rev-parse", "HEAD"], timeout=30).strip()
 
     def verify_ui(self, changed=()):
+        # A docs-only release (every changed path a docs/*.md page) changes nothing served, so
+        # the served-UI check is skipped; the release's container health check still runs.
+        if changed and all(name.startswith("v3/docs/") and name.endswith(".md") for name in changed):
+            return
         # Static routes are public and must serve the exact selected bytes (administrator
         # pages excepted, below); the app shell may carry one bounded server-rendered SEO head block.
         # `/app` is the new shell, web/index.html; the old app stays a static file at /ui/index.html.
@@ -8438,6 +8442,9 @@ class Broker:
                 if not isinstance(label,str)or not re.fullmatch(r"[a-z0-9][a-z0-9-]{6,58}[a-z0-9]",label):raise ValueError("begin requires label: 8-60 lowercase letters, digits and hyphens naming the outcome, e.g. abilities-chart-refresh")
                 if not isinstance(args.get("summary"),str)or not args["summary"].strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
                 if any(item.get("task_id")==label for item in self.work.values()):raise ValueError("Label "+label+" is already used by another broker task; choose another")
+                # Refuse arguments begin does not take before the task exists, so a refused begin leaves no task (#203).
+                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths"})
+                if extra:raise ValueError("begin takes label and summary (optional mode, paths); unsupported: "+", ".join(extra))
                 target=label;selection="created"
             else:selection="selected"if selected else"continued"
             if receipt_key:

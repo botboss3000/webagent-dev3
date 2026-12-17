@@ -1796,6 +1796,8 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    previous={role:{"Image":"sha256:"+"1"*64,"Config":{**image,"Env":["PATH=/usr/bin","SETTING=kept"]},"HostConfig":host}
              for role,host in containers.items()}
    runner=fixtures.host.Runner();runner.command=Mock(return_value=json.dumps([{"Config":image}]))
+   # The launcher layout, whatever the host's external-worker switch says.
+   runner.worker_external_ready=Mock(return_value=False)
    generations=[]
    layout={"checkout_root":str(checkout),"app_state_root":str(data),"workspace_root":str(checkout/"workspaces"),
            "runtime_root":str(checkout/"runtime/build")}
@@ -1836,7 +1838,7 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    # Stream D1: the loop joins the worker's group (webagent-work) to reach the tool socket, once,
    # across generations; the API gets it from its launcher instead.
    self.assertEqual([str(fixtures.host.WORK_GID)],configs["loop"]["HostConfig"]["GroupAdd"])
-   self.assertNotIn("GroupAdd",configs["api"]["HostConfig"])
+   self.assertFalse(configs["api"]["HostConfig"].get("GroupAdd"))
 
 class AutomaticBrokerIdentityTests(unittest.TestCase):
     from test_scheduler_broker import SchedulerBrokerTests as _base
