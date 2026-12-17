@@ -655,8 +655,10 @@ impl<
             job_id = item["job_id"].as_str().map(str::to_owned);
             if job_id.is_none() && item["status"] == "open" {
                 return Ok(BuildPoll::Done(json!({"status":"error","output":{
-                "task_id":task,"status":"not_submitted","reason":not_submitted_reason(item),
-                "release_attempts":item["release_attempts"].clone()}})));
+                "task_id":task,"status":"not_submitted","reason":not_submitted_reason(item,
+                    run["pending"]["external_job"]["no_reply"] == true),
+                "release_attempts":if run["pending"]["external_job"]["no_reply"] == true {
+                    Value::Null } else { item["release_attempts"].clone() }}})));
             }
             if job_id.is_none() {
                 return Ok(BuildPoll::Waiting(None));
@@ -1291,15 +1293,25 @@ pub(crate) async fn open_then_lock<'g, V>(
 }
 
 /// Why a finish left an open task with no job id, and the one safe next step.
-fn not_submitted_reason(item: &Value) -> &'static str {
+/// The broker creates the job and closes the task together, so an open task with no job
+/// means this finish created nothing; with no broker reply the broker was unreachable.
+fn not_submitted_reason(item: &Value, no_reply: bool) -> String {
+    if no_reply {
+        return "The broker was unreachable or restarting and never answered this finish; \
+                no job was created and nothing was built. Wait a minute, then finish again \
+                with the same expected_inputs_sha256."
+            .to_owned();
+    }
     let attempts = item["release_attempts"].as_array().map_or(0, Vec::len);
     if attempts == 0 {
         "Nothing was built: status shows no release attempt. Finish again with the same \
          expected_inputs_sha256; no new job was created."
+            .to_owned()
     } else {
         "Nothing new was built: status shows an earlier release attempt. Inspect it with \
          build_work status and job_id before deciding whether to finish again; never retry \
          an uncertain attempt."
+            .to_owned()
     }
 }
 
@@ -1950,11 +1962,26 @@ mod tests {
 
     #[test]
     fn not_submitted_says_whether_anything_was_attempted() {
-        let none = not_submitted_reason(&json!({"release_attempts":[]}));
+        let none = not_submitted_reason(&json!({"release_attempts":[]}), false);
         assert!(none.contains("no release attempt") && none.contains("Finish again"));
-        let earlier = not_submitted_reason(&json!({"release_attempts":[{"job_id":"j"}]}));
+        let earlier = not_submitted_reason(&json!({"release_attempts":[{"job_id":"j"}]}), false);
         assert!(earlier.contains("earlier release attempt") && earlier.contains("job_id"));
         assert!(earlier.contains("never retry an uncertain attempt"));
+    }
+
+    // Seen 12-17: a finish sent while the broker restarted got no reply; the agent was told
+    // "Nothing new was built" with older attempts instead of "unreachable, finish again".
+    #[test]
+    fn a_finish_with_no_broker_reply_says_unreachable_and_finish_again() {
+        let item = json!({"release_attempts":[{"job_id":"eb50d612"},{"job_id":"93062ab6"}]});
+        let reason = not_submitted_reason(&item, true);
+        assert!(reason.contains("unreachable or restarting"), "{reason}");
+        assert!(reason.contains("no job was created"), "{reason}");
+        assert!(
+            reason.contains("finish again with the same expected_inputs_sha256"),
+            "{reason}"
+        );
+        assert!(!reason.contains("Nothing new was built"), "{reason}");
     }
 
     #[test]

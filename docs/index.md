@@ -44,7 +44,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Parallel source work and serial V3 releases](parallel-release.md) | Parallel release/task isolation rules | runbook |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
-| [Recovery policy](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living |
+| [Recovery policy](recovery-policy.md) | Failure classes, retries, bridge/approval timers, and a build finish that got no broker reply | living |
 | [Optional service modules](removable-modules.md) | Removable module lifecycle | product |
 | [Recreate the development installation from Git](restore-development.md) | Recreate the dev installation from Git | runbook |
 | [Independent V3 development root](root-migration.md) | v3/ + ui/ virtual archive-prefix rule | historical rule |

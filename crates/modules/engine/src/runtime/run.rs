@@ -2969,10 +2969,11 @@ impl<
                     && args["action"] == "finish"
                 {
                     // The request may have reached the broker before the socket
-                    // closed. Reconcile by task ID; never submit finish again.
+                    // closed. Reconcile by task ID; never submit finish again. Mark that no
+                    // broker reply came, so an open task with no job reads as unreachable.
                     run["pending"]["external_job"] = json!({"kind":"v3_build",
                             "task_id":args["task_id"],"expected_inputs_sha256":args["expected_inputs_sha256"],
-                            "submitted_at":now()});
+                            "submitted_at":now(),"no_reply":true});
                     run["status"] = json!("waiting_external");
                     run["error"] = Value::Null;
                     app.save(&mut run).await?;
