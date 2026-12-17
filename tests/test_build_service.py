@@ -354,7 +354,7 @@ class LiveFileAccessTests(unittest.TestCase):
         self.release=fixtures.host.release
     def test_loop_mounts_whole_checkout_read_only_and_stays_a_loop(self):
         with tempfile.TemporaryDirectory()as folder:
-            root=Path(folder)/"release";(root/"v3/plugins/abilities").mkdir(parents=True)
+            root=Path(folder)/"release";(root/"v3/abilities").mkdir(parents=True)
             loop={"Mounts":[{"Type":"bind","Source":"/checkout/plugins","Target":"/code/plugins","ReadOnly":True},
                             {"Type":"bind","Source":"/old","Target":"/opt/v3/plugins/abilities","ReadOnly":True}]}
             mounted=self.release.release_mounts(loop,root)["Mounts"]
@@ -1556,7 +1556,7 @@ class RuntimeReadabilityTests(unittest.TestCase):
         import copy
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.assets=self.root/"assets";self.assets.mkdir();self.identity=str(uuid.uuid4());self.publication=self.assets/"releases"/self.identity
-        (self.publication/"v3/plugins/abilities").mkdir(parents=True);(self.publication/"v3/config").mkdir();(self.assets/"artifacts").mkdir()
+        (self.publication/"v3/abilities").mkdir(parents=True);(self.publication/"v3/config").mkdir();(self.assets/"artifacts").mkdir()
         self.config={**fixtures.host.CONFIG,"state_root":str(self.root/"jobs")}
         self.previous={role:{"Id":role+"-before","Image":"sha256:"+("1"if role=="api"else"2")*64,
             "HostConfig":{"Mounts":[{"Type":"bind","Source":str(self.root/"private-data"),"Target":"/state","ReadOnly":False},
@@ -1780,7 +1780,7 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    data.mkdir();assets.mkdir()
    def published(job):
     target=assets/"releases"/job
-    for path in ("v3/config","v3/plugins/abilities"):(target/path).mkdir(parents=True,exist_ok=True)
+    for path in ("v3/config","v3/abilities"):(target/path).mkdir(parents=True,exist_ok=True)
     return target
    bind=lambda source,target,ro=False:{"Type":"bind","Source":str(source),"Target":target,"ReadOnly":ro}
    first=published(str(uuid.uuid4()))
@@ -1830,7 +1830,8 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    self.assertEqual(loop["/runtime/gate"],(str(checkout/"gate-runtime"),False));self.assertEqual(api["/runtime"][0],str(checkout/"runtime"))
    for mounts in (loop,api):
     self.assertFalse({"/live-checkout","/live-checkout/plugins","/run/v3","/run/v3/gate"}&set(mounts))
-   self.assertEqual(["CAP_KILL"],configs["api"]["HostConfig"]["CapAdd"])
+   # The in-container launcher (not external) keeps its identity-switching capabilities, CAP_KILL included.
+   self.assertEqual(sorted(fixtures.host.LAUNCHER_CAPS),configs["api"]["HostConfig"]["CapAdd"])
    self.assertNotIn("CapAdd",configs["loop"]["HostConfig"])
    # Stream D1: the loop joins the worker's group (webagent-work) to reach the tool socket, once,
    # across generations; the API gets it from its launcher instead.
@@ -1913,7 +1914,7 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         self.assertEqual(len(self.broker.work),count)
         first=self.write_new();bid=first["broker_id"]
         item=next(item for item in self.broker.work.values()if item["task_id"]==bid);item["status"]="closed";self.broker._save_work()
-        with self.assertRaisesRegex(ValueError,"closed"):self.call("file_read",{"path":"README.md","broker_id":bid})
+        with self.assertRaisesRegex(ValueError,"no longer open"):self.call("file_read",{"path":"README.md","broker_id":bid})
         with self.assertRaisesRegex(ValueError,"not both"):self.call("file_read",{"path":"README.md","broker_id":bid,"task_id":bid})
         with self.assertRaisesRegex(ValueError,"never a release"):self.call("build_work",{"action":"finish","broker_id":"new","request_id":"automatic-bad-finish"})
 
@@ -2985,7 +2986,7 @@ class ObservationAuthorizationTests(MaintenanceTests):
   self.assertTrue(result['log_read']['gap']);self.assertTrue(result['stale'])
   args['log_cursor']=4
   self.assertEqual(self.call('v3_worker_job',args)['execution_observation']['log_read']['events'],[])
-  with self.assertRaises(ValueError):self.call('v3_worker_job',args,{**self.trusted,'user_id':'other'})
+  with self.assertRaises(ValueError):self.call('v3_worker_job',args,{**self.trusted,'user_id':'other','local_caller':False,'administrator':False})
   for invalid in (-1,True,'4',2**63):
    with self.assertRaises(ValueError):self.call('v3_worker_job',{**args,'log_cursor':invalid})
   self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
