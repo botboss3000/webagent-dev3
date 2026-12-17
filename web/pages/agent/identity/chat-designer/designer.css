@@ -108,10 +108,7 @@
   .cd-device { transition: none; }
   .cd-outline.is-picked { animation: none; }
 }
-.cd-parts { display: flex; flex-wrap: wrap; gap: 6px; }
-.cd-part { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); font: inherit; font-size: 12px;
-  padding: 4px 10px; border-radius: var(--r-pill); cursor: pointer; }
-.cd-part:hover { color: var(--fg-1); background: var(--bg-tint); }
+.cd-part-select { width: auto; min-width: 12em; max-width: 100%; }
 
 /* The pop-up beside the click; a sheet from the bottom on a phone. */
 .cd-pop { position: fixed; z-index: 10050; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;

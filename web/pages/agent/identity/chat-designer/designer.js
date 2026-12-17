@@ -38,7 +38,7 @@ const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']
 const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your messages',
   'bubble.agent': 'Agent messages', composer: 'Message box', controls: 'Message box controls', chips: 'Chips',
   'widget.window': 'Widget window', 'widget.launcher': 'Widget launcher', styles: 'Style'};
-// The parts the list under the sample offers, for keyboards and for parts that are hard to hit.
+// The parts the drop-down over the sample offers, for keyboards and for parts that are hard to hit.
 const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['bubble-agent', ''], ['bubble-user', ''],
   ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['launcher', ''], ['window', '']];
 const sheet = () => window.matchMedia('(max-width: 800px)').matches;
@@ -451,7 +451,19 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     canvas.dataset.view = view;
   };
   views.append(...viewButtons);
-  toolbar.append(views, node('span', 'ac-hint cd-tip', 'Click any part of the chat.'));
+  // A drop-down of the parts: picking one brings it into view, lights it and opens its options,
+  // as a press on it in the sample would.
+  const partLabel = (part, sub) => PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+  const partPicker = node('select', 'ac-input ac-input-sm cd-select cd-part-select');
+  partPicker.setAttribute('aria-label', 'Pick a part of the chat');
+  partPicker.append(new Option('Pick a part…', ''));
+  for (const [part, sub] of PART_LIST) partPicker.append(new Option(partLabel(part, sub), part + '|' + sub));
+  partPicker.addEventListener('change', () => {
+    if (!partPicker.value) return;
+    const [part, sub] = partPicker.value.split('|');
+    pickFromList(part, sub);
+  });
+  toolbar.append(views, partPicker, node('span', 'ac-hint cd-tip', 'Or click any part of the chat.'));
   const canvas = node('div', 'cd-canvas');
   const device = node('div', 'cd-device');
   device.dataset.designerFrame = '';
@@ -470,16 +482,62 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   clip.append(picked);
   hover.hidden = clip.hidden = true;
   canvas.append(device, launcherSlot, hover, clip);
-  const parts = node('div', 'cd-parts');
-  parts.setAttribute('aria-label', 'Parts of the chat');
-  for (const [part, sub] of PART_LIST) {
-    const item = button(PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : ''), element => {
-      popover.open({part, sub, element: null}, element.getBoundingClientRect());
-    }, 'cd-part');
-    item.dataset.part = part;
-    parts.append(item);
+  preview.append(toolbar, canvas);
+  // The page's own scroller around the sample.
+  function pageScroller() {
+    let scroller = canvas.parentElement;
+    while (scroller && scroller !== document.body && scroller !== document.documentElement) {
+      const overflow = getComputedStyle(scroller).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && scroller.scrollHeight > scroller.clientHeight) return scroller;
+      scroller = scroller.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
   }
-  preview.append(toolbar, canvas, parts);
+  // Where a part shows in the sample: the one instance, or for messages and panels the latest.
+  function elementOf(part, sub) {
+    const last = selector => [...host.querySelectorAll(selector)].filter(item => item.getClientRects().length).pop() || null;
+    switch (part) {
+      case 'frame': return host.querySelector('.chat-surface') || device;
+      case 'window': return device;
+      case 'launcher': return launcherSlot.firstElementChild ? launcherSlot : null;
+      case 'header': return host.querySelector('.chat-panel-head');
+      case 'header-control': return host.querySelector(`.chat-panel-head [data-chat-control="${sub}"]`);
+      case 'bubble-agent': return last('.bubble-agent');
+      case 'bubble-user': return last('.bubble-user');
+      case 'panels': return last('.chat-panel-card, .chat-action, .v2-activity-group, #chat-action-panel, .chat-footer-notices');
+      case 'chips': return last('footer.composer [data-composer-control="progress"], footer.composer .chat-progress, footer.composer .composer-zone-above')
+        || last('[data-composer-control="progress"], .chat-progress, .composer-zone-above')
+        // The idle sample shows no progress note: light the message box, which they sit on.
+        || host.querySelector('footer.composer');
+      case 'composer': return host.querySelector('footer.composer');
+      case 'field': return host.querySelector('footer.composer [data-composer-control="input"]');
+      case 'composer-control': return host.querySelector(`footer.composer [data-composer-control="${sub}"]`);
+      default: return null;
+    }
+  }
+  // The widget's window and launcher show only in the Widget layout, so picking one switches to it
+  // and opens the part once the sample has drawn.
+  let pendingPick = null;
+  function pickFromList(part, sub) {
+    if ((part === 'window' || part === 'launcher') && view !== 'widget') {
+      view = 'widget';
+      paintViews();
+      popover.close();
+      pendingPick = {part, sub};
+      schedulePreview(0);
+      return;
+    }
+    const element = elementOf(part, sub);
+    // Wider than a phone the options open beside the part, so the page first brings it into view
+    // (a phone's sheet brings the sample up itself).
+    if (element && !sheet()) {
+      const scroller = pageScroller();
+      const box = element.getBoundingClientRect();
+      const view = scroller === document.scrollingElement ? {top: 0, bottom: window.innerHeight} : scroller.getBoundingClientRect();
+      if (box.top < view.top + 12 || box.bottom > view.bottom - 12) scroller.scrollBy({top: box.top - view.top - Math.max(12, (view.bottom - view.top - box.height) / 3)});
+    }
+    popover.open({part, sub, element, listed: true}, (element || partPicker).getBoundingClientRect());
+  }
   paintViews();
 
   // Every press inside the sample picks a part instead of working the chat; scrolling still works.
@@ -621,12 +679,15 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const windowLook = docs('widget')['chat-widget.json']?.window || {};
     device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
     await drawLauncher(docs);
-    // The footer and the header are found again in the new sample, so their glow stays on.
+    // The picked part is found again in the new sample, so its glow stays on. A message or panel
+    // pressed in the sample is one of many, so its glow goes unless it was picked from the list.
     const picked = popover.current;
     if (picked?.element && !picked.element.isConnected) {
-      const again = picked.part === 'composer' ? host.querySelector('footer.composer') : picked.part === 'header' ? host.querySelector('.chat-panel-head') : null;
+      const many = ['bubble-agent', 'bubble-user', 'panels'].includes(picked.part) && !picked.listed;
+      const again = many ? null : elementOf(picked.part, picked.sub);
       if (again) { picked.element = again; follow(() => popover.focus()); } else clip.hidden = true;
     }
+    if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
   }
   let launcher = null;
   async function drawLauncher(docs) {
@@ -720,6 +781,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         const whole = found.part === 'composer' ? 'footer.composer' : found.part === 'header' ? '.chat-panel-head' : '';
         api.current = whole && found.element ? {...found, element: found.element.closest(whole) || found.element} : found;
         api.anchor = anchor;
+        const value = [...partPicker.options].find(option => option.value === found.part + '|' + (found.sub || ''))
+          || [...partPicker.options].find(option => option.value === found.part + '|');
+        partPicker.value = value ? value.value : '';
         api.mode = 'design';
         api.layout = {stage: 'idle', cell: '', control: '', only: false};
         if (!panel.isConnected) { document.body.append(scrim, panel); dragOn(panel); }
@@ -800,6 +864,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
           const scroll = layoutBody();
           panel.replaceChildren(...[grip, head, modes, scroll].filter(Boolean));
           if (!fresh) scroll.scrollTop = keep;
+          fit();
           return;
         }
         let groups = partOptions(part, web.inherited, sub, extras());
@@ -826,9 +891,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         });
         panel.replaceChildren(...[grip, head, modes, templateStrip(part, sub, title), columns, scroll].filter(Boolean));
         if (!fresh) scroll.scrollTop = keep;
+        fit();
       },
       close() {
         api.current = null;
+        partPicker.value = '';
         api.mode = 'design';
         drawBoard();
         if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
@@ -861,14 +928,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     function keepInView() {
       if (!sheet() || panel.hidden) { reveal(api.current?.element); return; }
       const room = window.innerHeight - panel.offsetHeight - shelfRoom();
-      device.style.height = Math.max(220, room - 24) + 'px';
-      let scroller = canvas.parentElement;
-      while (scroller && scroller !== document.body && scroller !== document.documentElement) {
-        const overflow = getComputedStyle(scroller).overflowY;
-        if ((overflow === 'auto' || overflow === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
-        scroller = scroller.parentElement;
-      }
-      if (!scroller || scroller === document.body || scroller === document.documentElement) scroller = document.scrollingElement || document.documentElement;
+      // The widget's launcher sits under the sample, so with it picked the sample leaves it room too.
+      const under = api.current?.part === 'launcher' && launcherSlot.firstElementChild
+        ? Math.max(0, launcherSlot.getBoundingClientRect().bottom - device.getBoundingClientRect().bottom) + 12 : 0;
+      device.style.height = Math.max(160, room - 24 - under) + 'px';
+      const scroller = pageScroller();
       const delta = device.getBoundingClientRect().top - 12;
       if (Math.abs(delta) > 2) scroller.scrollBy({top: delta, behavior: 'smooth'});
       // Once the sample has eased to its new height, the picked message is scrolled into the room left.
@@ -911,6 +975,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       };
       element.addEventListener('pointerup', end);
       element.addEventListener('pointercancel', end);
+    }
+    // A pop-up that grew past the window's foot (a picked cell, a new mode) moves up to fit.
+    function fit() {
+      if (!sheet() && !panel.hidden && panel.getBoundingClientRect().bottom > window.innerHeight - 12 - shelfRoom()) place();
     }
     function place() {
       panel.classList.toggle('is-sheet', sheet());

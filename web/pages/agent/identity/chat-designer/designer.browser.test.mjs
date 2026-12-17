@@ -60,7 +60,8 @@ try{
   const pop=page.locator('.cd-pop');
   // The popover closes first: on a phone its sheet covers the page, as a dialog does.
   const save=async()=>{if(await pop.isVisible()){await page.keyboard.press('Escape');await wait(320);}await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
-  const openPart=async title=>{await page.locator('.cd-part',{hasText:title}).first().click();await pop.waitFor();};
+  const openPart=async title=>{const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
+   await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
 
@@ -87,7 +88,8 @@ try{
    await page.keyboard.press('Escape');await wait(320);
    const slid=await page.evaluate(()=>new Promise(resolve=>{const pop=document.querySelector('.cd-pop');const seen=[];
     const tick=()=>{seen.push(pop.getBoundingClientRect().top);if(seen.length<12)requestAnimationFrame(tick);else resolve(seen);};
-    [...document.querySelectorAll('.cd-part')].find(b=>b.textContent.includes('Your messages')).click();requestAnimationFrame(tick);}));
+    const select=document.querySelector('.cd-part-select');select.value=[...select.options].find(o=>o.textContent.includes('Your messages')).value;
+    select.dispatchEvent(new Event('change'));requestAnimationFrame(tick);}));
    assert.ok(slid[0]>slid[slid.length-1]+40,'the sheet slides up as it opens: '+slid.map(Math.round).join(' '));
    await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
   }
@@ -114,6 +116,16 @@ try{
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 
+  // The parts drop-down sits over the sample; a pick lights the part and opens its options.
+  assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
+  await openPart('Message box button: Send');await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control');
+  const lit=await page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
+   const e=document.querySelector('.cd-host footer.composer [data-composer-control="send"]').getBoundingClientRect();return {hidden:c.hidden,dx:Math.abs(o.left-e.left),dy:Math.abs(o.top-e.top),value:document.querySelector('.cd-part-select').value};});
+  assert.ok(!lit.hidden&&lit.dx<2&&lit.dy<2,'the picked part is lit '+JSON.stringify(lit));
+  assert.equal(lit.value,'composer-control|send','the drop-down shows the picked part');
+  await page.keyboard.press('Escape');await wait(320);
+  assert.equal(await page.locator('.cd-part-select').inputValue(),'','closing clears the drop-down');
   // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
   // the header and the message box, and the message is scrolled into that room.
   assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');

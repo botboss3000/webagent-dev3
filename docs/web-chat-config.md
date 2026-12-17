@@ -512,7 +512,7 @@ shown when the chat cannot start. The agent's overlay is untouched.
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
-size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or its name in the list under it, opens that part's
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name in the **Pick a part** drop-down over it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), opens that part's
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
