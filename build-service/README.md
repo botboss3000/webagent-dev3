@@ -1716,6 +1716,11 @@ the disk-pressure trigger, never retention or age checks. --apply deletes exact
 eligible IDs without force. Last cleanup results remain in protected metadata.
 No shared Docker cache pruning is supported. Installation uses the normal idle
 broker lifecycle; the host timer remains enabled and runs the protected version.
+The drop-in `/etc/systemd/system/docker-disk-guard.timer.d/calendar.conf` adds
+`OnCalendar=*:0/15` to the host timer, so it fires on a fixed 15-minute calendar and
+not only on its relative `OnBootSec`/`OnUnitActiveSec` triggers: after the 2026-12-07
+reboot the relative-only timer showed "elapsed" with no next run and skipped
+retention for 10 days.
 
 
 Cleanup defaults disabled for staged rollout. The dispatcher defers until the
