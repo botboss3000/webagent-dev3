@@ -837,7 +837,13 @@ pub(crate) async fn board_call(request: &Value) -> Result<Value> {
 }
 
 /// The raw user messages and task list the build broker freezes as an audit's intent.
-pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
+/// `labels` maps a chat message id to its task-list request label (`u7`), which a finish
+/// cites to name the requests it delivers.
+pub fn intent_record(
+    rows: &[Value],
+    task_list: Option<Value>,
+    labels: &std::collections::HashMap<String, String>,
+) -> Value {
     let raw_messages: Vec<Value> = rows
         .iter()
         .filter(|row| row["role"] == "user")
@@ -865,6 +871,11 @@ pub fn intent_record(rows: &[Value], task_list: Option<Value>) -> Value {
                 if row["created_at"].is_number() {
                     message["at"] = row["created_at"].clone();
                 }
+                let id = row["id"].as_str().unwrap_or_default();
+                if let Some(label) = labels.get(id) {
+                    message["id"] = json!(id);
+                    message["label"] = json!(label);
+                }
                 message
             })
         })
@@ -890,6 +901,8 @@ mod tests {
         assert!(refused_with(&conflict, "ownership_conflict"));
     }
 
+    use std::collections::HashMap;
+
     #[test]
     fn intent_record_keeps_only_the_users_words_and_the_task_list() {
         let rows = vec![
@@ -901,6 +914,7 @@ mod tests {
         let record = intent_record(
             &rows,
             Some(json!({"session_id":"s","list":{"sections":[{"id":"s1","title":"Fix docs"}]}})),
+            &HashMap::new(),
         );
         assert_eq!(
             record["raw_messages"],
@@ -910,7 +924,10 @@ mod tests {
             ])
         );
         assert_eq!(record["task_list"]["sections"][0]["id"], "s1");
-        assert_eq!(intent_record(&rows, None)["task_list"], json!({}));
+        assert_eq!(
+            intent_record(&rows, None, &HashMap::new())["task_list"],
+            json!({})
+        );
     }
 
     #[test]
@@ -923,7 +940,7 @@ mod tests {
             json!({"role":"user","content":"[Page event] clicked buy"}),
         ];
         assert_eq!(
-            intent_record(&rows, None)["raw_messages"],
+            intent_record(&rows, None, &HashMap::new())["raw_messages"],
             json!([{"role":"user","text":"Fix the docs"}])
         );
     }
@@ -935,10 +952,26 @@ mod tests {
             json!({"role":"user","content":"Update the docs","created_at":1_700_000_100}),
         ];
         assert_eq!(
-            intent_record(&rows, None)["raw_messages"],
+            intent_record(&rows, None, &HashMap::new())["raw_messages"],
             json!([
                 {"role":"user","text":"Revoke builds","at":1_699_999_000},
                 {"role":"user","text":"Update the docs","at":1_700_000_100}
+            ])
+        );
+    }
+
+    #[test]
+    fn intent_record_names_each_counted_request_by_its_label_and_message_id() {
+        let rows = vec![
+            json!({"id":"user:r1","role":"user","content":"Revoke builds"}),
+            json!({"id":"user:r2","role":"user","content":"Update the docs"}),
+        ];
+        let labels = HashMap::from([("user:r2".to_owned(), "u2".to_owned())]);
+        assert_eq!(
+            intent_record(&rows, None, &labels)["raw_messages"],
+            json!([
+                {"role":"user","text":"Revoke builds"},
+                {"role":"user","text":"Update the docs","id":"user:r2","label":"u2"}
             ])
         );
     }

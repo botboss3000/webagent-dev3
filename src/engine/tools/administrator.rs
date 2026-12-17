@@ -279,8 +279,18 @@ impl AdministrationHost for Host<'_> {
             // project it so intent_record can leave those rows out of the criteria.
             crate::shared_projection::messages(self.0, &mut rows).await?;
             let task_list = self.0.store.task_list_current(sid).await?;
+            // Each counted request's label (u7), keyed by its message id, so a finish can cite it.
+            let labels = self
+                .0
+                .store
+                .task_requests(sid)
+                .await?
+                .items
+                .into_iter()
+                .map(|request| (request.message, request.id))
+                .collect();
             Ok(webagent_administration_host::tools::intent_record(
-                &rows, task_list,
+                &rows, task_list, &labels,
             ))
         })
     }

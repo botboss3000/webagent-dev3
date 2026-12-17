@@ -262,6 +262,10 @@ class AuditStore:
         # Added for parked releases: the inputs digest that received the latest pre-build revise verdict.
         if "revise_inputs" not in columns:
             self.db.execute("ALTER TABLE audits ADD COLUMN revise_inputs TEXT")
+        # Added for request naming: the labels a finish cited, its stage text and the uncited requests.
+        for column in ("cited_requests", "part", "other_requests"):
+            if column not in columns:
+                self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " TEXT")
         # Added after the first release: the builder session each auditor chat nests under.
         launch_columns = {row[1] for row in self.db.execute("PRAGMA table_info(auditor_launches)")}
         if "builder_session_id" not in launch_columns:
@@ -369,8 +373,8 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
-    def snapshot_intent(self, audit_id, raw_messages, task_list):
-        """Save the builder's raw messages and task list as the next intent draft."""
+    def snapshot_intent(self, audit_id, raw_messages, task_list, cited=(), part="", others=()):
+        """Save the builder's raw messages, task list, cited labels, stage part and uncited requests as the next intent draft."""
         row = self._audit(audit_id)
         if row["state"] != "intent_draft":
             raise AuditError("intent may be snapshotted only before it is frozen")
@@ -380,8 +384,9 @@ class AuditStore:
             raise AuditError("intent snapshot needs the builder task list")
         with self.db:
             self.db.execute(
-                "UPDATE audits SET raw_messages=?,task_list=?,updated_at=? WHERE id=?",
-                (_canonical(raw_messages), _canonical(task_list), _now(), audit_id),
+                "UPDATE audits SET raw_messages=?,task_list=?,cited_requests=?,part=?,other_requests=?,updated_at=? WHERE id=?",
+                (_canonical(raw_messages), _canonical(task_list), _canonical(list(cited or [])),
+                 part or "", _canonical(list(others or [])), _now(), audit_id),
             )
         return self.snapshot(audit_id)
 
@@ -391,6 +396,9 @@ class AuditStore:
         return {
             "raw_messages": json.loads(row["raw_messages"]) if row["raw_messages"] else [],
             "task_list": json.loads(row["task_list"]) if row["task_list"] else {},
+            "cited_requests": json.loads(row["cited_requests"]) if row["cited_requests"] else [],
+            "part": row["part"] or "",
+            "other_requests": json.loads(row["other_requests"]) if row["other_requests"] else [],
         }
 
     def freeze_intent(self, audit_id, criteria, approver, reason):
@@ -2005,16 +2013,35 @@ def messages_since(raw_messages, closed_at):
     return kept
 
 
-def intent_criteria(raw_messages):
-    """Frozen intent criteria: one per user message; task-list sections and operator steering never become criteria."""
+def cited_messages(raw_messages, labels):
+    """The messages a finish cites by request label (u7), in citation order; an unknown label refuses.
+
+    raw_messages are the chat's own user messages only (operator, agent and after-stop messages
+    never carry a label), so a label not among them is not a user request of this chat."""
+    by_label = {m.get("label"): m for m in raw_messages if isinstance(m, dict) and m.get("label")}
+    unknown = [label for label in labels if label not in by_label]
+    if unknown:
+        raise AuditError("finish requests " + ", ".join(unknown) + " are not user requests in this chat "
+                         "(operator, agent and notice messages cannot be cited). Cite the u labels of the "
+                         "user messages this task delivers, as the task list shows them.")
+    return [by_label[label] for label in dict.fromkeys(labels)]
+
+
+def intent_criteria(raw_messages, part=""):
+    """Frozen intent criteria: one per user message, plus the task's stage part; operator steering never becomes a criterion."""
     criteria = []
+    if isinstance(part, str) and part.strip():
+        criteria.append({"id": "part", "text": ("This task delivers only this stage of a staged plan: "
+                                                  + part.strip())[:500]})
     for index, message in enumerate(raw_messages[:12] if isinstance(raw_messages, list) else []):
         if isinstance(message, dict) and message.get("role", "user") != "user":
             continue
         text = message.get("text") if isinstance(message, dict) else message
         if isinstance(text, str) and text.strip():
-            criteria.append({"id": "request-" + str(index + 1), "text": text.strip()[:500]})
-    if not criteria:
+            label = message.get("label") if isinstance(message, dict) else None
+            suffix = label if isinstance(label, str) and re.fullmatch(r"u[1-9][0-9]{0,5}", label) else str(index + 1)
+            criteria.append({"id": "request-" + suffix, "text": text.strip()[:500]})
+    if not any(item["id"] != "part" for item in criteria):
         raise AuditError(NO_CRITERIA)
     return _validate_criteria(criteria)
 
@@ -2032,7 +2059,8 @@ def _task_list_lines(task_list):
     return ["- " + item["title"][:200] + " (" + str(item.get("status") or "open") + ")" for item in rows[:40]]
 
 
-def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note=""):
+def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
+                    other_requests=()):
     """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
     if not criteria:
@@ -2047,6 +2075,14 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
     for item in criteria or []:
         lines.append("- [" + item["id"] + "] " + item["text"])
+    others = [m.get("text") if isinstance(m, dict) else m for m in other_requests or []]
+    others = [text.strip()[:500] for text in others if isinstance(text, str) and text.strip()][:12]
+    if others:
+        lines.append("")
+        lines.append("## Other recent requests, not claimed by this task")
+        lines.append("Not criteria. If one looks like a requirement this change forgot, say so as a finding; "
+                     "it is not a failure by itself.")
+        lines.extend("- " + text for text in others)
     lines.append("")
     lines.append("## Changed paths")
     # Broker archives name files under a virtual v3/ prefix; auditors read checkout paths.
@@ -2097,6 +2133,9 @@ CREATE TABLE IF NOT EXISTS audits (
   task_list TEXT,
   prebuild_verdict TEXT,
   revise_inputs TEXT,
+  cited_requests TEXT,
+  part TEXT,
+  other_requests TEXT,
   postbuild_verdict TEXT,
   rounds TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL,

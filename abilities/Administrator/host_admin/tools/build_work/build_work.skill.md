@@ -20,7 +20,7 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` only; `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16; the build audit judges exactly these); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` the audit uses every request since the chat's last released task. `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |

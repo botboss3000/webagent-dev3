@@ -46,7 +46,17 @@ A built release whose pre-build audit has not decided when it reaches the deploy
 
 `scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`) is the broker's one waiting limit. It replaced `failure_grace_seconds` and the old 5-minute audit hold grace: it is how long a release may stay parked, how long a release that cannot park waits for the audit, every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it), and how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`). A config that still sets `failure_grace_seconds` loads, and the value is ignored.
 
-A release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page panel that offers the +5 min button is Planned (release R3).
+A release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page's **Waiting releases** panel (`web/admin/pages/builds/parked.js`) lists parked releases from the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
+
+### Unattended and Permanently parked tasks
+
+When an app-owned task loses its heartbeat, the broker posts a note on its board and the app reports what became of the builder chat when it delivers it (`follow_board` and `inactive_outcome` in `crates/modules/engine/src/runtime/recovery.rs`; outcomes in `Board.REPLIES`, `build-service/board_host.py`). `Scheduler.release_orphan_claims` acts on that outcome:
+
+- `deleted`, `archived` or `gone` (the chat no longer exists): the task becomes **Permanently parked** at once.
+- `stopped` or `inactive`: the task becomes **unattended** once `park_after_minutes` has passed since delivery.
+- `delivered`: as before, only claims another task waits for are freed, 5 minutes after delivery.
+
+Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page is Planned (not in a release yet). Tests: `tests/test_builder_state.py`.
 
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
 
@@ -78,12 +88,25 @@ per message (`intent_criteria`); task-list sections and operator steering never 
 criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
 role user rows with a `message_kind` of operator, agent_message, which includes background
 notices, or after_stop, and page events), and a release with no user message is refused rather than audited.
-Only messages sent after the same chat session's previous task closed (released, completed
-or abandoned: its latest `finished_at`, `Broker._previous_task_closed`) count, so a second
-task in one chat is not audited on the first task's requests; a session with no closed task
-uses every message (`messages_since` in `build-service/audit.py`). Each raw message's send
-time is its `at` field, in seconds or milliseconds, which `intent_record` copies from the
-chat row's `created_at`; a message without one is kept. The
+**Request naming.** `build_work finish` takes `requests`, the task-list labels (`u7`, 1-16)
+of the user messages this task delivers, and an optional `part` (at most 200 characters)
+naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The criteria
+are exactly the cited messages (`cited_messages`, criterion ids `request-u7`) plus a `part`
+criterion when a part is given. A label that is not one of this chat's user messages
+(operator, agent_message and after_stop messages carry no label) refuses finish with a clear
+message. The uncited user messages since the chat's last released task reach the auditor
+under "Other recent requests, not claimed by this task": it may flag one that looks
+forgotten as a finding, never as a failure by itself. The cited labels, part and those other
+requests are stored in the `audits` table of `audit.sqlite` (`cited_requests`, `part`,
+`other_requests`). Without citations (older clients) the criteria are the messages sent
+after the same chat's last released task closed (status closed with a completed release
+job, `Broker._last_released_task`); abandoned or failed tasks do not move that point, and a
+chat with no released task uses every message (`messages_since` in
+`build-service/audit.py`). Each raw message's send time is its `at` field, in seconds or
+milliseconds, which `intent_record` copies from the chat row's `created_at`; a message
+without one is kept. The app attaching each message's `label` is In progress (not
+released, follow-up Rust task after `audit-cited-requests-broker`); until it ships, cited
+labels are refused and finish without `requests` uses the fallback. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 

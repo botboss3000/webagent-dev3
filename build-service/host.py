@@ -5029,13 +5029,14 @@ class Broker:
     def _open_work(self):
         return [item for item in self.work.values() if item["status"] == "open"]
 
-    # When the same chat session's previous task closed (released, completed or abandoned), or None.
-    def _previous_task_closed(self, item):
+    # When the same chat session's last released task closed, or None; abandoned or failed tasks do not count.
+    def _last_released_task(self, item):
         session = (item.get("provenance") or {}).get("session_id")
         if not session:
             return None
         return max((other["finished_at"] for other in self.work.values()
-                    if other is not item and other.get("status") != "open"
+                    if other is not item and other.get("status") == "closed"
+                    and self.jobs.get(other.get("job_id") or "", {}).get("status") == "completed"
                     and (other.get("provenance") or {}).get("session_id") == session
                     and isinstance(other.get("finished_at"), (int, float))), default=None)
 
@@ -7501,7 +7502,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if "paths" in args and action != "begin":
@@ -8404,6 +8405,7 @@ class Broker:
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
             evidence=snap.get("evidence"),
             note=self._audit_diff(audit_id),
+            other_requests=record.get("other_requests") or [],
         )
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
@@ -8629,6 +8631,15 @@ class Broker:
             self._park_job(job, {"decision": "hold", "reason": "rebased onto current source; the pre-build audit checks the changed inputs"})
             return blob, False
         return blob, True
+
+    def _parked_views(self):
+        """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
+        return [{"job_id": job["job_id"], "task_id": job.get("task_id"), "summary": job.get("summary"),
+                 "parked_at": job.get("parked_at"), "park_expires_at": job.get("park_expires_at"),
+                 "extendable": job.get("park_expires_at", 0) < job.get("parked_at", 0) + PARK_MAX_SECONDS,
+                 "reason": str((job.get("audit_gate") or {}).get("reason", ""))[:200]}
+                for job in sorted(self.jobs.values(), key=lambda job: job.get("parked_at", 0))
+                if job.get("status") == "parked"]
 
     def _extend_park(self, args, trusted, workspace):
         """Give a parked release five more minutes before it expires, within the longest parking allowed."""
@@ -9063,7 +9074,7 @@ class Broker:
                 value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                         "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                         "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
-                        "queue_hold": self._queue_hold(serving=True),
+                        "queue_hold": self._queue_hold(serving=True), "parked": self._parked_views(), "now": time.time(),
                         "containers": containers, "synchronization": self._sync_report(live, live, ()),
                         "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot()}
                 self._dashboard_cache = (time.monotonic(), value)
@@ -9499,7 +9510,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
@@ -10016,13 +10027,20 @@ class Broker:
                             "draft_preserved": bool(item.get("workspace_path"))}
                 # summary is refused: the begin summary is the release note.
                 # intent is the server-supplied user intent the audit freezes before admission.
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent"}
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent", "requests", "part"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
                                      + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
                                      " the begin summary is the release note")
                 if "if_checked" in args and args["if_checked"] is not True:
                     raise ValueError("if_checked must be true when sent")
+                # requests cites the u labels of the user messages this task delivers; part names its stage.
+                cites = args.get("requests")
+                if cites is not None and (not isinstance(cites, list) or not 1 <= len(cites) <= 16 or not all(
+                        isinstance(label, str) and re.fullmatch(r"u[1-9][0-9]{0,5}", label) for label in cites)):
+                    raise ValueError("requests must be 1-16 request labels like u7, the user messages this task delivers")
+                if args.get("part") is not None and (not isinstance(args["part"], str) or len(args["part"]) > 200):
+                    raise ValueError("part must be text of at most 200 characters naming this task's stage, e.g. 'R2 of 3: the expiry notice'")
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
@@ -10175,14 +10193,21 @@ class Broker:
                             intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
                             raw = [m for m in (intent.get("raw_messages") or [])
                                    if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
-                            # Requests answered by the session's earlier task are not this task's criteria.
-                            raw = audit_sibling().messages_since(raw, self._previous_task_closed(item))
-                            if not raw:
+                            # The task's criteria are the requests it cites; without citations, those since
+                            # the session's last released task. Uncited recent requests go to the auditor as context.
+                            recent = audit_sibling().messages_since(raw, self._last_released_task(item))
+                            labels = args.get("requests") or []
+                            try:
+                                cited = audit_sibling().cited_messages(raw, labels) if labels else recent
+                            except audit_sibling().AuditError as error:
+                                raise ValueError(str(error))
+                            others = [m for m in recent if m not in cited] if labels else []
+                            if not cited:
                                 raise ValueError(audit_sibling().NO_CRITERIA)
                             task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
-                            self.audit.snapshot_intent(audit_id, raw, task_list)
+                            self.audit.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "", others)
                             record = self.audit.intent_record(audit_id)
-                            criteria = audit_sibling().intent_criteria(record.get("raw_messages") or [])
+                            criteria = audit_sibling().intent_criteria(record.get("raw_messages") or [], record.get("part"))
                             self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id

@@ -77,27 +77,64 @@ class IntentCriteriaTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.AuditError, "No user request to freeze as build audit criteria"):
                 audit.intent_criteria(raw)
 
-    def test_a_second_task_in_one_session_gets_only_requests_sent_after_the_first_closed(self):
-        first = {"task_id": "revoke", "status": "closed", "finished_at": 1_700_000_000.0,
-                 "provenance": {"session_id": "chat-1"}}
-        other_chat = {"task_id": "elsewhere", "status": "abandoned", "finished_at": 1_800_000_000.0,
+    RAW = [{"role": "user", "text": "Revoke builds", "label": "u1", "at": 1_699_999_000},
+           {"role": "user", "text": "Also revoke checks", "label": "u2", "at": 1_699_999_500_000},
+           {"role": "user", "text": "Update the docs", "label": "u3", "at": 1_700_000_100_000},
+           {"role": "user", "text": "Add the expiry notice", "label": "u4", "at": 1_700_000_200}]
+
+    def test_cited_requests_alone_become_the_criteria(self):
+        cited = audit.cited_messages(self.RAW, ["u3"])
+        criteria = audit.intent_criteria(cited)
+        self.assertEqual(criteria, [{"id": "request-u3", "text": "Update the docs"}])
+
+    def test_a_label_that_is_not_a_user_request_in_this_chat_is_refused(self):
+        # Operator and agent messages never carry a label, so citing one is unknown too.
+        raw = self.RAW + [{"role": "user", "text": "Steer", "message_kind": "operator"}]
+        with self.assertRaisesRegex(audit.AuditError, "u9 are not user requests in this chat"):
+            audit.cited_messages(raw, ["u3", "u9"])
+
+    def test_the_fallback_window_starts_at_the_last_released_task_not_an_abandoned_one(self):
+        released = {"task_id": "revoke", "status": "closed", "job_id": "j1", "finished_at": 1_700_000_000.0,
+                    "provenance": {"session_id": "chat-1"}}
+        abandoned = {"task_id": "docs-try", "status": "abandoned", "finished_at": 1_700_000_150.0,
+                     "provenance": {"session_id": "chat-1"}}
+        failed = {"task_id": "docs-fail", "status": "closed", "job_id": "j2", "finished_at": 1_700_000_160.0,
+                  "provenance": {"session_id": "chat-1"}}
+        other_chat = {"task_id": "elsewhere", "status": "closed", "job_id": "j3", "finished_at": 1_800_000_000.0,
                       "provenance": {"session_id": "chat-2"}}
-        second = {"task_id": "docs", "status": "open", "provenance": {"session_id": "chat-1"}}
-        broker = type("Work", (), {"work": {"a": first, "b": other_chat, "c": second}})()
-        closed_at = host.Broker._previous_task_closed(broker, second)
-        self.assertEqual(closed_at, 1_700_000_000.0)
-        # Message times in seconds or milliseconds compare the same way.
-        raw = [{"role": "user", "text": "Revoke builds", "at": 1_699_999_000},
-               {"role": "user", "text": "Also revoke checks", "at": 1_699_999_500_000},
-               {"role": "user", "text": "Update the docs", "at": 1_700_000_100_000}]
-        criteria = audit.intent_criteria(audit.messages_since(raw, closed_at))
-        self.assertEqual([item["text"] for item in criteria], ["Update the docs"])
-        # The session's first task has no earlier closed task, so every request counts.
-        first["status"] = "open"
-        self.assertIsNone(host.Broker._previous_task_closed(broker, first))
-        self.assertEqual(audit.messages_since(raw, None), raw)
-        with self.assertRaisesRegex(audit.AuditError, "No user request to freeze"):
-            audit.intent_criteria(audit.messages_since(raw[:2], closed_at))
+        current = {"task_id": "docs", "status": "open", "provenance": {"session_id": "chat-1"}}
+        broker = type("Work", (), {"work": {"a": released, "b": abandoned, "c": failed, "d": other_chat, "e": current},
+                                   "jobs": {"j1": {"status": "completed"}, "j2": {"status": "failed"},
+                                            "j3": {"status": "completed"}}})()
+        since = host.Broker._last_released_task(broker, current)
+        self.assertEqual(since, 1_700_000_000.0)
+        criteria = audit.intent_criteria(audit.messages_since(self.RAW, since))
+        self.assertEqual([item["text"] for item in criteria], ["Update the docs", "Add the expiry notice"])
+        # With no released task in the chat, every request counts.
+        released["status"] = "abandoned"
+        self.assertIsNone(host.Broker._last_released_task(broker, current))
+        self.assertEqual(audit.messages_since(self.RAW, None), self.RAW)
+
+    def test_a_staged_part_and_the_uncited_requests_reach_the_auditor(self):
+        cited = audit.cited_messages(self.RAW, ["u4"])
+        criteria = audit.intent_criteria(cited, "R2 of 3: the expiry notice")
+        self.assertEqual([item["id"] for item in criteria], ["part", "request-u4"])
+        snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "normal", "tier_reasons": []}
+        message = audit.auditor_message("prebuild", snapshot, cited, criteria,
+                                        other_requests=[self.RAW[2]])
+        self.assertIn("R2 of 3: the expiry notice", message)
+        self.assertIn("## Other recent requests, not claimed by this task", message)
+        self.assertIn("- Update the docs", message)
+
+    def test_cited_labels_part_and_other_requests_are_stored_with_the_audit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = audit.AuditStore(Path(temp) / "audit.sqlite")
+            audit_id = store.create_audit("task-1")["id"]
+            store.snapshot_intent(audit_id, [self.RAW[3]], {}, ["u4"], "R2 of 3", [self.RAW[2]])
+            record = store.intent_record(audit_id)
+            self.assertEqual(record["cited_requests"], ["u4"])
+            self.assertEqual(record["part"], "R2 of 3")
+            self.assertEqual(record["other_requests"], [self.RAW[2]])
 
 
 class AuditorMessageTests(unittest.TestCase):
