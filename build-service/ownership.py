@@ -53,6 +53,11 @@ def mergeable_doc(path):
 # Claims the broker derives for ordinary source files: shown for coordination, never blocking, since drafts merge three-way at release.
 ADVISORY_PREFIXES=("path:","module:advisory:","module:backend:","module:crate:","module:general","module:ui:","module:web:","module:asset:","module:ability:","module:engine-component:","module:service:","module:broker")
 
+# Root build and deploy files that shape every build: the only text paths that keep the exclusive module:workspace claim.
+WORKSPACE_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh"})
+# Binary files outside the known asset folders cannot merge as text, so they stay exclusive too.
+BINARY_SUFFIXES=(".png",".jpg",".jpeg",".gif",".ico",".webp",".woff",".woff2",".ttf",".otf",".wasm",".zip",".tar",".gz",".db",".sqlite",".bin",".so",".pdf")
+
 def advisory(scope):
     """Whether a claim only informs other tasks; module:workspace, execution:* and unknown tokens stay exclusive."""
     return scope.startswith(ADVISORY_PREFIXES)
@@ -221,8 +226,10 @@ class Components:
             elif path.startswith(("ui/","web/")):
                 if not self.ui_file_reservations:output.add("module:"+parts[0]+":"+(parts[1]if len(parts)>1 else"shell"))
             elif path.startswith(("docs/","tools/"))or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
-            # Shared build files (Cargo.toml/lock, build.rs, Dockerfile, ...) and unknown paths fence only each other.
-            else:output.add("module:workspace")
+            # Shared build files and binaries cannot merge as text, so they fence only each other.
+            elif path in WORKSPACE_FILES or path.lower().endswith(BINARY_SUFFIXES):output.add("module:workspace")
+            # Every other text file (tests/, scripts, root docs, config, plugins, services) merges three-way at release.
+            else:output.add("module:asset:"+path)
         return sorted(output)
 
 # Shared build files: a change to one can affect every check, so it still drops them all.

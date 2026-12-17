@@ -50,8 +50,12 @@ merged candidate; no separate pre-build re-check was added. See `build-service/R
 - Any number of tasks may edit the same files at once, each in its own draft. Editing never
   waits on another task.
 - What stays exclusive: the build slot, the Rust compile token (`execution:rust-build`) and
-  shared build files that cannot be merged as text (`module:workspace`: `Cargo.toml`,
-  `Cargo.lock`, `build.rs`, `Dockerfile`).
+  shared build files that cannot be merged as text (`module:workspace`: `WORKSPACE_FILES` in
+  `build-service/ownership.py` — `Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`,
+  `Dockerfile.dockerignore`, `compose.yaml`, `deploy.sh` — plus binary files).
+  Done (broker task `advisory-claims-mergeable-paths-v3`): every other path, including new
+  `tests/` files, root docs, scripts, config, plugins and services, now holds the advisory
+  `module:asset:<path>` claim instead of falling back to `module:workspace`.
 - At its turn, a release is applied onto current source, the same way queued patches are
   today (`queued_patch_fit`, `queued_patch_fits` in `build-service/host.py`). Edits in
   different places merge; a same-line conflict returns the task to its agent with the

@@ -1821,8 +1821,15 @@ claims and the module claims derived for ordinary code (`path:`, `module:backend
 in path awareness (`scope_overlap`), but `blockers` uses `blocking_overlap`, so they never make
 an edit or apply wait and cannot form a wait cycle (`wait_cycles` reads the same blockers).
 What stays exclusive: the build slot, the execution tokens (`execution:rust-build`,
-`execution:rust-check`), `module:workspace` (`Cargo.toml`, `Cargo.lock`, `build.rs`,
-`Dockerfile` and unknown top-level paths) and any unrecognised claim token. At release
+`execution:rust-check`), `module:workspace` and any unrecognised claim token.
+`module:workspace` is held only by the root build and deploy files in `WORKSPACE_FILES`
+(`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
+`compose.yaml`, `deploy.sh`) and binary files (`BINARY_SUFFIXES`) outside the folders with
+their own claims (`source_path` refuses `.git/`, `build-jobs/`, `v2_ref/` and runtime folders
+outright). Every other text path, including new files under
+`tests/`, root Markdown, `.github/`, scripts, non-JSON `config/`, `plugins/` and `services/`,
+holds the advisory `module:asset:<path>` claim, so two sessions adding test files never wait
+on each other. At release
 `release.candidate` merges every file both the draft and live source changed three-way on the
 task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
 overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its

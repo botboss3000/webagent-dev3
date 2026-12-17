@@ -224,9 +224,28 @@ class BrokerTestClassificationTests(unittest.TestCase):
    for p in ("tests/test_ui_policy.py","tests/test_admin_build_install.py","tests/test_buildctl_wait.py"):
     self.assertEqual(m.Components(root).scopes([p]),["module:broker","path:"+p])
     self.assertEqual(m.Components(root,[p]).scopes([p]),["module:broker","path:"+p])
- def test_unrelated_tests_reserve_only_the_shared_workspace_scope(self):
+ def test_unrelated_tests_hold_only_advisory_claims(self):
   with tempfile.TemporaryDirectory()as root:
-   self.assertEqual(m.Components(root).scopes(["tests/test_sandbox.py"]),["module:workspace","path:tests/test_sandbox.py"])
+   for p in ("tests/test_sandbox.py","tests/test_new_feature.py","tests/fixtures/data.json","tests/helpers.mjs"):
+    scopes=m.Components(root).scopes([p])
+    self.assertEqual(scopes,["module:asset:"+p,"path:"+p])
+    self.assertTrue(all(m.advisory(s)for s in scopes),p)
+    self.assertFalse(any(m.blocking_overlap(a,b)for a in scopes for b in scopes),p)
+ def test_two_new_test_files_never_block_each_other(self):
+  with tempfile.TemporaryDirectory()as root:
+   a=m.Components(root).scopes(["tests/test_one.py"]);b=m.Components(root).scopes(["tests/test_two.py"])
+   self.assertFalse(any(m.blocking_overlap(x,y)for x in a for y in b))
+ def test_ordinary_text_paths_are_advisory_everywhere(self):
+  with tempfile.TemporaryDirectory()as root:
+   for p in ("README.md","AGENTS.md",".gitignore",".github/workflows/ci.yml","live-files.json","rustfmt.toml","sandbox.py","config/app.toml","plugins/x/manifest.json","plugins/engine/readme.txt","services/other/run.sh","abilities/loose.json"):
+    scopes=m.Components(root).scopes([p])
+    self.assertTrue(all(m.advisory(s)for s in scopes),(p,scopes))
+ def test_shared_build_files_and_binaries_stay_exclusive(self):
+  with tempfile.TemporaryDirectory()as root:
+   for p in ("Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh","tests/fixtures/image.png","assets/font.woff2"):
+    scopes=m.Components(root).scopes([p])
+    self.assertIn("module:workspace",scopes,p)
+    self.assertTrue(m.blocking_overlap("module:workspace","module:workspace"))
 
 class UIPathTests(unittest.TestCase):
  def test_ui_files_are_independent_but_legacy_remains_broad(self):
@@ -368,7 +387,7 @@ class CargoModuleReservationTests(unittest.TestCase):
     def test_broker_tests_reserve_module_broker_not_workspace(self):
         for path in ['tests/test_engine_components.py','tests/test_admin_build.py','tests/test_build_service.py']:
             self.assertEqual(self.scopes(path),['module:broker','path:'+path])
-        self.assertIn('module:workspace',self.scopes('tests/test_python_build.py'))
+        self.assertEqual(self.scopes('tests/test_python_build.py'),['module:asset:tests/test_python_build.py','path:tests/test_python_build.py'])
     def test_legacy_engine_is_an_ordinary_token(self):
         for scope in ['module:backend:models','module:general','module:crate:crates/helper','module:engine-component:loop','path:src/main.rs']:
             self.assertFalse(m.scope_overlap('module:engine',scope));self.assertFalse(m.scope_overlap(scope,'module:engine'))
