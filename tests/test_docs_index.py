@@ -105,3 +105,59 @@ class CandidateHookTests(unittest.TestCase):
         unchanged, paths = fixtures.host.Broker._docs_index_candidate(None, blob, ["v3/docs/alpha.md"])
         self.assertEqual(unchanged, blob)
         self.assertEqual(paths, ["v3/docs/alpha.md"])
+
+
+class ContentDriftTests(unittest.TestCase):
+    """Issue 198: drift is judged on content, a proceed digest is stable, the index is never drift."""
+
+    def blobs(self, live, checkout, candidate, **other):
+        make = lambda text, extra: fixtures.context(extra={"v3/src/a.rs": text, **extra})
+        return make(live, {}), make(checkout, other), make(candidate, {})
+
+    def test_merge3_merges_separate_lines_and_refuses_overlaps(self):
+        self.assertEqual(release.merge3(b"a\nb\nc\n", b"A\nb\nc\n", b"a\nb\nC\n"), b"A\nb\nC\n")
+        self.assertEqual(release.merge3(b"a\nb\n", b"A\nb\n", b"A\nb\n"), b"A\nb\n")
+        self.assertIsNone(release.merge3(b"a\nb\nc\n", b"A\nb\nc\n", b"X\nb\nc\n"))
+
+    def test_draft_holding_live_text_plus_its_change_needs_no_decision(self):
+        live, checkout, candidate = self.blobs("a\nb\nc\n", "A\nb\nc\n", "A\nb\nC\n")
+        report = release.checkout_drift(live, checkout, candidate, ["v3/src/a.rs"], validate)
+        self.assertEqual((report["total"], report["affected"], report["promotion_conflicts"]), (1, 0, 0))
+        self.assertTrue(report["files"][0]["merges_cleanly"])
+        live, checkout, candidate = self.blobs("a\nb\nc\n", "A\nb\nc\n", "X\nb\nc\n")
+        report = release.checkout_drift(live, checkout, candidate, ["v3/src/a.rs"], validate)
+        self.assertEqual(report["affected"], 1)
+
+    def test_digest_ignores_unrelated_drift_and_index_is_never_drift(self):
+        live, checkout, candidate = self.blobs("a\nb\nc\n", "A\nb\nc\n", "X\nb\nc\n")
+        first = release.checkout_drift(live, checkout, candidate, ["v3/src/a.rs"], validate)
+        _, other, _ = self.blobs("a\nb\nc\n", "A\nb\nc\n", "X\nb\nc\n",
+                                 **{"v3/src/other.rs": "drift\n", "v3/docs/index.md": "regenerated\n"})
+        again = release.checkout_drift(live, other, candidate, ["v3/src/a.rs", "v3/docs/index.md"], validate)
+        self.assertEqual(first["digest"], again["digest"])
+        self.assertNotIn("docs/index.md", [row["path"] for row in again["files"]])
+
+    def test_proceed_with_reported_digest_does_not_pause_again(self):
+        class Stub:
+            def _sync_report(self, live, candidate, changed, base=None):
+                return {"affected": 1, "digest": "d1"}
+            def _task_base(self, job):
+                return None
+            def _save(self, job):
+                pass
+        job = {"sync_ack_digest": "d1"}
+        self.assertTrue(fixtures.host.Broker._sync_job(Stub(), job, None, None, ["v3/src/a.rs"]))
+        self.assertNotIn("status", job)
+
+    def test_promotion_merges_checkout_edits_and_rewrites_index(self):
+        import tempfile
+        before = fixtures.context(extra={"v3/src/a.rs": "a\nb\nc\n", "v3/docs/index.md": "old\n"})
+        after = fixtures.context(extra={"v3/src/a.rs": "a\nb\nC\n", "v3/docs/index.md": "new\n"})
+        with tempfile.TemporaryDirectory() as root:
+            for name, text in (("v3/src/a.rs", "A\nb\nc\n"), ("v3/docs/index.md", "changed meanwhile\n")):
+                path = Path(root) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            release.promote_checkout(root, before, after, ["v3/src/a.rs", "v3/docs/index.md"], validate)
+            self.assertEqual((Path(root) / "v3/src/a.rs").read_text(), "A\nb\nC\n")
+            self.assertEqual((Path(root) / "v3/docs/index.md").read_text(), "new\n")

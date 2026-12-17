@@ -1767,3 +1767,27 @@ At release the broker regenerates `docs/index.md` from the candidate's documents
 candidate starts from the live release plus the task's changes, so docs added by releases
 after the task's base keep their rows. Because the broker writes the index itself, a
 checkout difference in `docs/index.md` alone never pauses a release as `needs_decision`.
+ `docs/index.md` is
+never part of a draft (task writes to it are refused), never listed as drift, and promotion
+always writes the regenerated copy over the checkout's, so a checkout change to it during a
+release never stops promotion or leaves the release `uncertain`.
+
+## Drift judged on content
+
+`release.checkout_drift` lists every checkout file that differs from the deployed release
+(for a held live file, from the task's base). A listed file needs a decision only when the
+release changes it and a line-based three-way merge (`release.merge3`: base, checkout,
+draft) conflicts. A draft that already holds the checkout's text plus its own change, or
+merges cleanly with it, is reported with `merges_cleanly: true` and does not pause; at
+promotion `promote_checkout` writes the merged text instead of stopping.
+
+The report `digest` covers only the files that need a decision and their checkout and draft
+bytes. A `proceed` with the reported digest therefore stays valid while unrelated files or
+the regenerated index change, and the job does not pause again on the same drift.
+
+## Dropping a file from a draft
+
+`file_write` with `delete: true` on a file the draft changed restores the live checkout
+text, dropping the change (the result's `edit_notes` says so). On a file that already
+matches the live text, or that the draft added, it deletes the file as before; to delete a
+changed file, delete it twice.
