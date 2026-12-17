@@ -156,11 +156,14 @@ def publish(parent, name, body, mode=0o600):
             pass
 
 
-def install(tree=None):
+def install(tree=None, merged=None):
+    """Install the broker from a task tree, or from merged: lifecycle's copy of that tree with another task's uncommitted install merged in."""
     root_only()
     if tree is not None and not re.fullmatch(r"[a-f0-9]{64}",tree):
         raise ValueError("Exact isolated task tree hash required")
-    source_path = (JOBS/"coordination/trees"/tree/"v3/build-service"
+    if merged is not None and (tree is None or Path(merged).name != tree):
+        raise ValueError("A merged copy must name its task tree")
+    source_path = (Path(merged) if merged is not None else JOBS/"coordination/trees"/tree/"v3/build-service"
                    if tree is not None else SOURCE)
     source = directory(source_path)
     parent = directory(SERVICE.parent)

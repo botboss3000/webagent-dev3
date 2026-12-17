@@ -36,7 +36,7 @@ def committed_blobs(checkout,name):
  return {field for line in out.stdout.splitlines() for field in line.split()[2:4]} if out.returncode==0 else set()
 def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
 LINEAGE="install-lineage.json"
-def record_lineage(install_root,tree,release,replaced=()):
+def record_lineage(install_root,tree,release,replaced=(),files_dir=None):
  """Remember what an install changed against its tree's base, so a later tree that carries those changes is not
  taken for a rollback while the install's own release never committed (its finish failed or was cancelled)."""
  import tarfile
@@ -45,7 +45,7 @@ def record_lineage(install_root,tree,release,replaced=()):
   base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
         if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
  files={}
- for item in sorted((tree/"v3/build-service").iterdir()):
+ for item in sorted(Path(files_dir or tree/"v3/build-service").iterdir()):
   if not item.is_file() or item.is_symlink() or base.get(item.name)==item.read_bytes():continue
   old=set(base.get(item.name,b"").decode("utf-8","replace").splitlines());body=item.read_bytes()
   added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
@@ -87,6 +87,8 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    entry=next((e for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
    lines={l.strip() for l in candidate.read_bytes().decode("utf-8","replace").splitlines()}
    if entry is not None and all(l in lines for l in entry["files"][name]["added"]):continue
+   # The same task reinstalling its own tree supersedes its earlier uncommitted install.
+   if entry is not None and entry.get("tree")==tree.name:continue
    owner=(tasks or {}).get(entry.get("tree")) if entry else None
    holder={"file":name,"tree":entry.get("tree") if entry else None,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
    # Bytes a closed or abandoned task installed and never committed are dead: replace them, never block on them.
@@ -102,7 +104,31 @@ def install_conflict(tree,installed,checkout,install_root,state_root):
  stale=stale_tree(tree,installed,lambda name:committed_blobs(checkout,name),read_lineage(install_root),task_states(state_root),report)
  return {"stale":[report["holders"][n] for n in stale],"replaced":report.get("replaced",[])}
 def describe_holder(h):
- return h["file"]+" (installed by "+("task "+str(h["task_id"])+", "+str(h["status"]) if h["task_id"] else "tree "+h["tree"][:12]+", task unknown" if h["tree"] else "an unrecorded install")+")"
+ """One short holder entry (file, installing task, status) so a truncated refusal still names every holder."""
+ return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+")" if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
+def stale_refusal(installed,stale):
+ """The stale-tree refusal: every holder first, then what clears it."""
+ return ("Tree would revert uncommitted installs: "+"; ".join(describe_holder(h) for h in stale)
+         +". They did not merge cleanly. Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback")
+def merge_holders(tree,installed,stale,dest):
+ """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
+ import tarfile,shutil,tempfile
+ tree,installed,dest=Path(tree),Path(installed),Path(dest)
+ with tarfile.open(tree/"baseline.tar") as archive:
+  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
+        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+ if dest.exists():shutil.rmtree(dest)
+ shutil.copytree(tree/"v3/build-service",dest,symlinks=True)
+ failed=[]
+ for h in stale:
+  name=h["file"];theirs=installed/("bootstrap.py" if name=="install.py" else name)
+  with tempfile.TemporaryDirectory() as scratch:
+   paths=[Path(scratch,n) for n in ("ours","base","theirs")]
+   for p,body in zip(paths,((dest/name).read_bytes(),base.get(name,b""),theirs.read_bytes())):p.write_bytes(body)
+   out=subprocess.run(["git","merge-file","-p",*map(str,paths)],capture_output=True)
+  if out.returncode!=0:failed.append(h);continue
+  (dest/name).write_bytes(out.stdout)
+ return failed
 BOOT_PIN="50-reviewed-broker-release.conf"
 def boot_pin(value,unit_root="/etc/systemd/system"):
  """Plan repointing the boot host's release drop-in at value's release: (unit, drop-in, old, new, boot host), or None when absent.
@@ -207,14 +233,21 @@ def install(args):
   if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
- replaced=[]
+ replaced=[];merged=None;tree_dir=reviewed.parent.parent
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
    conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
    if conflict["stale"] and not args.allow_stale_tree:
-    raise RuntimeError("Tree would revert the installed broker release ("+installed.name[:8]+") in: "+", ".join(describe_holder(h) for h in conflict["stale"])
-                       +"; begin a fresh task from checkout HEAD and re-apply, or pass --allow-stale-tree for a deliberate rollback")
+    # Another open task's uncommitted install merges into a separate root-owned copy instead of blocking; only a text conflict refuses.
+    secure_dirs(Path(value["install_root"])/"merged");merged=Path(value["install_root"])/"merged"/args.install_tree
+    failed=merge_holders(tree_dir,installed,conflict["stale"],merged)
+    if failed:raise RuntimeError(stale_refusal(installed.name,failed))
+    # The installer reads task trees as the service account's files; give the merged copy the same owner.
+    svc=pwd.getpwnam(value["service_account"])
+    for p in merged.iterdir():
+     if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
+    reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
@@ -260,14 +293,16 @@ def install(args):
  atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
   installer=module("reviewed_service_installer",installation_entry(source))
-  installer.install(args.install_tree)
+  if merged is None:installer.install(args.install_tree)
+  elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
+  else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
  except BaseException:
   if previous:atomic(config_path,json.loads(previous))
   else:config_path.unlink(missing_ok=True)
   raise
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
-  try:record_lineage(value["install_root"],reviewed.parent.parent,release,replaced)
+  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None)
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"

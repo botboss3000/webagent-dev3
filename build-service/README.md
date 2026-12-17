@@ -1136,8 +1136,18 @@ Each record also keeps the installing tree hash, and the guard looks that tree u
 in the broker's task list (`coordination/items.json`). Uncommitted bytes whose
 installing task is now `closed` or `abandoned` are dead: they never block, the
 install replaces them, and the new record lists them under `replaced` (file, tree,
-task, status). A refusal names each file with its installing task and state (or
-"task unknown" when no record exists). `build_work preflight` runs the same check
+task, status). Uncommitted bytes of a task that is still open no longer block
+either: the install copies the tree's broker files to `merged/<tree hash>` under the
+install root (root-owned, files handed to the service account), three-way merges each
+holder's installed bytes into that copy with `git merge-file` (base: the tree's
+`baseline.tar`), and installs the copy through `install.py install(tree, merged=...)`;
+the task tree itself is never changed. The release hash and lineage record are taken
+from the merged copy, and the holders are listed under `replaced` with `merged: true`.
+Tradeoff: the merged combination was never tested together; each part was already
+running. Only a holder that does not merge cleanly refuses the install. The refusal
+lists every such holder first, compactly (`file=task ID (status)`, `file=tree HASH`
+or `file=unrecorded`), then says that each clears when its task's finish is admitted,
+or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check
 for a task that needs a broker install and reports it as `install_conflict`
 (`stale` and `replaced` rows), so the conflict shows before an install request.
 
