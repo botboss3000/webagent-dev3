@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
       res.setHeader('content-type', 'text/html');
-      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><button id="trigger" type="button">Sessions</button>');
+      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><button id="trigger" type="button">Sessions</button>');
       return;
     }
     const file = path.resolve(root, '.' + url.pathname);
@@ -41,6 +41,11 @@ try {
     await page.evaluate(async (light) => {
       document.body.classList.toggle('light-mode', light);
       const { openShelf } = await import('/web/chat/session/shelf.js');
+      window.shelfRuns = [];
+      document.addEventListener('transitionrun', (event) => {
+        if (event.target.classList?.contains('chat-shelf')) window.shelfRuns.push('panel:' + event.propertyName);
+        if (event.target.classList?.contains('chat-shelf-backdrop')) window.shelfRuns.push('backdrop:' + event.propertyName);
+      }, true);
       window.calls = [];
       window.started = null;
       window.selected = null;
@@ -83,6 +88,33 @@ try {
     // The heading is the agent filter: All agents first, then every agent this account can use.
     const filter = page.getByRole('button', { name: 'All agent sessions' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    // The shelf is a shared slide-in shelf: it slides in from the right while its backdrop
+    // fades, and its content lives on the shared shelf classes.
+    const shelfOpen = await page.evaluate(() => {
+      const shelf = document.querySelector('.chat-shelf');
+      const backdrop = document.querySelector('.chat-shelf-backdrop');
+      const style = getComputedStyle(shelf);
+      return {
+        panelShelf: shelf.classList.contains('shelf'),
+        side: shelf.dataset.shelfSide,
+        panelOpen: shelf.classList.contains('is-open'),
+        backdropShelf: backdrop.classList.contains('shelf-backdrop'),
+        position: style.position,
+        transition: style.transitionDuration,
+        panelSlide: window.shelfRuns.includes('panel:transform'),
+        backdropFade: window.shelfRuns.includes('backdrop:opacity'),
+      };
+    });
+    assert.deepEqual(shelfOpen, {
+      panelShelf: true,
+      side: 'right',
+      panelOpen: true,
+      backdropShelf: true,
+      position: 'fixed',
+      transition: '0.2s',
+      panelSlide: true,
+      backdropFade: true,
+    }, 'the session shelf slides in on the shared component');
     // Every row carries the stored agent colour and the agent name's first letter.
     const firstAvatar = page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar');
     const betaAvatar = page.locator('.chat-shelf-row[data-id="s2"] .agent-placeholder-avatar');
@@ -195,10 +227,12 @@ try {
     await page.waitForSelector('.chat-shelf-agent');
     // Clicking + again while the agent picker is open starts a new session with the
     // current (pre-highlighted) agent, so two quick taps on + open a session fast.
+    await page.evaluate(() => { window.shelfRuns = []; });
     await newButton().click();
     await page.waitForFunction(() => window.started !== null);
     assert.deepEqual(await page.evaluate(() => window.started), { agent: 'shared_default', item: { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' } });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
+    assert.equal(await page.evaluate(() => window.shelfRuns.includes('panel:transform') && window.shelfRuns.includes('backdrop:opacity')), true, 'the session shelf slides out before it is removed');
     await page.waitForSelector('.popover', { state: 'detached' });
     const firstPost = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST' && call.url === '/sessions');
     assert.equal(firstPost.body.agent_id, 'shared_default', 'double-plus starts a session for the current agent');
@@ -229,6 +263,78 @@ try {
     assert.deepEqual(await page.evaluate(() => window.selected), { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' });
     assert.equal(await page.locator('.popover').count(), 0, 'no agent list for a single-agent host');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow');
+    // The shelf lives inside the card that is on stage: it covers only that box, is clipped by
+    // the card's corners and draws no radius or measured inset of its own.
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
+    await page.evaluate(async () => {
+      const card = document.createElement('div');
+      card.id = 'shelf-card';
+      card.style.cssText = 'position:relative;width:320px;height:520px;margin:24px;border:2px solid rgb(12, 34, 56);border-radius:27px;overflow:clip;background:rgb(20, 30, 40)';
+      document.body.append(card);
+      const { openShelf } = await import('/web/chat/session/shelf.js');
+      window.shelfRuns = [];
+      window.openContained = () => openShelf({
+        agentId: 'shared_default',
+        current: 's1',
+        trigger: document.getElementById('trigger'),
+        request: window.request,
+        agents: window.agents,
+        agentMeta: { name: 'WebAgent', avatar_color: '#1D4ED8' },
+        startAgent: async () => {},
+        select: () => {},
+        container: card,
+      });
+      window.openContained();
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.chat-shelf')).transform === 'none');
+    const contained = await page.evaluate(() => {
+      const card = document.getElementById('shelf-card');
+      const shelf = document.querySelector('.chat-shelf');
+      const backdrop = document.querySelector('.chat-shelf-backdrop');
+      const cardStyle = getComputedStyle(card);
+      const shelfStyle = getComputedStyle(shelf);
+      const backdropStyle = getComputedStyle(backdrop);
+      const cardBox = card.getBoundingClientRect();
+      const shelfBox = shelf.getBoundingClientRect();
+      const border = parseFloat(cardStyle.borderLeftWidth);
+      return {
+        shelfInCard: shelf.parentElement === card,
+        backdropInCard: backdrop.parentElement === card,
+        shelfContained: shelf.classList.contains('is-contained'),
+        backdropContained: backdrop.classList.contains('is-contained'),
+        cardOverflow: cardStyle.overflow,
+        cardRadius: cardStyle.borderTopLeftRadius,
+        cardBorder: cardStyle.borderTopWidth,
+        shelfPosition: shelfStyle.position,
+        backdropPosition: backdropStyle.position,
+        shelfRadius: shelfStyle.borderTopLeftRadius,
+        shelfWidth: shelfBox.width,
+        cardInnerWidth: cardBox.width - border * 2,
+        shelfRightGap: Math.abs((cardBox.right - border) - shelfBox.right),
+        panelSlide: window.shelfRuns.includes('panel:transform'),
+        backdropFade: window.shelfRuns.includes('backdrop:opacity'),
+      };
+    });
+    assert.equal(contained.shelfInCard, true, 'the contained session shelf opens inside the card');
+    assert.equal(contained.backdropInCard, true, 'its backdrop opens inside the card');
+    assert.equal(contained.shelfContained, true);
+    assert.equal(contained.backdropContained, true);
+    assert.equal(contained.cardOverflow, 'clip', 'the card clips the shelf to its corners');
+    assert.equal(contained.cardRadius, '27px', 'the card keeps its configured corners');
+    assert.equal(contained.cardBorder, '2px', 'the card keeps its configured border');
+    assert.equal(contained.shelfPosition, 'absolute', 'the shelf covers only the card');
+    assert.equal(contained.backdropPosition, 'absolute');
+    assert.equal(contained.shelfRadius, '0px', 'the shelf writes no radius of its own');
+    assert.ok(contained.shelfWidth <= contained.cardInnerWidth, `the shelf stays inside the card ${JSON.stringify(contained)}`);
+    assert.ok(contained.shelfRightGap <= 1, `the shelf rests on the card's right edge ${JSON.stringify(contained)}`);
+    assert.equal(contained.panelSlide, true, 'the contained shelf slides in');
+    assert.equal(contained.backdropFade, true, 'the contained backdrop fades in');
+    await page.evaluate(() => { window.shelfRuns = []; });
+    await page.locator('.chat-shelf-backdrop').click({ position: { x: 8, y: 8 } });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
+    assert.equal(await page.evaluate(() => window.shelfRuns.includes('panel:transform') && window.shelfRuns.includes('backdrop:opacity')), true, 'the contained shelf slides out over its fading backdrop');
+    await page.evaluate(() => document.getElementById('shelf-card').remove());
     if (!touch && !light) {
       // A long list shows its first 40 sessions and loads 40 more only when scrolled near the end.
       await page.evaluate(() => {
@@ -267,7 +373,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf: the first 40 sessions show, scrolling loads 40 more at a time, a reopen shows the kept page at once, a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
+  console.log('PASS session shelf: the first 40 sessions show, scrolling loads 40 more at a time, a reopen shows the kept page at once, a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, the shared shelf slides in and out inside its clipped card, no overflow');
 } finally {
   await browser?.close();
   server.close();
