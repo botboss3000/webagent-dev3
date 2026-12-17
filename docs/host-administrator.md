@@ -119,6 +119,16 @@ waits up to 10 s, then SIGKILLs it and publishes `ready.json` as `{"ready": fals
 stderr is in `broker-error.log` under the runtime root. During `broker_install` that failure fails
 the health test, so the helper restores the previous release.
 
+Stale-tree guard (`broker_install` and `lifecycle.py install --install-tree`): `lifecycle.py`
+`install_conflict` refuses a tree that would revert installed broker bytes that are not in its
+base, not in git history and not carried forward from a recorded install. Each install records its
+tree hash in `install-lineage.json` under the install root. The guard looks that tree up in the
+broker task list (`coordination/items.json`): bytes from a task now `closed` or `abandoned` were
+never committed and are dead, so the install replaces them and logs them under `replaced` in its
+new record. A refusal names each file with its installing task and state ("task unknown" when no
+record exists). `build_work preflight` runs the same check and reports `install_conflict` before an
+install is requested. `allow_stale_tree` remains the override for a deliberate rollback.
+
 ## 3a. File Manager outside the checkout (humans only)
 
 The File Manager page (`/app?tab=files`) reaches the whole computer, not just the checkout. It is

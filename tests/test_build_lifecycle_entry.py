@@ -66,10 +66,39 @@ class StaleTreeGuardTests(unittest.TestCase):
         kept,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom B\n"},installed={})
         self.assertEqual(lifecycle.stale_tree(kept,release,lineage=lineage),[])
         self.assertEqual(lifecycle.stale_tree(kept,release),["host.py"])
+    def test_uncommitted_bytes_of_a_closed_task_are_replaced_and_an_open_task_is_named(self):
+        """#225: a closed or abandoned task's uncommitted install never blocks; an open one blocks and is named."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        self.assertEqual(lineage[0]["tree"],a.name)
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        for status in ("closed","abandoned"):
+            report={}
+            self.assertEqual(lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a",status)},report=report),[])
+            self.assertEqual(report["replaced"],[{"file":"host.py","tree":a.name,"task_id":"task-a","status":status}])
+        report={}
+        self.assertEqual(lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a","open")},report=report),["host.py"])
+        self.assertIn("task task-a, open",lifecycle.describe_holder(report["holders"]["host.py"]))
+        lifecycle.record_lineage(root,b,"r2",report.get("replaced",[{"file":"host.py"}]))
+        self.assertEqual(lifecycle.read_lineage(root)[-1]["replaced"],[{"file":"host.py"}])
+    def test_install_conflict_reads_the_broker_task_list(self):
+        import json
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1")
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        (root/"coordination").mkdir();items=root/"coordination/items.json"
+        items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"open"}}))
+        conflict=lifecycle.install_conflict(b,release,root,root,root)
+        self.assertEqual([h["task_id"] for h in conflict["stale"]],["task-a"]);self.assertEqual(conflict["replaced"],[])
+        items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"closed"}}))
+        conflict=lifecycle.install_conflict(b,release,root,root,root)
+        self.assertEqual(conflict["stale"],[]);self.assertEqual([h["task_id"] for h in conflict["replaced"]],["task-a"])
     def test_install_refuses_unless_explicitly_overridden(self):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)
-        self.assertIn('if stale and not args.allow_stale_tree:',source)
+        self.assertIn('if conflict["stale"] and not args.allow_stale_tree:',source)
 
 class BootPinTests(unittest.TestCase):
     """Broker installs repoint the boot host's reviewed-release drop-in instead of leaving it stale."""

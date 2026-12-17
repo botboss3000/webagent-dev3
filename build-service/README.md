@@ -1132,6 +1132,14 @@ lines it added; the last 20 installs). When an installed release never committed
 (its finish failed or was cancelled), a later tree counts as moving forward from it
 only if it carries every line that install added; otherwise the file is named as
 stale as before.
+Each record also keeps the installing tree hash, and the guard looks that tree up
+in the broker's task list (`coordination/items.json`). Uncommitted bytes whose
+installing task is now `closed` or `abandoned` are dead: they never block, the
+install replaces them, and the new record lists them under `replaced` (file, tree,
+task, status). A refusal names each file with its installing task and state (or
+"task unknown" when no record exists). `build_work preflight` runs the same check
+for a task that needs a broker install and reports it as `install_conflict`
+(`stale` and `replaced` rows), so the conflict shows before an install request.
 
 ## Operator release from any SSH session
 

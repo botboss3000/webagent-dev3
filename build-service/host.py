@@ -9891,8 +9891,20 @@ class Broker:
                             base_behind = self._base_behind_report(live, base, task, plan["changed_paths"])
                         except (ValueError, OSError):
                             base_behind = None
+                        # Broker installs: report up front which installed files this tree would revert (and whose they are).
+                        install_conflict = None
+                        if plan.get("broker_install_required") and CONFIG.get("install_root"):
+                            try:
+                                import importlib.util
+                                spec = importlib.util.spec_from_file_location("lifecycle_conflict", Path(__file__).with_name("lifecycle.py"))
+                                lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
+                                install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
+                                                                              CONFIG["checkout_root"], CONFIG["install_root"], self.state)
+                            except Exception as error:
+                                install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
+                                **({"install_conflict": install_conflict} if install_conflict and any(install_conflict.values()) else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
