@@ -62,6 +62,71 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             tracing::error!(%error, "Build audit verdict delivery deferred");
         }
     }
+    // Docs reviewer launches have their own broker queue; a poll failure never stops the audit work above.
+    match webagent_administration_host::dashboard::audit(
+        &Host(&caller),
+        json!({"action": "docs_pending"}),
+    )
+    .await
+    {
+        Ok(docs) => {
+            for launch in docs["launches"].as_array().cloned().unwrap_or_default() {
+                if let Err(error) = start_docs_launch(&caller, &launch).await {
+                    // The launch stays pending; the next poll retries it (session and message
+                    // creation are receipt-idempotent, so a retry never starts a second chat).
+                    tracing::error!(%error, "Docs review launch deferred");
+                }
+            }
+        }
+        Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
+    }
+    Ok(())
+}
+
+/// The chat title and first message for one docs review launch, or none without an id or message.
+fn docs_chat(launch: &Value) -> Option<(String, String)> {
+    let id = launch["id"].as_str().filter(|id| component_id(id))?;
+    let text = launch["message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())?;
+    Some((format!("Docs review {id}"), text.to_owned()))
+}
+
+/// Starts the docs reviewer's chat for one launch, then acknowledges it with the agent's model.
+async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let (title, text) = docs_chat(launch)
+        .ok_or_else(|| anyhow::anyhow!("Docs launch is missing its id or message"))?;
+    let id = launch["id"].as_str().unwrap_or_default();
+    let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
+    let created = crate::api::chat_sessions::create_session(
+        State(app.clone()),
+        Json(json!({
+            "client_request_id": format!("docs-launch-{id}"),
+            "title": title,
+            "agent_id": agent_id,
+        })),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let sid = created.0["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Docs review session creation returned no id"))?
+        .to_owned();
+    crate::api::message_admission::send_message(
+        app.clone(),
+        sid.clone(),
+        json!({"text": text, "client_message_id": format!("docs-message-{id}")}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let model = auditor_model(app, &agent_id, Some(&sid)).await?;
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "docs_ack", "launch_id": id, "session_id": sid, "model": model}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
     Ok(())
 }
 
@@ -460,5 +525,23 @@ mod tests {
         assert_eq!(model_family("anthropic/claude-sonnet-4"), "claude");
         assert_eq!(model_family("deepseek-v3.2"), "deepseek");
         assert_eq!(model_family(""), "");
+    }
+}
+
+#[cfg(test)]
+mod docs_launch_tests {
+    use super::docs_chat;
+    use serde_json::json;
+
+    #[test]
+    fn docs_launch_chat_needs_an_id_and_a_message() {
+        let launch = json!({"id": "docs-1a2b", "message": "  Review these docs.  "});
+        assert_eq!(
+            docs_chat(&launch),
+            Some(("Docs review docs-1a2b".to_owned(), "Review these docs.".to_owned()))
+        );
+        assert_eq!(docs_chat(&json!({"id": "docs-1a2b", "message": "  "})), None);
+        assert_eq!(docs_chat(&json!({"id": "bad id!", "message": "x"})), None);
+        assert_eq!(docs_chat(&json!({"message": "x"})), None);
     }
 }

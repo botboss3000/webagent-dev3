@@ -2356,3 +2356,123 @@ CREATE TABLE IF NOT EXISTS auditor_launches (
 );
 CREATE INDEX IF NOT EXISTS auditor_launches_status ON auditor_launches(status);
 """
+
+
+# Docs reviewer launches: a queue beside the audit tables that is tied to no audit and never holds a build.
+import fnmatch as _fnmatch
+import json as _json
+import pathlib as _pathlib
+import sqlite3 as _sqlite3
+
+DOCS_LAUNCH_KINDS = ("release", "daily")
+
+
+def _docs_covers(page):
+    """The covers patterns in a docs page's front matter, or an empty list."""
+    try:
+        text = page.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    if not text.startswith("---\n"):
+        return []
+    head = text[4:].split("\n---", 1)[0]
+    for line in head.splitlines():
+        if line.startswith("covers:"):
+            return [item.strip() for item in line[7:].split(",") if item.strip()]
+    return []
+
+
+def docs_covering(changed_paths, docs_root):
+    """The docs pages whose covers front matter matches a changed code path (docs paths never match)."""
+    paths = [p[3:] if p.startswith("v3/") else p for p in changed_paths if isinstance(p, str)]
+    paths = [p for p in paths if not p.startswith("docs/")]
+    root = _pathlib.Path(docs_root)
+    found = []
+    for page in sorted(root.rglob("*.md")):
+        patterns = _docs_covers(page)
+        if any(_fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns):
+            found.append("docs/" + page.relative_to(root).as_posix())
+    return found
+
+
+def docs_review_message(kind, docs, paths, key):
+    """The first message for a docs reviewer chat: after a release, or the daily follow-up run."""
+    if kind == "daily":
+        return (
+            "You are the docs reviewer for WebAgent v3, on its daily run (" + key + "). Search the issue "
+            "tracker for open follow-up issues in the docs feature. Fix each in one docs-only broker task "
+            "(Markdown under docs/ only, never source, tests or prompts) and release it, then resolve the "
+            "issues it fixed. Follow the docs_audit skill: say what the feature does, why, its limits and "
+            "where the code is; no line numbers, pasted code or history. Do nothing when none are open."
+        )
+    return (
+        "You are the docs reviewer for WebAgent v3. Release " + key + " has completed and changed: "
+        + ", ".join(paths[:40]) + ". These docs cover those paths: " + ", ".join(docs) + ". You never "
+        "hold or block a build and you edit nothing in this chat. For each doc, read it and the changed "
+        "code, then call docs_audit_verdict. File one follow-up issue (feature docs) listing stale or "
+        "missing text and every file and symbol pointer in 'Where the code is' that no longer exists."
+    )
+
+
+class DocsLaunchStore:
+    """Queue of docs reviewer launches the app delivers; one row per release job or day."""
+
+    def __init__(self, path):
+        self.db = _sqlite3.connect(str(path), check_same_thread=False)
+        self.db.row_factory = _sqlite3.Row
+        with self.db:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS docs_launches ("
+                "id TEXT PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, agent_id TEXT NOT NULL, "
+                "docs TEXT NOT NULL, paths TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL, "
+                "session_id TEXT, model TEXT, created_at REAL NOT NULL, acknowledged_at REAL, "
+                "UNIQUE(kind, key))"
+            )
+
+    @staticmethod
+    def _view(row):
+        return {
+            "id": row["id"], "kind": row["kind"], "key": row["key"], "agent_id": row["agent_id"],
+            "docs": _json.loads(row["docs"]), "paths": _json.loads(row["paths"]),
+            "message": row["message"], "status": row["status"], "session_id": row["session_id"],
+            "model": row["model"], "created_at": row["created_at"],
+        }
+
+    def enqueue(self, kind, key, agent_id, docs, paths, message):
+        """Queue one launch; the same kind and key returns the existing row."""
+        if kind not in DOCS_LAUNCH_KINDS:
+            raise AuditError("docs launch kind must be release or daily")
+        if not isinstance(key, str) or not key or not isinstance(agent_id, str) or not agent_id.strip():
+            raise AuditError("a docs launch needs a key and the assigned docs agent id")
+        if not isinstance(message, str) or not message.strip():
+            raise AuditError("a docs launch needs the reviewer message")
+        row = self.db.execute("SELECT * FROM docs_launches WHERE kind=? AND key=?", (kind, key)).fetchone()
+        if row is None:
+            with self.db:
+                self.db.execute(
+                    "INSERT INTO docs_launches(id,kind,key,agent_id,docs,paths,message,status,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    ("docs-" + uuid.uuid4().hex[:12], kind, key, agent_id.strip(),
+                     _json.dumps(list(docs)), _json.dumps(list(paths)), message.strip(), "pending", _now()),
+                )
+            row = self.db.execute("SELECT * FROM docs_launches WHERE kind=? AND key=?", (kind, key)).fetchone()
+        return self._view(row)
+
+    def pending(self):
+        """Docs launches the app has not delivered yet, oldest first."""
+        rows = self.db.execute("SELECT * FROM docs_launches WHERE status='pending' ORDER BY created_at,id")
+        return [self._view(row) for row in rows]
+
+    def acknowledge(self, launch_id, session_id, model):
+        """Record the chat the app started for a pending launch."""
+        if not isinstance(session_id, str) or not session_id or not isinstance(model, str) or not model:
+            raise AuditError("a docs launch acknowledgement needs session_id and model")
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE docs_launches SET status='launched',session_id=?,model=?,acknowledged_at=? "
+                "WHERE id=? AND status='pending'", (session_id, model, _now(), launch_id),
+            ).rowcount
+        row = self.db.execute("SELECT * FROM docs_launches WHERE id=?", (launch_id,)).fetchone()
+        if row is None or (not changed and row["status"] != "launched"):
+            raise AuditError("unknown or unacknowledgeable docs launch")
+        return self._view(row)

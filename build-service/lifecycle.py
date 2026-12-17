@@ -149,13 +149,20 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
         "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" nightly-tests\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=9h\n"),
         base+".timer":("[Unit]\nDescription=Run the listed opt-in test groups nightly\n\n[Timer]\nOnCalendar=*-*-* 02:40:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
         "[Install]\nWantedBy=timers.target\n")}
+ # The daily docs reviewer run asks the broker to queue one launch; the app starts the chat.
+ docs=base.replace("opt-in-tests","docs-review")
+ texts[docs+".service"]=("[Unit]\nDescription=Ask the broker to queue the daily docs reviewer run\nAfter=docker.service\n\n"
+  "[Service]\nType=oneshot\nUser="+owner+"\nEnvironment=WEBAGENT_BUILD_CONFIG="+config+"\n"
+  "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" docs-daily\nNice=19\nTimeoutStartSec=10min\n")
+ texts[docs+".timer"]=("[Unit]\nDescription=Queue the daily docs reviewer run\n\n[Timer]\nOnCalendar=*-*-* 05:20:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
+  "[Install]\nWantedBy=timers.target\n")
  changed=False
  for name,text in texts.items():
   unit=Path(unit_root)/name
   if unit.is_symlink():raise PermissionError("Opt-in test unit symlink")
   if not unit.exists() or unit.read_text()!=text:unit.write_text(text);unit.chmod(0o644);changed=True
  if changed:run(["systemctl","daemon-reload"],check=True)
- run(["systemctl","enable","--now",base+".timer"],check=False)
+ for timer in (base,docs):run(["systemctl","enable","--now",timer+".timer"],check=False)
  return {"timer":base+".timer","changed":changed}
 def install(args):
  if os.geteuid()!=0:raise PermissionError("Installation requires root")

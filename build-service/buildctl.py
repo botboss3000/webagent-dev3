@@ -872,6 +872,7 @@ def main():
     group.add_argument("--run-timeout",type=int,help="seconds per repetition, 60 to 3600 (default: the group's)")
     group.add_argument("--request-id",help="stable ID to resume a request (default: a new one)")
     commands.add_parser("nightly-tests",help="run every listed opt-in group once on the published source and write the summary (the timer runs this)")
+    commands.add_parser("docs-daily",help="ask the broker to queue today's docs reviewer run on open docs follow-up issues (the timer runs this)")
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
@@ -902,6 +903,9 @@ def main():
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="nightly-tests":
         summary=nightly_tests();print(json.dumps(summary,sort_keys=True));return 0 if summary["status"]!="failed"else 1
+    if args.command=="docs-daily":
+        # One request ID a day: asking again the same day returns the day's launch instead of queueing a second.
+        print(json.dumps(call("build_work",{"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}),sort_keys=True));return 0
     if args.command=="check":
         if not 1<=args.timeout<=600:parser.error("--timeout must be between 1 and 600 seconds")
         request={"action":"check","task_id":args.task_id,"check":args.check,"expected_inputs_sha256":args.expected,

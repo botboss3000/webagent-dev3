@@ -302,6 +302,24 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
   administrator alert. The timer is written by the installer, which is the previous release's
   code, so it appears from the second install after this change.
 
+### Docs reviewer launches
+
+The docs reviewer (the agent in `config/system/build-audit.json` key `docs`) runs outside the
+audit state machine and never holds or blocks a build. Launches sit in their own queue,
+`docs-launches.sqlite` beside `audit.sqlite`, one row per release job or day.
+
+- **After a release:** when a deploying job completes (audited or not), the broker lists the
+  docs pages whose `covers` front matter matches the release's changed code paths. Docs paths
+  never match. With matches it queues one `release` launch whose message asks the reviewer to
+  report stale or missing text and broken file and symbol pointers as one follow-up issue.
+- **Daily:** `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
+  beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
+  That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
+  day. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
+- **Delivery:** the app's audit watcher polls `docs_pending`, starts the agent's chat and
+  acknowledges it with `docs_ack`. A launch that fails to start stays pending and is retried.
+  No docs agent assigned means nothing is queued.
+
 ### Worker container (stream D4, off by default)
 
 `scheduler.worker_container` (default `false`) moves the tool worker out of the API container into

@@ -8574,6 +8574,42 @@ class Broker:
         elif state == "second_review":
             self._audit_enqueue_launch(audit_id, "second")
 
+    def _docs_store(self):
+        """The queue of docs reviewer launches, opened on first use beside the audit database."""
+        if getattr(self, "_docs", None) is None:
+            self._docs = audit_sibling().DocsLaunchStore(self.work_dir / "docs-launches.sqlite")
+        return self._docs
+
+    def _docs_release_launch(self, job):
+        """Queue a docs review for the docs covering a completed release's code paths; it never holds the build."""
+        try:
+            agent = (self._audit_config() or {}).get("docs")
+            if not agent:
+                return
+            module = audit_sibling()
+            paths = [p for p in job.get("changed_paths") or [] if isinstance(p, str)]
+            docs = module.docs_covering(paths, SOURCE / "docs")
+            if docs:
+                message = module.docs_review_message("release", docs, paths, job["job_id"])
+                self._docs_store().enqueue("release", job["job_id"], agent, docs, paths, message)
+        except Exception as error:
+            broker_log("docs review launch failed: " + type(error).__name__)
+
+    def docs_daily_request(self, args, trusted):
+        """Queue the daily docs reviewer run once per request_id (the local operator's timer sends one a day)."""
+        if set(args) - {"action", "request_id"}:
+            raise ValueError("docs_daily takes request_id")
+        if trusted.get("local_caller") is not True:
+            raise PermissionError("The daily docs review requires the local operator")
+        key = args.get("request_id")
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
+            raise ValueError("Stable docs_daily request ID required")
+        agent = (self._audit_config() or {}).get("docs")
+        if not agent:
+            return {"status": "skipped", "reason": "no docs auditor is assigned"}
+        message = audit_sibling().docs_review_message("daily", [], [], key)
+        return {"status": "queued", "launch": self._docs_store().enqueue("daily", key, agent, [], [], message)}
+
     def _audit_start_job(self, job):
         """Open the pre-build auditor for an audited job before it builds."""
         audit_id = job.get("audit_id")
@@ -8844,6 +8880,15 @@ class Broker:
             )
             self._audit_advance(launch["audit_id"])
             return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "docs_pending":
+            if set(args) - {"action"}:
+                raise ValueError("docs_pending takes no arguments")
+            return {"launches": self._docs_store().pending()}
+        if action == "docs_ack":
+            if set(args) - {"action", "launch_id", "session_id", "model"}:
+                raise ValueError("docs_ack takes launch_id, session_id and model")
+            return {"launch": self._docs_store().acknowledge(
+                args.get("launch_id"), args.get("session_id"), args.get("model"))}
         if action == "metrics":
             if set(args) - {"action", "window_days"}:
                 raise ValueError("metrics takes window_days")
@@ -8999,6 +9044,7 @@ class Broker:
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
+        if name=="build_work"and args.get("action")=="docs_daily":return self.docs_daily_request(args,trusted)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
             if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:raise ValueError("Unsupported check arguments")
@@ -11058,6 +11104,8 @@ class Broker:
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
+            if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                self._docs_release_launch(job)
             if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
                 try:
                     self.audit.mark_deployed(job["audit_id"], job["job_id"])

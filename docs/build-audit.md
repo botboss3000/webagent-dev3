@@ -616,9 +616,24 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests
 - Shadow deterministic controls are then recorded for the change: all four controls
   stay untriggered and agree with the `pass` verdict.
 
+## Docs reviewer launches
+
+The docs reviewer is a separate agent (the `docs` role) that runs outside the audit state
+machine and never holds or blocks a build. After a deploying release completes, the broker finds
+the docs pages whose `covers` front matter matches the release's changed code paths and queues
+one launch asking the reviewer to report stale or missing text and broken file and symbol
+pointers as one follow-up issue. A daily timer queues one more launch that asks the reviewer to
+fix open docs follow-up issues in a docs-only release. Launches use their own queue, not the
+audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
+The app starts the reviewer's chat from that queue.
+
 ## Where the code is
 
-- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls
+- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `DocsLaunchStore`, `docs_covering`, `docs_review_message`
+- `build-service/host.py`: `_docs_release_launch`, `docs_daily_request`
+- `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
+- `build-service/buildctl.py`: the `docs-daily` command
+- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`
 - `abilities/Administrator/prebuild_audit/runner.py`: `respond`
 - `abilities/Administrator/postbuild_audit/runner.py`: `respond`
 - `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
