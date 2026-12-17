@@ -540,8 +540,12 @@ Every change redraws the sample at once, before Save.
   motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
   of the sample and puts its layout grid in its place (`.cd-board`), clear of the other bar:
   for the footer the stage's `above` band, the `left` and `right` side columns, the bar's three
-  rows of Left, Centre and Right, and the `below` band (each band and side shows its filled rows
-  and one more, up to three); for the header its three rows of three cells. The pop-up picks the
+  rows of Left, Centre and Right (labelled Composer), and the `below` band (each band and side
+  shows its filled rows and one more, up to three; the side columns stand as tall as the
+  composer's three rows, their cells sharing that height); for the header its three rows of three
+  cells. A placed control can be pressed, held and dragged to another cell or to another place in
+  its cell (a mouse drag starts on the first move, a touch drag after a short hold so a swipe
+  still scrolls; the message field drops only in the composer rows); the drop writes as a move. The pop-up picks the
   stage (Idle, which the sample shows, Compact or Primary). Pressing a cell lists its controls in
   order, with earlier and later, Change and Remove, then **Add a control** with every control the
   bar can hold (a control placed elsewhere in the stage moves; the message field stays in the bar),

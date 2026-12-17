@@ -222,8 +222,10 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-board * { cursor: pointer; }
 .cd-zone { display: grid; gap: 4px; min-width: 0; }
 .cd-zone-label { font-size: 10px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-3); cursor: default; }
-.cd-mid { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr) minmax(48px, auto); gap: 6px; align-items: end; }
-.cd-side { align-content: end; }
+.cd-mid { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr) minmax(48px, auto); gap: 6px; align-items: stretch; }
+/* The side columns stand as tall as the composer's three rows: their cells share that height. */
+.cd-side { display: flex; flex-direction: column; gap: 4px; }
+.cd-side > .cd-cell { flex: 1 1 0; }
 .cd-bar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .cd-cell { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 3px; min-height: 34px; min-width: 0; padding: 3px;
   border: 1px dashed var(--border-strong); border-radius: var(--r-sm); background: color-mix(in srgb, var(--bg-1) 70%, transparent); }
@@ -235,6 +237,13 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-chip:hover { background: var(--bg-tint); }
 .cd-chip.is-focus { border-color: var(--accent); background: var(--accent-soft); }
 .cd-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Press, hold and drag: the chip lifts and follows the pointer; the cell under it lights up. */
+.cd-board .cd-chip[data-control] { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.cd-chip.is-dragging { opacity: .35; }
+.cd-board.is-dragging, .cd-board.is-dragging * { cursor: grabbing; }
+.cd-cell.is-drop { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.cd-chip-ghost { position: fixed; z-index: 2147483000; margin: 0; pointer-events: none; cursor: grabbing;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--fg-1) 22%, transparent); transform: scale(1.06); border-color: var(--accent); }
 .cd-add { min-width: 26px; padding: 0 6px; border-style: dashed; color: var(--fg-3); background: transparent; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
   .cd-board { animation: none; }

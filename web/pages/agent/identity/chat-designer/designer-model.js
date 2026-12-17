@@ -529,7 +529,7 @@ export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop
   'chat-configurator': 'Chat designer', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
   'session-shelf': 'Sessions', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};
-export const ZONE_TITLES = {above: 'Above', bar: 'Bar', left: 'Left side', right: 'Right side', below: 'Below'};
+export const ZONE_TITLES = {above: 'Above', bar: 'Composer', left: 'Left side', right: 'Right side', below: 'Below'};
 const CELLS = ['left', 'center', 'right'];
 const ROWS = ['1', '2', '3'];
 const ids = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);

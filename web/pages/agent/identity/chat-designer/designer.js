@@ -776,7 +776,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         const title = control ? CONTROL_TITLES[control] || titleOf(control)
           : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
         const hint = control ? 'One control in the ' + bar + '. Back returns to the ' + bar + '’s grid.'
-          : layingOut ? 'What sits where in the ' + bar + '. Tap a cell in the sample to add, move or remove controls; tap a control to change it.'
+          : layingOut ? 'What sits where in the ' + bar + '. Tap a cell in the sample to add or remove controls, press, hold and drag a control to move it, or tap it to change it.'
             : PARTS[part].hint;
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
@@ -990,7 +990,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     const cellName = (component, cell) => {
       const side = {left: 'left', center: 'centre', right: 'right'}[cell.cell];
-      if (cell.zone === 'bar') return (component === 'header' ? 'Row ' : 'Bar, row ') + cell.row + ', ' + side;
+      if (cell.zone === 'bar') return (component === 'header' ? 'Row ' : 'Composer, row ') + cell.row + ', ' + side;
       return ZONE_TITLES[cell.zone] + ', row ' + cell.row;
     };
     const controlName = id => CONTROL_TITLES[id] || titleOf(id);
@@ -1001,6 +1001,94 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     function pickControl(key, id) {
       api.layout = {...api.layout, cell: key, control: id};
       api.refresh(true);
+    }
+    // Press, hold and drag a placed control to another cell, or to another place in its own cell.
+    // A mouse drag starts once the pointer moves; a touch starts after a short hold, so a swipe
+    // still scrolls the grid. The click that ends a drag does not pick the control.
+    let dragged = false;
+    function dragChip(chip, from, id) {
+      let start = null;
+      let timer = 0;
+      let ghost = null;
+      let drop = null;
+      const begin = event => {
+        clearTimeout(timer);
+        const box = chip.getBoundingClientRect();
+        ghost = chip.cloneNode(true);
+        ghost.classList.add('cd-chip-ghost');
+        ghost.removeAttribute('data-focus');
+        Object.assign(ghost.style, {width: box.width + 'px', left: box.left + 'px', top: box.top + 'px'});
+        start.dx = start.x - box.left;
+        start.dy = start.y - box.top;
+        document.body.append(ghost);
+        chip.classList.add('is-dragging');
+        board.classList.add('is-dragging');
+        dragged = true;
+        requestTouchVibration(event);
+      };
+      const target = (x, y) => {
+        const cellEl = document.elementsFromPoint(x, y).map(element => element.closest?.('.cd-cell')).find(element => element && board.contains(element));
+        if (!cellEl) return null;
+        const key = cellEl.dataset.cell;
+        if (id === 'input' && layoutNow().component === 'composer' && cellEl.dataset.zone !== 'bar') return null;
+        const others = [...cellEl.querySelectorAll('.cd-chip[data-control]')].filter(item => item !== chip);
+        let index = others.findIndex(item => {
+          const r = item.getBoundingClientRect();
+          return y < r.top || (y <= r.bottom && x < r.left + r.width / 2);
+        });
+        if (index < 0) index = others.length;
+        return {element: cellEl, key, index};
+      };
+      const move = (x, y) => {
+        Object.assign(ghost.style, {left: x - start.dx + 'px', top: y - start.dy + 'px'});
+        const next = target(x, y);
+        if (drop?.element !== next?.element) drop?.element.classList.remove('is-drop');
+        next?.element.classList.add('is-drop');
+        drop = next;
+      };
+      const finish = commit => {
+        clearTimeout(timer);
+        if (ghost) {
+          ghost.remove();
+          ghost = null;
+          chip.classList.remove('is-dragging');
+          board.classList.remove('is-dragging');
+          drop?.element.classList.remove('is-drop');
+          const to = drop;
+          drop = null;
+          if (commit && to) {
+            const {cells} = layoutNow();
+            api.layout = {...api.layout, cell: to.key, control: id};
+            editLayout(placeControl(cells, id, to.key, to.index));
+            api.refresh();
+          }
+          // The click that follows the drop is not a pick.
+          setTimeout(() => { dragged = false; }, 0);
+        }
+        start = null;
+      };
+      chip.addEventListener('pointerdown', event => {
+        if (event.button > 0) return;
+        start = {x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse', id: event.pointerId};
+        if (start.touch) timer = setTimeout(() => { if (start) { begin(event); move(start.x, start.y); } }, 280);
+      });
+      chip.addEventListener('pointermove', event => {
+        if (!start || event.pointerId !== start.id) return;
+        if (!ghost) {
+          const far = Math.hypot(event.clientX - start.x, event.clientY - start.y) > (start.touch ? 8 : 4);
+          if (!far) return;
+          if (start.touch) { finish(false); return; } // moved before the hold: a scroll
+          begin(event);
+          chip.setPointerCapture?.(event.pointerId);
+        }
+        move(event.clientX, event.clientY);
+      });
+      chip.addEventListener('pointerup', event => { if (start && event.pointerId === start.id) finish(true); });
+      chip.addEventListener('pointercancel', () => finish(false));
+      // While a touch drag runs, the grid does not scroll and no menu opens.
+      chip.addEventListener('touchmove', event => { if (ghost) event.preventDefault(); }, {passive: false});
+      chip.addEventListener('contextmenu', event => event.preventDefault());
+      chip.addEventListener('keydown', event => { if (event.key === 'Escape' && ghost) { event.stopPropagation(); finish(false); } });
     }
     // The grid where the bar was: bands above and below, the side columns, and the bar's three rows
     // of three cells. Each cell lists its controls; a tap picks the cell, a tap on a control picks it.
@@ -1023,8 +1111,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         if (api.layout.cell === cell.key && !api.layout.control) { box.classList.add('is-focus'); box.dataset.focus = ''; }
         box.addEventListener('click', event => { if (!event.target.closest('.cd-chip')) pickCell(cell.key); });
         for (const id of cell.ids) {
-          const chip = button(SHORT_NAMES[id] || controlName(id), () => pickControl(cell.key, id), 'cd-chip');
+          const chip = button(SHORT_NAMES[id] || controlName(id), () => { if (!dragged) pickControl(cell.key, id); }, 'cd-chip');
           chip.dataset.control = id;
+          dragChip(chip, cell.key, id);
           chip.setAttribute('aria-label', controlName(id) + ', in ' + name.toLowerCase());
           if (api.layout.control === id && api.layout.cell === cell.key) { chip.classList.add('is-focus'); chip.dataset.focus = ''; }
           box.append(chip);
@@ -1046,7 +1135,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       else {
         const of = id => cells.filter(cell => cell.zone === id).map(cellView);
         const middle = node('div', 'cd-mid');
-        middle.append(zone('left', 'Left', of('left'), 'cd-zone cd-side'), zone('bar', 'Bar', [grid]), zone('right', 'Right', of('right'), 'cd-zone cd-side'));
+        middle.append(zone('left', 'Left', of('left'), 'cd-zone cd-side'), zone('bar', 'Composer', [grid]), zone('right', 'Right', of('right'), 'cd-zone cd-side'));
         board.replaceChildren(zone('above', 'Above', of('above')), middle, zone('below', 'Below', of('below')));
       }
       // The grid stays clear of the other bar (the header over the footer's grid, and the other way).
@@ -1083,7 +1172,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       scroll.append(scope);
       const cell = cells.find(item => item.key === api.layout.cell);
       if (!cell) {
-        scroll.append(node('p', 'ac-hint', 'Pick a cell in the sample: the bands above and below, the side columns, or one of the bar’s nine cells.'));
+        scroll.append(node('p', 'ac-hint', 'Pick a cell in the sample: the bands above and below, the side columns, or one of the composer’s nine cells.'));
         return scroll;
       }
       const name = cellName(component, cell);
@@ -1107,7 +1196,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         change.setAttribute('aria-label', 'Change ' + controlName(id));
         const remove = button('Remove', () => editLayout(removeControl(cells, id)));
         remove.setAttribute('aria-label', 'Remove ' + controlName(id));
-        if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the bar.'; }
+        if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the composer rows.'; }
         line.append(node('span', 'cd-placed-name', controlName(id)), earlier, later, change, remove);
         placed.append(line);
       });
@@ -1161,7 +1250,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         input.type = 'checkbox';
         input.checked = current('fold') !== false;
         input.addEventListener('change', () => write('fold', input.checked));
-        fold.append(input, node('span', '', 'On screens under 600 px wide, fold into the bar’s last row'));
+        fold.append(input, node('span', '', 'On screens under 600 px wide, fold into the composer’s last row'));
         box.append(fold);
       }
       return box;
@@ -1177,7 +1266,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         editLayout(removeControl(cells, id));
       });
       remove.dataset.action = 'remove-control';
-      if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the bar.'; }
+      if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the composer rows.'; }
       box.append(remove);
       return box;
     }

@@ -235,8 +235,13 @@ try{
   assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'0','the footer gives way to its grid');
   const chips=key=>board.locator(`.cd-cell[data-cell="${key}"] .cd-chip[data-control]`).evaluateAll(n=>n.map(e=>e.dataset.control));
   assert.deepEqual(await chips('bar:2:right'),['send']);
+  assert.equal(await board.locator('.cd-zone[data-zone="bar"] > .cd-zone-label').textContent(),'Composer');
+  const heights=await page.evaluate(()=>{const h=s=>document.querySelector(s).getBoundingClientRect();
+   return {grid:h('.cd-board .cd-bar-grid'),left:h('.cd-board .cd-zone[data-zone="left"] > .cd-cell:last-child'),right:h('.cd-board .cd-zone[data-zone="right"] > .cd-cell:last-child')};});
+  for (const side of ['left','right']) assert.ok(Math.abs(heights[side].bottom-heights.grid.bottom)<2&&heights[side].top<=heights.grid.top+1,
+   'the '+side+' column spans the composer rows '+JSON.stringify(heights));
   await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();await wait(150);
-  assert.equal(await pop.locator('.cd-cell-title').textContent(),'Bar, row 2, right');
+  assert.equal(await pop.locator('.cd-cell-title').textContent(),'Composer, row 2, right');
   await pop.locator('.cd-add-control[data-control="attach"]').click();await wait(200);
   assert.deepEqual(await chips('bar:2:right'),['send','attach'],'a control goes in the picked cell');
   await pop.locator('.cd-add-control[data-control="chat-options"]').click();await wait(200);
@@ -264,6 +269,22 @@ try{
   assert.deepEqual(await chips('bar:1:center'),['agent-name']);
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
+  await openPart('Header');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  // Press, hold and drag moves a control: here the title, from the right to the left of row 1.
+  const dragTo=async(id,key,before)=>{await wait(400);await board.locator(`.cd-chip[data-control="${id}"]`).scrollIntoViewIfNeeded();await wait(300);const from=await board.locator(`.cd-chip[data-control="${id}"]`).boundingBox();
+   const to=await board.locator(before?`.cd-chip[data-control="${before}"]`:`.cd-cell[data-cell="${key}"]`).boundingBox();
+   await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+   await page.mouse.move(from.x+from.width/2+8,from.y+from.height/2,{steps:3});await page.mouse.move(to.x+4,to.y+to.height/2,{steps:6});
+   assert.equal(await page.locator('.cd-chip-ghost').count(),1,'the control lifts while it is dragged');
+   await page.mouse.up();await wait(250);};
+  await dragTo('session-title','bar:1:left');
+  assert.equal(await page.locator('.cd-chip-ghost').count(),0);
+  assert.deepEqual([await chips('bar:1:left'),await chips('bar:1:right')],[['session-title'],[]],'a dragged control moves to the cell it is dropped on');
+  await dragTo('agent-name','bar:1:left','session-title');
+  assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
   assert.deepEqual(errors,[]);
   await context.close();
  }
