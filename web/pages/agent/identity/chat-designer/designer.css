@@ -90,6 +90,7 @@
 .cd-canvas, .cd-canvas * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* A press in the sample picks a part: no grey flash from the phone, no text selection or callout. */
 .cd-canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cd-canvas .cd-grab { touch-action: none; cursor: grab; }
 .cd-canvas .is-gesturing { transition: none !important; cursor: grabbing; }
 .cd-gesture-tip { position: absolute; z-index: 30; pointer-events: none; transform: translateX(-50%); padding: 3px 8px;
   border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: color-mix(in srgb, var(--bg-0) 90%, transparent);

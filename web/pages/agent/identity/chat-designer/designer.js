@@ -703,7 +703,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   function gestureHint(part, sub) {
     const {margin, size} = gestureOptions(part, sub);
     const touch = matchMedia('(pointer: coarse)').matches;
-    const drag = margin ? (touch ? 'Press, hold and drag it in the sample to set its margin.' : 'Drag it in the sample to set its margin.') : '';
+    const drag = margin ? 'Drag it in the sample, any way, to set its margin.' : '';
     const pinch = size.length ? (touch ? 'Pinch it with two fingers to change its ' : 'Pinch on a trackpad, or hold Ctrl and scroll, to change its ')
       + (size.length > 1 ? 'size.' : sizeName(size[0]).toLowerCase() + '.') : '';
     return [drag, pinch].filter(Boolean).map(text => ' ' + text).join('');
@@ -775,7 +775,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const keep = value => Math.max(margin.spec.min ?? 0, Math.min(margin.spec.max ?? 64, value));
     const [top, right, bottom, left] = base;
     gesture.value = [keep(top + dy), keep(right - dx), keep(bottom - dy), keep(left + dx)];
-    element.style.translate = dx + 'px ' + dy + 'px';
+    // The sample shows the margin itself, so the part lands where it will stay.
+    element.style.margin = gesture.value.map(item => item + 'px').join(' ');
     showTip(element, 'Margin ' + gesture.value.join(' ') + ' px');
   }
   function pinchStart(target) {
@@ -814,10 +815,20 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       held = done.element;
       changed();
       schedulePreview(0);
-    } else done.element.style.translate = done.element.style.scale = '';
+    } else done.element.style.margin = done.element.style.scale = '';
   }
   const same = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
-  function letGo() { if (held) { held.style.translate = held.style.scale = ''; held = null; } }
+  function letGo() { if (held) { held.style.margin = held.style.scale = ''; held = null; } }
+  // The picked part takes no scroll or swipe from a finger, so a drag on it in any direction is
+  // the part's own (on a phone, a sideways swipe would otherwise go to the page or the app).
+  let grabbed = null;
+  function markGrab() {
+    const target = gestureTarget();
+    const next = target?.margin ? target.element : null;
+    if (grabbed && grabbed !== next) grabbed.classList.remove('cd-grab');
+    grabbed = next;
+    next?.classList.add('cd-grab');
+  }
   // A mouse drags the picked part once it moves a few pixels from the press.
   let press = null;
   canvas.addEventListener('pointerdown', event => {
@@ -840,17 +851,16 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     press = null;
     if (gesture?.kind === 'drag') { gestureEnd(true); settleClick(); }
   }, {capture: true});
-  // A finger holds the picked part a moment to drag it; moving sooner scrolls the chat. Two
-  // fingers pinch it, and the page does not zoom.
+  // A finger on the picked part drags it; anywhere else it scrolls the chat. Two fingers pinch
+  // it, and the page does not zoom.
   let hold = null;
   const apart = touches => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   canvas.addEventListener('touchstart', event => {
     if (board.contains(event.target)) return;
     if (event.touches.length >= 2) {
-      clearTimeout(hold?.timer);
       hold = null;
-      const target = gesture?.kind === 'drag' ? null : gestureTarget();
       if (gesture?.kind === 'drag') { event.preventDefault(); return; }
+      const target = gestureTarget();
       if (!target?.size.length) return;
       event.preventDefault();
       pinchStart(target);
@@ -859,14 +869,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     const target = gestureTarget();
     const touch = event.touches[0];
-    if (!target?.margin || !within(target.element, touch.clientX, touch.clientY)) return;
-    hold = {x: touch.clientX, y: touch.clientY, timer: setTimeout(() => {
-      if (!hold) return;
-      const {x, y} = hold;
-      hold = null;
-      requestTouchVibration(event);
-      dragStart(target, x, y);
-    }, 300)};
+    hold = target?.margin && within(target.element, touch.clientX, touch.clientY) ? {target, x: touch.clientX, y: touch.clientY, event} : null;
   }, {capture: true, passive: false});
   canvas.addEventListener('touchmove', event => {
     if (gesture?.kind === 'pinch') {
@@ -879,10 +882,19 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       dragMove(event.touches[0].clientX, event.touches[0].clientY);
       return;
     }
-    if (hold && Math.hypot(event.touches[0].clientX - hold.x, event.touches[0].clientY - hold.y) > 8) { clearTimeout(hold.timer); hold = null; }
+    if (!hold) return;
+    // From the first move, so the browser never starts a scroll or a swipe of its own.
+    event.preventDefault();
+    const {clientX: x, clientY: y} = event.touches[0];
+    if (Math.hypot(x - hold.x, y - hold.y) <= 6) return;
+    const {target, x: fromX, y: fromY} = hold;
+    hold = null;
+    requestTouchVibration(event);
+    dragStart(target, fromX, fromY);
+    dragMove(x, y);
   }, {capture: true, passive: false});
   const touchDone = event => {
-    if (hold) { clearTimeout(hold.timer); hold = null; }
+    hold = null;
     if (!gesture) return;
     if (gesture.kind === 'pinch' && event.touches.length >= 2) return;
     if (gesture.kind === 'drag' && event.touches.length) return;
@@ -963,6 +975,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       const many = ['bubble-agent', 'bubble-user', 'panels'].includes(picked.part) && !picked.listed;
       const again = many ? null : elementOf(picked.part, picked.sub);
       if (again) { picked.element = again; follow(() => popover.focus()); } else unfollow();
+      markGrab();
     }
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
   }
@@ -1106,6 +1119,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       refresh(fresh = false) {
         if (!api.current || (panel.hidden && !fresh) || !web) return;
         drawBoard();
+        markGrab();
         const layingOut = laying();
         // The glow follows the grid's picked cell or control, or the part itself.
         if (layingOut || api.current.element) follow(() => api.focus()); else unfollow();
@@ -1175,6 +1189,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         partPicker.value = '';
         api.mode = 'design';
         drawBoard();
+        markGrab();
         if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
         else panel.hidden = true;
         scrim.hidden = true;

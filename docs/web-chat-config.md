@@ -581,8 +581,10 @@ Every change redraws the sample at once, before Save.
   the move and the resize immediate. Presses in the sample show no tap flash and select no text.
 - **Drag and pinch**: the picked part can be changed in the sample itself. A part with a
   `margin_px` (messages, the header's band, the message box, the field, the chips, the chat card,
-  each control) moves with a drag, with a mouse once it moves a few pixels and with a finger after
-  a short hold (moving sooner scrolls the chat); where it is let go sets its margin, top and left
+  each control) moves with a drag in any direction, once the press has moved a few pixels. The
+  picked part takes no scroll or swipe from a finger (`touch-action: none`), so a sideways drag is
+  not taken by the page or the app around it; a finger anywhere else still scrolls the chat. The
+  sample shows the new margin live as the part moves, and where it is let go sets it, top and left
   growing as right and bottom shrink, within the option's range. A part with a size takes a
   two-finger pinch, or a trackpad pinch or Ctrl and the scroll wheel: its text size (messages,
   the header's title, the message box, the field, panels), its surface height (controls, the chips
