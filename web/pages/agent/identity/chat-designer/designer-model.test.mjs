@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
-  colourChoice} from './designer-model.js';
+  colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank} from './designer-model.js';
 import {draftEffective} from '../../../../components/appearance-rows/appearance-model.js';
 
 // The server sends each layer resolved: the app's Common values with that layout's on top.
@@ -126,4 +126,43 @@ test('values: radius words, free text and colours', () => {
   assert.deepEqual(colourChoice({light: '#fff', dark: '#000'}), {mode: 'pair', light: '#fff', dark: '#000'});
   assert.deepEqual(colourChoice({$none: true}), {mode: 'none'});
   assert.deepEqual(colourChoice('accent'), {mode: 'word', word: 'accent'});
+});
+
+const LOOKS = [
+  {id: 'glass', label: 'Frosted glass', patch: {styles: {look_glass: {fill_alpha: 0.55}, unused: {border: 'line'}},
+    composer: {common: {surface: {style: 'look_glass'}}},
+    header: {common: {controls: {sidebar: {surface: {style: 'look_glass'}}}}},
+    'bubble.user': {common: {user: {surface: {fill: 'accent_soft'}}}}}},
+  {id: 'night', label: 'Night', patch: {'bubble.user': {common: {user: {surface: {fill: 'accent'}}}, mobile: {user: {max_width_pct: 90}}}}},
+  {id: 'soft', label: 'Soft panels', patch: {appearance: {common: {appearance: {composer: {tone: {shift: 0.06}}, misc: {tone: {shift: 0.04}}}}}}},
+];
+
+test('a part offers the looks that paint it, cut to that part with the styles they name', () => {
+  const composer = partTemplates('composer', LOOKS);
+  assert.deepEqual(composer.map(template => template.id), ['glass', 'soft']);
+  assert.deepEqual(composer[0].patch, {composer: {common: {surface: {style: 'look_glass'}}}, styles: {look_glass: {fill_alpha: 0.55}}});
+  assert.deepEqual(composer[1].patch, {appearance: {common: {appearance: {composer: {tone: {shift: 0.06}}}}}});
+  assert.deepEqual(partTemplates('bubble-user', LOOKS).map(template => template.id), ['glass', 'night']);
+  assert.deepEqual(partTemplates('header-control', LOOKS, 'sidebar').map(template => template.id), ['glass']);
+  assert.deepEqual(partTemplates('header-control', LOOKS, 'stop'), []);
+  assert.deepEqual(partSlice(LOOKS[1].patch, 'composer'), {});
+});
+
+test('picking a template replaces only that part, and the part reads back as that template', () => {
+  const templates = partTemplates('bubble-user', LOOKS);
+  const draft = {'bubble.user': {common: {user: {tail: true}}}, composer: {common: {surface: {fill: 'tint'}}}};
+  assert.equal(templateOf(draft, 'bubble-user', templates), 'custom');
+  applyTemplate(draft, 'bubble-user', templates[1]);
+  assert.deepEqual(draft, {'bubble.user': {common: {user: {surface: {fill: 'accent'}}}, mobile: {user: {max_width_pct: 90}}},
+    composer: {common: {surface: {fill: 'tint'}}}});
+  assert.equal(templateOf(draft, 'bubble-user', templates), 'night');
+  draft['bubble.user'].common.user.surface.ink = 'auto';
+  assert.equal(templateOf(draft, 'bubble-user', templates), 'custom');
+  clearPart(draft, 'bubble-user');
+  assert.ok(partIsBlank(draft, 'bubble-user'));
+  assert.equal(templateOf(draft, 'bubble-user', templates), 'default');
+  assert.deepEqual(draft, {composer: {common: {surface: {fill: 'tint'}}}});
+  applyTemplate(draft, 'composer', partTemplates('composer', LOOKS)[0]);
+  assert.equal(draft.styles.look_glass.fill_alpha, 0.55);
+  assert.equal(templateOf(draft, 'composer', partTemplates('composer', LOOKS)), 'glass');
 });

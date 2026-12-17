@@ -105,6 +105,34 @@ try{
   await save();
   assert.deepEqual((await lastCall()).body.patch,{composer:{common:{surface:{style:'glass'}}}});
 
+  // Each part starts with its templates: App look, then the looks that paint it, cut to that part.
+  await openPart('Message box');
+  assert.deepEqual(await pop.locator('.cd-template').allTextContents(),['App look','Night']);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'Night','the saved look reads as its template');
+  await pop.locator('.cd-template[data-template="default"]').click();await wait(150);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'App look');
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'App look clears the part');
+  if(touch){
+   await wait(300);
+   // The sheet sits above the save shelf, so Save stays in reach while it is open.
+   const reach=await shelf.getByRole('button',{name:'Save',exact:true}).evaluate(b=>{const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;});
+   assert.equal(reach,true,'Save is not under the sheet');
+   assert.equal(await pop.getAttribute('data-snap'),'low');
+   const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
+   assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
+   // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
+   const swipe=async dy=>{const g=await pop.locator('.cd-grip').boundingBox();const x=g.x+g.width/2,y=g.y+g.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();await wait(350);};
+   await swipe(-320);assert.equal(await pop.getAttribute('data-snap'),'tall');
+   await swipe(300);assert.equal(await pop.getAttribute('data-snap'),'low');
+   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
+   await swipe(400);assert.equal(await pop.isHidden(),true,'a swipe down from low closes the sheet');
+  }else{
+   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
+   await page.keyboard.press('Escape');await wait(100);
+  }
+  assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
+
   // Another tab saves first: a 409 shows the banner, and the draft stays until Reload.
   await page.evaluate(()=>{stub.web.revision+=5;});
   await page.locator('.cd-recipe[data-look="default"]').click();await wait(150);

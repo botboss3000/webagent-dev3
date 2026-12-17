@@ -506,6 +506,7 @@ the chat instead of reading rows. It shows the real sample chat (`mountSample`, 
 files) in a Desktop, Phone or Widget frame; in the Widget frame the launcher sits under the
 window. Pressing any part of the sample, or its name in the list under it, opens that part's
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
+Every change redraws the sample at once, before Save.
 
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,
@@ -514,6 +515,16 @@ options; on a phone they open in a bottom sheet. Nothing in the sample reacts to
   validator's schema. Composer stages and header rows are structure and are left out.
 - **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
   then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
+- **Part templates**: each pop-up starts with a "Start from" row: **App look** (none of the
+  agent's own values for that part, to build it from scratch) and every look in
+  `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
+  look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
+  replaces only that part's values; the row marks the template the part matches, or Custom.
+- **Phone sheet**: the sheet opens low, above the save shelf, and the sample shrinks to fit the
+  room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
+  or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
+  switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
+  the Theme panel, clear of the save shelf.
 - **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
   **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
   current value; ticking a layout on a split row moves it there, unticking drops its own value,

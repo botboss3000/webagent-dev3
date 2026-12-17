@@ -172,6 +172,79 @@ export function partOptions(part, inherited, sub = '') {
   }
   return groups;
 }
+// ---------------------------------------------------------------------------- part templates
+
+const LAYERS = ['common', ...PROFILES];
+const prefixesOf = (part, sub) => (PARTS[part]?.take || []).map(([component, raw]) => [component, raw.map(key => (key === '{id}' ? sub : key))])
+  .filter(([, prefix]) => !prefix.includes(''));
+const styleNames = (tree, out = new Set()) => {
+  for (const [key, value] of Object.entries(isPlain(tree) ? tree : {})) {
+    if (key === 'style' && typeof value === 'string') out.add(value);
+    else if (isPlain(value)) styleNames(value, out);
+  }
+  return out;
+};
+
+/** The slice of a whole-look patch that paints one part: its values under the part's paths, in
+ *  every layer, and the look's own styles those values name. Empty when the look leaves the part. */
+export function partSlice(patch, part, sub = '') {
+  const slice = {};
+  for (const [component, prefix] of prefixesOf(part, sub))
+    for (const layer of LAYERS) {
+      const value = getAt(patch?.[component]?.[layer], prefix);
+      if (value !== undefined && !(isPlain(value) && !Object.keys(value).length)) setAt(slice, [component, layer, ...prefix], value);
+    }
+  if (!Object.keys(slice).length) return slice;
+  for (const name of styleNames(slice)) if (patch?.styles?.[name]) setAt(slice, ['styles', name], patch.styles[name]);
+  return slice;
+}
+
+/** The templates one part offers: each look in config/web/looks.json that paints it, cut to that part. */
+export function partTemplates(part, looks, sub = '') {
+  return (looks || []).map(look => ({id: look.id, label: look.label || titleOf(look.id), description: look.description || '',
+    patch: partSlice(look.patch, part, sub)})).filter(template => Object.keys(template.patch).length);
+}
+
+/** True when the draft holds nothing of the agent's own under the part's paths. */
+export function partIsBlank(draft, part, sub = '') {
+  return prefixesOf(part, sub).every(([component, prefix]) => LAYERS.every(layer => getAt(draft, [component, layer, ...prefix]) === undefined));
+}
+
+/** Drops the agent's own values for a part, in every layer, so it shows the app's look again. */
+export function clearPart(draft, part, sub = '') {
+  for (const [component, prefix] of prefixesOf(part, sub))
+    for (const layer of LAYERS) setAt(draft, [component, layer, ...prefix], undefined);
+  return draft;
+}
+
+/** Replaces a part's values with a template's (the rest of the draft stays as it is). */
+export function applyTemplate(draft, part, template, sub = '') {
+  clearPart(draft, part, sub);
+  for (const path of leafPaths(template.patch)) setAt(draft, path, getAt(template.patch, path));
+  return draft;
+}
+
+/** Which template the part shows now: 'default' when blank, a template id when the part's values
+ *  are exactly that template's, otherwise 'custom'. */
+export function templateOf(draft, part, templates, sub = '') {
+  if (partIsBlank(draft, part, sub)) return 'default';
+  const own = {};
+  for (const [component, prefix] of prefixesOf(part, sub))
+    for (const layer of LAYERS) {
+      const value = getAt(draft, [component, layer, ...prefix]);
+      if (value !== undefined) setAt(own, [component, layer, ...prefix], value);
+    }
+  for (const template of templates) {
+    const {styles, ...values} = template.patch;
+    const stylesMatch = Object.entries(styles || {}).every(([name, recipe]) => same(getAt(draft, ['styles', name]), recipe));
+    if (stylesMatch && same(sortKeys(own), sortKeys(values))) return template.id;
+  }
+  return 'custom';
+}
+const leafPaths = (tree, path = []) => (isPlain(tree) && !isPair(tree) && !isNone(tree) && Object.keys(tree).length
+  ? Object.entries(tree).flatMap(([key, value]) => leafPaths(value, [...path, key])) : [path]);
+const sortKeys = value => (isPlain(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])])) : value);
+
 function groupTitle(component, prefix, sub) {
   if (component === 'appearance') return 'Appearance: ' + titleOf(prefix.slice(1).join(' ') || 'all');
   if (prefix[0] === 'controls' && prefix[1]) return titleOf(prefix[1]) + ' button';

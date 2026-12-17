@@ -5,7 +5,9 @@
 // any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
 // panels, the widget's launcher and window) opens a pop-up with every option that part has
 // (designer-model.js lists them from the app files and the server's rules). On a phone the pop-up
-// is a sheet from the bottom.
+// is a sheet from the bottom that a swipe on its handle moves between a low height (the sample stays
+// in view above it) and a tall one, or closes. Each pop-up starts with the part's templates: App
+// look (none of this agent's own values) and every look in config/web/looks.json that paints it.
 //
 // Each option shows one row per value: Common (and the layouts that follow it) and, once a layout
 // is ticked, that layout's own row. Every edit goes into a draft that redraws the sample; the save
@@ -19,7 +21,8 @@ import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/ch
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
 import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, partOf, partOptions,
-  resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf} from './designer-model.js';
+  resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
+  clearPart} from './designer-model.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
@@ -101,6 +104,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     shelf.set({changes: diffPaths(web.overlay, draft).map(path => ({label: titled(path),
       undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))});
     if (redraw) { drawTheme(); popover.refresh(); }
+    popover.settle();
     schedulePreview();
   }
   const shelf = mountSaveShelf(body, {
@@ -477,6 +481,34 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     launcherSlot.append(launcher.element);
   }
 
+  // ---- a part's templates: the app's look, or a look from config/web/looks.json cut to this part
+  function templateStrip(part, sub, title) {
+    const strip = node('div', 'cd-templates');
+    strip.append(node('span', 'cd-templates-label', 'Start from'));
+    const chips = node('div', 'cd-template-list');
+    chips.setAttribute('role', 'radiogroup');
+    chips.setAttribute('aria-label', 'Templates for ' + title);
+    const templates = partTemplates(part, looks, sub);
+    const current = templateOf(draft, part, templates, sub);
+    const choices = [{id: 'default', label: 'App look', description: 'Build it from scratch: none of this agent’s own values for this part.'}, ...templates];
+    for (const template of choices) {
+      const chip = button(template.label, () => {
+        if (template.id === 'default') clearPart(draft, part, sub); else applyTemplate(draft, part, template, sub);
+        memory.clear();
+        changed();
+      }, 'cd-template');
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(current === template.id));
+      chip.dataset.template = template.id;
+      chip.title = template.description;
+      chips.append(chip);
+    }
+    if (current === 'custom') chips.append(node('span', 'cd-template cd-template-custom', 'Custom'));
+    strip.append(chips);
+    if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No look template changes this part yet; the Theme recipes still apply.'));
+    return strip;
+  }
+
   // ---- the pop-up (a sheet from the bottom on a phone)
   const popover = (() => {
     const panel = node('div', 'cd-pop');
@@ -490,13 +522,21 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       open(found, anchor) {
         api.current = found;
         api.anchor = anchor;
-        if (!panel.isConnected) document.body.append(scrim, panel);
+        if (!panel.isConnected) { document.body.append(scrim, panel); dragOn(panel); }
         api.refresh(true);
         panel.hidden = false;
-        scrim.hidden = !sheet();
+        scrim.hidden = true;
         place();
         outline(picked, found.element);
         panel.focus({preventScroll: true});
+        keepInView();
+      },
+      // The save shelf comes and goes with the draft; the sheet sits above it.
+      settle() {
+        if (!api.current) return;
+        place();
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => { place(); keepInView(); }, 220);
       },
       refresh(fresh = false) {
         if (!api.current || (panel.hidden && !fresh) || !web) return;
@@ -528,7 +568,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
           if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
           scroll.append(section);
         });
-        panel.replaceChildren(head, columns, scroll);
+        const grip = node('button', 'cd-grip');
+        grip.type = 'button';
+        grip.setAttribute('aria-label', 'Make the options taller or shorter');
+        grip.append(node('span', 'cd-grip-line'));
+        grip.addEventListener('click', () => { if (dragMoved) return; snap(panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
+        panel.replaceChildren(grip, head, templateStrip(part, sub, title), columns, scroll);
         if (!fresh) scroll.scrollTop = keep;
       },
       close() {
@@ -536,23 +581,109 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         panel.hidden = true;
         scrim.hidden = true;
         picked.hidden = true;
+        body.style.paddingBottom = '';
+        device.style.height = '';
       },
     };
+    let settleTimer = 0;
+    let sheetHeight = 0; // the height the person last swiped the sheet to; 0 is the low height
+    let dragMoved = false;
+    const lowHeight = () => Math.round(window.innerHeight * 0.45);
+    const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24 - shelfRoom());
+    // The room the save shelf takes at the bottom of the screen while it is pinned there.
+    function shelfRoom() {
+      const shelf = body.querySelector('.save-shelf');
+      if (!shelf || shelf.hidden) return 0;
+      const rect = shelf.getBoundingClientRect();
+      return rect.bottom >= window.innerHeight - 2 ? Math.max(0, Math.round(window.innerHeight - rect.top)) : 0;
+    }
+    function snap(height, {animate = true} = {}) {
+      sheetHeight = height <= lowHeight() + 20 ? 0 : height;
+      panel.classList.toggle('is-animating', animate);
+      place();
+      setTimeout(() => { panel.classList.remove('is-animating'); keepInView(); }, 240);
+    }
+    // Fits the whole sample into the room above the sheet, so every change shows as it is made.
+    function keepInView() {
+      if (!sheet() || panel.hidden) return;
+      const room = window.innerHeight - panel.offsetHeight - shelfRoom();
+      device.style.height = Math.max(220, room - 24) + 'px';
+      let scroller = canvas.parentElement;
+      while (scroller && scroller !== document.body && scroller !== document.documentElement) {
+        const overflow = getComputedStyle(scroller).overflowY;
+        if ((overflow === 'auto' || overflow === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+        scroller = scroller.parentElement;
+      }
+      if (!scroller || scroller === document.body || scroller === document.documentElement) scroller = document.scrollingElement || document.documentElement;
+      const delta = device.getBoundingClientRect().top - 12;
+      if (Math.abs(delta) > 2) scroller.scrollBy({top: delta, behavior: 'smooth'});
+      setTimeout(() => { if (api.current?.element?.isConnected) outline(picked, api.current.element); }, 350);
+    }
+    // A swipe on the handle or the title moves the sheet; letting go settles it low or tall, and a
+    // swipe down from low closes it.
+    function dragOn(element) {
+      let start = null;
+      element.addEventListener('pointerdown', event => {
+        if (!sheet() || !event.target.closest('.cd-grip, .cd-pop-head') || event.target.closest('.cd-pop-close')) return;
+        start = {y: event.clientY, height: element.offsetHeight, time: event.timeStamp, lastY: event.clientY, lastTime: event.timeStamp, speed: 0};
+        dragMoved = false;
+        element.setPointerCapture?.(event.pointerId);
+      });
+      element.addEventListener('pointermove', event => {
+        if (!start) return;
+        const moved = event.clientY - start.y;
+        if (Math.abs(moved) > 6) dragMoved = true;
+        if (!dragMoved) return;
+        const span = Math.max(1, event.timeStamp - start.lastTime);
+        start.speed = (event.clientY - start.lastY) / span;
+        start.lastY = event.clientY;
+        start.lastTime = event.timeStamp;
+        element.style.height = Math.max(60, Math.min(highHeight(), start.height - moved)) + 'px';
+      });
+      const end = event => {
+        if (!start) return;
+        const {speed, height: from} = start;
+        const height = element.offsetHeight;
+        const low = lowHeight();
+        const high = highHeight();
+        start = null;
+        if (!dragMoved) return;
+        setTimeout(() => { dragMoved = false; }, 0);
+        if (height < low * 0.7 || (speed > 0.6 && from <= low + 20)) { api.close(); return; }
+        if (speed > 0.4) snap(low);
+        else if (speed < -0.4) snap(high);
+        else snap(height - low < high - height ? low : high);
+      };
+      element.addEventListener('pointerup', end);
+      element.addEventListener('pointercancel', end);
+    }
     function place() {
       panel.classList.toggle('is-sheet', sheet());
-      if (sheet()) { Object.assign(panel.style, {left: '', top: '', right: '', bottom: ''}); return; }
+      if (sheet()) {
+        const room = shelfRoom();
+        const height = Math.min(sheetHeight || lowHeight(), window.innerHeight - 24 - room);
+        Object.assign(panel.style, {left: '', top: '', right: '', bottom: room + 'px', height: height + 'px'});
+        panel.dataset.snap = sheetHeight ? 'tall' : 'low';
+        // Room under the sample, so the page can scroll any part above the sheet.
+        body.style.paddingBottom = height + 'px';
+        return;
+      }
+      panel.style.height = '';
+      body.style.paddingBottom = '';
+      // Clear of the save shelf, so Save stays in reach while the options are open.
+      const below = shelfRoom();
+      panel.style.maxHeight = (window.innerHeight - 24 - below) + 'px';
       const width = Math.min(480, window.innerWidth - 24);
-      const height = Math.min(panel.scrollHeight, window.innerHeight - 24);
+      const height = Math.min(panel.scrollHeight, window.innerHeight - 24 - below);
       const a = api.anchor || {left: 0, right: 0, top: 0, bottom: 0};
       // Beside the sample where there is room, so the part being changed stays in view.
       const room = canvas.getBoundingClientRect();
       let left = room.right + 12;
       if (left + width > window.innerWidth - 12) left = room.left - width - 12;
-      if (left < 12) {
-        left = a.right + 16;
-        if (left + width > window.innerWidth - 12) left = Math.max(12, a.left - width - 16);
-      }
-      const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12));
+      // No side of the sample is free: sit over the Theme panel at the right edge, which the
+      // part's options stand in for while they are open, so the sample stays in view on the left.
+      if (left < 12) left = Math.max(12, window.innerWidth - width - 12);
+      const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12 - below));
       Object.assign(panel.style, {left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto'});
     }
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && api.current) api.close(); });
@@ -562,6 +693,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       api.close();
     }, true);
     window.addEventListener('resize', () => { if (api.current) place(); });
+    api.place = place;
     // Leaving the page takes the pop-up with it.
     window.addEventListener('hashchange', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
     window.addEventListener('popstate', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
