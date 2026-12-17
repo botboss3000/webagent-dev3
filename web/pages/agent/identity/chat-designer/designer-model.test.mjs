@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
-  colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank} from './designer-model.js';
+  colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank, parseSpaces, chatTemplateOf,
+  asPartSources} from './designer-model.js';
 import {draftEffective} from '../../../../components/appearance-rows/appearance-model.js';
 
 // The server sends each layer resolved: the app's Common values with that layout's on top.
@@ -25,10 +26,34 @@ test('every surface key is an option, with the app keys around it', () => {
   assert.equal(componentOptions('bubble.user', INHERITED).find(option => option.path.at(-1) === 'size_px').spec.kind, 'number');
 });
 
-test('layout structure stays out; keys only a layout has come in', () => {
-  const paths = componentOptions('composer', INHERITED).map(option => option.path.join('.'));
-  assert.ok(!paths.some(path => path.startsWith('idle')));
+test('row layouts are one slots option each; keys only a layout has come in', () => {
+  const options = componentOptions('composer', INHERITED);
+  const paths = options.map(option => option.path.join('.'));
+  assert.equal(options.find(option => option.path.join('.') === 'idle.rows').spec.kind, 'slots');
+  assert.ok(!paths.some(path => path.startsWith('idle.rows.')));
   assert.ok(paths.includes('motion.duration_ms'));
+});
+
+test('a template\'s keys become options, and padding takes two numbers', () => {
+  const extra = {chips: {common: {chips: {surface: {fill: 'accent'}}}}, controls: {common: {controls: {send: {surface: {radius_px: 4}}}}}};
+  const chips = componentOptions('chips', {components: {chips: layer({chips: {font: null}})}}, [extra]).map(option => option.path.join('.'));
+  assert.ok(chips.includes('chips.surface.fill'));
+  const send = componentOptions('controls', INHERITED, [extra]).map(option => option.path.join('.'));
+  assert.ok(send.includes('controls.send.surface.radius_px'));
+  assert.ok(send.includes('controls.input.surface.fill'), 'every control takes a surface');
+  const padding = componentOptions('bubble.user', INHERITED).find(option => option.path.join('.') === 'user.surface.padding_px');
+  assert.equal(padding.spec.kind, 'box');
+  assert.deepEqual(parseSpaces('10 14', padding.spec), [10, 14]);
+  assert.throws(() => parseSpaces('1 2 3', padding.spec));
+});
+
+test('the whole-chat template the draft matches', () => {
+  const templates = [{id: 'night', overlay: {chips: {common: {chips: {font: 'inter'}}}}}];
+  assert.equal(chatTemplateOf({}, templates), 'default');
+  assert.equal(chatTemplateOf({chips: {common: {chips: {font: 'inter', surface: {}}}}}, templates), 'night');
+  assert.equal(chatTemplateOf({chips: {common: {chips: {font: 'serif'}}}}, templates), 'custom');
+  const sources = asPartSources([{id: 'night', name: 'Night', description: '', overlay: {}}], [{id: 'glass', patch: {}}]);
+  assert.deepEqual(sources.map(source => source.id), ['template:night', 'glass']);
 });
 
 test('appearance groups come from the validator, and only shape differs per layout', () => {

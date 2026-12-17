@@ -107,7 +107,8 @@ try{
 
   // Each part starts with its templates: App look, then the looks that paint it, cut to that part.
   await openPart('Message box');
-  assert.deepEqual(await pop.locator('.cd-template').allTextContents(),['App look','Night']);
+  assert.deepEqual(await pop.locator('.cd-template').allTextContents(),['App look','Basil & Ember','Brightwater Tutoring','Manager console',
+   'Halftone Paper Co.','Marlow Hair Studio','Fernhill Animal Clinic','Juniper Hale','Night']);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'Night','the saved look reads as its template');
   await pop.locator('.cd-template[data-template="default"]').click();await wait(150);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'App look');
@@ -141,6 +142,30 @@ try{
   await page.locator('.cd-banner button',{hasText:'Reload'}).click();await wait(400);
   await save();
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{common:null},composer:{common:null}},expected_revision:10},'Default clears the agent look; saving works again after reload');
+  // The Profile page's whole-chat templates sit above the sample; one pick replaces the draft and
+  // redraws the sample before Save, and every value it sets shows in the parts' pop-ups.
+  const tiles=page.locator('.cd-chat-template');
+  assert.equal(await tiles.count(),8,'WebAgent default and the seven saved templates');
+  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'default');
+  const userBubble=page.locator('.cd-host .bubble-user').first();
+  const before=await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft);
+  const callsBefore=await page.evaluate(()=>stub.calls.length);
+  await page.locator('.cd-chat-template[data-chat-template="basil-ember"]').click();await wait(900);
+  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'basil-ember');
+  assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
+  assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
+  await openPart('Your messages');
+  assert.equal(await block('bubble.user:user.surface.padding_px').locator('input').first().inputValue(),'10 14');
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').getAttribute('data-template'),'template:basil-ember');
+  await block('bubble.user:user.surface.padding_px').locator('input').first().fill('6 20');
+  await block('bubble.user:user.surface.padding_px').locator('input').first().press('Enter');await wait(200);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').count(),0,'an edit leaves the template');
+  assert.equal(await pop.locator('.cd-template-custom').textContent(),'Custom');
+  assert.match(await page.locator('.cd-chat-template-note').textContent(),/Custom: Basil & Ember with your changes/);
+  await save();
+  const sent=(await lastCall()).body.patch;
+  assert.deepEqual(sent['bubble.user'].common.user.surface.padding_px,[6,20]);
+  assert.ok(sent.header&&sent.composer&&sent.controls,'the template\'s other parts go in the same save');
   assert.deepEqual(errors,[]);
   await context.close();
  }

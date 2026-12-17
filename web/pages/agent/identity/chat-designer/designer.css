@@ -157,3 +157,23 @@
 /* Native boxes and menus follow the app's theme, as #page-body does. */
 .cd-pop { color-scheme: dark; }
 body.light-mode .cd-pop { color-scheme: light; }
+
+/* Which control sits in which row and cell. */
+.cd-slots-wrap { display: grid; gap: 4px; width: 100%; }
+.cd-slots { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
+.cd-slots-head, .cd-slots-row { font-size: 11px; color: var(--fg-2); }
+.cd-slots-head { text-align: center; }
+.cd-slot { min-width: 0; width: 100%; }
+.cd-slots-hint { margin: 0; font-size: 11px; }
+
+/* The whole-chat templates above the sample: one row that scrolls sideways. */
+.cd-chat-templates { display: grid; gap: 6px; margin: 4px 0 12px; min-width: 0; }
+.cd-chat-templates .cd-heading { margin: 0; }
+.cd-chat-template-note { margin: 0; }
+.cd-chat-template-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.cd-chat-template { flex: 0 0 180px; scroll-snap-align: start; }
+@media (max-width: 800px) { .cd-chat-template { flex-basis: 150px; } }
+/* A wide control (the row grid) takes the whole width; its layout boxes sit under it. */
+.cd-option.is-wide .cd-row { grid-template-columns: minmax(0, 1fr); }
+.cd-option.is-wide .cd-ticks { justify-self: end; }
+.cd-option.is-wide .cd-control > .cd-slots-wrap { flex: 1 1 100%; }

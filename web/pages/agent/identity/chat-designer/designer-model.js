@@ -36,9 +36,9 @@ export const SURFACE = {
   backdrop: {blur_px: num(0, 64, 1, 'px'), saturate: num(0, 4, 0.1)},
   ink: colour(['inherit', 'auto', 'theme']),
   radius_px: {kind: 'radius'},
-  padding_px: num(0, 64, 1, 'px'),
+  padding_px: {kind: 'box', min: 0, max: 64, counts: [1, 2], placeholder: '10, or 10 14 (top and bottom, sides)'},
   height_px: num(0, 200, 1, 'px'),
-  margin_px: {kind: 'box', min: 0, max: 64},
+  margin_px: {kind: 'box', min: 0, max: 64, counts: [1, 4], placeholder: '8, or 0 8 8 8 (top right bottom left)'},
   shadows: {kind: 'json', hint: 'Up to 4 shadows: [{"x_px":0,"y_px":2,"blur_px":8,"spread_px":0,"colour":"page","inset":false}]'},
   outline: {width_px: num(0, 16, 1, 'px'), offset_px: num(-32, 32, 1, 'px'), style: pick('solid', 'dashed', 'dotted', 'double'), colour: colour()},
 };
@@ -72,12 +72,37 @@ export const APPEARANCE = {
   messages: {agent: GROUP, user: GROUP},
 };
 
-// Layout structure (which control sits in which row) is not a look: those trees are left out.
-const STRUCTURE = new Set(['composer.idle', 'composer.compact', 'composer.primary', 'header.rows']);
+// Which control sits in which row and slot: one option each, edited as a grid of slots.
+const SLOTS = new Set(['composer.idle.rows', 'composer.compact.rows', 'composer.primary.rows', 'header.rows']);
+// Places that take a surface even where the app file sets none, so any part can be painted from nothing.
+const ALWAYS_SURFACE = {chips: [['chips']], controls: [['controls', '*']], header: [['controls', '*'], ['band'], ['divider']],
+  composer: [[]], frame: [[]], 'bubble.user': [['user']], 'bubble.agent': [['agent']]};
+
+// Words the app's files name for a key (chat-header.json and chat-footer.json instructions).
+function wordsFor(component, path) {
+  const key = path.at(-1);
+  const parent = path.at(-2);
+  if (key === 'align') {
+    if (component === 'header' && parent === 'title') return pick('start', 'center');
+    if (path.includes('above') || path.includes('below')) return pick('start', 'center', 'end');
+    if (parent === 'left' || parent === 'right') return pick('top', 'middle', 'bottom');
+  }
+  if (key === 'wrap') return pick('wrap', 'scroll');
+  if (key === 'bar_shape') return pick('pill', 'box', 'docked', 'line');
+  if (key === 'field_style') return pick('plain', 'filled', 'underline');
+  if (key === 'corners') return pick('circle', 'rounded', 'square');
+  if (key === 'content') return pick('text');
+  if (key === 'style' && parent === 'buttons') return component === 'header' ? pick('plain', 'chip', 'outline') : pick('plain', 'chip', 'outline', 'solid');
+  if (key === 'icon' && path.includes('send')) return pick('triangle', 'plane');
+  if (key === 'icon' && path.includes('stop')) return pick('square', 'octagon');
+  return null;
+}
 
 /** The control for a key the app file gives no usable sample for. */
-function guessSpec(path, sample) {
+function guessSpec(path, sample, component = '') {
   const key = path.at(-1);
+  const words = wordsFor(component, path);
+  if (words) return words;
   const spec = specFor(path, sample, undefined);
   if (spec.kind !== 'text' || typeof sample === 'string') return spec;
   if (key === 'font' || key === 'mono' || key === 'family') return {kind: 'select', options: FONT_KEYS.map(k => [k, k])};
@@ -95,10 +120,26 @@ function guessSpec(path, sample) {
 
 /** Every option under a component's layers: the union of the app's keys across the layers, each
  *  surface block with every surface key, and the appearance groups from the validator. */
-export function componentOptions(component, inherited) {
+export function componentOptions(component, inherited, extras = []) {
   const layers = inherited?.components?.[component] || {};
+  // Keys any template or look uses come in too; the app's own values win as samples.
   let union = {};
+  for (const extra of extras) for (const layer of ['common', ...PROFILES])
+    if (isPlain(extra?.[component]?.[layer])) union = layOver(union, extra[component][layer]);
   for (const layer of ['common', ...PROFILES]) if (isPlain(layers[layer])) union = layOver(union, layers[layer]);
+  const ensure = (prefix, keys) => {
+    const [head, ...rest] = prefix;
+    const at = (tree, path) => {
+      if (!path.length) { for (const [key, value] of Object.entries(keys)) if (tree[key] === undefined) tree[key] = value; return; }
+      const [key, ...more] = path;
+      if (key === '*') { for (const id of Object.keys(tree)) if (isPlain(tree[id])) at(tree[id], more); return; }
+      if (!isPlain(tree[key])) tree[key] = {};
+      at(tree[key], more);
+    };
+    at(union, head === undefined ? [] : [head, ...rest]);
+  };
+  union = structuredClone(union);
+  for (const prefix of ALWAYS_SURFACE[component] || []) ensure(prefix, {surface: {}});
   const out = [];
   const add = (path, spec, sample) => out.push({id: component + ':' + path.join('.'), component, path, spec,
     title: titleOf(path.at(-1)), group: path.slice(0, -1), sample,
@@ -114,11 +155,11 @@ export function componentOptions(component, inherited) {
   const walk = (node, path) => {
     for (const [key, value] of Object.entries(isPlain(node) ? node : {})) {
       const here = [...path, key];
-      if (STRUCTURE.has(component + '.' + here.join('.'))) continue;
+      if (SLOTS.has(component + '.' + here.join('.'))) { add(here, {kind: 'slots'}, value); continue; }
       if (key === 'surface') { walkSchema(SURFACE, here); continue; }
       if (component === 'appearance' && key === 'appearance' && path.length === 0) { walkSchema(APPEARANCE, here); continue; }
       if (isPlain(value) && !isPair(value) && !isNone(value) && Object.keys(value).length) walk(value, here);
-      else add(here, guessSpec(here, value), value);
+      else add(here, guessSpec(here, value, component), value);
     }
   };
   walk(union, []);
@@ -134,7 +175,8 @@ export const PARTS = {
   window: {title: 'Widget window', hint: 'The floating window of the website widget.', take: [['widget.window', []]]},
   launcher: {title: 'Widget launcher', hint: 'The button that opens the website widget.', take: [['widget.launcher', []]]},
   header: {title: 'Header', hint: 'The bar along the top: band, divider, title and its buttons.',
-    take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows_may_drop']]]},
+    take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],
+      ['header', ['rows_may_drop']]]},
   'header-control': {title: 'Header button', hint: 'One button in the header, and the look every header button shares.',
     take: [['header', ['controls', '{id}']], ['header', ['buttons']]]},
   'bubble-agent': {title: 'Agent messages', hint: 'The agent’s replies.',
@@ -143,7 +185,7 @@ export const PARTS = {
     take: [['bubble.user', []], ['appearance', ['appearance', 'messages', 'user']]]},
   composer: {title: 'Message box', hint: 'The bar you type in, its divider and how it opens.',
     take: [['composer', ['surface']], ['composer', ['bar_shape']], ['composer', ['divider']], ['composer', ['motion']],
-      ['appearance', ['appearance', 'composer']]]},
+      ['appearance', ['appearance', 'composer']], ['composer', ['idle']], ['composer', ['compact']], ['composer', ['primary']], ['composer', []]]},
   field: {title: 'Message field', hint: 'The text field inside the message box.', take: [['controls', ['controls', 'input']]]},
   'composer-control': {title: 'Message box button', hint: 'One button in the message box, and the look every one shares.',
     take: [['controls', ['controls', '{id}']], ['composer', ['buttons']], ['appearance', ['appearance', 'composer_controls']]]},
@@ -155,14 +197,14 @@ const startsWith = (path, prefix) => prefix.every((key, index) => path[index] ==
 
 /** The options a part shows: `sub` names the clicked control for the {id} parts. Options come in
  *  groups (one per path prefix), each with a title. */
-export function partOptions(part, inherited, sub = '') {
+export function partOptions(part, inherited, sub = '', extras = []) {
   const groups = [];
   const seen = new Set();
   const cache = new Map();
   for (const [component, rawPrefix] of PARTS[part]?.take || []) {
     const prefix = rawPrefix.map(key => (key === '{id}' ? sub : key));
     if (prefix.includes('')) continue;
-    if (!cache.has(component)) cache.set(component, componentOptions(component, inherited));
+    if (!cache.has(component)) cache.set(component, componentOptions(component, inherited, extras));
     // The surface first, then text, then the rest, each in the app file's order.
     const weight = option => (option.path.includes('surface') ? 0 : option.path.some(key => key === 'text' || key === 'font') ? 1 : 2);
     const options = cache.get(component).filter(option => startsWith(option.path, prefix) && !seen.has(option.id))
@@ -241,11 +283,36 @@ export function templateOf(draft, part, templates, sub = '') {
   }
   return 'custom';
 }
+/** Which whole-chat template the draft is: 'default' when it holds nothing of the agent's own,
+ *  a template id when it is exactly that template's overlay, otherwise 'custom'. */
+export function chatTemplateOf(draft, templates) {
+  const own = sortKeys(pruned(draft));
+  if (!Object.keys(own || {}).length) return 'default';
+  return templates.find(template => same(own, sortKeys(pruned(template.overlay))))?.id || 'custom';
+}
+const pruned = tree => {
+  if (!isPlain(tree) || isPair(tree) || isNone(tree)) return tree;
+  const out = {};
+  for (const [key, value] of Object.entries(tree)) {
+    const next = pruned(value);
+    if (next === undefined || (isPlain(next) && !Object.keys(next).length)) continue;
+    out[key] = next;
+  }
+  return out;
+};
+/** The look templates and the whole-chat templates as part templates: {id, label, description, patch}. */
+export const asPartSources = (chatTemplates, looks) => [
+  ...chatTemplates.map(template => ({id: 'template:' + template.id, label: template.name, description: template.description, patch: template.overlay})),
+  ...(looks || [])];
 const leafPaths = (tree, path = []) => (isPlain(tree) && !isPair(tree) && !isNone(tree) && Object.keys(tree).length
   ? Object.entries(tree).flatMap(([key, value]) => leafPaths(value, [...path, key])) : [path]);
 const sortKeys = value => (isPlain(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])])) : value);
 
+const STAGE_TITLES = {idle: 'Layout when idle', compact: 'Layout while typing', primary: 'Layout when open',
+  rows: 'Header rows'};
 function groupTitle(component, prefix, sub) {
+  if (component === 'composer' && !prefix.length) return 'More message box settings';
+  if (STAGE_TITLES[prefix.at(-1)] && prefix.length === 1) return STAGE_TITLES[prefix[0]];
   if (component === 'appearance') return 'Appearance: ' + titleOf(prefix.slice(1).join(' ') || 'all');
   if (prefix[0] === 'controls' && prefix[1]) return titleOf(prefix[1]) + ' button';
   if (prefix.length) return titleOf(prefix.at(-1));
@@ -255,9 +322,9 @@ function groupTitle(component, prefix, sub) {
 
 /** The theme panel's options: the appearance theme (every component inherits it) and the older
  *  theme block (colour, ink, brand, font and strengths). */
-export function themeOptions(inherited) {
-  const appearance = componentOptions('appearance', inherited).filter(option => startsWith(option.path, ['appearance', 'theme']));
-  const theme = componentOptions('theme', inherited);
+export function themeOptions(inherited, extras = []) {
+  const appearance = componentOptions('appearance', inherited, extras).filter(option => startsWith(option.path, ['appearance', 'theme']));
+  const theme = componentOptions('theme', inherited, extras);
   const byStart = start => appearance.filter(option => option.path[2] === start);
   return [
     {title: 'Colour', prefix: ['appearance', 'theme'], options: [...byStart('base'), ...byStart('accent'), ...byStart('border_shift')]},
@@ -430,6 +497,13 @@ export function freeValue(text) {
   return trimmed;
 }
 /** "a, b, c" → ["a", "b", "c"]. */
+/** One number, or as many as the spec's counts allow (padding takes two, margin four). */
+export function parseSpaces(text, {min = 0, max = 64, counts = [1, 4]} = {}) {
+  const parts = String(text).trim().split(/[\s,]+/).filter(Boolean).map(Number);
+  const ok = counts.includes(parts.length) && parts.every(n => Number.isFinite(n) && n >= min && n <= max);
+  if (!ok) throw Error('Give ' + counts.join(' or ') + ' numbers, each from ' + min + ' to ' + max + '.');
+  return parts.length === 1 ? parts[0] : parts;
+}
 export const parseList = text => String(text).split(',').map(item => item.trim()).filter(Boolean);
 
 /** How many options in a set the agent changed anywhere (for the part's count). */

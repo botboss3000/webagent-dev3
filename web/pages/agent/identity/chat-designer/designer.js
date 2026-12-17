@@ -6,8 +6,10 @@
 // panels, the widget's launcher and window) opens a pop-up with every option that part has
 // (designer-model.js lists them from the app files and the server's rules). On a phone the pop-up
 // is a sheet from the bottom that a swipe on its handle moves between a low height (the sample stays
-// in view above it) and a tall one, or closes. Each pop-up starts with the part's templates: App
-// look (none of this agent's own values) and every look in config/web/looks.json that paints it.
+// in view above it) and a tall one, or closes. Above the sample, the chat style templates (the ones
+// Identity → Profile offers, web/pages/new-agent/templates/) each replace the whole draft in one pick.
+// Each pop-up starts with the part's templates: App look (none of this agent's own values), then
+// each chat style template and each look in config/web/looks.json that paints it, cut to the part.
 //
 // Each option shows one row per value: Common (and the layouts that follow it) and, once a layout
 // is ticked, that layout's own row. Every edit goes into a draft that redraws the sample; the save
@@ -15,14 +17,14 @@
 // chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
 
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
-import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, parseBox, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
-import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, partOf, partOptions,
+import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
-  clearPart} from './designer-model.js';
+  clearPart, chatTemplateOf, asPartSources} from './designer-model.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
@@ -84,12 +86,19 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   const preview = node('section', 'cd-preview');
   preview.setAttribute('aria-label', 'Sample chat');
   layout.append(preview, themePanel);
-  body.append(banner, status, layout, warnings);
+  // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
+  const templateBar = node('section', 'cd-chat-templates');
+  templateBar.setAttribute('aria-label', 'Chat style template');
+  body.append(banner, status, templateBar, layout, warnings);
 
   let web = null; // the saved document: overlay, inherited, effective, revision
   let draft = {}; // the overlay as edited here
   let effective = null; // the draft resolved over the app's values
   let looks = [];
+  let chatTemplates = []; // web/pages/new-agent/templates: {id, name, description, overlay}
+  let startedFrom = ''; // the template the draft was last set from, for the Custom note
+  // Every key a template or a look sets is an option, so a part can be built to any of them.
+  const extras = () => [...chatTemplates.map(template => template.overlay), ...looks.map(look => look.patch)];
   let view = sheet() ? 'mobile' : 'desktop';
   const memory = new Map(); // option id → the layout rows the person split (designer-model.rowsOf)
 
@@ -103,7 +112,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     effective = draftEffective(web.inherited, draft, web.effective);
     shelf.set({changes: diffPaths(web.overlay, draft).map(path => ({label: titled(path),
       undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))});
-    if (redraw) { drawTheme(); popover.refresh(); }
+    drawTemplates();
+    if (redraw) { drawTheme(); popover.refresh(); } else popover.marks();
     popover.settle();
     schedulePreview();
   }
@@ -133,6 +143,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   function optionBlock(option, {compact = false} = {}) {
     const element = node('div', 'cd-option');
     element.dataset.option = option.id;
+    if (option.spec.kind === 'slots') element.classList.add('is-wide');
     const rerender = () => element.replaceWith(optionBlock(option, {compact}));
     const rows = rowsOf(option, draft, effective, memory);
     const head = node('div', 'cd-option-head');
@@ -278,11 +289,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       }
       case 'box': {
         const field = named(node('input', 'ac-input ac-input-sm cd-text'));
-        Object.assign(field, {value: boxText(value), placeholder: '8 or 0 8 8 8'});
+        Object.assign(field, {value: boxText(value), placeholder: spec.placeholder || '8 or 0 8 8 8'});
         field.addEventListener('change', () => (field.value.trim() === '' ? commit(undefined)
-          : guarded(text => parseBox(text, {min: spec.min, max: spec.max}))(field.value)));
+          : guarded(text => parseSpaces(text, spec))(field.value)));
         return [field, problem];
       }
+      case 'slots': return [slotGrid(option, value, commit, name)];
       case 'json': case 'readonly': {
         if (Array.isArray(value) && value.every(item => typeof item === 'string') && spec.kind === 'readonly') {
           const field = named(node('input', 'ac-input ac-input-sm cd-text'));
@@ -305,6 +317,52 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         return [field];
       }
     }
+  }
+
+  // ---- which control sits in which row and cell: three rows of Left, Centre and Right, each a
+  // comma list of control ids. The header keeps a list of rows, the message box numbered rows.
+  const HEADER_IDS = ['agent-name', 'agent-avatar', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize',
+    'window-close', 'window-dock'];
+  const COMPOSER_IDS = ['input', 'send', 'stop', 'attach', 'mic', 'mode', 'models', 'chat-options', 'progress'];
+  function slotGrid(option, value, commit, name) {
+    const list = option.component === 'header';
+    const rowAt = index => (list ? (Array.isArray(value) ? value[index] : undefined) : value?.[String(index + 1)]) || {};
+    const grid = node('div', 'cd-slots');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', name);
+    grid.append(node('span', 'cd-slots-corner'), ...['Left', 'Centre', 'Right'].map(text => node('span', 'cd-slots-head', text)));
+    const fields = [];
+    const ids = list ? HEADER_IDS : COMPOSER_IDS;
+    const datalist = node('datalist');
+    datalist.id = 'cd-slot-ids-' + option.component;
+    for (const id of ids) datalist.append(Object.assign(node('option'), {value: id}));
+    const send = () => {
+      const rows = [0, 1, 2].map(index => {
+        const keep = rowAt(index);
+        const row = list && keep.surface !== undefined ? {surface: keep.surface} : {};
+        for (const [cell, field] of fields[index]) row[cell] = parseList(field.value);
+        return row;
+      });
+      commit(list ? rows : Object.fromEntries(rows.map((row, index) => [String(index + 1), row])));
+    };
+    for (const index of [0, 1, 2]) {
+      grid.append(node('span', 'cd-slots-row', 'Row ' + (index + 1)));
+      const cells = [];
+      for (const cell of ['left', 'center', 'right']) {
+        const field = node('input', 'ac-input ac-input-sm cd-slot');
+        Object.assign(field, {value: (rowAt(index)[cell] || []).join(', '), placeholder: '–'});
+        field.setAttribute('list', datalist.id);
+        field.setAttribute('aria-label', name + ': row ' + (index + 1) + ', ' + (cell === 'center' ? 'centre' : cell));
+        field.addEventListener('change', send);
+        cells.push([cell, field]);
+        grid.append(field);
+      }
+      fields.push(cells);
+    }
+    const hint = node('p', 'ac-hint cd-slots-hint', 'Comma-separated control ids: ' + ids.join(', ') + '.');
+    const wrap = node('div', 'cd-slots-wrap');
+    wrap.append(grid, datalist, hint);
+    return wrap;
   }
 
   // ---- a group of options, with a heading for each nested block (Surface, Backdrop, …)
@@ -345,7 +403,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     if (current === 'custom') recipes.append(node('p', 'ac-hint cd-recipe-custom', 'Custom: your changes don’t match one recipe.'));
     themePanel.append(recipes);
-    for (const group of themeOptions(web.inherited)) {
+    for (const group of themeOptions(web.inherited, extras())) {
       const section = node('details', 'cd-group');
       section.dataset.group = group.title;
       section.open = open.size ? open.has(group.title) : !group.more;
@@ -481,14 +539,44 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     launcherSlot.append(launcher.element);
   }
 
-  // ---- a part's templates: the app's look, or a look from config/web/looks.json cut to this part
+  // ---- the whole-chat templates, above the sample
+  function drawTemplates() {
+    if (!web) return;
+    const current = chatTemplateOf(draft, chatTemplates);
+    if (current !== 'custom') startedFrom = current;
+    const list = node('div', 'cd-chat-template-list');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', 'Chat style template');
+    const choices = [{id: 'default', name: 'WebAgent default', description: 'No template: the app’s own look, with nothing of this agent’s.'},
+      ...chatTemplates];
+    for (const template of choices) {
+      const tile = button('', () => {
+        draft = template.id === 'default' ? {} : structuredClone(template.overlay);
+        startedFrom = template.id;
+        memory.clear();
+        changed();
+      }, 'cd-recipe cd-chat-template');
+      tile.setAttribute('role', 'radio');
+      tile.setAttribute('aria-checked', String(current === template.id));
+      tile.dataset.chatTemplate = template.id;
+      tile.append(node('span', 'cd-recipe-name', template.name), node('span', 'cd-recipe-text', template.description || ''));
+      list.append(tile);
+    }
+    const base = choices.find(template => template.id === startedFrom);
+    const note = current === 'custom'
+      ? (base ? 'Custom: ' + base.name + ' with your changes.' : 'Custom: your changes don’t match one template.')
+      : 'Pick a whole chat style to start from, then click any part of the sample to change it. Nothing is saved until you press Save.';
+    templateBar.replaceChildren(node('h3', 'cd-heading', 'Chat style template'), node('p', 'ac-hint cd-chat-template-note', note), list);
+  }
+
+  // ---- a part's templates: the app's look, or a template or look cut to this part
   function templateStrip(part, sub, title) {
     const strip = node('div', 'cd-templates');
     strip.append(node('span', 'cd-templates-label', 'Start from'));
     const chips = node('div', 'cd-template-list');
     chips.setAttribute('role', 'radiogroup');
     chips.setAttribute('aria-label', 'Templates for ' + title);
-    const templates = partTemplates(part, looks, sub);
+    const templates = partTemplates(part, asPartSources(chatTemplates, looks), sub);
     const current = templateOf(draft, part, templates, sub);
     const choices = [{id: 'default', label: 'App look', description: 'Build it from scratch: none of this agent’s own values for this part.'}, ...templates];
     for (const template of choices) {
@@ -505,7 +593,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     if (current === 'custom') chips.append(node('span', 'cd-template cd-template-custom', 'Custom'));
     strip.append(chips);
-    if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No look template changes this part yet; the Theme recipes still apply.'));
+    if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No template changes this part yet; the Theme recipes still apply.'));
     return strip;
   }
 
@@ -531,6 +619,17 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         panel.focus({preventScroll: true});
         keepInView();
       },
+      // An edit can make the part match a template, or stop matching one: redraw its chips only.
+      marks() {
+        const old = panel.querySelector('.cd-templates');
+        if (!api.current || panel.hidden || !old) return;
+        const {part, sub} = api.current;
+        const left = old.querySelector('.cd-template-list')?.scrollLeft || 0;
+        const next = templateStrip(part, sub, panel.getAttribute('aria-label') || '');
+        old.replaceWith(next);
+        const list = next.querySelector('.cd-template-list');
+        if (list) list.scrollLeft = left;
+      },
       // The save shelf comes and goes with the draft; the sheet sits above it.
       settle() {
         if (!api.current) return;
@@ -543,8 +642,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         const {part, sub} = api.current;
         const keep = panel.querySelector('.cd-pop-body')?.scrollTop || 0;
         const open = new Set([...panel.querySelectorAll('details[open]')].map(item => item.dataset.group));
-        let groups = partOptions(part, web.inherited, sub);
-        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited), ...groups];
+        let groups = partOptions(part, web.inherited, sub, extras());
+        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited, '', extras()), ...groups];
         const title = PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
@@ -705,9 +804,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     status.textContent = '';
     try {
       const first = !web;
-      const [next, presets] = await Promise.all([request(webPath),
-        first ? fetch('/config/web/looks.json', {cache: 'no-store'}).then(r => r.json()).catch(() => ({looks: []})) : null]);
+      const [next, presets, saved] = await Promise.all([request(webPath),
+        first ? fetch('/config/web/looks.json', {cache: 'no-store'}).then(r => r.json()).catch(() => ({looks: []})) : null,
+        first ? import('../../../new-agent/templates.js').then(module => module.loadTemplateOverlays()).catch(() => []) : null]);
       if (presets) looks = presets.looks || [];
+      if (saved) chatTemplates = saved;
       if (first) draft = structuredClone(next.overlay || {});
       web = {...next, overlay: next.overlay || {}};
       banner.hidden = true;

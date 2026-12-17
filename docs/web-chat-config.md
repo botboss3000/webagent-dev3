@@ -508,16 +508,28 @@ window. Pressing any part of the sample, or its name in the list under it, opens
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
+- **Chat style template** (above the sample): WebAgent default (no template: an empty overlay)
+  and every template in `web/pages/new-agent/templates/` (the same list as Identity → Profile,
+  docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
+  overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
+  patch, which ends the same as Profile's reset and apply. The row marks the template the draft
+  matches, or "Custom: <template> with your changes" once a part is edited.
+
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,
   chips above the box, and panels. Each part lists every key its components hold in any layer,
   every `surface` expanded to the full surface schema and every `appearance` block to the
-  validator's schema. Composer stages and header rows are structure and are left out.
+  validator's schema. Every key any template or look sets is an option too, so a part can be
+  built from nothing to the level of any template. Every bubble, chip, header band and divider,
+  and every message-box and header control, takes a surface even where the app sets none.
+  Surface padding takes one number or two (top and bottom, sides); margin one or four. Header
+  rows and the message box's idle, compact and open rows are one option each, edited as a grid of
+  three rows of Left, Centre and Right control ids.
 - **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
   then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
 - **Part templates**: each pop-up starts with a "Start from" row: **App look** (none of the
-  agent's own values for that part, to build it from scratch) and every look in
-  `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
+  agent's own values for that part, to build it from scratch), then every chat style template and
+  every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
 - **Phone sheet**: the sheet opens low, above the save shelf, and the sample shrinks to fit the
