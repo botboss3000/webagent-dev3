@@ -180,6 +180,19 @@ class RemergeAffectedTests(unittest.TestCase):
             self.assertEqual(affected(["v3/crates/a/src/lib.rs"],["v3/crates/b/src/lib.rs"]),["crates/a","crates/b"])
             self.assertEqual(affected(["v3/build.rs"],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
 
+class QueueOrderTests(unittest.TestCase):
+    """Refinement 7: exclusive scopes are granted in queue order, so a later job never takes one an earlier waiting job needs."""
+    def test_later_job_cannot_take_a_scope_an_earlier_refused_job_wants(self):
+        scopes={"old":{"execution:rust-build","module:workspace"},"new":{"execution:rust-build"},"other":{"execution:rust-check"},"busy":{"module:workspace"}}
+        stub=types.SimpleNamespace(job_scopes=lambda job:scopes[job["job_id"]],
+            execution_eligible=lambda job,active:not any(scopes[job["job_id"]]&scopes[a["job_id"]]for a in active))
+        eligible=lambda job,active,reserved:fixtures.host.scheduler_module.Scheduler.queue_eligible(stub,job,active,reserved)
+        reserved=set();active=[{"job_id":"busy"}]
+        self.assertFalse(eligible({"job_id":"old"},active,reserved))
+        self.assertFalse(eligible({"job_id":"new"},active,reserved))
+        self.assertTrue(eligible({"job_id":"other"},active,reserved))
+        self.assertTrue(eligible({"job_id":"new"},active,set()))
+
 class LiveFileTests(unittest.TestCase):
     def setUp(self):
         self.release=fixtures.host.release;self.validate=fixtures.host.context_digest

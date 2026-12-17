@@ -5650,13 +5650,15 @@ class Broker:
         # UI releases pass queued image builds, but never an active release.
         pending = sorted(self.jobs.values(), key=lambda value: (
             value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
+        # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
+        reserved=set()
         for job in pending:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job):continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
-                if controlled and not self.scheduler.execution_eligible(job,[self.jobs[key]for key in self.active_jobs]):continue
+                if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
                 call=self.check_runs.pop(job["job_id"])
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
@@ -5668,7 +5670,7 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs:continue
-            if controlled and not self.scheduler.execution_eligible(job,[self.jobs[key]for key in self.active_jobs]):continue
+            if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
                 if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},{"task_id":task_id}):continue

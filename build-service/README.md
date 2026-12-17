@@ -1792,6 +1792,11 @@ draft. A merged draft whose base moved is built and tested as the merged candida
 build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
 old base do not stand in for that build.
 
+Queue order (refinement 7): `_start_next` grants these exclusive scopes in one order (hot
+releases first, then oldest first). A queued job that cannot start reserves its scopes
+(`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
+`wait_cycles` is a diagnostic only; nothing breaks cycles.
+
 ### Re-merge after each release
 
 After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the

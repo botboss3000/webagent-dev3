@@ -918,6 +918,12 @@ class Scheduler:
         except (ValueError,PermissionError):
             job["waiting_reason"]="ownership recovery required";return False
 
+    # Grant exclusive resources in one queue order: a refused job keeps its scopes reserved, so no later job takes them first and no wait cycle can form.
+    def queue_eligible(self,job,active,reserved):
+        try:scopes=self.job_scopes(job)
+        except (ValueError,PermissionError):scopes=set()
+        if reserved.isdisjoint(scopes)and self.execution_eligible(job,active):return True
+        reserved|=scopes;return False
     def resource_action(self,args,trusted,workspace):
         """Owners control their own jobs; the existing Builds administrator may inspect/control all."""
         if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}:raise ValueError("Unsupported resource arguments")

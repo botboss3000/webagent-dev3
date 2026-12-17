@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-4 (re-merge open drafts after each release, conflict and overlap notices) are done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
+summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-5 (re-merge open drafts after each release, conflict and overlap notices, scoped re-checks) and 7 (one ordered queue) are done; refinement 6 is an open decision. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -130,7 +130,12 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    `Cargo.toml` dependency sections merge as text; the
    broker then regenerates `Cargo.lock` offline from the merged manifests. Shared build files
    that still cannot merge (`build.rs`, `Dockerfile`) stay exclusive.
-7. **One ordered queue instead of loop breaking.** With file claims advisory, the only
+7. **One ordered queue instead of loop breaking.** Done, narrowed (task `ordered-exclusive-queue`;
+   `Scheduler.queue_eligible`, used by `_start_next`): a queued job that cannot start reserves its
+   exclusive scopes so no later job takes them. Hot releases keep their lane ahead of builds;
+   enforce scheduler mode only; per-phase resource admission (`resources.enter`) is unchanged.
+   Item 4's yield logic was never built, so nothing was removed. Original plan:
+   With file claims advisory, the only
    exclusive resources left are the build slot, the Rust compile token and the few files in
    refinement 6. Granting them in a single queue order (oldest ready task first) cannot form
    a wait cycle, so item 4's cycle-breaking logic is replaced by that order; `wait_cycles`
