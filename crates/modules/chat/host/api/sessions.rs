@@ -452,6 +452,20 @@ pub(crate) async fn prepare_session_id(
         .await?;
     let value = json!({"conversation_privacy":privacy,"participation":{"active":initial_active,"revision":0,"generation":0},"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
+    // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
+    let mut value = value;
+    for field in ["audit_builder_session_id", "audit_id"] {
+        let text = body.get(field).and_then(Value::as_str).filter(|text| {
+            !text.is_empty()
+                && text.len() <= 128
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+        if let Some(text) = text {
+            value[field] = json!(text);
+        }
+    }
     let result = json!({"id":id,"agent_id":agent_id,"title":title});
     let mode = {
         let config = crate::agents_api::modes_config(&app.store, agent_id).await?;
@@ -797,7 +811,10 @@ pub(crate) async fn session_tree_api(
             .filter(|row| row["agent_id"].as_str().unwrap_or("shared_default") == agent)
             .filter_map(|row| {
                 let id = row["id"].as_str()?.to_owned();
-                Some((id, row["parent_session_id"].as_str().map(str::to_owned)))
+                let parent = row["parent_session_id"]
+                    .as_str()
+                    .or(row["audit_builder_session_id"].as_str());
+                Some((id, parent.map(str::to_owned)))
             })
             .collect(),
     };

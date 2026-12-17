@@ -443,6 +443,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/unarchive"),
     none("/api/v3/sessions/{id}/undo"),
     none("/api/v3/sessions/{id}/voice/reply"),
+    none("/api/v3/sessions/{id}/audit-launches"),
     none("/api/v3/sessions/{sid}/actions/{id}/resolve"),
     none("/api/v3/sessions/{sid}/administrator/artifacts/{id}"),
     none("/api/v3/sessions/{sid}/administrator/notices"),

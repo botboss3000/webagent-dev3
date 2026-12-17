@@ -4,6 +4,7 @@
 //! chats. The broker records verdicts through the audit tools themselves.
 use crate::tools::administrator::Host;
 use crate::{App, State};
+use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -134,7 +135,10 @@ async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
 /// the audit, then tells the broker it was delivered.
 async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
     let id = verdict["id"].as_str().unwrap_or_default();
-    let sid = verdict["session_id"].as_str().unwrap_or_default().to_owned();
+    let sid = verdict["session_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let owner = verdict["user_id"].as_str().unwrap_or_default();
     if !component_id(id) || !session_id(&sid) || owner.is_empty() {
         anyhow::bail!("Build audit verdict is missing its session or owner");
@@ -344,6 +348,89 @@ pub(crate) fn answer_note(output: &Value) -> String {
     format!("[Audit card answered: {chosen}. Build audit state: {state}. Held criteria: {held}.]")
 }
 
+/// The owner's view of one builder chat's auditor launches: role, auditor chat, status and verdict word. Findings and auditor wording never leave the broker.
+pub(crate) async fn session_launches_api(
+    app: App,
+    sid: String,
+    embedded: bool,
+) -> Result<Value, StatusCode> {
+    let owner = app
+        .chat_access
+        .as_ref()
+        .is_some_and(|access| access.is_owner());
+    if !owner || embedded || !session_id(&sid) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut audits: Vec<String> = Vec::new();
+    for fact in app.store.session_facts().await.unwrap_or_default() {
+        if fact.parent_id.as_deref() != Some(sid.as_str()) {
+            continue;
+        }
+        let record = app.store.session_record(&fact.id).await.ok().flatten();
+        let audit = record.as_ref().and_then(|record| {
+            (record["audit_builder_session_id"] == sid.as_str())
+                .then(|| record["audit_id"].as_str())?
+        });
+        if let Some(audit) = audit.filter(|audit| !audits.iter().any(|seen| seen == audit)) {
+            audits.push(audit.to_owned());
+        }
+    }
+    if audits.is_empty() {
+        return Ok(json!({"launches": []}));
+    }
+    let admin = crate::api::host_admin::watch_administrator(&app)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut reader = app.clone();
+    reader.store = app
+        .store
+        .for_user(&admin)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut launches = Vec::new();
+    for audit_id in audits {
+        let snapshot = webagent_administration_host::dashboard::audit(
+            &Host(&reader),
+            json!({"action": "snapshot", "audit_id": audit_id}),
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        // A forged audit id on someone's own chat never exposes another builder's audit.
+        if snapshot["session_id"] == sid.as_str() {
+            launches.extend(launch_rows(&snapshot));
+        }
+    }
+    Ok(json!({"launches": launches}))
+}
+
+/// The auditor launch rows of one audit snapshot: role, auditor chat, status and, once finished, the verdict word.
+fn launch_rows(snapshot: &Value) -> Vec<Value> {
+    snapshot["launch_sessions"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["session_id"].is_string())
+                .map(|row| {
+                    let key = match row["role"].as_str() {
+                        Some("prebuild") => "prebuild_verdict",
+                        Some("postbuild") => "postbuild_verdict",
+                        _ => "second_verdict",
+                    };
+                    let found = &snapshot[key];
+                    let word = found.as_str().or_else(|| found["verdict"].as_str());
+                    let verdict = if row["status"] == "finished" {
+                        word
+                    } else {
+                        None
+                    };
+                    json!({"role": row["role"], "session_id": row["session_id"],
+                        "status": row["status"], "verdict": verdict})
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Whether `id` fits a chat component id.
 fn component_id(id: &str) -> bool {
     !id.is_empty()
@@ -447,6 +534,8 @@ async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
                 "client_request_id": format!("audit-launch-{id}"),
                 "title": format!("Build audit {role} {audit_id}"),
                 "agent_id": agent_id,
+                "audit_builder_session_id": launch["builder_session_id"],
+                "audit_id": audit_id,
             })),
         )
         .await
@@ -512,7 +601,10 @@ fn model_family(model: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{auditor_session, card_spec, component_id, model_family, session_id, verdict_note};
+    use super::{
+        auditor_session, card_spec, component_id, launch_rows, model_family, session_id,
+        verdict_note,
+    };
     use serde_json::json;
 
     #[test]
@@ -553,6 +645,24 @@ mod tests {
     }
 
     #[test]
+    fn launch_rows_carry_role_status_and_verdict_but_no_findings() {
+        let snapshot = json!({"prebuild_verdict": "pass", "postbuild_verdict": null,
+            "findings": ["secret wording"],
+            "launch_sessions": [
+                {"role": "prebuild", "session_id": "a", "status": "finished"},
+                {"role": "postbuild", "session_id": "b", "status": "launched"},
+                {"role": "postbuild", "session_id": null, "status": "pending"}]});
+        let rows = launch_rows(&snapshot);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0],
+            json!({"role": "prebuild", "session_id": "a", "status": "finished", "verdict": "pass"})
+        );
+        assert!(rows[1]["verdict"].is_null());
+        assert!(!json!(rows).to_string().contains("secret"));
+    }
+
+    #[test]
     fn a_post_build_verdict_note_names_the_verdict_and_next_step() {
         let pass = verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "pass"}));
         assert!(pass.contains("aud-1") && pass.contains("Post-build review verdict: pass"));
@@ -582,9 +692,15 @@ mod docs_launch_tests {
         let launch = json!({"id": "docs-1a2b", "message": "  Review these docs.  "});
         assert_eq!(
             docs_chat(&launch),
-            Some(("Docs review docs-1a2b".to_owned(), "Review these docs.".to_owned()))
+            Some((
+                "Docs review docs-1a2b".to_owned(),
+                "Review these docs.".to_owned()
+            ))
         );
-        assert_eq!(docs_chat(&json!({"id": "docs-1a2b", "message": "  "})), None);
+        assert_eq!(
+            docs_chat(&json!({"id": "docs-1a2b", "message": "  "})),
+            None
+        );
         assert_eq!(docs_chat(&json!({"id": "bad id!", "message": "x"})), None);
         assert_eq!(docs_chat(&json!({"message": "x"})), None);
     }

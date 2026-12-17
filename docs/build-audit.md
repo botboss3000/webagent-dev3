@@ -477,6 +477,16 @@ draws an "Open auditor chat" link (`web/chat/panels/auditor-link.js`); the id is
 once, when the card is delivered. The builder receives only the outcome as a note with its
 next message and sees held criteria in the snapshot, never the auditor's wording.
 
+The link opens `/app?session_id=<auditor chat>`. An auditor chat is created with its
+builder chat (`audit_builder_session_id`) and audit (`audit_id`) on its session record, so
+the session tree nests it under the builder chat. The owner-only route
+`GET /api/v3/sessions/{id}/audit-launches` (signed-in app only; embedded chats are refused)
+returns each auditor's role, chat, status and, once finished, the verdict word, read from
+the audit snapshot only when the snapshot's session is the requested builder chat; findings
+and auditor wording are never returned. The chat draws these rows in the progress band
+(`web/chat/panels/audit-launch-rows.js`) and rereads them every 30 seconds while an auditor
+runs.
+
 Tests: `tests/test_build_audit.py` (card delivery state, proceed/stop, low-tier
 silence and gap, normal-tier hold), `tests/test_build_audit_wiring.py` (`pending` cards
 and `answer_card` ownership), `crates/modules/administration/host/api/audit_watch.rs`

@@ -681,7 +681,11 @@ impl SessionFacts {
             id: id.to_owned(),
             status,
             agent_id: session["agent_id"].as_str().map(str::to_owned),
-            parent_id: session["parent_session_id"].as_str().map(str::to_owned),
+            // An auditor chat nests under its builder chat in the session tree; only a sub-agent has `parent_session_id`.
+            parent_id: session["parent_session_id"]
+                .as_str()
+                .or(session["audit_builder_session_id"].as_str())
+                .map(str::to_owned),
             created_at: session["created_at"].as_i64().unwrap_or(0),
             flags,
             deleted_since,
