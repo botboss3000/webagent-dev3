@@ -445,6 +445,22 @@ class HostAuditRequestTests(unittest.TestCase):
             self.call({"action": "feedback_filed", "occurrence_id": "x", "issue_entry": 7},
                       {"user_id": "other", "session_id": "ws"})
 
+    def test_pending_lists_an_undelivered_post_build_verdict_once_until_delivered(self):
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET state='postbuilding',session_id='sess-builder' WHERE id=?",
+                                  (self.aid,))
+        self.store.record_verdict(self.aid, "post", "auditor", "pass", [finding("guide")])
+        self.broker.work["k"] = {"audit_id": self.aid, "user_id": "builder"}
+        verdicts = self.call({"action": "pending"})["verdicts"]
+        self.assertEqual([(v["stage"], v["verdict"], v["session_id"], v["user_id"]) for v in verdicts],
+                         [("post", "pass", "sess-builder", "builder")])
+        with self.assertRaisesRegex(PermissionError, "Administrator build audit action required"):
+            self.call({"action": "verdict_delivered", "verdict_id": verdicts[0]["id"]},
+                      {"user_id": "other", "session_id": "ws"})
+        self.call({"action": "verdict_delivered", "verdict_id": verdicts[0]["id"]})
+        self.call({"action": "verdict_delivered", "verdict_id": verdicts[0]["id"]})
+        self.assertEqual(self.call({"action": "pending"})["verdicts"], [])
+
     def test_answer_card_is_refused_for_a_stranger_but_not_an_administrator(self):
         card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
                                     ["Proceed on best guess", "Stop this change"])

@@ -8685,15 +8685,20 @@ class Broker:
                 launches = self.audit.pending_launches()
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
+                verdicts = self.audit.pending_verdicts()
             except OSError:
-                return {"launches": [], "expired": [], "cards": [], "feedback": []}
+                return {"launches": [], "expired": [], "cards": [], "feedback": [], "verdicts": []}
             owners = {}
             for item in self.work.values():
                 if item.get("audit_id") and item.get("user_id"):
                     owners.setdefault(item["audit_id"], item["user_id"])
             for card in cards:
                 card["user_id"] = owners.get(card["audit_id"])
-            return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback}
+            # Post-build verdicts land after the builder's job finished, so the watcher posts them.
+            for verdict in verdicts:
+                verdict["user_id"] = owners.get(verdict["audit_id"])
+            return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback,
+                    "verdicts": verdicts}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
                 raise ValueError("snapshot takes audit_id or task_id")
@@ -8755,6 +8760,10 @@ class Broker:
             if set(args) - {"action", "occurrence_id", "issue_entry"}:
                 raise ValueError("feedback_filed takes occurrence_id and issue_entry")
             return {"feedback": self.audit.feedback_filed(args.get("occurrence_id"), args.get("issue_entry"))}
+        if action == "verdict_delivered":
+            if set(args) - {"action", "verdict_id"}:
+                raise ValueError("verdict_delivered takes verdict_id")
+            return {"verdict": self.audit.verdict_delivered(args.get("verdict_id"))}
         if action == "task_view":
             # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
             if set(args) - {"action", "session_id"}:

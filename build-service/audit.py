@@ -1456,6 +1456,43 @@ class AuditStore:
             )
         return self.feedback_item(row["feedback_id"])
 
+    def pending_verdicts(self):
+        """Post-build and second-auditor verdicts not yet delivered to the builder chat, oldest
+        first, each with a short summary of its unmet or unclear findings."""
+        rows = self.db.execute(
+            "SELECT v.id, v.audit_id, v.stage, v.verdict, v.findings, a.session_id, a.state "
+            "FROM verdicts v JOIN audits a ON a.id=v.audit_id "
+            "LEFT JOIN verdict_deliveries d ON d.verdict_id=v.id "
+            "WHERE v.stage IN ('post','second') AND d.verdict_id IS NULL "
+            "AND a.session_id IS NOT NULL AND a.session_id<>'' ORDER BY v.created_at,v.id"
+        ).fetchall()
+        pending = []
+        for row in rows:
+            notes = []
+            for item in json.loads(row["findings"] or "[]"):
+                if item.get("verdict") != "met":
+                    change = item.get("required_change") or item.get("evidence") or ""
+                    notes.append(str(item.get("criterion")) + " " + str(item.get("verdict"))
+                                 + (": " + change if change else ""))
+            pending.append({
+                "id": row["id"], "audit_id": row["audit_id"], "stage": row["stage"],
+                "verdict": row["verdict"], "state": row["state"], "session_id": row["session_id"],
+                "summary": "; ".join(notes)[:1200],
+            })
+        return pending
+
+    def verdict_delivered(self, verdict_id):
+        """Mark one post-build or second-auditor verdict delivered to the builder; repeats are no-ops."""
+        row = self._row("verdicts", "id", verdict_id)
+        if row is None or row["stage"] not in ("post", "second"):
+            raise AuditError("unknown post-build verdict")
+        with self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO verdict_deliveries(verdict_id,delivered_at) VALUES(?,?)",
+                (verdict_id, _now()),
+            )
+        return {"id": verdict_id, "delivered": True}
+
     def feedback_item(self, feedback_id):
         row = self._row("feedback", "id", feedback_id)
         if row is None:
@@ -2260,6 +2297,10 @@ CREATE TABLE IF NOT EXISTS tracker_summaries (
 CREATE TABLE IF NOT EXISTS feedback_deliveries (
   occurrence_id TEXT PRIMARY KEY REFERENCES feedback_occurrences(id),
   issue_entry INTEGER NOT NULL,
+  delivered_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS verdict_deliveries (
+  verdict_id TEXT PRIMARY KEY REFERENCES verdicts(id),
   delivered_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS accuracy (

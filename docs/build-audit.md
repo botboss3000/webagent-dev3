@@ -1,6 +1,6 @@
 ---
 status: current
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls and the performance tracker
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker
 ---
 
 # Build audit pipeline
@@ -497,6 +497,24 @@ fails stays pending and is retried on the next poll.
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`).
+
+### 8.4a Post-build verdict delivery — Current
+
+Pre-build verdicts reach the builder through its build job; post-build and second-auditor
+verdicts land after that job finished. `pending` therefore also returns `verdicts`
+(`pending_verdicts`): every `post` or `second` verdict not yet in table
+`verdict_deliveries`, with its id, audit id, stage, verdict, audit state, builder
+`session_id`, the owner's `user_id` (from the task's work item) and a short `summary` of
+the findings that are not `met`. The app watcher (`audit_watch.rs` `deliver_verdict`)
+sends one message into the builder chat as its owner, with client message id
+`audit-verdict-<verdict id>` so a retry never posts twice, naming the verdict and, for
+`revise`, `ask` or `stop`, what to do next; it then calls the administrator action
+`verdict_delivered`, which marks the verdict delivered (repeats are no-ops). A delivery
+that fails stays pending and is retried on the next poll; verdicts recorded before this
+shipped are delivered from the same backlog.
+
+Tests: `tests/test_build_audit_wiring.py` (`pending` verdicts and `verdict_delivered`),
+`audit_watch.rs` (`a_post_build_verdict_note_names_the_verdict_and_next_step`).
 
 ### 8.5 Live run — Current
 
