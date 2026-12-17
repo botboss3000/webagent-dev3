@@ -500,16 +500,25 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     event.stopPropagation();
     requestTouchVibration(event);
     const keyed = event.detail === 0;
-    const found = (keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device};
+    const found = wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
     const at = keyed ? (found.element || event.target).getBoundingClientRect() : {left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY};
     popover.open(found, at);
   }, {capture: true});
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType !== 'mouse') return;
     if (board.contains(event.target)) { hover.hidden = true; return; }
-    const found = partAt(canvas, event.clientX, event.clientY, event.target);
+    const found = wholeFirst(partAt(canvas, event.clientX, event.clientY, event.target));
     outline(hover, found?.element);
   });
+  // The footer and the header are full of controls, so the first press anywhere in one picks it
+  // whole; once it or something in it is picked, presses in it pick the control under them.
+  function wholeFirst(found) {
+    const bar = found?.element?.closest?.('footer.composer, .chat-panel-head');
+    if (!bar) return found;
+    const now = popover.current?.element;
+    if (now && bar.contains(now)) return found;
+    return {part: bar.matches('footer.composer') ? 'composer' : 'header', sub: '', element: bar};
+  }
   canvas.addEventListener('pointerleave', () => { hover.hidden = true; });
   function outline(box, element) {
     if (!element || !canvas.contains(element)) { box.hidden = true; return; }

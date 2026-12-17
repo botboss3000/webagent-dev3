@@ -137,6 +137,22 @@ try{
   await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await pop.waitFor();
   assert.equal(await pop.getAttribute('data-part'),'composer');
   await page.keyboard.press('Escape');await wait(320);
+  // The first press on a control in the footer or header picks the whole bar; the next picks the control.
+  const send=page.locator('.cd-host footer.composer [data-composer-control="send"]').first();
+  const sendBox=await send.boundingBox();
+  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);await pop.waitFor();await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'composer','the first press picks the whole footer');
+  // (A phone's sheet can sit over the stubbed footer here, so the second press goes to the control itself.)
+  await send.dispatchEvent('click');await wait(300);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control','the second press picks the control');
+  await page.keyboard.press('Escape');await wait(320);
+  const headControl=page.locator('.cd-host .chat-panel-head [data-chat-control]').first();
+  await headControl.scrollIntoViewIfNeeded();const headBox=await headControl.boundingBox();
+  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);await pop.waitFor();await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'header','the first press picks the whole header');
+  await headControl.dispatchEvent('click');await wait(300);
+  assert.equal(await pop.getAttribute('data-part'),'header-control','the second press picks the header control');
+  await page.keyboard.press('Escape');await wait(320);
 
   // A recipe lays its look over the draft.
   await page.locator('.cd-recipe[data-look="night"]').click();await wait(150);

@@ -530,8 +530,11 @@ Every change redraws the sample at once, before Save.
   validator's schema. Every key any template or look sets is an option too, so a part can be
   built from nothing to the level of any template. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
-  Surface padding takes one number or two (top and bottom, sides); margin one or four. Pressing
-  the message box or the header picks it whole (`footer.composer`, `.chat-panel-head`).
+  Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
+  press anywhere in the message box or the header, a control in it included, picks it whole
+  (`footer.composer`, `.chat-panel-head`); while it or something in it is picked, a press in it
+  picks the control (or field, chips or panel) under the press. The mouse-hover outline follows
+  the same rule.
 - **Design and Content** (the message box and the header): their pop-up has a Design | Content
   switch under its title. **Design** shows their look options (surface, bar shape, divider,
   motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
