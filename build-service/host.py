@@ -8632,6 +8632,15 @@ class Broker:
             return blob, False
         return blob, True
 
+    def _parked_views(self):
+        """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
+        return [{"job_id": job["job_id"], "task_id": job.get("task_id"), "summary": job.get("summary"),
+                 "parked_at": job.get("parked_at"), "park_expires_at": job.get("park_expires_at"),
+                 "extendable": job.get("park_expires_at", 0) < job.get("parked_at", 0) + PARK_MAX_SECONDS,
+                 "reason": str((job.get("audit_gate") or {}).get("reason", ""))[:200]}
+                for job in sorted(self.jobs.values(), key=lambda job: job.get("parked_at", 0))
+                if job.get("status") == "parked"]
+
     def _extend_park(self, args, trusted, workspace):
         """Give a parked release five more minutes before it expires, within the longest parking allowed."""
         if set(args) != {"job_id"} or not isinstance(args["job_id"], str):
@@ -9065,7 +9074,7 @@ class Broker:
                 value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                         "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                         "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
-                        "queue_hold": self._queue_hold(serving=True),
+                        "queue_hold": self._queue_hold(serving=True), "parked": self._parked_views(), "now": time.time(),
                         "containers": containers, "synchronization": self._sync_report(live, live, ()),
                         "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot()}
                 self._dashboard_cache = (time.monotonic(), value)
@@ -9501,7 +9510,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:

@@ -16,6 +16,7 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/{job_id}/result", get(result))
         .route("/admin/builds/{job_id}/cancel", post(cancel))
         .route("/admin/builds/{job_id}/reconcile", post(reconcile))
+        .route("/admin/builds/{job_id}/extend-park", post(extend_park))
         .route("/admin/builds/tasks/{task_id}/control", post(task_control))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
         .route("/admin/production", get(production))
@@ -62,6 +63,11 @@ pub(crate) async fn reconcile(
     Ok(Json(
         dashboard::reconcile(&Host(&app), &job_id, &request).await?,
     ))
+}
+
+/// The Builds page's +5 min on a parked release.
+pub(crate) async fn extend_park(State(app): State<App>, Path(job_id): Path<String>) -> Api {
+    Ok(Json(dashboard::extend_park(&Host(&app), &job_id).await?))
 }
 
 pub(crate) async fn task_control(
@@ -189,6 +195,38 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
+    }
+
+    /// The +5 min on a parked release needs a sign-in and the CSRF token before any broker call.
+    #[tokio::test]
+    async fn extend_park_route_requires_auth_and_csrf() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let token = uuid();
+        let auth_key = format!("auth:{}", digest(&json!(token)));
+        app.store
+            .put(
+                &auth_key,
+                &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
+            )
+            .await
+            .unwrap();
+        let path = format!("/api/v3/admin/builds/{}/extend-park", uuid());
+        let request = |cookie: bool, csrf: &str| {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri(&path)
+                .header("x-csrf-token", csrf);
+            if cookie {
+                builder = builder.header("cookie", format!("v3_session={token}"));
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let status = |request: Request<Body>| {
+            let app = app.clone();
+            async move { crate::api::router(app).oneshot(request).await.unwrap().status() }
+        };
+        assert_eq!(status(request(false, "expected")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(request(true, "wrong")).await, StatusCode::FORBIDDEN);
     }
 
     /// The Builds page's task read needs an administrator sign-in: an anonymous read is

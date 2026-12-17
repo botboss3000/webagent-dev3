@@ -90,6 +90,35 @@ class FinishArgumentTests(unittest.TestCase):
             outcome = error
         self.assertNotIn("unsupported build_work argument", str(outcome))
 
+    def test_work_request_with_requests_and_part_gets_past_the_work_argument_check(self):
+        arguments = {"action": "finish", "task_id": "no-such-task", "expected_inputs_sha256": "0" * 64,
+                     "requests": ["u1"], "part": "R3 of 3"}
+        try:
+            outcome = self.broker.handle({"name": "v3_build_work", "arguments": arguments, "trusted": self.trusted,
+                                          "workspace": self.trusted["session_id"]})
+        except Exception as error:
+            outcome = error
+        self.assertNotIn("unsupported work argument", str(outcome))
+
+
+class ParkedViewTests(unittest.TestCase):
+    """The Builds page lists parked releases, oldest first, and says when +5 min is used up."""
+    def test_parked_releases_are_listed_with_their_deadline_and_extension_room(self):
+        from types import SimpleNamespace
+        host = fixtures.host
+        fake = SimpleNamespace(jobs={
+            "a": {"job_id": "a", "status": "parked", "parked_at": 100, "park_expires_at": 1000,
+                  "audit_gate": {"reason": "auditor working"}},
+            "b": {"job_id": "b", "status": "parked", "parked_at": 50,
+                  "park_expires_at": 50 + host.PARK_MAX_SECONDS},
+            "c": {"job_id": "c", "status": "queued"}})
+        views = host.Broker._parked_views(fake)
+        self.assertEqual([view["job_id"] for view in views], ["b", "a"])
+        self.assertFalse(views[0]["extendable"])
+        self.assertTrue(views[1]["extendable"])
+        self.assertEqual(views[1]["reason"], "auditor working")
+        self.assertEqual(views[1]["park_expires_at"], 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
