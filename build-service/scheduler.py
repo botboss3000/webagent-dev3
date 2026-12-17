@@ -779,12 +779,13 @@ class Scheduler:
             except ValueError:continue
             if value["state"]!="orphaned"or not value["scopes"]:
                 if value["state"]in {"owned","validating","complete","abandoned","waiting"}and(item.get("orphan_notice")or item.get("orphan_release")):
-                    item.pop("orphan_notice",None);item.pop("orphan_release",None);self.broker._save_work()
+                    item.pop("orphan_notice",None);item.pop("orphan_release",None);item.pop("builder_state",None);self.broker._save_work()
                 continue
             if item.get("orphan_release"):continue
             if self.board_owner(item).get("owner_kind")!="app":continue
             jobs=self.task_jobs(item)
-            if any(j.get("status")in {"queued","running","needs_decision","uncertain","interrupted"}and not unstarted_interruption(j)for j in jobs):continue
+            # A parked release keeps its claims until its own park deadline decides it.
+            if any(j.get("status")in {"queued","running","parked","needs_decision","uncertain","interrupted"}and not unstarted_interruption(j)for j in jobs):continue
             last_end=max([j.get("finished_at")or j.get("created_at")or 0 for j in jobs]or[0])
             scopes=sorted(value["scopes"])
             notice=item.get("orphan_notice")
@@ -801,7 +802,12 @@ class Scheduler:
             row=next((n for n in history.get("notes",[])if n.get("text")==notice["text"]and not n.get("archived_at")),None)
             if row is None:continue
             outcome=row.get("outcome");delivered=row.get("delivered_at")
-            if outcome in {"stopped","inactive","gone"}:ready=True;why=outcome
+            # A deleted or archived builder chat parks the task for good at once; a stopped or inactive one leaves it
+            # unattended after park_after_minutes. Both free every claim and keep the task's files and build.
+            state=None
+            if outcome in {"gone","archived","deleted"}:ready=True;why="builder chat "+outcome;state="permanently_parked"
+            elif outcome in {"stopped","inactive"}:
+                ready=now-max(delivered or now,last_end)>=self.failure_grace;why="builder chat "+outcome+" for park_after_minutes";state="unattended"
             elif outcome=="delivered"and delivered:
                 ready=now-max(delivered,last_end)>=self.ORPHAN_GRACE;why="no answer within 5 minutes of delivery"
             else:continue
@@ -815,13 +821,14 @@ class Scheduler:
                 for requested in ov["requested"]:
                     for scope in scopes:
                         if ownership.scope_overlap(requested,scope):contested.add(scope)
-            released=sorted(contested)
+            released=scopes if state else sorted(contested)
             if not released:continue
             reason=("Orphaned owner unreachable ("+why+"): released contested claims "+", ".join(released[:6]))[:500]
             token="orphan-"+hashlib.sha256(ownership.canonical([item["key"],value["revision"],released,why]).encode()).hexdigest()[:48]
             try:self.store.release_scopes(value["id"],value["owner"],value["revision"],value["epoch"],released,reason,token)
             except ValueError:continue
             item["orphan_release"]={"by":"broker","reason":reason,"scopes":released,"at":now,"delivery":outcome,"delivered_at":delivered}
+            if state:item["builder_state"]={"state":state,"why":why,"at":now}
             self.broker._save_work()
             try:self.board.call({"action":"post","author":"broker","verified":True,"to_task":item["task_id"],
                 "text":("Automatic: claims freed from "+item["task_id"]+" because "+why+": "+", ".join(released[:6]))[:1000]})

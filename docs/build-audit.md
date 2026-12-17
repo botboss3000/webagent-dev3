@@ -48,6 +48,16 @@ A built release whose pre-build audit has not decided when it reaches the deploy
 
 A release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page panel that offers the +5 min button is Planned (release R3).
 
+### Unattended and Permanently parked tasks
+
+When an app-owned task loses its heartbeat, the broker posts a note on its board and the app reports what became of the builder chat when it delivers it (`follow_board` and `inactive_outcome` in `crates/modules/engine/src/runtime/recovery.rs`; outcomes in `Board.REPLIES`, `build-service/board_host.py`). `Scheduler.release_orphan_claims` acts on that outcome:
+
+- `deleted`, `archived` or `gone` (the chat no longer exists): the task becomes **Permanently parked** at once.
+- `stopped` or `inactive`: the task becomes **unattended** once `park_after_minutes` has passed since delivery.
+- `delivered`: as before, only claims another task waits for are freed, 5 minutes after delivery.
+
+Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page is Planned (release R3). Tests: `tests/test_builder_state.py`.
+
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
 
 ## Roles

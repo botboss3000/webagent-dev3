@@ -17,6 +17,31 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// What a board note's delivery reports for a builder chat that is not active: an archived or
+/// deleted chat parks its broker task for good, any other inactive chat leaves it unattended.
+fn inactive_outcome(status: &Value) -> &'static str {
+    match status.as_str() {
+        Some("archived") => "archived",
+        Some("deleted") => "deleted",
+        _ => "inactive",
+    }
+}
+
+#[cfg(test)]
+mod inactive_outcome_tests {
+    use super::inactive_outcome;
+    use serde_json::json;
+
+    #[test]
+    fn archived_and_deleted_chats_are_reported_by_name() {
+        assert_eq!(inactive_outcome(&json!("archived")), "archived");
+        assert_eq!(inactive_outcome(&json!("deleted")), "deleted");
+        assert_eq!(inactive_outcome(&json!("paused")), "inactive");
+        assert_eq!(inactive_outcome(&json!(null)), "inactive");
+    }
+}
+
 impl<
         S: ScopedStorage
             + ModelRecords
@@ -404,7 +429,9 @@ impl<
             let _guard = app.handles.gate.lock().await;
             let outcome = match owner {
                 None => "gone",
-                Some((_, session)) if session["status"] != "active" => "inactive",
+                Some((_, session)) if session["status"] != "active" => {
+                    inactive_outcome(&session["status"])
+                }
                 Some((view, _)) => {
                     let stop_key = format!("session_stopped:{sid}");
                     let stopped = view
