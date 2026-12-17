@@ -5,8 +5,10 @@ summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of lo
 
 # Drafts instead of claim locks (roadmap)
 
-Status: roadmap, scheduled after the 2026-12-16 releases (nested auditor chats, release
-parking, docs reviewer, issue filing nudge, auditor loop fix). Decided with the user on
+Status: roadmap, scheduled after the 2026-12-16 releases (the "Open auditor chat" link on
+audit cards, release parking, docs reviewer, issue filing nudge, auditor loop fix). Nesting
+auditor chats under the builder and per-stage verdict rows are Planned: commit 8b8d68d4 named
+them but shipped only the link (`docs/build-audit.md` section 8.3). Decided with the user on
 2026-12-16.
 Category: broker, reliability.
 Related: `docs/build-audit.md` (release parking), `build-service/README.md` (claims, queued

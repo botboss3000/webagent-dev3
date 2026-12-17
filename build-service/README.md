@@ -115,9 +115,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    with `no test reported yet`): the wording came from the message matching only Rust lines.
    The 600 s runs themselves were not reproduced: the same file through `build_work check
    python_test`, in this container, passed 143 tests in about 12 s of check time (job 256b3914),
-   and with `tests/test_engine_components.py` 183 tests in about 12 s (job 50b9b484), so the
-   limit is not too low. Their cause is unknown; if one recurs, `last test reported` names the
-   test that never finished.
+   and with `tests/test_engine_components.py` 183 tests in about 12 s (job 50b9b484). What
+   shipped for #195 is only the message and unbuffered output above; the 600 s stops are not
+   fixed: their cause is unknown and the limit is unchanged. Planned: find the cause when one
+   recurs, which `last test reported` now makes visible by naming the test that never finished.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
