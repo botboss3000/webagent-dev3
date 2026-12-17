@@ -171,7 +171,12 @@ class DraftRemergeTests(unittest.TestCase):
         self.write(released,"docs/r.md","a\nb\nc\nd\nE\n");self.write(released,"src/released_extra.rs","fn released() {}\n")
         job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md","v3/src/released_extra.rs"]
         self.broker._remerge_open_drafts(job,released,self.runner.blob)
-        self.assertNotIn("checks_carried",self.stored(open_draft))
+        # A crate change drops the Rust checks but keeps ui_test, which no crate path reaches.
+        carried=self.stored(open_draft)["checks_carried"]
+        self.assertEqual(carried["kinds"],["ui_test"])
+        current=carried["inputs_sha256"]
+        self.assertEqual(fixtures.host.checked_digests(self.stored(open_draft),current,"test"),{current})
+        self.assertIn(carried["from_inputs_sha256"],fixtures.host.checked_digests(self.stored(open_draft),current,"ui_test"))
         notes=[t for t in self.notes(open_draft)if"no longer count"in t]
         self.assertEqual(len(notes),1);self.assertIn("workspace root",notes[0]);self.assertIn("check=crate",notes[0])
 
@@ -191,6 +196,24 @@ class RemergeAffectedTests(unittest.TestCase):
             self.assertEqual(affected(["v3/crates/b/src/lib.rs"],["v3/crates/a/src/lib.rs"]),["crates/a","crates/b"])
             self.assertEqual(affected(["v3/crates/a/src/lib.rs"],["v3/crates/b/src/lib.rs"]),["crates/a","crates/b"])
             self.assertEqual(affected(["v3/build.rs"],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
+            # Only shared build files still reach every check.
+            for shared in ("v3/Cargo.toml","v3/Cargo.lock","v3/Dockerfile"):
+                self.assertEqual(affected([shared],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
+            # web/ and ui/ changes keep Rust checks and name only the UI checks.
+            self.assertEqual(affected(["v3/web/chat/chat.js"],["v3/crates/a/src/lib.rs"]),["ui"])
+            self.assertEqual(affected(["v3/ui/chat/chat.json"],["v3/src/main.rs"]),["ui"])
+            # config/ and abilities/ are no compile inputs: every check is kept.
+            self.assertEqual(affected(["v3/config/system/x.json"],["v3/crates/a/src/lib.rs"]),[])
+            self.assertEqual(affected(["v3/abilities/x/tool.json"],["v3/crates/a/src/lib.rs","v3/web/x.js"]),[])
+            # A crate change keeps UI checks: no "ui" in the result.
+            self.assertEqual(affected(["v3/crates/b/src/lib.rs"],["v3/web/x.js","v3/crates/a/src/lib.rs"]),["crates/a","crates/b"])
+
+    def test_carried_checks_count_only_for_the_kinds_kept(self):
+        digests=fixtures.host.checked_digests
+        item={"checks_carried":{"inputs_sha256":"new","from_inputs_sha256":"old","kinds":["check","test","crate","fmt","clippy"]}}
+        self.assertIn("old",digests(item,"new","test"))
+        self.assertNotIn("old",digests(item,"new","ui_test"))
+        self.assertIn("old",digests({"checks_carried":{"inputs_sha256":"new","from_inputs_sha256":"old"}},"new","ui_test"))
 
 class QueueOrderTests(unittest.TestCase):
     """Refinement 7: exclusive scopes are granted in queue order, so a later job never takes one an earlier waiting job needs."""

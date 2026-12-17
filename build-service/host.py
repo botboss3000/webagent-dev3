@@ -1943,10 +1943,12 @@ def ui_check_summary(result):
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
 
-def checked_digests(item, current):
-    """Input digests whose passing check counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over."""
+def checked_digests(item, current, kind=None):
+    """Input digests whose passing check of this kind counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over for that kind."""
     carried = item.get("checks_carried") or {}
-    origin = carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == current else None
+    kinds = carried.get("kinds")
+    origin = (carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == current
+              and (kinds is None or kind in kinds) else None)
     return {current} | ({origin} if origin else set())
 
 def ui_test_advice(jobs, task_id, digest, changed):
@@ -6669,12 +6671,28 @@ class Broker:
         except Exception:
             affected = ["(crate graph unavailable)"]
         carried = other.get("checks_carried") or {}
-        if not affected:
-            origin = carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == old else old
-            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "release_task": item["task_id"]}
+        crates = [c for c in affected if c != "ui"]
+        # Keep the check kinds the landed paths cannot reach: Rust checks when only UI files moved, ui_test when only crates did.
+        kinds = (None if not affected else ["check", "test", "crate", "fmt", "clippy"] if not crates
+                 else ["ui_test"] if "ui" not in affected else [])
+        if kinds is None or kinds:
+            same = carried.get("inputs_sha256") == old
+            origin = carried.get("from_inputs_sha256") if same else old
+            if same and carried.get("kinds") is not None:
+                kinds = [k for k in (kinds or carried["kinds"]) if k in carried["kinds"]]
+            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "release_task": item["task_id"],
+                                       **({"kinds": kinds} if kinds is not None else {})}
+            if not crates and "ui" in affected:
+                self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed UI files. Your earlier "
+                                   "Rust checks still count for finish --if-checked; run check=ui_test on the merged draft before finish.")
+            if kinds is None or "ui_test" in kinds:
+                if not crates:
+                    return
+        else:
+            other.pop("checks_carried", None)
+        if not crates:
             return
-        other.pop("checks_carried", None)
-        names = ", ".join("workspace root" if c == "." else c for c in affected[:6])
+        names = ", ".join("workspace root" if c == "." else c for c in crates[:6])
         self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed crates your draft shares or depends on ("
                            + names + "). Your earlier checks no longer count for finish --if-checked; run check=crate or check=check on the merged draft before finish.")
 
@@ -10242,7 +10260,7 @@ class Broker:
                         if check_job.get("status") != "completed":
                             refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
                                     "Wait for it or fix it, then run the check again for these inputs.")
-                        if check_job.get("inputs_sha256") not in checked_digests(item, current):
+                        if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
                             refused("the latest check ran on different inputs (" + str(check_job.get("inputs_sha256") or "none")[:12] + ").",
                                     "Run check again on these inputs, then finish --if-checked.")
                         if check_job.get("check_source") == "published" or check_job.get("probe"):

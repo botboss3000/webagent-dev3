@@ -1852,9 +1852,15 @@ the shared files. Notices go through `_draft_notice`, which skips text the task 
 received; they are information only and never pause a build.
 
 Scoped re-checks: after a clean re-merge, `_carry_checks` keeps the draft's earlier checks
-(`checks_carried`, accepted by `finish --if-checked`) when `remerge_affected` finds no
-dependency between the released and draft crates; otherwise it drops them and sends one
-notice naming the crates to `check=crate`. The broker does not run that check itself:
+(`checks_carried`, accepted by `finish --if-checked` through `checked_digests`) for every
+check kind the released paths cannot reach. `remerge_affected` names the crates whose Rust
+checks no longer count (the released and draft crates when one depends on the other), plus
+`ui` when the release changed `web/` or `ui/` files. Only shared build files (`Cargo.toml`,
+`Cargo.lock`, `build.rs`, `Dockerfile`, `.cargo/`) count as the whole workspace; `config/`,
+`abilities/`, plugins, broker files and tests reach no check, and docs never count. So a UI-only
+release keeps the Rust checks (`checks_carried.kinds`) and asks for `check=ui_test`; a crate
+release keeps `ui_test` and sends one notice naming the crates to `check=crate`; both drop
+everything. The broker does not run that check itself:
 checks need a caller's credentials, and a re-merge has none.
 
 ## Docs never claim or block

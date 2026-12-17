@@ -225,13 +225,18 @@ class Components:
             else:output.add("module:workspace")
         return sorted(output)
 
-# Crates a re-merge can affect: empty when the released and draft changes sit in crates that do not depend on each other.
+# Shared build files: a change to one can affect every check, so it still drops them all.
+SHARED_BUILD_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile"})
+# Which checks a re-merge invalidates: the crates a landed path can reach, plus "ui" when landed UI files can change UI tests.
 def remerge_affected(components,released,drafted):
-    """Name the crates whose earlier checks a re-merge invalidates; [] keeps them.
+    """Name the checks a re-merge invalidates; [] keeps them all.
 
-    Docs never count. A path outside every crate (root src/, Cargo.toml, build.rs, web/,
-    broker files) counts as the whole workspace (\".\"), which affects everything; so does every
-    path when the Cargo graph cannot be read. A side that changed only docs affects nothing."""
+    Returns crate paths (and "." for the root crate or the whole workspace) whose Rust checks
+    no longer count, plus "ui" when the release changed web/ or ui/ files, which UI tests read.
+    Docs never count. A shared build file (Cargo.toml, Cargo.lock, build.rs, Dockerfile,
+    .cargo/) counts as the whole workspace; so does every Rust path when the Cargo graph cannot
+    be read. Other paths outside every crate (web/, ui/, config/, abilities/, plugins/, broker
+    files, tests) are not Rust compile inputs and keep Rust checks."""
     released,drafted=([p for p in paths if not mergeable_doc(p.removeprefix("v3/"))]for paths in(released,drafted))
     if not released or not drafted:return []
     try:packages,edges=components.package_graph()
@@ -240,8 +245,10 @@ def remerge_affected(components,released,drafted):
         found=set()
         for raw in paths:
             path=raw.removeprefix("v3/")
-            if mergeable_doc(path):continue
-            found.add(max((p for p in packages if p!="."and(path==p or path.startswith(p+"/"))),key=len,default="."))
+            if path in SHARED_BUILD_FILES or path.startswith(".cargo/"):found.add("*");continue
+            owner=max((p for p in packages if p!="."and(path==p or path.startswith(p+"/"))),key=len,default=None)
+            if owner:found.add(owner)
+            elif path.startswith("src/")or path.startswith("crates/"):found.add("."if"."in packages else"*")
         return found
     def reach(start):
         seen=set();pending=[start]
@@ -250,10 +257,11 @@ def remerge_affected(components,released,drafted):
                 if dep not in seen:seen.add(dep);pending.append(dep)
         return seen
     hit=set()
+    if any(p.removeprefix("v3/").startswith(("web/","ui/"))for p in released):hit.add("ui")
     for landed in crates(released):
         for mine in crates(drafted):
-            if "."in(landed,mine)or landed==mine or mine in reach(landed)or landed in reach(mine):hit.update((landed,mine))
-    return sorted(hit)
+            if "*"in(landed,mine)or landed==mine or mine in reach(landed)or landed in reach(mine):hit.update((landed,mine))
+    return sorted({"."if name=="*"else name for name in hit})
 
 class Connection(sqlite3.Connection):
     """SQLite context managers commit transactions and also close their owned descriptor."""

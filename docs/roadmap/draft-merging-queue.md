@@ -117,10 +117,14 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    while its own build is queued or running: the agent reviews the effect of the other
    change during the build and, if it finds a problem, cancels or revises before deploy.
    The notice is information only; it never pauses the build.
-5. **Re-check only what can be affected.** Done, narrowed (task `scoped-rechecks-after-remerge`;
-   `_carry_checks`, `remerge_affected`): independent crates keep earlier checks; dependent
-   ones get a notice asking for `check=crate`. The broker does not run that check itself
-   (checks need a caller's credentials). Original plan: After a re-merge, if the landed changes are in
+5. **Re-check only what can be affected.** Done (tasks `scoped-rechecks-after-remerge` and
+   `scoped-recheck-by-inputs`; `_carry_checks`, `remerge_affected`, `checked_digests`): a re-merge
+   drops only the check kinds the landed paths can reach. Crate changes drop the Rust checks of
+   dependent crates and keep `ui_test`; `web/`/`ui/` changes drop only `ui_test`; `config/`,
+   `abilities/`, plugins, broker files, tests and docs drop nothing; only shared build files
+   (`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `.cargo/`) drop every check. Kept kinds
+   are stored in `checks_carried.kinds`; a notice asks for `check=crate` or `check=ui_test`. The
+   broker does not run that check itself (checks need a caller's credentials). Original plan: After a re-merge, if the landed changes are in
    crates the draft's crates do not depend on (and vice versa), the draft's earlier checks
    still count. Otherwise run a quick `cargo check` of the affected crates first, then the
    full test suite at build. Changes that merge cleanly but break together (a renamed function
