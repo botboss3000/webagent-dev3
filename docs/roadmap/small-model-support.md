@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: Roadmap - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak; docs enforcement spec linked.
+summary: Roadmap (Phase 1 in progress (parallel test); shipped tool.json definitions are now checked by a test) - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak; docs enforcement spec linked.
 ---
 
 # Small-model support and escalation (roadmap)

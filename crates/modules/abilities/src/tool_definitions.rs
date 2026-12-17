@@ -841,6 +841,16 @@ mod tests {
         assert_eq!(problems.len(), 2);
     }
 
+    /// A shipped tool.json that fails its schema fails the check, naming the file and key,
+    /// instead of the tool quietly becoming unavailable.
+    #[test]
+    fn shipped_tool_definitions_all_load() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../abilities");
+        let (all, problems) = load_all(&root);
+        assert!(problems.is_empty(), "invalid tool definitions:\n{}", problems.join("\n"));
+        assert!(all.len() > 10);
+    }
+
     #[test]
     fn default_policy_falls_to_the_next_role_down_then_the_effect() {
         let definition =
