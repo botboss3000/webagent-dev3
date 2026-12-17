@@ -5,7 +5,8 @@
 // any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
 // panels, the widget's launcher and window) opens a pop-up with every option that part has
 // (designer-model.js lists them from the app files and the server's rules). On a phone the pop-up
-// is a sheet from the bottom that a swipe on its handle moves between a low height (the sample stays
+// is the app's shared shelf (components/shelf) from the bottom edge: it slides up to open and down
+// to close, and a swipe on its handle moves it between a low height (the sample stays
 // in view above it) and a tall one, or closes. Above the sample, the chat style templates (the ones
 // Identity → Profile offers, web/pages/new-agent/templates/) each replace the whole draft in one pick.
 // Each pop-up starts with the part's templates: App look (none of this agent's own values), then
@@ -19,6 +20,7 @@
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
+import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
@@ -28,6 +30,8 @@ import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, 
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+// The app's shared slide-in shelf, which slides the phone sheet up and away.
+const SLIDE_CSS = '/web/components/shelf/shelf.css';
 const WINDOW_CSS = new URL('../../../../chat/widget/window.css', import.meta.url).href;
 const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']];
 const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your messages',
@@ -606,6 +610,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const scrim = node('div', 'cd-scrim');
     scrim.hidden = true;
     scrim.addEventListener('click', () => api.close());
+    // On a phone the pop-up is the app's shared shelf from the bottom edge: it slides up to open
+    // and down to close; between, a swipe on its handle sets how tall it stands.
+    if (!document.querySelector(`link[href^="${SLIDE_CSS}"]`)) linkCss(SLIDE_CSS);
+    const slide = createShelf({side: 'bottom', panel, home: {panel: {parent: document.body, next: null}}});
     const api = {current: null, anchor: null,
       open(found, anchor) {
         api.current = found;
@@ -615,6 +623,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         panel.hidden = false;
         scrim.hidden = true;
         place();
+        if (sheet()) slide.open();
         outline(picked, found.element);
         panel.focus({preventScroll: true});
         keepInView();
@@ -677,7 +686,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       },
       close() {
         api.current = null;
-        panel.hidden = true;
+        if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
+        else panel.hidden = true;
         scrim.hidden = true;
         picked.hidden = true;
         body.style.paddingBottom = '';
@@ -762,11 +772,15 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         const room = shelfRoom();
         const height = Math.min(sheetHeight || lowHeight(), window.innerHeight - 24 - room);
         Object.assign(panel.style, {left: '', top: '', right: '', bottom: room + 'px', height: height + 'px'});
+        panel.style.setProperty('--shelf-lift', room + 'px');
+        if (api.current && !slide.isOpen()) slide.open();
         panel.dataset.snap = sheetHeight ? 'tall' : 'low';
         // Room under the sample, so the page can scroll any part above the sheet.
         body.style.paddingBottom = height + 'px';
         return;
       }
+      // Wider than a phone it is a pop-up beside the click, not a shelf.
+      if (slide.isOpen()) slide.destroy();
       panel.style.height = '';
       body.style.paddingBottom = '';
       // Clear of the save shelf, so Save stays in reach while the options are open.

@@ -58,7 +58,7 @@ try{
   const shelf=page.locator('[data-chat-designer] .save-shelf');
   const pop=page.locator('.cd-pop');
   // The popover closes first: on a phone its sheet covers the page, as a dialog does.
-  const save=async()=>{if(await pop.isVisible()){await page.keyboard.press('Escape');await wait(100);}await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
+  const save=async()=>{if(await pop.isVisible()){await page.keyboard.press('Escape');await wait(320);}await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
   const openPart=async title=>{await page.locator('.cd-part',{hasText:title}).first().click();await pop.waitFor();};
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
@@ -80,6 +80,9 @@ try{
   await openPart('Your messages');
   assert.equal(await pop.getAttribute('data-part'),'bubble-user');
   assert.equal(await pop.evaluate(n=>n.classList.contains('is-sheet')),touch,'a sheet on a phone only');
+  // On a phone the sheet is the app's shared shelf from the bottom edge; wider, a plain pop-up.
+  if(touch)await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
+  assert.deepEqual(await pop.evaluate(n=>[n.classList.contains('shelf'),n.dataset.shelfSide||'',n.classList.contains('is-open')]),touch?[true,'bottom',true]:[false,'',false],'the phone sheet is the shared shelf');
 
   // Every option starts as one Common row; ticking Mobile splits it into two rows.
   const fill=block('bubble.user:user.surface.fill');
@@ -97,7 +100,7 @@ try{
   assert.equal(await fill.locator('.cd-row').count(),2,'the saved split shows as its own row');
   await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();await wait(150);
   assert.equal(await fill.locator('.cd-row').count(),1);
-  await page.keyboard.press('Escape');await wait(100);
+  await page.keyboard.press('Escape');await wait(320);
   assert.equal(await pop.isHidden(),true,'Escape closes the popover');
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
@@ -108,7 +111,7 @@ try{
   const box=await composer.boundingBox();
   await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await pop.waitFor();
   assert.equal(await pop.getAttribute('data-part'),'composer');
-  await page.keyboard.press('Escape');await wait(100);
+  await page.keyboard.press('Escape');await wait(320);
 
   // A recipe lays its look over the draft.
   await page.locator('.cd-recipe[data-look="night"]').click();await wait(150);
@@ -137,10 +140,11 @@ try{
    await swipe(-320);assert.equal(await pop.getAttribute('data-snap'),'tall');
    await swipe(300);assert.equal(await pop.getAttribute('data-snap'),'low');
    await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
-   await swipe(400);assert.equal(await pop.isHidden(),true,'a swipe down from low closes the sheet');
+   await swipe(400);await wait(300);assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
+   assert.equal(await pop.evaluate(n=>n.classList.contains('shelf')),false,'the shelf lets it go once it is down');
   }else{
    await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
-   await page.keyboard.press('Escape');await wait(100);
+   await page.keyboard.press('Escape');await wait(320);
   }
   assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
 

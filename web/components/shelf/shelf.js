@@ -1,18 +1,19 @@
 // Shared slide-in shelf: one panel and its backdrop sliding in from a screen edge inside a
 // container (the page, or the card currently on stage), inheriting that container's clip.
-// Left and right are implemented; top and bottom can be added through `side` and shelf.css.
+// Left, right and bottom are implemented; top can be added through `side` and shelf.css.
 
 import { addDrawer } from '../drawer-swipe/drawer-swipe.js';
 
-const SIDES = new Set(['left', 'right']);
+const SIDES = new Set(['left', 'right', 'bottom']);
 
 /**
  * Wraps `panel` (and optional `backdrop`) in the shared shelf behaviour. `side` is the edge the
- * panel comes in from (left or right). `container`, when set in `open(container)`, is the box it
+ * panel comes in from (left, right or bottom). `container`, when set in `open(container)`, is the box it
  * opens inside. `home` gives a persistent shelf's resting place (`{ panel: { parent, next },
  * backdrop: { parent, next } }`): it returns there after closing; without `home` the panel and
  * backdrop are removed after sliding out. `swipe`, when given, registers the shelf with the
- * phone edge-swipe helper using the supplied open/close/enabled callbacks.
+ * phone edge-swipe helper using the supplied open/close/enabled callbacks; that helper follows
+ * sideways swipes, so a bottom shelf leaves its up-and-down swipe to its caller.
  * Returns `{ open(container), close({ after, immediate }), destroy(), isOpen() }`.
  */
 export function createShelf({ side = 'right', panel, backdrop = null, container = null, home = null, swipe = null }) {
@@ -173,7 +174,7 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
     open = false;
   }
 
-  if (swipe) {
+  if (swipe && side !== 'bottom') {
     const { close: closeFromSwipe, ...rest } = swipe;
     removeDrawer = addDrawer({
       ...rest,

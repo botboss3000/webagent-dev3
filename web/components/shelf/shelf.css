@@ -1,7 +1,7 @@
 /* Shared slide-in shelf and its dimmed backdrop. The panel hides past its edge with a
-   transform and slides to rest when .is-open is added; the backdrop fades with it. Left and
-   right are implemented now: a top or bottom side adds its own inset and translate variable
-   here, leaving callers unchanged. */
+   transform and slides to rest when .is-open is added; the backdrop fades with it. Left, right
+   and bottom are implemented now: a top side adds its own inset and translate variable here,
+   leaving callers unchanged. */
 .shelf {
   position: fixed;
   z-index: var(--z-drawer, 41);
@@ -19,6 +19,13 @@
 .shelf[data-shelf-side="right"] {
   inset: 0 0 0 auto;
   --shelf-x: 100%;
+}
+
+/* From the bottom edge. A caller that rests it above something pinned to the bottom (a save
+   bar) sets --shelf-lift to that height, so the closed shelf still slides fully out of sight. */
+.shelf[data-shelf-side="bottom"] {
+  inset: auto 0 0 0;
+  --shelf-y: calc(100% + var(--shelf-lift, 0px));
 }
 
 .shelf.is-open {

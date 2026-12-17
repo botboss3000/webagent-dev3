@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -73,6 +73,9 @@ the same colour. On a phone, the session shelf and the sidebar drawer use one sh
 (`web/components/shelf/shelf.js` and `shelf.css`): the panel slides in from its left or right
 edge while its backdrop fades, and slides back out before the persistent sidebar returns to
 its home slot or the one-shot session shelf is removed; reduced motion keeps both immediate.
+The shelf also comes from the bottom edge (`side: 'bottom'`), which the Chat designer's phone
+sheet uses; the edge-swipe helper only follows sideways swipes, so a bottom shelf's caller handles
+its own up-and-down swipe.
 Both open inside whichever card is on stage — the content panel, or the shown agent's chat card
 — so that card's own corners, border and clip frame them; the chat card's geometry comes from
 the agent's resolved `chat-shell.json`.
@@ -537,7 +540,8 @@ Every change redraws the sample at once, before Save.
   every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
-- **Phone sheet**: the sheet opens low, above the save shelf, and the sample shrinks to fit the
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`,
+  lifted by `--shelf-lift` over the save shelf), so it slides up to open and down to close. It opens low, above the save shelf, and the sample shrinks to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
   switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
