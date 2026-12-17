@@ -471,7 +471,10 @@ owner, and `answer_card` records the owning builder's (or an administrator's) an
 and advances the audit. The app watcher delivers each card once into its builder
 session as an `audit_card` chat component; the open chat receives the raised
 `component_revision` on its session stream and reloads the snapshot. The card stays
-read-only after the answer; the builder receives only the outcome as a note with its
+read-only after the answer. When the audit snapshot's `launch_sessions` already holds the
+raising stage's auditor chat, the card data carries its `auditor_session_id` and the chat
+draws an "Open auditor chat" link (`web/chat/panels/auditor-link.js`); the id is looked up
+once, when the card is delivered. The builder receives only the outcome as a note with its
 next message and sees held criteria in the snapshot, never the auditor's wording.
 
 Tests: `tests/test_build_audit.py` (card delivery state, proceed/stop, low-tier

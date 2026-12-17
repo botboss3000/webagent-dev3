@@ -6,6 +6,7 @@
 
 import { mountChatActionPanel, createChatAction } from '../core/chat-action-panel.js';
 import { api } from '../../shell/api.js';
+import { auditorLink } from './auditor-link.js';
 import { buildReplyForm } from '../core/reply-panel.js';
 import { answeredRuns } from '../transcript/answers.js';
 import { createRecoveryDetails } from '../core/recovery-details.js';
@@ -161,6 +162,8 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     body.className = 'message-content';
     body.append(Object.assign(document.createElement('small'), { className: 'v3-audit-from', textContent: 'From the build auditor' + (typeof data.criterion === 'string' && data.criterion ? ' · criterion ' + data.criterion : '') }));
     if (typeof data.prompt === 'string' && data.prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: data.prompt }));
+    const open = auditorLink(data);
+    if (open) body.append(open);
     const choices = (Array.isArray(data.choices) ? data.choices.slice(0, 4) : []).filter((choice) => typeof choice === 'string' && choice);
     const state = spec.lifecycle?.user_state;
     const answer = spec.lifecycle?.answer || {};

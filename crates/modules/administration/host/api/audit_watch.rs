@@ -246,11 +246,22 @@ async fn deliver_card(app: &App, card: &Value) -> anyhow::Result<()> {
     let created_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    // The auditor chat for the card's stage, from the audit snapshot's launch sessions (none before the broker records it).
+    let snapshot = webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "snapshot", "audit_id": card["audit_id"]}),
+    )
+    .await
+    .ok();
+    // A failed lookup only drops the link; the card the audit waits on is still delivered.
+    let auditor_sid = snapshot
+        .as_ref()
+        .and_then(|snapshot| auditor_session(snapshot, card["stage"].as_str().unwrap_or_default()));
     let document = json!({
         "schema_version": 1, "revision": 1, "kind": "component", "id": &id,
         "session_id": &sid, "updated_by_run": "audit", "created_at": created_at,
         "after_seq": after_seq, "origin": {"run_id": null, "call_id": null},
-        "artifact": card_spec(card),
+        "artifact": card_spec(card, auditor_sid.as_deref()),
     });
     builder
         .store
@@ -349,9 +360,26 @@ fn session_id(sid: &str) -> bool {
         && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The newest auditor chat of the role that raised a card at this stage, if the broker recorded one.
+fn auditor_session(snapshot: &Value, stage: &str) -> Option<String> {
+    let role = match stage {
+        "pre" => "prebuild",
+        "post" => "postbuild",
+        _ => "second",
+    };
+    snapshot["launch_sessions"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|row| row["role"] == role)
+        .and_then(|row| row["session_id"].as_str())
+        .filter(|sid| session_id(sid))
+        .map(str::to_owned)
+}
+
 /// The chat component for one audit card: visibly from the auditor, tied to one criterion,
 /// one to four choices plus free text, and answered back through the broker.
-fn card_spec(card: &Value) -> Value {
+fn card_spec(card: &Value, auditor_sid: Option<&str>) -> Value {
     let id = card["id"].as_str().unwrap_or_default();
     let criterion = card["criterion"].as_str().unwrap_or_default();
     let choices: Vec<Value> = card["choices"]
@@ -372,7 +400,8 @@ fn card_spec(card: &Value) -> Value {
         "placement": "inline",
         "authority": "user_reply",
         "data": {"from": "auditor", "audit_id": card["audit_id"], "criterion": criterion,
-            "stage": card["stage"], "prompt": card["question"], "choices": choices},
+            "stage": card["stage"], "prompt": card["question"], "choices": choices,
+            "auditor_session_id": auditor_sid},
         "server_action": {"tool": "v3_build_audit", "action": "answer_card", "card_id": id},
         "lifecycle": {},
     })
@@ -483,7 +512,7 @@ fn model_family(model: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{card_spec, component_id, model_family, session_id, verdict_note};
+    use super::{auditor_session, card_spec, component_id, model_family, session_id, verdict_note};
     use serde_json::json;
 
     #[test]
@@ -492,7 +521,9 @@ mod tests {
             "criterion":"guide","stage":"pre",
             "question":"Maximum fix rounds reached; decide how to continue.",
             "choices":["Proceed on best guess","Stop this change"]});
-        let spec = card_spec(&card);
+        let spec = card_spec(&card, Some("aud-s"));
+        assert_eq!(spec["data"]["auditor_session_id"], "aud-s");
+        assert!(card_spec(&card, None)["data"]["auditor_session_id"].is_null());
         assert_eq!(spec["id"], "card-abc123");
         assert_eq!(spec["type"], "audit_card");
         assert_eq!(spec["authority"], "user_reply");
@@ -506,6 +537,19 @@ mod tests {
         assert_eq!(spec["server_action"]["card_id"], "card-abc123");
         assert!(component_id("card-abc123") && !component_id("bad id") && !component_id(""));
         assert!(session_id("s-1") && !session_id("s 1") && !session_id(""));
+    }
+
+    #[test]
+    fn the_card_links_the_newest_auditor_chat_of_its_stage() {
+        let snapshot = json!({"launch_sessions": [
+            {"role": "prebuild", "session_id": "old"},
+            {"role": "prebuild", "session_id": "new"},
+            {"role": "postbuild", "session_id": "post"}]});
+        assert_eq!(auditor_session(&snapshot, "pre").as_deref(), Some("new"));
+        assert_eq!(auditor_session(&snapshot, "post").as_deref(), Some("post"));
+        assert_eq!(auditor_session(&snapshot, "second"), None);
+        let bad = json!({"launch_sessions": [{"role": "prebuild", "session_id": "bad id"}]});
+        assert_eq!(auditor_session(&bad, "pre"), None);
     }
 
     #[test]
