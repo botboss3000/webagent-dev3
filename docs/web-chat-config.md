@@ -541,11 +541,16 @@ Every change redraws the sample at once, before Save.
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
 - **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`,
-  lifted by `--shelf-lift` over the save shelf), so it slides up to open and down to close. It opens low, above the save shelf, and the sample shrinks to fit the
+  lifted by `--shelf-lift` over the save shelf), so it slides up to open and down to close. It opens low, above the save shelf, and the sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
   switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
   the Theme panel, clear of the save shelf.
+- **Picked part**: the part being edited gets a soft glow that pulses and slowly turns through the
+  colours. It follows the part through the resize and any scroll; over a message it is cut at the
+  header's lower edge and the message box's upper edge, and once the sample has resized the
+  transcript scrolls so the picked message shows whole in the room between them. Reduced motion
+  keeps the glow still and the resize immediate.
 - **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
   **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
   current value; ticking a layout on a split row moves it there, unticking drops its own value,

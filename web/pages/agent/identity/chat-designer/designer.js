@@ -447,9 +447,13 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   const launcherSlot = node('div', 'cd-launcher');
   launcherSlot.dataset.designerLauncher = '';
   const hover = node('div', 'cd-outline');
+  // The picked part's glow sits in a clip box: over a message it is cut at the header's lower
+  // edge and the message box's upper edge, so it never paints over either.
+  const clip = node('div', 'cd-clip');
   const picked = node('div', 'cd-outline is-picked');
-  hover.hidden = picked.hidden = true;
-  canvas.append(device, launcherSlot, hover, picked);
+  clip.append(picked);
+  hover.hidden = clip.hidden = true;
+  canvas.append(device, launcherSlot, hover, clip);
   const parts = node('div', 'cd-parts');
   parts.setAttribute('aria-label', 'Parts of the chat');
   for (const [part, sub] of PART_LIST) {
@@ -496,6 +500,68 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     Object.assign(box.style, {left: a.left - b.left + 'px', top: a.top - b.top + 'px', width: a.width + 'px', height: a.height + 'px'});
     box.hidden = false;
   }
+  // The part of the screen where `element` can be seen: inside the transcript that is the room
+  // between the header and the message box, which both sit over it; anywhere else, the canvas.
+  function region(element) {
+    const b = canvas.getBoundingClientRect();
+    const scroller = element.closest('#chat-messages');
+    let top = b.top;
+    let bottom = b.bottom;
+    if (scroller) {
+      const s = scroller.getBoundingClientRect();
+      top = Math.max(top, s.top);
+      bottom = Math.min(bottom, s.bottom);
+      const surface = scroller.closest('.chat-surface') || scroller.parentElement;
+      for (const head of surface.querySelectorAll(':scope > .chat-panel-head')) {
+        const h = head.getBoundingClientRect();
+        if (h.height && h.bottom < bottom) top = Math.max(top, h.bottom);
+      }
+      for (const foot of surface.querySelectorAll(':scope > footer.composer')) {
+        const f = foot.getBoundingClientRect();
+        if (f.height && f.top > top) bottom = Math.min(bottom, f.top);
+      }
+    }
+    return {top, bottom, canvasTop: b.top, canvasLeft: b.left, scroller};
+  }
+  // Puts the glow on the picked part, cut to the room where that part can be seen.
+  function trace(element) {
+    if (!element || !canvas.contains(element)) { clip.hidden = true; return; }
+    const room = region(element);
+    const a = element.getBoundingClientRect();
+    Object.assign(clip.style, {top: room.top - room.canvasTop + 'px', height: Math.max(0, room.bottom - room.top) + 'px'});
+    Object.assign(picked.style, {left: a.left - room.canvasLeft + 'px', top: a.top - room.top + 'px', width: a.width + 'px', height: a.height + 'px'});
+    clip.hidden = false;
+  }
+  // While a part is picked the glow follows it each frame, through the sample's resize and any
+  // scroll inside the chat.
+  let following = 0;
+  function follow(get) {
+    cancelAnimationFrame(following);
+    const step = () => {
+      const element = get();
+      if (!element?.isConnected) { clip.hidden = true; return; }
+      trace(element);
+      following = requestAnimationFrame(step);
+    };
+    step();
+  }
+  function unfollow() {
+    cancelAnimationFrame(following);
+    clip.hidden = true;
+  }
+  // Scrolls the transcript, gently, so the picked message shows whole between header and message
+  // box (its top, if it is taller than that room).
+  function reveal(element) {
+    if (!element?.isConnected) return;
+    const room = region(element);
+    if (!room.scroller) return;
+    const a = element.getBoundingClientRect();
+    const gap = 12;
+    let delta = 0;
+    if (a.top < room.top + gap) delta = a.top - room.top - gap;
+    else if (a.bottom > room.bottom - gap) delta = Math.min(a.bottom - room.bottom + gap, a.top - room.top - gap);
+    if (Math.abs(delta) > 1) room.scroller.scrollBy({top: delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  }
 
   let savedFiles = null;
   async function loadSavedFiles() {
@@ -528,7 +594,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const windowLook = docs('widget')['chat-widget.json']?.window || {};
     device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
     await drawLauncher(docs);
-    if (popover.current?.element && !popover.current.element.isConnected) picked.hidden = true;
+    if (popover.current?.element && !popover.current.element.isConnected) clip.hidden = true;
   }
   let launcher = null;
   async function drawLauncher(docs) {
@@ -624,7 +690,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         scrim.hidden = true;
         place();
         if (sheet()) slide.open();
-        outline(picked, found.element);
+        follow(() => api.current?.element);
         panel.focus({preventScroll: true});
         keepInView();
       },
@@ -689,7 +755,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
         else panel.hidden = true;
         scrim.hidden = true;
-        picked.hidden = true;
+        unfollow();
         body.style.paddingBottom = '';
         device.style.height = '';
       },
@@ -714,7 +780,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }
     // Fits the whole sample into the room above the sheet, so every change shows as it is made.
     function keepInView() {
-      if (!sheet() || panel.hidden) return;
+      if (!sheet() || panel.hidden) { reveal(api.current?.element); return; }
       const room = window.innerHeight - panel.offsetHeight - shelfRoom();
       device.style.height = Math.max(220, room - 24) + 'px';
       let scroller = canvas.parentElement;
@@ -726,7 +792,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       if (!scroller || scroller === document.body || scroller === document.documentElement) scroller = document.scrollingElement || document.documentElement;
       const delta = device.getBoundingClientRect().top - 12;
       if (Math.abs(delta) > 2) scroller.scrollBy({top: delta, behavior: 'smooth'});
-      setTimeout(() => { if (api.current?.element?.isConnected) outline(picked, api.current.element); }, 350);
+      // Once the sample has eased to its new height, the picked message is scrolled into the room left.
+      setTimeout(() => reveal(api.current?.element), 230);
     }
     // A swipe on the handle or the title moves the sheet; letting go settles it low or tall, and a
     // swipe down from low closes it.

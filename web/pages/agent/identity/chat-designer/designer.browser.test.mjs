@@ -113,7 +113,23 @@ try{
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 
-  // A press on the sample's message box, beside its field and buttons, opens its popover.
+  // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
+  // the header and the message box, and the message is scrolled into that room.
+  assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
+  const message=page.locator('.cd-host .bubble-user').last();
+  await message.scrollIntoViewIfNeeded();await message.click();await pop.waitFor();await wait(900);
+  const glow=await page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
+   const head=document.querySelector('.cd-host .chat-panel-head').getBoundingClientRect();const foot=document.querySelector('.cd-host footer.composer').getBoundingClientRect();
+   const els=document.querySelectorAll('.cd-host .bubble-user');const m=els[els.length-1].getBoundingClientRect();
+   return {hidden:clip.hidden,animation:getComputedStyle(document.querySelector('.cd-outline.is-picked')).animationName,
+    clipTop:c.top,clipBottom:c.bottom,head:head.bottom,foot:foot.top,top:m.top,bottom:m.bottom};});
+  assert.equal(glow.hidden,false,'the picked message glows');
+  assert.equal(glow.animation,'cd-hue, cd-glow');
+  assert.ok(glow.clipTop>=glow.head-1&&glow.clipBottom<=glow.foot+1,'the glow stays off the header and message box '+JSON.stringify(glow));
+  assert.ok(glow.top>=glow.clipTop-1&&glow.bottom<=glow.clipBottom+1,'the picked message shows whole '+JSON.stringify(glow));
+  await page.keyboard.press('Escape');await wait(320);
+  assert.equal(await page.locator('.cd-clip').isHidden(),true,'closing takes the glow away');
+
   const composer=page.locator('.cd-host .composer-surface, .cd-host footer.composer').first();
   await composer.scrollIntoViewIfNeeded();
   const box=await composer.boundingBox();

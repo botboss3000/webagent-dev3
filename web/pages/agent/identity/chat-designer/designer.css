@@ -79,7 +79,7 @@
 .cd-canvas { position: relative; display: flex; justify-content: center; padding: 0; border-radius: 0;
   background: transparent; overflow: hidden; min-height: 300px; }
 .cd-device { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 680px; height: 640px; overflow: hidden;
-  border-radius: 0; background: transparent; }
+  border-radius: 0; background: transparent; transition: height .2s ease-out; }
 .cd-canvas[data-view="mobile"] .cd-device { width: 375px; max-width: 100%; height: 720px; }
 .cd-canvas[data-view="widget"] { padding: 16px 16px 92px; }
 .cd-canvas[data-view="widget"] .cd-device { width: 400px; max-width: 100%; height: 600px; border-radius: 16px;
@@ -93,7 +93,21 @@
 .cd-launcher .wa-chat-launcher { position: relative !important; inset: auto !important; z-index: auto; }
 .cd-outline { position: absolute; z-index: 20; pointer-events: none; border: 2px dashed var(--accent); border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.cd-outline.is-picked { border-style: solid; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* The picked part: a soft glow that pulses and slowly turns through the colours, a hint that its
+   colour and size can change. Its clip box keeps it off the header and the message box. */
+.cd-clip { position: absolute; left: 0; right: 0; top: 0; z-index: 20; pointer-events: none; overflow: hidden; }
+.cd-clip[hidden] { display: none; }
+.cd-outline.is-picked { border: 1.5px solid hsl(0 80% 68% / .7); background: hsl(0 80% 68% / .07);
+  box-shadow: 0 0 8px 1px hsl(0 80% 68% / .35); animation: cd-hue 6s linear infinite, cd-glow 1.8s ease-in-out infinite; }
+@keyframes cd-hue { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
+@keyframes cd-glow {
+  0%, 100% { box-shadow: 0 0 6px 1px hsl(0 80% 68% / .3); }
+  50% { box-shadow: 0 0 16px 4px hsl(0 80% 68% / .55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-device { transition: none; }
+  .cd-outline.is-picked { animation: none; }
+}
 .cd-parts { display: flex; flex-wrap: wrap; gap: 6px; }
 .cd-part { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); font: inherit; font-size: 12px;
   padding: 4px 10px; border-radius: var(--r-pill); cursor: pointer; }
