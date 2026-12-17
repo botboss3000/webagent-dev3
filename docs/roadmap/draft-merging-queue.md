@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-5 (re-merge open drafts after each release, conflict and overlap notices, scoped re-checks) and 7 (one ordered queue) are done; refinement 6 is an open decision. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
+summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-5 (re-merge open drafts after each release, conflict and overlap notices, scoped re-checks) and 7 (one ordered queue) are done; refinement 6 is decided (B: Cargo.lock merges as text). Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock merged as text, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -125,10 +125,13 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    still count. Otherwise run a quick `cargo check` of the affected crates first, then the
    full test suite at build. Changes that merge cleanly but break together (a renamed function
    and a new caller of the old name) fail in about a minute instead of after a full build.
-6. **Regenerate `Cargo.lock` on merge.** Open decision for the user; not built. A: regenerate
-   in the release job (relaxes `--locked` in the release path). B (recommended): merge
-   `Cargo.toml`/`Cargo.lock` as text like other files: `new_cargo_crates` already blocks
-   unpinned crates and `--locked` builds catch a bad merge in about a minute. Original plan:
+6. **Merge `Cargo.lock` as text.** Decided 2026-12-17: option B. `Cargo.toml` and `Cargo.lock`
+   merge with the same three-way line merge as other files (`release.candidate` /
+   `merge_lines`); nothing regenerates the lock. Overlapping lines raise `SourceConflict` like
+   any file; `new_cargo_crates` blocks unpinned crates at edit time and the build's own
+   `--locked` compile refuses a broken lock. Test:
+   `LineMergeTests.test_cargo_lock_merges_as_text_and_overlaps_conflict`. Rejected option A:
+   regenerate in the release job (would relax `--locked`). Original plan:
    `Cargo.toml` dependency sections merge as text; the
    broker then regenerates `Cargo.lock` offline from the merged manifests. Shared build files
    that still cannot merge (`build.rs`, `Dockerfile`) stay exclusive.
@@ -144,14 +147,15 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    stays as a diagnostic only.
 
 These resolve both open questions: generated files (`docs/index.md`) are regenerated, never
-merged, and `Cargo.lock` is regenerated on merge.
+merged, and `Cargo.lock` merges as text (refinement 6, option B).
 
 ## Open questions
 
 - Granularity of same-line conflict reporting for generated files: resolved by refinement 1;
   `docs/index.md` is regenerated, never merged.
 - Whether `Cargo.lock` can be regenerated on merge instead of staying exclusive: resolved by
-  refinement 6; it is regenerated on merge.
+  refinement 6; it is not regenerated but merged as text, and `--locked` builds refuse a
+  broken result.
 
 ## Where the code is
 

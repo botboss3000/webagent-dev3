@@ -80,6 +80,18 @@ class LineMergeTests(unittest.TestCase):
         # Only the conflicting line is reported: once the agent takes the live line, the draft's other edit lands.
         text=self.code(src,src.replace("b()","live()"),draft.replace("task()","live()"))
         self.assertIn("fn kept() {}\n",text);self.assertIn("fn live() {}\n",text)
+    def test_cargo_lock_merges_as_text_and_overlaps_conflict(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest;arc=lambda x:release.archive(x,validate)
+        lock="".join(f'[[package]]\nname = "c{i}"\nversion = "1.0.{i}"\n\n' for i in range(6))
+        base=release.entries(fixtures.context(),validate);mode=base["v3/Cargo.lock"][0];base["v3/Cargo.lock"]=(mode,lock.encode())
+        task=dict(base);task["v3/Cargo.lock"]=(mode,lock.replace('"1.0.0"','"1.1.0"').encode())
+        live=dict(base);live["v3/Cargo.lock"]=(mode,lock.replace('"1.0.5"','"1.1.5"').encode())
+        merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
+        text=release.entries(merged,validate)["v3/Cargo.lock"][1].decode()
+        self.assertIn('"1.1.0"',text);self.assertIn('"1.1.5"',text)
+        live["v3/Cargo.lock"]=(mode,lock.replace('"1.0.0"','"2.0.0"').encode())
+        with self.assertRaises(release.SourceConflict)as caught:release.candidate(arc(base),arc(task),arc(live),validate)
+        self.assertEqual([r["path"]for r in caught.exception.conflicts],["Cargo.lock"])
     def test_docs_index_is_never_merged_and_keeps_live(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
         base=release.entries(fixtures.context(extra={"v3/docs/index.md":"a\n","v3/docs/m.md":"m\n"}),validate);mode=base["v3/docs/index.md"][0]
