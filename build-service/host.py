@@ -2295,7 +2295,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
-                        last=re.findall(r"(?m)^test (\S+) \.\.\. ",error.log[-MAX_LOG:])
+                        # Name the last test started: Rust `test name ... ` or unittest -v `test_x (mod.Class.test_x) ... `.
+                        last=[a or b for a,b in re.findall(r"(?m)^(?:test (\S+)|test\w* \((\S+?)\)) \.\.\. ",error.log[-MAX_LOG:])]
                         hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
                               if job and job.get("operation")=="check" and job.get("check_task")=="test"
                               and not job.get("test_filter") else "")
@@ -5861,7 +5862,7 @@ class Broker:
                     return self.runner.command(["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
                         "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
                         "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
-                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
+                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
                         "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
                         "--entrypoint", "python3", image, "-B", "-m", "unittest", "-v", *names], timeout=timeout), True
                 except RuntimeError as error:

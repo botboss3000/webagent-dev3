@@ -106,6 +106,18 @@ the live checkout or containers by hand. All commands below run **on the server*
    these tests. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does.
+   Every check stops at `timeout_seconds` (default 600, at most 600) with `fixed build task
+   timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
+   test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
+   `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
+   `python_test` runs `unittest -v` with `PYTHONUNBUFFERED=1`, so each test's name reaches the
+   log as it starts. Issue #195 (four full `tests/test_admin_build.py` checks stopping at 600 s
+   with `no test reported yet`): the wording came from the message matching only Rust lines.
+   The 600 s runs themselves were not reproduced: the same file through `build_work check
+   python_test`, in this container, passed 143 tests in about 12 s of check time (job 256b3914),
+   and with `tests/test_engine_components.py` 183 tests in about 12 s (job 50b9b484), so the
+   limit is not too low. Their cause is unknown; if one recurs, `last test reported` names the
+   test that never finished.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
