@@ -1788,7 +1788,10 @@ What stays exclusive: the build slot, the execution tokens (`execution:rust-buil
 `release.candidate` merges every file both the draft and live source changed three-way on the
 task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
 overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its
-draft. A merged draft whose base moved is built and tested as the merged candidate by the
+draft. Live files (`live-files.json`) merge the same way, but their live side is the
+checkout's current bytes (`checkout=`, passed by admission, `_remerge_open_drafts` and
+`_rebase_after_ui`), since the release snapshot keeps stale bytes for files the app saves in
+place; a caller without `checkout` lets the task's bytes win. A merged draft whose base moved is built and tested as the merged candidate by the
 build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
 old base do not stand in for that build.
 

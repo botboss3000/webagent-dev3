@@ -254,6 +254,25 @@ class LiveFileTests(unittest.TestCase):
         self.assertEqual(changed,[release.LIVE_MANIFEST,"v3/ui/new.json"])
         broken=self.blob({release.LIVE_MANIFEST:self.manifest("src/main.rs"),"v3/ui/chat.json":"{}","v3/README.md":"a"})
         with self.assertRaisesRegex(ValueError,"live-files.json"):release.candidate(live,broken,live,self.validate)
+    def held(self,base_text,task_text,checkout_text,release_text=None):
+        """A live doc: release snapshot, task base and draft, and the checkout's current bytes."""
+        manifest=self.manifest("docs/r.md")
+        blob=lambda text:self.blob({self.release.LIVE_MANIFEST:manifest,"v3/docs/r.md":text,"v3/README.md":"a"})
+        return blob(base_text),blob(task_text),blob(base_text if release_text is None else release_text),blob(checkout_text)
+    def test_held_file_changed_on_different_lines_keeps_both(self):
+        base,task,live,checkout=self.held("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n","a\nb\nc\nd\nE\n")
+        merged,_=self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual(self.release.entries(merged,self.validate)["v3/docs/r.md"][1],b"A\nb\nc\nd\nE\n")
+    def test_held_file_changed_on_the_same_line_is_a_conflict(self):
+        base,task,live,checkout=self.held("a\nb\nold\nd\n","a\nb\nTASK\nd\n","a\nb\nLIVE\nd\n","a\nb\nLIVE\nd\n")
+        with self.assertRaises(self.release.SourceConflict)as caught:
+            self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("docs/r.md",["3-3"])])
+    def test_held_file_saved_in_place_before_the_task_began_takes_the_task_bytes(self):
+        # The release snapshot is stale; the checkout equals the task's base, so nothing else changed it.
+        base,task,live,checkout=self.held('{"x":1}','{"x":2}','{"x":1}',release_text="{}")
+        merged,_=self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual(self.release.entries(merged,self.validate)["v3/docs/r.md"][1],b'{"x":2}')
     def test_live_edits_are_not_checkout_drift(self):
         release=self.release
         live=self.blob({release.LIVE_MANIFEST:self.manifest("ui/chat.json"),"v3/ui/chat.json":"{}","v3/README.md":"a"})

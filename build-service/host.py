@@ -5683,7 +5683,8 @@ class Broker:
                 if resuming:
                     base = (folder / "admitted_base.tar").read_bytes()
                     task = (folder / "candidate.tar").read_bytes()
-                candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
+                candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True,
+                                                       checkout=self._checkout_live())
                 candidate, changed = self._docs_index_candidate(candidate, changed)
                 if not self._sync_job(job, live, candidate, changed):
                     continue
@@ -6593,10 +6594,19 @@ class Broker:
         except Exception:  # noqa: BLE001 - notice only; the release stands
             pass
 
+    # Read the checkout so live files merge against the bytes the app actually holds.
+    def _checkout_live(self):
+        try:
+            return self.runner.snapshot()
+        except Exception as error:
+            broker_log("checkout snapshot for live-file merge failed: " + type(error).__name__)
+            return None
+
     # Re-merge every open draft that changed a released file onto the new release, and notify on conflicts and overlaps.
     def _remerge_open_drafts(self, job, item, live):
         released = {p for p in job.get("changed_paths", []) if p.startswith("v3/") and not p.startswith("v3/data/")}
         drafts = {}
+        checkout = self._checkout_live()
         for other in list(self.work.values()):
             if other is item or other.get("status") != "open" or other.get("mode") != "isolated" or not other.get("workspace_path"):
                 continue
@@ -6611,7 +6621,7 @@ class Broker:
                 if not changed & released:
                     continue
                 try:
-                    merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True)
+                    merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout)
                 except release.SourceConflict as conflict:
                     lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
                     self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
@@ -10563,11 +10573,13 @@ class Broker:
         folder = self.state / job["job_id"]
         merged = live
         changed = set()
+        checkout = self._checkout_live()
         for part in (job, *(self.jobs[key] for key in job.get("batch_members", []))):
             part_dir = self.state / part["job_id"]
             merged, paths = release.candidate(
                 (part_dir / "base.tar").read_bytes(),
-                (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy")
+                (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy",
+                checkout=checkout)
             changed.update(paths)
         merged, indexed = self._docs_index_candidate(merged, sorted(changed))
         changed.update(indexed)

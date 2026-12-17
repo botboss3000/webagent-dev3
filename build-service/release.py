@@ -607,8 +607,14 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
-def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True):
+def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True, checkout=None):
+    """Merge a task onto live source; `checkout` (the checkout's bytes) is the live side of live files.
+
+    The release snapshot keeps stale bytes for live files the app saves in place, so without
+    `checkout` a live file takes the task's bytes; with it, a live file is three-way merged like
+    any other file and overlapping lines are a SourceConflict."""
     (base,base_inspection),(task,task_inspection),(live,_) = (_parsed_once(value,validate)for value in (base_blob,task_blob,live_blob))
+    current = _parsed_once(checkout,validate)[0] if checkout is not None else None
     # Same attested identity without holding private inspection bodies in memory.
     if base_inspection!=task_inspection:raise ValueError("read-only inspection snapshot changed")
     changed = [name for name in sorted(set(base) | set(task))
@@ -630,14 +636,15 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
         if name == "v3/docs/index.md" and live.get(name) not in (base.get(name), task.get(name)):
             # The docs index is never merged: keep live and let the broker regenerate it.
             continue
-        if name not in held and live.get(name) not in (base.get(name), task.get(name)):
+        other = live.get(name) if name not in held else current.get(name) if current is not None else task.get(name)
+        if other not in (base.get(name), task.get(name)):
             # Both sides changed the file: keep both when their lines do not overlap.
-            joined = merge_lines(base.get(name), task.get(name), live.get(name)) if merge else None
+            joined = merge_lines(base.get(name), task.get(name), other) if merge else None
             if joined is not None:
                 merged[name] = joined
                 continue
             # Report every conflict in one reply so one decision can name the whole set.
-            conflicts.append(conflict_row(name, base.get(name), task.get(name), live.get(name)))
+            conflicts.append(conflict_row(name, base.get(name), task.get(name), other))
             continue
         if name in task:
             merged[name] = task[name]
