@@ -52,7 +52,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Session creation and retry recovery](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract |
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
 | [SSD swap: broker host support snapshot](ssd-restore.md) |  | current |
-| [Task progress](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings | living |
+| [Task progress](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited and the tool-error issue reminder), on and off (the Abilities page toggle), settings | living |
 | [Tool guidance conversion roadmap](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap |
 | [Tool policy: how a tool call is decided](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living |
 | [WebAgent v3 UI journeys](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) |

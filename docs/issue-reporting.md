@@ -12,6 +12,10 @@ shared tracker, and lets administrators search, resolve, merge and curate it. En
 outlive the session that filed them, so what one session notices is visible to whoever
 fixes it and to later sessions.
 
+## Turn-end reminder
+
+At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each finished call: the tool name, a hash of its arguments and whether it failed. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. It never fires for guests or with Issue Reporting off for the agent: `run.rs` sets `issue_nudge_off` on each step from `ability_on` and the caller's role. The auditor loop fix has shipped, but auditor chats are not excluded from the reminder yet; that exclusion is planned with nested auditor chats.
+
 ## Storage
 
 All tracker records live in one SQLite database at `<state root>/db/issues.db`, next to

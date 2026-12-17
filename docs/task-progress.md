@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited), on and off (the Abilities page toggle), settings
+summary: Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited and the tool-error issue reminder), on and off (the Abilities page toggle), settings
 ---
 
 # Task progress
@@ -85,6 +85,8 @@ When a final reply publishes, the app settles the list: unfiled requests are set
 open sections whose steps are all `done` or `cancelled` (or that have none) close as done
 with the reply as their summary. A `blocked` step keeps its section open: its work is not
 done. Settling is skipped, never fatal, when it fails.
+
+The tool-error reminder runs after these checks and gives a run one nudge of its own: `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs`, called from `task_turn_end` in `crates/modules/engine/src/runtime/run.rs`, asks the agent to file the cause of a tool error or retry (see `docs/issue-reporting.md`). It is not counted in the nudges above. The auditor loop fix has shipped, but auditor chats are not excluded from it yet; that exclusion is planned with nested auditor chats.
 
 ### The turn-end check (nudges)
 

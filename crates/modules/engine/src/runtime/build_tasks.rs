@@ -235,6 +235,79 @@ pub fn draft_nudge(run: &mut Value) -> Option<String> {
     ))
 }
 
+/// The most recent tool calls the run keeps for the turn-end issue reminder.
+const TOOL_TRAIL_CAP: usize = 200;
+
+/// Records a finished tool call for the turn-end issue reminder: its name, a hash of its
+/// arguments and whether it failed or was refused. Keeps only the last `TOOL_TRAIL_CAP` calls.
+pub fn note_tool_call(run: &mut Value, tool: &str, args: &Value, result: &Value) {
+    let failed = matches!(
+        result["status"].as_str(),
+        Some("failed" | "error" | "denied" | "rejected" | "refused" | "held")
+    );
+    let mut trail = run["tool_trail"].as_array().cloned().unwrap_or_default();
+    trail.push(json!({"tool":tool,"args":args_key(args),"failed":failed}));
+    if trail.len() > TOOL_TRAIL_CAP {
+        trail.drain(..trail.len() - TOOL_TRAIL_CAP);
+    }
+    run["tool_trail"] = json!(trail);
+    if tool == "issue_write" {
+        run["issue_written"] = json!(true);
+    }
+}
+
+/// A hash of a call's arguments, so identical calls match without keeping their text.
+fn args_key(args: &Value) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    args.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The tool name of each error or retry in the run's trail, one per event: a failed or
+/// refused call, a call of a tool right after that tool failed, and a call repeated with the
+/// same arguments from its third time on.
+fn issue_events(trail: &[Value]) -> Vec<String> {
+    let mut events = Vec::new();
+    for (index, call) in trail.iter().enumerate() {
+        let repeated = trail[..index]
+            .iter()
+            .filter(|earlier| earlier["tool"] == call["tool"] && earlier["args"] == call["args"])
+            .count()
+            + 1;
+        let retried = index > 0
+            && trail[index - 1]["failed"] == true
+            && trail[index - 1]["tool"] == call["tool"];
+        if call["failed"] == true || retried || repeated >= 3 {
+            events.push(call["tool"].as_str().unwrap_or("").to_owned());
+        }
+    }
+    events
+}
+
+/// The turn-end issue reminder, once per run, when the run had a tool error or retry and made
+/// no issue_write call; never for guests or with Issue Reporting off (`issue_nudge_off`).
+pub fn issue_nudge(run: &mut Value) -> Option<String> {
+    if run["issue_nudged"] == true || run["issue_written"] == true || run["issue_nudge_off"] == true
+    {
+        return None;
+    }
+    let events = issue_events(run["tool_trail"].as_array()?);
+    if events.is_empty() {
+        return None;
+    }
+    run["issue_nudged"] = json!(true);
+    let mut names = events.clone();
+    names.sort();
+    names.dedup();
+    Some(format!(
+        "This turn had {} tool errors or retries ({}). If one had a cause worth fixing, file it \
+         with issue_write (or add an occurrence); otherwise reply 'none worth filing'.",
+        events.len(),
+        names.join(", ")
+    ))
+}
+
 /// Store a fresh broker stage snapshot on a job.
 pub fn snapshot(job: &mut Value, progress: &Value, now: u64) {
     if let Some(status) = progress["status"].as_str() {
@@ -564,6 +637,99 @@ mod tests {
             &json!({"status":"success"}),
         );
         assert!(draft_nudge(&mut run).is_none());
+    }
+
+    fn call(run: &mut Value, tool: &str, args: Value, status: &str) {
+        note_tool_call(run, tool, &args, &json!({"status":status}));
+    }
+
+    #[test]
+    fn a_failed_call_triggers_the_issue_reminder_once() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        let nudge = issue_nudge(&mut run).unwrap();
+        assert!(nudge.starts_with("This turn had 1 tool errors or retries (file_edit)."));
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn every_refusal_status_triggers_the_issue_reminder() {
+        for status in ["failed", "error", "denied", "rejected", "refused", "held"] {
+            let mut run = json!({});
+            call(&mut run, "file_edit", json!({}), status);
+            assert!(issue_nudge(&mut run).is_some(), "{status}");
+        }
+    }
+
+    #[test]
+    fn three_identical_calls_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for _ in 0..3 {
+            call(&mut run, "file_read", json!({"path":"a"}), "success");
+        }
+        assert!(issue_nudge(&mut run).unwrap().contains("(file_read)"));
+    }
+
+    #[test]
+    fn three_different_calls_do_not_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for path in ["a", "b", "c"] {
+            call(&mut run, "file_read", json!({"path":path}), "success");
+        }
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn two_identical_calls_do_not_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for _ in 0..2 {
+            call(&mut run, "file_read", json!({"path":"a"}), "success");
+        }
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn an_issue_write_call_suppresses_the_issue_reminder() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        call(
+            &mut run,
+            "issue_write",
+            json!({"action":"submit"}),
+            "success",
+        );
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn guests_and_issue_reporting_off_get_no_issue_reminder() {
+        let mut run = json!({"issue_nudge_off":true});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn the_issue_reminder_counts_events_and_names_the_tools() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "rejected");
+        call(&mut run, "file_edit", json!({"path":"a"}), "success");
+        call(&mut run, "file_read", json!({"path":"b"}), "success");
+        assert_eq!(
+            issue_nudge(&mut run).unwrap(),
+            "This turn had 2 tool errors or retries (file_edit). If one had a cause worth fixing, \
+             file it with issue_write (or add an occurrence); otherwise reply 'none worth filing'."
+        );
+    }
+
+    #[test]
+    fn the_issue_reminder_tool_trail_keeps_the_last_200_calls() {
+        let mut run = json!({});
+        for index in 0..250 {
+            call(&mut run, "file_read", json!({"n":index}), "success");
+        }
+        let trail = run["tool_trail"].as_array().unwrap();
+        assert_eq!(trail.len(), 200);
+        assert_eq!(trail[0]["args"], json!(args_key(&json!({"n":50}))));
     }
 
     #[test]
