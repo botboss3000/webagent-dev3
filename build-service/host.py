@@ -5282,11 +5282,12 @@ class Broker:
             if folder and folder in folders:
                 hits[path] = ("same_folder", None)
                 continue
-            stems = {name.rsplit("/", 1)[-1], name.rsplit("/", 1)[-1].split(".")[0]}
-            # Build-service source names nearly every app path, so its edits never count as reading one.
-            for source in (s for s in own if not s.startswith("v3/build-service/")):
+            # Only a full path or full filename counts as a reference; a bare name stem matched ordinary words.
+            needles = {name.encode(), name.rsplit("/", 1)[-1].encode()}
+            # Build-service source names nearly every app path and Markdown only mentions files, so neither counts as reading one.
+            for source in (s for s in own if not s.startswith("v3/build-service/") and not s.endswith(".md")):
                 body = task_files[source][1][:262144]
-                if any(len(stem) >= 4 and stem.encode() in body for stem in stems):
+                if any(needle in body for needle in needles):
                     hits[path] = ("referenced_by_task_edit", source.removeprefix("v3/"))
                     break
         if not hits:
@@ -6641,15 +6642,7 @@ class Broker:
                 if active:
                     # A sealed release is not rewritten; it merges again at its own turn.
                     continue
-                temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
-                for folder in (temporary, previous):
-                    if folder.exists():
-                        shutil.rmtree(folder)
-                release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
-                (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(live, tree))
-                tree.rename(previous)
-                temporary.rename(tree)
-                shutil.rmtree(previous)
+                self._swap_draft_base(tree, merged, live)
                 other["base_inputs_sha256"] = context_digest(live)[0]
                 drafts[other["task_id"]] = changed
                 self._carry_checks(other, item, released, changed, draft)
@@ -6664,6 +6657,45 @@ class Broker:
                     target = next(w for w in self.work.values() if w.get("task_id") == name)
                     self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
+
+    # Replace a draft tree with its merged files and make the live release its new base.
+    def _swap_draft_base(self, tree, merged, live):
+        temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
+        for folder in (temporary, previous):
+            if folder.exists():
+                shutil.rmtree(folder)
+        release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
+        (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(live, tree))
+        tree.rename(previous)
+        temporary.rename(tree)
+        shutil.rmtree(previous)
+
+    # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
+    def rebase_draft(self, item):
+        tree = Path(item["workspace_path"]).parent
+        try:
+            live = self._current_release_blob()
+            base = (tree / "baseline.tar").read_bytes()
+            plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
+            if plain(base) == plain(live):
+                return {"status": "current"}
+            draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=self._checkout_live())
+        except release.SourceConflict as conflict:
+            files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
+            return {"status": "conflict", "files": files[:20],
+                    "message": "Draft left on its old base: current source changed the same lines in " + ", ".join(files[:10])
+                               + ". Edit those files so they hold the current version plus your change."}
+        except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
+            return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
+        self._swap_draft_base(tree, merged, live)
+        onto = context_digest(live)[0]
+        item["base_inputs_sha256"] = onto
+        item.pop("checks_carried", None)
+        item["rebased"] = {"rebased": True, "rebased_onto": onto,
+                           "check_evidence": "stale: earlier check results ran on a different base; check again"}
+        self._save_work()
+        return {"status": "rebased", "rebased_onto": onto, "check_evidence": "stale"}
 
     def _carry_checks(self, other, item, released, changed, draft):
         """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""
@@ -10111,6 +10143,7 @@ class Broker:
                     item["ownership_epoch"] = ownership["epoch"]
                     item.pop("suspended_by", None)
                     self._save_work()
+                    rebase = self.rebase_draft(item) if item.get("workspace_path") else None
                     # Reconcile task base against current source; report conflicts but keep the draft/claims.
                     sync = None
                     folder = self.work_dir / "trees" / item["key"]
@@ -10139,7 +10172,7 @@ class Broker:
                               "generation": ownership.get("generation"),
                               "scopes": ownership.get("scopes", []), "requested": ownership.get("requested", []),
                               "workspace_path": item.get("workspace_path"), "draft_preserved": True,
-                              "base_reconciliation": sync}
+                              "base_reconciliation": sync, "rebase": rebase}
                     if warning:
                         result["warning"] = warning
                     if sync and sync.get("status") == "conflict":
@@ -10147,6 +10180,8 @@ class Broker:
                         result["message"] = "Ownership taken over and draft preserved, but the task base conflicts with current source. Re-apply the conflicted changes onto current source before check/finish, or abandon."
                     else:
                         result["message"] = "Ownership taken over. Draft, claims and workspace preserved; heartbeat renewed."
+                    if rebase and rebase.get("status") == "conflict":
+                        result["message"] += " " + rebase["message"]
                     return result
                 if action == "suspend":
                     # Free the claims and queued requests but keep the task open with its edits;

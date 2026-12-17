@@ -179,6 +179,65 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertIn(carried["from_inputs_sha256"],fixtures.host.checked_digests(self.stored(open_draft),current,"ui_test"))
         notes=[t for t in self.notes(open_draft)if"no longer count"in t]
         self.assertEqual(len(notes),1);self.assertIn("workspace root",notes[0]);self.assertIn("check=crate",notes[0])
+    def rebase(self,item):
+        from unittest import mock
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.broker.rebase_draft(self.stored(item))
+    def test_rebase_moves_an_untouched_draft_onto_current_source(self):
+        """take_over and reopen rebase a draft even when the release changed none of its files."""
+        draft=self.begin("rebase-open");released=self.begin("rebase-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.land(released,"docs/other.md")
+        self.assertFalse((Path(draft["workspace_path"])/"docs/other.md").exists())
+        result=self.rebase(draft)
+        self.assertEqual(result["status"],"rebased")
+        self.assertEqual((Path(self.stored(draft)["workspace_path"])/"docs/other.md").read_text(),"x\n")
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+        self.assertIn("stale",self.stored(draft)["rebased"]["check_evidence"])
+        self.assertEqual(self.rebase(draft)["status"],"current")
+    def test_rebase_misfit_names_the_file_and_keeps_the_draft(self):
+        draft=self.begin("rebase-misfit");released=self.begin("rebase-misfit-released")
+        self.write(draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        self.publish(released)
+        result=self.rebase(draft)
+        self.assertEqual(result["status"],"conflict");self.assertEqual(result["files"],["docs/r.md"])
+        self.assertIn("docs/r.md",result["message"])
+        self.assertEqual(self.doc(draft),"a\nOPEN\nc\nd\ne\n")
+    def take_over(self,item):
+        from unittest import mock
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.call("build_work",{"action":"take_over","task_id":item["task_id"],"reason":"fixture takeover"})
+    def reopen(self,item):
+        from unittest import mock
+        self.stored(item)["job_id"]="failed-job";value=self.broker.scheduler.store.get(item["key"])
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob),\
+                mock.patch.object(type(self.broker.scheduler),"failed_release",return_value=True):
+            return self.call("build_work",{"action":"reopen","task_id":item["task_id"],"expected_revision":value["revision"],
+                                           "expected_epoch":value["epoch"],"request_id":"reopen-"+item["task_id"]})
+    # One release per test: the fixture publication commits once per test checkout.
+    def clean_rebase(self,act):
+        draft=self.begin("act-open");released=self.begin("act-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.publish(released)
+        result=act(draft)
+        self.assertEqual(result["rebase"]["status"],"rebased")
+        self.assertEqual((Path(self.stored(draft)["workspace_path"])/"docs/other.md").read_text(),"x\n")
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+    def misfit(self,act):
+        draft=self.begin("act-misfit");released=self.begin("act-misfit-released")
+        self.write(draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        self.publish(released)
+        result=act(draft)
+        self.assertEqual(result["rebase"]["status"],"conflict");self.assertEqual(result["rebase"]["files"],["docs/r.md"])
+        self.assertEqual(self.doc(draft),"a\nOPEN\nc\nd\ne\n")
+    def test_take_over_reports_a_clean_rebase(self):
+        self.clean_rebase(self.take_over)
+    def test_reopen_reports_a_clean_rebase(self):
+        self.clean_rebase(self.reopen)
+    def test_take_over_names_a_conflicting_file_and_keeps_the_draft(self):
+        self.misfit(self.take_over)
+    def test_reopen_names_a_conflicting_file_and_keeps_the_draft(self):
+        self.misfit(self.reopen)
 
 class RemergeAffectedTests(unittest.TestCase):
     """Which crates a re-merge can affect, from the Cargo dependency graph."""

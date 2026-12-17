@@ -1237,7 +1237,9 @@ class Scheduler:
                 # reuses verified compiler artifacts when the Rust inputs are unchanged.
                 failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed)
                 item.update(status="open",ownership_epoch=current["epoch"]);self.broker._save_work()
-            return {"task_id":item["task_id"],"status":"open","failed_job_id":failed,"state":current["state"],"scopes":current["scopes"],"revision":current["revision"],"epoch":current["epoch"]}
+                # Move the reopened draft onto current source so its fix never reverts later releases.
+                rebase=self.broker.rebase_draft(item)if item.get("workspace_path")else None
+            return {"task_id":item["task_id"],"status":"open","failed_job_id":failed,"state":current["state"],"scopes":current["scopes"],"revision":current["revision"],"epoch":current["epoch"],"rebase":rebase}
         if action=="reserve":
             paths=args.get("paths")
             if not isinstance(paths,list)or not 1<=len(paths)<=128:raise ValueError("Bounded source paths required")

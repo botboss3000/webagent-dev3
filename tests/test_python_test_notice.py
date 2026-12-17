@@ -69,6 +69,18 @@ class BaseBehindTests(unittest.TestCase):
         result = self.report(task, {"v3/web/chat/chat.css": ("f", b"new")})
         self.assertIsNone(result)
 
+    def test_a_markdown_mention_does_not_count(self):
+        task = {"v3/docs/notes.md": ("f", b"see src/chat/panel.js and panel.js")}
+        self.assertIsNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
+    def test_a_bare_name_stem_does_not_count(self):
+        task = {"v3/web/a.js": ("f", b"open the panel here")}
+        self.assertIsNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
+    def test_a_full_filename_in_code_counts(self):
+        task = {"v3/web/a.js": ("f", b"import './panel.js'")}
+        self.assertIsNotNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
 
 class QueueBusyTests(unittest.TestCase):
     def test_busy_refusal_names_the_running_job_and_the_wait_call(self):

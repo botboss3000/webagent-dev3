@@ -1223,6 +1223,17 @@ in `promotion_conflict` and `synchronization`; a failed release that promoted
 nothing is shown by `status` as `promoted: false` and `unpromoted`, never
 `"synchronized"`.
 
+`take_over` and `reopen` rebase the draft onto current source (`rebase_draft` in
+`host.py`, the same merge and tree swap `_remerge_open_drafts` runs after each
+release), even when no release changed the draft's files, so a resumed fix never
+reverts later releases. Their reply carries `rebase`: `current` (already on live
+source), `rebased` (with `rebased_onto`; earlier check results are stale and the
+task's carried checks are dropped, so check again), or `conflict` with the `files`
+whose same lines changed; the draft is then left unchanged on its old base and the
+action still succeeds, so a task is never locked out. The `base_behind_release`
+warning counts a newer file as read only when a non-Markdown, non-`build-service/`
+file the task changed contains its full path or full filename.
+
 `status` accepts the task label or the 64-hex `id` it returns, and that same
 `id` (also shown by `takeover_preview` and `reservations`) is accepted as
 `task_id` by `takeover_preview`, `takeover`, `recover`, `reservations` and the
