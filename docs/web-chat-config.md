@@ -503,8 +503,9 @@ shown when the chat cannot start. The agent's overlay is untouched.
 **Agents → the agent → Identity → Chat designer** (`web/pages/agent/identity/chat-designer/`;
 `identitySection=chat-designer` opens it) edits the same `chat-config/web` overlay by pointing at
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
-files) in a Desktop, Phone or Widget frame; in the Widget frame the launcher sits under the
-window. Pressing any part of the sample, or its name in the list under it, opens that part's
+files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
+card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or its name in the list under it, opens that part's
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 

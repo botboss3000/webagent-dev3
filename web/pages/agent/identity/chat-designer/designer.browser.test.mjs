@@ -65,6 +65,16 @@ try{
 
   await page.waitForSelector('.cd-host .bubble-user',{timeout:15000});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+  // The sample is the real chat: agent Markdown renders through the chat's own message parts.
+  await page.waitForSelector('.cd-host .bubble-agent h2',{timeout:8000});
+  assert.equal(await page.locator('.cd-host .bubble-agent table').count()>0,true,'Markdown tables render');
+  assert.equal(await page.locator('.cd-host .bubble-agent pre code').count()>0,true,'Markdown code blocks render');
+  // No Preview label, and no card, frame or corners around the sample.
+  assert.equal(await page.locator('.cd-host .chat-preview-badge').count(),0,'no Preview label');
+  for(const sel of ['.cd-canvas','.cd-device']){
+   const look=await page.locator(sel).evaluate(n=>{const c=getComputedStyle(n);return [c.backgroundColor,c.borderTopLeftRadius,c.borderTopWidth];});
+   assert.deepEqual(look,['rgba(0, 0, 0, 0)','0px','0px'],sel+' is see-through and square');
+  }
 
   // The part list opens a part's popover; a phone gets a bottom sheet.
   await openPart('Your messages');

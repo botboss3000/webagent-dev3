@@ -516,7 +516,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const scroller = host.querySelector('#chat-messages');
     const top = scroller ? scroller.scrollTop : null;
     const {mountSample} = await import('../../../../chat/preview/preview.js');
-    await mountSample(host, view, {agentId, meta: meta(), docs});
+    await mountSample(host, view, {agentId, meta: meta(), docs, label: false});
     // The sample shows, but nothing in it takes the keyboard.
     for (const field of host.querySelectorAll('textarea, input')) { field.readOnly = true; field.tabIndex = -1; }
     const next = host.querySelector('#chat-messages');

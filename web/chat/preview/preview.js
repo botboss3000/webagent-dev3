@@ -50,8 +50,9 @@ function attachStyles() {
 }
 
 /** Mounts the real chat in `host` on the sample conversation, painted from `docs(profile)` (the
- *  draft's resolved chat files), with the Preview label. The widget preview uses it too. */
-export async function mountSample(host, mount, { agentId, meta = null, docs, panel = () => '' }) {
+ *  draft's resolved chat files), with the Preview label unless `label` is false (the Chat designer,
+ *  whose sample must show only the design). The widget preview uses it too. */
+export async function mountSample(host, mount, { agentId, meta = null, docs, panel = () => '', label = true }) {
   const { mountChat } = await import('../chat.js');
   const agent = previewAgent(agentId);
   for (const profile of ['desktop', 'mobile', 'widget']) seedChatConfig({ agent, profile, docs: docs(profile) });
@@ -60,6 +61,7 @@ export async function mountSample(host, mount, { agentId, meta = null, docs, pan
   attachStyles();
   await mountChat(host, mount, agent, transport(agentId, meta, panel),
     { id: PREVIEW_SESSION, agent_id: agent, title: 'Preview' }, meta);
+  if (!label) return;
   const badge = Object.assign(document.createElement('span'), { className: 'chat-preview-badge', textContent: 'Preview' });
   badge.setAttribute('role', 'status');
   host.querySelector('.chat-panel-head')?.append(badge);
