@@ -5656,6 +5656,36 @@ class Broker:
     def _maintenance_allowed(self,trusted,args):
         state=self._maintenance()
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
+    # Rebuilds a queued check's in-memory call after a broker restart, or cancels it with a reason when it cannot run.
+    def _restore_queued_check(self, job):
+        reason = None
+        try:
+            key = job.get("ownership_id") or hashlib.sha256(canonical([job["user_id"], job["workspace"], job.get("task_id")])).hexdigest()
+            item = self.work.get(key)
+            root = self.work_dir / "trees" / key
+            if job.get("cancel_request") or job.get("revoke_reason"):
+                reason = "check cancelled before it started: " + (job.get("revoke_reason") or "cancel requested")
+            elif not item or item.get("mode") != "isolated" or item.get("status") != "open" or not root.is_dir():
+                reason = "broker restarted before the check started and its task is no longer open; nothing ran"
+            else:
+                blob = release.snapshot(root, TASK_CONTEXT, context_digest)
+                if context_digest(blob)[0] != job.get("inputs_sha256"):
+                    reason = "broker restarted before the check started and the task changed since; nothing ran, run the check again"
+        except Exception as error:
+            reason = "broker restarted before the check started and it could not be rebuilt (%s); nothing ran, run the check again" % scrub(str(error), self.runner.secrets)[:200]
+        if reason:
+            job.update(status="cancelled", phase="finished", reason=reason, finished_at=time.time())
+            self._save(job)
+            return False
+        task = job["check_task"]
+        timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
+        job["revoked"] = False
+        job["lease_until"] = time.time() + (900 if task == "ui_test" else timeout) + 120
+        event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
+        self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
+        self._save(job)
+        return True
+
     def _start_next(self):
         self.scheduler.housekeeping()
         controlled=self.scheduler.mode=="enforce"
@@ -5669,6 +5699,7 @@ class Broker:
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
         for job in pending:
+            if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job):continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
@@ -8289,7 +8320,7 @@ class Broker:
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
-                "operation":"check","check_task":task,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
+                "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+(900 if task=="ui_test"else timeout)+120,"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
@@ -11431,6 +11462,9 @@ class Broker:
                 # Startup keeps a queued isolated release that has not started; revoking it
                 # here would make it fail on its first lease check after the restart.
                 if job["status"] == "queued" and job.get("isolated") and not job.get("effects_started"):
+                    continue
+                # A queued check that never started is rebuilt after the restart (_restore_queued_check).
+                if job["status"] == "queued" and job.get("operation") == "check" and scheduler_module.never_started(job):
                     continue
                 if job["status"] in ("queued", "running"):
                     job["revoked"] = True

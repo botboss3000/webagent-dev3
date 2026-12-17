@@ -1546,6 +1546,28 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         self.assertIn("makes its result stale",result["note"])
         with self.assertRaisesRegex(ValueError,"finish takes task_id and expected_inputs_sha256.*the begin summary is the release note"):
             self.call("build_work",{"action":"finish","task_id":item["task_id"],"expected_inputs_sha256":"0"*64,"summary":"x"})
+    def test_a_queued_check_lost_in_a_restart_is_rebuilt_or_cancelled_with_a_reason(self):
+        item,args=self.request()
+        with patch.object(self.broker,"_start_next"):
+            first=self.broker.jobs[self.call("build_work",args)["job_id"]]
+        self.assertEqual(first["check_timeout"],30)
+        # A restart empties check_runs; the old shutdown also revoked the job without a reason.
+        self.broker.check_runs.clear();first.update(revoked=True,lease_until=time.time()-1)
+        self.assertTrue(self.broker._restore_queued_check(first))
+        call=self.broker.check_runs[first["job_id"]]
+        self.assertIs(call[0],first);self.assertEqual((call[4],call[5],call[6]),(args["expected_inputs_sha256"],"check",30))
+        self.assertFalse(first["revoked"]);self.assertGreater(first["lease_until"],time.time());self.assertEqual(first["status"],"queued")
+        self.broker.check_runs.clear()
+        revoked={**first,"revoke_reason":"revoked: build permission changed"}
+        self.assertFalse(self.broker._restore_queued_check(revoked))
+        self.assertEqual(revoked["status"],"cancelled");self.assertIn("build permission changed",revoked["reason"])
+        (Path(item["workspace_path"])/"README.md").write_text("changed after queueing\n")
+        changed=dict(first)
+        self.assertFalse(self.broker._restore_queued_check(changed))
+        self.assertEqual(changed["status"],"cancelled");self.assertIn("task changed since",changed["reason"]);self.assertIn("finished_at",changed)
+        item["status"]="closed";closed=dict(first)
+        self.assertFalse(self.broker._restore_queued_check(closed))
+        self.assertIn("no longer open",closed["reason"]);self.assertNotIn(first["job_id"],self.broker.check_runs)
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):
@@ -3097,11 +3119,15 @@ class ObservationAuthorizationTests(MaintenanceTests):
   old=self.install_job();old.update(status="interrupted",phase="admitted",execution_observation={},
                                     reason="broker restarted; no automatic replay");self.broker._save(old)
   # A queued job that never started survives the restart (a broker install's drain); one asked to cancel does not.
-  waiting=self.install_job();waiting.update(status="queued",phase="queued",execution_observation={});self.broker._save(waiting)
+  waiting=self.install_job();waiting.update(status="queued",phase="queued",operation="build",execution_observation={});self.broker._save(waiting)
+  # A queued check whose task is gone cannot be rebuilt, so the restart ends it with a reason.
+  orphan=self.install_job();orphan.update(status="queued",phase="queued_check",check_task="check",execution_observation={});self.broker._save(orphan)
   dropped=self.install_job();dropped.update(status="queued",phase="queued",execution_observation={},cancel_request=True);self.broker._save(dropped)
   self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
   self.assertNotIn(self.broker.jobs[waiting['job_id']]['status'],('cancelled','interrupted','uncertain'))
   self.assertEqual(self.broker.jobs[dropped['job_id']]['status'],'cancelled')
+  self.assertEqual(self.broker.jobs[orphan['job_id']]['status'],'cancelled')
+  self.assertIn('no longer open',self.broker.jobs[orphan['job_id']]['reason'])
   result=self.broker.jobs[job['job_id']]
   self.assertEqual(result['status'],'cancelled')
   self.assertIn('before the job started',result['reason'])

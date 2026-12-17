@@ -124,7 +124,11 @@ the live checkout or containers by hand. All commands below run **on the server*
    task tree and always restarts the service; the app keeps running), then preflight again.
    The Host Admin `broker_install` waits after its drain for running jobs and production releases to end and never
    kills them; queued jobs do not hold it, and a queued job that never started stays queued across
-   the restart (one with a cancel request is cancelled). Past `scheduler.install_drain_seconds`
+   the restart (one with a cancel request is cancelled). A queued check's call lives only in
+   memory, so after the restart `_start_next` rebuilds it from the task's draft with a fresh lease
+   and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end
+   notice) when it was revoked by a permission change, its task is no longer open, or the draft
+   changed since it was queued. Past `scheduler.install_drain_seconds`
    (default 600, 1–86400) it keeps waiting and logs `broker_install_waiting` once; its result's
    `drain` block gives the wait, the jobs, the cap and `past_cap`. The health test fails only on a
    lost receipt or a changed completed, failed, cancelled or stale one.
