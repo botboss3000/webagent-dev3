@@ -90,7 +90,8 @@ role user rows with a `message_kind` of operator, agent_message, which includes 
 notices, or after_stop, and page events), and a release with no user message is refused rather than audited.
 **Request naming.** `build_work finish` takes `requests`, the task-list labels (`u7`, 1-16)
 of the user messages this task delivers, and an optional `part` (at most 200 characters)
-naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The criteria
+naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The broker
+accepts both fields at every layer a finish passes (`v3_build_work` and `unified_build`). The criteria
 are exactly the cited messages (`cited_messages`, criterion ids `request-u7`) plus a `part`
 criterion when a part is given. A label that is not one of this chat's user messages
 (operator, agent_message and after_stop messages carry no label) refuses finish with a clear
