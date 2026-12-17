@@ -1,0 +1,465 @@
+{
+ "description": "Stationery shop and web store",
+ "name": "Halftone Paper Co.",
+ "overlay": {
+  "appearance": {
+   "common": {
+    "appearance": {
+     "misc": {
+      "color": {
+       "dark": "#2a1019",
+       "light": "#ffe1ec"
+      },
+      "shape": {
+       "border": "line",
+       "border_tone": "ink",
+       "border_width_px": 2,
+       "radius_px": 2
+      }
+     },
+     "theme": {
+      "accent": {
+       "dark": "#ff3d7f",
+       "light": "#121212"
+      },
+      "font": {
+       "family": "space-grotesk"
+      }
+     }
+    }
+   }
+  },
+  "bubble.agent": {
+   "common": {
+    "agent": {
+     "edge_px": 14,
+     "max_width_pct": 86,
+     "surface": {
+      "border_style": "solid",
+      "border_tone": {
+       "dark": "#f2f2f2",
+       "light": "#121212"
+      },
+      "border_width_px": 2,
+      "fill": {
+       "dark": "#161616",
+       "light": "#ffffff"
+      },
+      "padding_px": [
+       10,
+       14
+      ],
+      "radius_px": 2,
+      "style": "flat"
+     },
+     "text": {
+      "line_height": 1.42,
+      "size_px": 15
+     }
+    },
+    "gap_px": 10
+   }
+  },
+  "bubble.user": {
+   "common": {
+    "user": {
+     "edge_px": 14,
+     "max_width_pct": 86,
+     "surface": {
+      "border_style": "solid",
+      "border_tone": {
+       "dark": "#f2f2f2",
+       "light": "#121212"
+      },
+      "border_width_px": 2,
+      "fill": {
+       "dark": "#fff066",
+       "light": "#fff066"
+      },
+      "ink": {
+       "dark": "#121212",
+       "light": "#121212"
+      },
+      "padding_px": [
+       10,
+       14
+      ],
+      "radius_px": 2,
+      "style": "flat"
+     },
+     "text": {
+      "line_height": 1.42,
+      "size_px": 15
+     }
+    }
+   }
+  },
+  "chips": {
+   "common": {
+    "chips": {
+     "surface": {
+      "fill": {
+       "dark": "#3a1f2b",
+       "light": "#ffe1ec"
+      },
+      "ink": {
+       "dark": "#ffe1ec",
+       "light": "#121212"
+      },
+      "radius_px": 2
+     },
+     "weight": 500
+    }
+   }
+  },
+  "composer": {
+   "common": {
+    "bar_shape": "docked",
+    "compact": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "divider": {
+     "inset_px": 0,
+     "surface": {
+      "border_style": "solid",
+      "border_tone": {
+       "dark": "#f5f5f5",
+       "light": "#121212"
+      },
+      "border_width_px": 2
+     }
+    },
+    "idle": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "primary": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "surface": {
+     "border_width_px": 0,
+     "elevation": 0,
+     "fill": {
+      "dark": "#2a1019",
+      "light": "#ffe1ec"
+     },
+     "margin_px": 0,
+     "padding_px": 8,
+     "style": "flat"
+    }
+   }
+  },
+  "controls": {
+   "common": {
+    "controls": {
+     "input": {
+      "field_style": "filled",
+      "surface": {
+       "fill": {
+        "dark": "#222222",
+        "light": "#f6f6f6"
+       },
+       "radius_px": 2
+      }
+     },
+     "send": {
+      "icon": "plane",
+      "surface": {
+       "fill": {
+        "dark": "#f5f5f5",
+        "light": "#121212"
+       },
+       "ink": {
+        "dark": "#121212",
+        "light": "#ffffff"
+       },
+       "radius_px": 2
+      }
+     },
+     "stop": {
+      "icon": "octagon"
+     }
+    }
+   }
+  },
+  "frame": {
+   "desktop": {
+    "surface": {
+     "border_style": "solid",
+     "border_tone": {
+      "dark": "#f2f2f2",
+      "light": "#121212"
+     },
+     "border_width_px": 2,
+     "fill": {
+      "dark": "#2a1019",
+      "light": "#ffe1ec"
+     },
+     "margin_px": [
+      16,
+      20,
+      28,
+      8
+     ],
+     "radius_px": 4,
+     "shadows": [
+      {
+       "blur_px": 0,
+       "colour": {
+        "dark": "#ff3d7f",
+        "light": "#121212"
+       },
+       "spread_px": 0,
+       "x_px": 8,
+       "y_px": 8
+      }
+     ]
+    }
+   },
+   "mobile": {
+    "surface": {
+     "border_style": "solid",
+     "border_tone": {
+      "dark": "#f2f2f2",
+      "light": "#121212"
+     },
+     "border_width_px": 2,
+     "fill": {
+      "dark": "#2a1019",
+      "light": "#ffe1ec"
+     },
+     "margin_px": [
+      0,
+      6,
+      6,
+      0
+     ],
+     "radius_px": 4,
+     "shadows": [
+      {
+       "blur_px": 0,
+       "colour": {
+        "dark": "#ff3d7f",
+        "light": "#121212"
+       },
+       "spread_px": 0,
+       "x_px": 5,
+       "y_px": 5
+      }
+     ]
+    }
+   },
+   "widget": {
+    "surface": {
+     "border_style": "solid",
+     "border_tone": {
+      "dark": "#f2f2f2",
+      "light": "#121212"
+     },
+     "border_width_px": 2,
+     "fill": {
+      "dark": "#2a1019",
+      "light": "#ffe1ec"
+     },
+     "margin_px": 0,
+     "radius_px": 4,
+     "shadows": [
+      {
+       "blur_px": 0,
+       "colour": {
+        "dark": "#ff3d7f",
+        "light": "#121212"
+       },
+       "spread_px": 0,
+       "x_px": 8,
+       "y_px": 8
+      }
+     ]
+    }
+   }
+  },
+  "header": {
+   "common": {
+    "band": {
+     "surface": {
+      "fill": {
+       "dark": "#ff3d7f",
+       "light": "#ff3d7f"
+      },
+      "ink": {
+       "dark": "#121212",
+       "light": "#121212"
+      },
+      "padding_px": 6
+     }
+    },
+    "buttons": {
+     "radius_px": 4,
+     "style": "outline"
+    },
+    "controls": {
+     "agent-avatar": {
+      "corners": "square",
+      "size_px": 32
+     },
+     "agent-name": {
+      "dot": true,
+      "subtitle": "Paper goods"
+     }
+    },
+    "divider": {
+     "inset_px": 0,
+     "surface": {
+      "border_style": "solid",
+      "border_tone": {
+       "dark": "#121212",
+       "light": "#121212"
+      },
+      "border_width_px": 2
+     }
+    },
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ],
+    "title": {
+     "letter_spacing_em": 0.04,
+     "uppercase": true,
+     "weight": 700
+    }
+   },
+   "mobile": {
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "sidebar",
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ]
+   },
+   "widget": {
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "window-grip",
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf",
+       "window-minimize",
+       "window-close"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ]
+   }
+  }
+ }
+}

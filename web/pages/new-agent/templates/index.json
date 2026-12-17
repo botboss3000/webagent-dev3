@@ -1,0 +1,40 @@
+{
+ "_about": "Chat style templates offered on the Create agent page. Each <id>.json holds a name, a description and the `overlay` written to a new agent's web chat configuration (PATCH /api/v3/agents/{id}/chat-config/web). Add a template by adding its file and a row here.",
+ "templates": [
+  {
+   "id": "basil-ember",
+   "name": "Basil & Ember",
+   "description": "Wood-fired kitchen"
+  },
+  {
+   "id": "brightwater-tutoring",
+   "name": "Brightwater Tutoring",
+   "description": "Math, reading and test prep"
+  },
+  {
+   "id": "manager-console",
+   "name": "Manager console",
+   "description": "What a manager configures"
+  },
+  {
+   "id": "halftone-paper-co",
+   "name": "Halftone Paper Co.",
+   "description": "Stationery shop and web store"
+  },
+  {
+   "id": "marlow-hair-studio",
+   "name": "Marlow Hair Studio",
+   "description": "Cuts, color and curls"
+  },
+  {
+   "id": "fernhill-animal-clinic",
+   "name": "Fernhill Animal Clinic",
+   "description": "Dogs, cats and small pets"
+  },
+  {
+   "id": "juniper-hale",
+   "name": "Juniper Hale",
+   "description": "Cellist and teacher"
+  }
+ ]
+}
