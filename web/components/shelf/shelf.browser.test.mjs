@@ -369,9 +369,15 @@ test('shared shelf slides up from the bottom edge, lifted clear of a bar pinned 
       const shelf = window.__createShelf({ side: 'bottom', panel, home: { panel: { parent: document.body, next: null } } });
       window.__shelf = shelf;
       window.__panel = panel;
+      window.__cancels = 0;
+      panel.addEventListener('transitioncancel', () => { window.__cancels += 1; });
+      // Put in the page and opened at once, as a pop-up is on its first use: the open still
+      // slides up rather than jumping, though the panel had no position before it was marked.
       document.body.append(panel);
       shelf.open();
     });
+    const midway = await page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(getComputedStyle(window.__panel).transform), 60)));
+    assert.notEqual(midway, 'none', 'a persistent bottom shelf that was hidden slides up instead of appearing at once');
     await page.waitForFunction(() => window.__shelfRuns.some((run) => run.id === 'panel-bottom' && run.property === 'transform'));
     await page.waitForFunction(() => getComputedStyle(window.__panel).transform === 'none');
     const opened = await page.evaluate(() => {
@@ -381,6 +387,7 @@ test('shared shelf slides up from the bottom edge, lifted clear of a bar pinned 
     assert.equal(opened.side, 'bottom');
     assert.ok(Math.abs(opened.bottom - (opened.height - 60)) <= 1, 'it rests above the 60 px bar');
     assert.ok(opened.left <= 1 && Math.abs(opened.right - opened.width) <= 1, 'it spans the width');
+    assert.equal(await page.evaluate(() => window.__cancels), 0, 'the opening slide is not cut short');
 
     await page.evaluate(() => { window.__after = 0; window.__shelf.close({ after: () => { window.__after += 1; } }); });
     // Midway the panel is still moving down; the closed position is fully below the screen.

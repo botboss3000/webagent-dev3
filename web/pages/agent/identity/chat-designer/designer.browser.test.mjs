@@ -80,8 +80,16 @@ try{
   await openPart('Your messages');
   assert.equal(await pop.getAttribute('data-part'),'bubble-user');
   assert.equal(await pop.evaluate(n=>n.classList.contains('is-sheet')),touch,'a sheet on a phone only');
-  // On a phone the sheet is the app's shared shelf from the bottom edge; wider, a plain pop-up.
-  if(touch)await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
+  // On a phone the sheet is the app's shared shelf from the bottom edge, sliding up as it opens;
+  // wider, a plain pop-up.
+  if(touch){
+   await page.keyboard.press('Escape');await wait(320);
+   const slid=await page.evaluate(()=>new Promise(resolve=>{const pop=document.querySelector('.cd-pop');const seen=[];
+    const tick=()=>{seen.push(pop.getBoundingClientRect().top);if(seen.length<12)requestAnimationFrame(tick);else resolve(seen);};
+    [...document.querySelectorAll('.cd-part')].find(b=>b.textContent.includes('Your messages')).click();requestAnimationFrame(tick);}));
+   assert.ok(slid[0]>slid[slid.length-1]+40,'the sheet slides up as it opens: '+slid.map(Math.round).join(' '));
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
+  }
   assert.deepEqual(await pop.evaluate(n=>[n.classList.contains('shelf'),n.dataset.shelfSide||'',n.classList.contains('is-open')]),touch?[true,'bottom',true]:[false,'',false],'the phone sheet is the shared shelf');
 
   // Every option starts as one Common row; ticking Mobile splits it into two rows.

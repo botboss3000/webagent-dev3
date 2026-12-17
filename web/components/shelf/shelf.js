@@ -82,13 +82,18 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
       return;
     }
     // Mark, place and let the browser compute the closed position before opening, so moving the
-    // panel into a new container cannot skip the transform transition.
+    // panel into a new container cannot skip the transform transition. That first position is
+    // taken with transitions off: a persistent panel just marked, or one that was hidden until
+    // now, would otherwise start sliding toward closed and the open would cancel into a jump.
     mark(true);
     panel.classList.remove('is-closing', 'is-open');
     backdrop?.classList.remove('is-closing', 'is-open');
     place(target);
+    const held = [panel, backdrop].filter(Boolean).map((node) => [node, node.style.transition]);
+    for (const [node] of held) node.style.transition = 'none';
     panel.getBoundingClientRect();
     backdrop?.getBoundingClientRect();
+    for (const [node, value] of held) node.style.transition = value;
     panel.classList.add('is-open');
     backdrop?.classList.add('is-open');
     open = true;
