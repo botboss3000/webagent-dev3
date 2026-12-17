@@ -115,12 +115,19 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    while its own build is queued or running: the agent reviews the effect of the other
    change during the build and, if it finds a problem, cancels or revises before deploy.
    The notice is information only; it never pauses the build.
-5. **Re-check only what can be affected.** After a re-merge, if the landed changes are in
+5. **Re-check only what can be affected.** Done, narrowed (task `scoped-rechecks-after-remerge`;
+   `_carry_checks`, `remerge_affected`): independent crates keep earlier checks; dependent
+   ones get a notice asking for `check=crate`. The broker does not run that check itself
+   (checks need a caller's credentials). Original plan: After a re-merge, if the landed changes are in
    crates the draft's crates do not depend on (and vice versa), the draft's earlier checks
    still count. Otherwise run a quick `cargo check` of the affected crates first, then the
    full test suite at build. Changes that merge cleanly but break together (a renamed function
    and a new caller of the old name) fail in about a minute instead of after a full build.
-6. **Regenerate `Cargo.lock` on merge.** `Cargo.toml` dependency sections merge as text; the
+6. **Regenerate `Cargo.lock` on merge.** Open decision for the user; not built. A: regenerate
+   in the release job (relaxes `--locked` in the release path). B (recommended): merge
+   `Cargo.toml`/`Cargo.lock` as text like other files: `new_cargo_crates` already blocks
+   unpinned crates and `--locked` builds catch a bad merge in about a minute. Original plan:
+   `Cargo.toml` dependency sections merge as text; the
    broker then regenerates `Cargo.lock` offline from the merged manifests. Shared build files
    that still cannot merge (`build.rs`, `Dockerfile`) stay exclusive.
 7. **One ordered queue instead of loop breaking.** With file claims advisory, the only

@@ -225,6 +225,36 @@ class Components:
             else:output.add("module:workspace")
         return sorted(output)
 
+# Crates a re-merge can affect: empty when the released and draft changes sit in crates that do not depend on each other.
+def remerge_affected(components,released,drafted):
+    """Name the crates whose earlier checks a re-merge invalidates; [] keeps them.
+
+    Docs never count. A path outside every crate (root src/, Cargo.toml, build.rs, web/,
+    broker files) counts as the whole workspace (\".\"), which affects everything; so does every
+    path when the Cargo graph cannot be read. A side that changed only docs affects nothing."""
+    released,drafted=([p for p in paths if not mergeable_doc(p.removeprefix("v3/"))]for paths in(released,drafted))
+    if not released or not drafted:return []
+    try:packages,edges=components.package_graph()
+    except (ValueError,OSError,UnicodeError,tarfile.TarError,TypeError,AttributeError,tomllib.TOMLDecodeError):packages,edges={},{}
+    def crates(paths):
+        found=set()
+        for raw in paths:
+            path=raw.removeprefix("v3/")
+            if mergeable_doc(path):continue
+            found.add(max((p for p in packages if p!="."and(path==p or path.startswith(p+"/"))),key=len,default="."))
+        return found
+    def reach(start):
+        seen=set();pending=[start]
+        while pending:
+            for dep in edges.get(pending.pop(),()):
+                if dep not in seen:seen.add(dep);pending.append(dep)
+        return seen
+    hit=set()
+    for landed in crates(released):
+        for mine in crates(drafted):
+            if "."in(landed,mine)or landed==mine or mine in reach(landed)or landed in reach(mine):hit.update((landed,mine))
+    return sorted(hit)
+
 class Connection(sqlite3.Connection):
     """SQLite context managers commit transactions and also close their owned descriptor."""
     def __exit__(self,*args):

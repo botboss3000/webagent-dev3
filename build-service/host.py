@@ -1943,6 +1943,12 @@ def ui_check_summary(result):
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
 
+def checked_digests(item, current):
+    """Input digests whose passing check counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over."""
+    carried = item.get("checks_carried") or {}
+    origin = carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == current else None
+    return {current} | ({origin} if origin else set())
+
 def ui_test_advice(jobs, task_id, digest, changed):
     """Advice for a finish that changes web/ files with no full passing ui_test check on its digest."""
     if not any(path.startswith(WEB_SOURCE_PREFIX) for path in changed):return None
@@ -6624,6 +6630,7 @@ class Broker:
                 shutil.rmtree(previous)
                 other["base_inputs_sha256"] = context_digest(live)[0]
                 drafts[other["task_id"]] = changed
+                self._carry_checks(other, item, released, changed, draft)
             except Exception as error:
                 broker_log("draft re-merge failed: " + type(error).__name__)
         self._save_work()
@@ -6635,6 +6642,25 @@ class Broker:
                     target = next(w for w in self.work.values() if w.get("task_id") == name)
                     self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
+
+    def _carry_checks(self, other, item, released, changed, draft):
+        """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""
+        old = context_digest(draft)[0]
+        new = context_digest(release.snapshot(Path(other["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
+        try:
+            affected = scheduler_module.ownership.remerge_affected(
+                scheduler_module.ownership.Components(other["workspace_path"]), released, changed)
+        except Exception:
+            affected = ["(crate graph unavailable)"]
+        carried = other.get("checks_carried") or {}
+        if not affected:
+            origin = carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == old else old
+            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "release_task": item["task_id"]}
+            return
+        other.pop("checks_carried", None)
+        names = ", ".join("workspace root" if c == "." else c for c in affected[:6])
+        self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed crates your draft shares or depends on ("
+                           + names + "). Your earlier checks no longer count for finish --if-checked; run check=crate or check=check on the merged draft before finish.")
 
     def _closes_itself(self, job):
         """A rebuild or a finished release is committed and closed by the broker on success, for every caller."""
@@ -10156,7 +10182,7 @@ class Broker:
                         if check_job.get("status") != "completed":
                             refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
                                     "Wait for it or fix it, then run the check again for these inputs.")
-                        if check_job.get("inputs_sha256") != current:
+                        if check_job.get("inputs_sha256") not in checked_digests(item, current):
                             refused("the latest check ran on different inputs (" + str(check_job.get("inputs_sha256") or "none")[:12] + ").",
                                     "Run check again on these inputs, then finish --if-checked.")
                         if check_job.get("check_source") == "published" or check_job.get("probe"):
@@ -10174,7 +10200,7 @@ class Broker:
                         else:
                             refused(str(task_kind or "this") + " check is not full suite evidence.", "Run check=test or a full check=ui_test, then finish --if-checked.")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
-                                          "status": "passed", "inputs_sha256": current,
+                                          "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)

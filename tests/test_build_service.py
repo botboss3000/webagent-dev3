@@ -136,6 +136,49 @@ class DraftRemergeTests(unittest.TestCase):
         self.land(other,"docs/other.md")
         self.assertTrue(any("overlap-second also changes docs/r.md"in t for t in self.notes(first)))
         self.assertTrue(any("overlap-first also changes docs/r.md"in t for t in self.notes(second)))
+    def digest(self,item):
+        host=fixtures.host
+        return host.context_digest(host.release.snapshot(Path(item["workspace_path"]).parent,host.TASK_CONTEXT,host.context_digest))[0]
+    def stored(self,item):
+        return next(w for w in self.broker.work.values()if w.get("task_id")==item["task_id"])
+    def test_independent_remerge_keeps_earlier_checks_for_finish(self):
+        open_draft=self.begin("carry-open");released=self.begin("carry-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        before=self.digest(open_draft)
+        self.land(released,"docs/r.md")
+        after=self.digest(open_draft);item=self.stored(open_draft)
+        self.assertNotEqual(before,after)
+        self.assertEqual(item["checks_carried"]["from_inputs_sha256"],before)
+        # finish --if-checked accepts a check on the pre-merge inputs, and only for the merged inputs.
+        self.assertEqual(fixtures.host.checked_digests(item,after),{after,before})
+        self.assertEqual(fixtures.host.checked_digests(item,"f"*64),{"f"*64})
+        self.assertFalse(any("no longer count"in t for t in self.notes(open_draft)))
+    def test_dependent_remerge_drops_earlier_checks_and_names_the_crates(self):
+        open_draft=self.begin("recheck-open");released=self.begin("recheck-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(open_draft,"src/open_extra.rs","fn open() {}\n")
+        self.write(released,"docs/r.md","a\nb\nc\nd\nE\n");self.write(released,"src/released_extra.rs","fn released() {}\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md","v3/src/released_extra.rs"]
+        self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertNotIn("checks_carried",self.stored(open_draft))
+        notes=[t for t in self.notes(open_draft)if"no longer count"in t]
+        self.assertEqual(len(notes),1);self.assertIn("workspace root",notes[0]);self.assertIn("check=crate",notes[0])
+
+class RemergeAffectedTests(unittest.TestCase):
+    """Which crates a re-merge can affect, from the Cargo dependency graph."""
+    def test_independent_crates_keep_checks_and_dependent_ones_are_named(self):
+        ownership=fixtures.host.scheduler_module.ownership
+        with tempfile.TemporaryDirectory()as temp:
+            root=Path(temp)/"v3"
+            files={"Cargo.toml":'[workspace]\nmembers = ["crates/*"]\n',
+                   "crates/a/Cargo.toml":'[package]\nname = "a"\n[dependencies]\nb = { path = "../b" }\n',
+                   "crates/b/Cargo.toml":'[package]\nname = "b"\n',"crates/c/Cargo.toml":'[package]\nname = "c"\n'}
+            for name,text in files.items():
+                (root/name).parent.mkdir(parents=True,exist_ok=True);(root/name).write_text(text)
+            affected=lambda landed,mine:ownership.remerge_affected(ownership.Components(root),landed,mine)
+            self.assertEqual(affected(["v3/crates/c/src/lib.rs","v3/docs/x.md"],["v3/crates/a/src/lib.rs","v3/docs/x.md"]),[])
+            self.assertEqual(affected(["v3/crates/b/src/lib.rs"],["v3/crates/a/src/lib.rs"]),["crates/a","crates/b"])
+            self.assertEqual(affected(["v3/crates/a/src/lib.rs"],["v3/crates/b/src/lib.rs"]),["crates/a","crates/b"])
+            self.assertEqual(affected(["v3/build.rs"],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
 
 class LiveFileTests(unittest.TestCase):
     def setUp(self):

@@ -1805,6 +1805,12 @@ of open drafts that change the same file each get one overlap notice naming the 
 the shared files. Notices go through `_draft_notice`, which skips text the task already
 received; they are information only and never pause a build.
 
+Scoped re-checks: after a clean re-merge, `_carry_checks` keeps the draft's earlier checks
+(`checks_carried`, accepted by `finish --if-checked`) when `remerge_affected` finds no
+dependency between the released and draft crates; otherwise it drops them and sends one
+notice naming the crates to `check=crate`. The broker does not run that check itself:
+checks need a caller's credentials, and a re-merge has none.
+
 ## Docs never claim or block
 
 Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except
