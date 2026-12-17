@@ -122,6 +122,12 @@ the live checkout or containers by hand. All commands below run **on the server*
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
+   The Host Admin `broker_install` waits after its drain for running jobs and production releases to end and never
+   kills them; queued jobs do not hold it, and a queued job that never started stays queued across
+   the restart (one with a cancel request is cancelled). Past `scheduler.install_drain_seconds`
+   (default 600, 1–86400) it keeps waiting and logs `broker_install_waiting` once; its result's
+   `drain` block gives the wait, the jobs, the cap and `past_cap`. The health test fails only on a
+   lost receipt or a changed completed, failed, cancelled or stale one.
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.

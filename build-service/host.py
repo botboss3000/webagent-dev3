@@ -4422,6 +4422,10 @@ class Broker:
                     self._save(latest)
         if recover:
             for job in self.jobs.values():
+                # A queued job that never started did nothing, so it stays queued across a restart
+                # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
+                if job["status"] == "queued" and not job.get("cancel_request") and scheduler_module.never_started(job):
+                    continue
                 if job["status"] in ("queued", "running") and not (
                         job.get("isolated") and job["status"] == "queued"):
                     # A restart never repeats a build or external mutation.

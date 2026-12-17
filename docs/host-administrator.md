@@ -90,7 +90,7 @@ inside a live allow window (HOSTACT-1).
 | `unit_restart` | no | best effort | only units in the host profile |
 | `container_restart` | no | best effort | only containers in the host profile |
 | `packages_upgrade` | yes | best effort | `apt-get update` + `upgrade -y`; saves `dpkg-query` package list first |
-| `broker_install` | yes | exact | supervised: drains, installs, health-tests, reverts itself on failure (BUILD-7) |
+| `broker_install` | yes | exact | supervised: drains, installs, health-tests, reverts itself on failure (BUILD-7). After the drain it waits for running jobs and production releases to end and never kills them; queued jobs do not hold it and stay queued across the restart. Past `scheduler.install_drain_seconds` in `build-service.json` (default 600) it keeps waiting and logs `broker_install_waiting` once with the jobs; the result's `drain` block (also logged as `broker_install_drained`) gives the seconds waited, the jobs, the cap and `past_cap`. The health test fails only when a receipt is lost or a completed, failed, cancelled or stale receipt changes; receipts of queued or running jobs may change |
 | `supervisor_update` | yes | exact | replaces the helper; old copy returns if the new one is silent for 30 s |
 | `files_grant`, `terminal_grant` | passphrase always | exact (revoke) | File Manager only; agents and SSH cannot request them (FILES-2); see section 3a |
 

@@ -95,6 +95,9 @@ def validate(value):
  allowed={"instance","checkout_root","service_account","source_owner","state_root","workspace_root","runtime_root","app_state_root","install_root","service_dir","app_uid","app_gid","worker_uid","worker_gid","api_container","loop_container","gate_container","bind_address","port","public_origin","worker_control","api_pids_limit","scheduler","code_index_ledger_max_bytes"}
  if set(value)-allowed:raise ValueError("Unknown installation field")
  v=dict(value)
+ # install_drain_seconds (how long broker_install waits before it logs what it waits on) is checked on its own below.
+ drain=v["scheduler"].get("install_drain_seconds",600)if isinstance(v.get("scheduler"),dict)else 600
+ if isinstance(v.get("scheduler"),dict):v["scheduler"]={k:x for k,x in v["scheduler"].items()if k!="install_drain_seconds"}
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
@@ -125,6 +128,9 @@ def validate(value):
  names=policy.get("secret_env_names",[])
  if not isinstance(names,list)or len(names)>64 or any(not isinstance(n,str)or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",n)for n in names):raise ValueError("Invalid secret environment names")
  if policy["mode"]not in {"observe","enforce"}or type(policy["orphan_after_seconds"])is not int or not 60<=policy["orphan_after_seconds"]<=86400:raise ValueError("Invalid ownership policy")
+ # Seconds a broker_install waits for running jobs before it logs what it waits on (host_helper); it keeps waiting after.
+ if type(drain)is not int or not 1<=drain<=86400:raise ValueError("Invalid install drain wait")
+ policy["install_drain_seconds"]=drain
  # How long a built release may stay parked waiting for the build audit before it expires (host._resume_parked).
  if type(policy.get("park_after_minutes",15))is not int or not 5<=policy.get("park_after_minutes",15)<=60:raise ValueError("Invalid parked-release limit")
  # How long the supervisor waits for a starting broker to answer its socket probe (install._supervisor).

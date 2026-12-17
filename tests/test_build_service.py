@@ -3037,7 +3037,12 @@ class ObservationAuthorizationTests(MaintenanceTests):
   job=self.install_job();job.update(status="running",phase="admitted",execution_observation={});self.broker._save(job)
   old=self.install_job();old.update(status="interrupted",phase="admitted",execution_observation={},
                                     reason="broker restarted; no automatic replay");self.broker._save(old)
+  # A queued job that never started survives the restart (a broker install's drain); one asked to cancel does not.
+  waiting=self.install_job();waiting.update(status="queued",phase="queued",execution_observation={});self.broker._save(waiting)
+  dropped=self.install_job();dropped.update(status="queued",phase="queued",execution_observation={},cancel_request=True);self.broker._save(dropped)
   self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
+  self.assertNotIn(self.broker.jobs[waiting['job_id']]['status'],('cancelled','interrupted','uncertain'))
+  self.assertEqual(self.broker.jobs[dropped['job_id']]['status'],'cancelled')
   result=self.broker.jobs[job['job_id']]
   self.assertEqual(result['status'],'cancelled')
   self.assertIn('before the job started',result['reason'])
