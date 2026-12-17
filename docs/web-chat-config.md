@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -530,9 +530,28 @@ Every change redraws the sample at once, before Save.
   validator's schema. Every key any template or look sets is an option too, so a part can be
   built from nothing to the level of any template. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
-  Surface padding takes one number or two (top and bottom, sides); margin one or four. Header
-  rows and the message box's idle, compact and open rows are one option each, edited as a grid of
-  three rows of Left, Centre and Right control ids.
+  Surface padding takes one number or two (top and bottom, sides); margin one or four. Pressing
+  the message box or the header picks it whole (`footer.composer`, `.chat-panel-head`).
+- **Design and Content** (the message box and the header): their pop-up has a Design | Content
+  switch under its title. **Design** shows their look options (surface, bar shape, divider,
+  motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
+  of the sample and puts its layout grid in its place (`.cd-board`), clear of the other bar:
+  for the footer the stage's `above` band, the `left` and `right` side columns, the bar's three
+  rows of Left, Centre and Right, and the `below` band (each band and side shows its filled rows
+  and one more, up to three); for the header its three rows of three cells. The pop-up picks the
+  stage (Idle, which the sample shows, Compact or Primary). Pressing a cell lists its controls in
+  order, with earlier and later, Change and Remove, then **Add a control** with every control the
+  bar can hold (a control placed elsewhere in the stage moves; the message field stays in the bar),
+  and for a band row its align and wrap, for a side column its align and fold. Pressing a placed
+  control opens that control's own options (the message field's, the progress note's, or the
+  message-box or header button's), with its templates and **Remove from the footer** or
+  **header**. **‹ Back** returns from a control to the grid, and from the grid to the sample as it
+  is. Each footer cell's list is written on its own path (`<stage>.rows.<n>.<cell>`,
+  `<stage>.above.rows.<n>.controls`, `<stage>.left.rows.<n>`); the header's three rows are written
+  whole. An edit goes to Common, or to the viewed layout's layer when "Only on" is ticked, when the
+  draft already holds that layout's own value there, or when the app gives that layout its own
+  value there (the widget's bar row, the phone's header). An edit to Common first copies the value
+  each such layout shows into its own layer, so it keeps it (`layoutCells`, `layoutLayer`, `placeControl` and `writeLayout` in `designer-model.js`).
 - **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
   then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
 - **Part templates**: each pop-up starts with a "Start from" row: **App look** (none of the
@@ -546,7 +565,7 @@ Every change redraws the sample at once, before Save.
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
   switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
   the Theme panel, clear of the save shelf.
-- **Picked part**: the part being edited gets a soft glow that pulses and slowly turns through the
+- **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
   colours. It follows the part through the resize and any scroll; over a message it is cut at the
   header's lower edge and the message box's upper edge, and once the sample has resized the
   transcript scrolls so the picked message shows whole in the room between them. Reduced motion

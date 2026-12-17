@@ -33,7 +33,8 @@ try{
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
    const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
    const layers=v=>Object.fromEntries(['common','desktop','mobile','widget'].map(l=>[l,structuredClone(v)]));
-   const base={'bubble.user':{user:{surface:{fill:'tint_strong',radius_px:18}}},composer:{surface:{style:'flat'}}};
+   const base={'bubble.user':{user:{surface:{fill:'tint_strong',radius_px:18}}},composer:{surface:{style:'flat'},idle:{rows:{'2':{left:['chat-options'],center:['input'],right:['send']}}}},
+    header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:[]},{left:[],center:[],right:[]}]}};
    const merge=(t,p)=>{if(p===undefined)return t;if(p===null||typeof p!=='object'||Array.isArray(p))return p;const out={...(t&&typeof t==='object'&&!Array.isArray(t)?t:{})};for(const [k,v] of Object.entries(p)){if(v===null)delete out[k];else out[k]=merge(out[k],v);}return out;};
    const state={web:{revision:2,overlay:{}},calls:[]};
    window.stub=state;
@@ -204,6 +205,49 @@ try{
   const sent=(await lastCall()).body.patch;
   assert.deepEqual(sent['bubble.user'].common.user.surface.padding_px,[6,20]);
   assert.ok(sent.header&&sent.composer&&sent.controls,'the template\'s other parts go in the same save');
+  // Back to the app's look, saved, so the footer's layout starts from the app's rows.
+  await page.locator('.cd-chat-template[data-chat-template="default"]').click();await wait(150);
+  await save();
+  await openPart('Message box');
+  // The footer has a Design and a Content mode. Content turns the sample's footer into its grid: a
+  // cell takes a control, a placed control opens its own options, and Back steps out again.
+  assert.deepEqual(await pop.locator('.cd-mode').evaluateAll(n=>n.map(e=>e.textContent+':'+e.getAttribute('aria-checked'))),['Design:true','Content:false']);
+  assert.equal(await pop.locator('[data-option="composer:idle.rows"]').count(),0,'Design leaves the row lists to Content');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  const board=page.locator('.cd-board');
+  assert.equal(await board.isVisible(),true,'the grid shows in the sample');
+  assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'0','the footer gives way to its grid');
+  const chips=key=>board.locator(`.cd-cell[data-cell="${key}"] .cd-chip[data-control]`).evaluateAll(n=>n.map(e=>e.dataset.control));
+  assert.deepEqual(await chips('bar:2:right'),['send']);
+  await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();await wait(150);
+  assert.equal(await pop.locator('.cd-cell-title').textContent(),'Bar, row 2, right');
+  await pop.locator('.cd-add-control[data-control="attach"]').click();await wait(200);
+  assert.deepEqual(await chips('bar:2:right'),['send','attach'],'a control goes in the picked cell');
+  await pop.locator('.cd-add-control[data-control="chat-options"]').click();await wait(200);
+  assert.deepEqual([await chips('bar:2:left'),await chips('bar:2:right')],[[],['send','attach','chat-options']],'a placed control moves');
+  await pop.locator('.cd-placed-row[data-control="chat-options"] button',{hasText:'Remove'}).click();await wait(200);
+  assert.deepEqual(await chips('bar:2:right'),['send','attach']);
+  await board.locator('.cd-chip[data-control="attach"]').click();await wait(200);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control','a placed control opens its own options');
+  assert.equal(await pop.getAttribute('aria-label'),'Attach');
+  assert.equal(await page.locator('.cd-clip').isVisible(),true,'the picked control glows');
+  await pop.locator('.cd-back').click();await wait(200);
+  assert.equal(await pop.getAttribute('data-mode'),'content','Back from a control returns to the grid');
+  await pop.locator('.cd-back').click();await wait(350);
+  assert.equal(await pop.getAttribute('data-mode'),'design','Back from the grid shows the sample as it is');
+  assert.equal(await board.isHidden(),true);
+  assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'1');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.composer.common.idle.rows,{'2':{left:[],right:['send','attach']}});
+  // The header has the same two modes, with its three rows of three cells.
+  await openPart('Header');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  assert.equal(await board.locator('.cd-cell').count(),9);
+  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await wait(150);
+  await pop.locator('.cd-add-control[data-control="agent-name"]').click();await wait(200);
+  assert.deepEqual(await chips('bar:1:center'),['agent-name']);
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
   assert.deepEqual(errors,[]);
   await context.close();
  }

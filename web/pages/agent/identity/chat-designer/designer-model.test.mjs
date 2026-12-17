@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
   colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank, parseSpaces, chatTemplateOf,
-  asPartSources} from './designer-model.js';
+  asPartSources, layoutCells, layoutLayer, placeControl, removeControl, shiftControl, writeLayout} from './designer-model.js';
 import {draftEffective} from '../../../../components/appearance-rows/appearance-model.js';
 
 // The server sends each layer resolved: the app's Common values with that layout's on top.
@@ -190,4 +190,64 @@ test('picking a template replaces only that part, and the part reads back as tha
   applyTemplate(draft, 'composer', partTemplates('composer', LOOKS)[0]);
   assert.equal(draft.styles.look_glass.fill_alpha, 0.55);
   assert.equal(templateOf(draft, 'composer', partTemplates('composer', LOOKS)), 'glass');
+});
+
+// ---- footer and header layout
+const STAGE = {above: {rows: {1: {controls: ['progress']}}}, rows: {1: {left: [], center: [], right: []},
+  2: {left: ['chat-options'], center: ['input'], right: ['stop', 'mic', 'send']}, 3: {left: [], center: [], right: []}}};
+const FOOTER = {components: {composer: {common: {primary: STAGE}, desktop: {primary: STAGE}, mobile: {primary: STAGE},
+  widget: {primary: {...STAGE, rows: {...STAGE.rows, 2: {left: ['chat-options'], center: ['input'], right: ['send']}}}}}}};
+
+test('a stage shows its bar, and each band and side with one empty row to add to', () => {
+  const cells = layoutCells('composer', STAGE);
+  assert.deepEqual(cells.filter(cell => cell.zone === 'bar').length, 9);
+  assert.deepEqual(cells.filter(cell => cell.zone === 'above').map(cell => cell.row), ['1', '2']);
+  assert.deepEqual(cells.filter(cell => cell.zone === 'left').map(cell => cell.row), ['1']);
+  assert.deepEqual(cells.find(cell => cell.key === 'bar:2:right').ids, ['stop', 'mic', 'send']);
+});
+
+test('placing a control moves it, and the edit goes to Common unless the layout has its own', () => {
+  const draft = {};
+  const effective = draftEffective(FOOTER, draft);
+  let cells = layoutCells('composer', effective.components.composer.desktop.primary);
+  const changes = placeControl(cells, 'mic', 'bar:2:left', 0);
+  assert.deepEqual([...changes.entries()], [['bar:2:right', ['stop', 'send']], ['bar:2:left', ['mic', 'chat-options']]]);
+  writeLayout(draft, effective, FOOTER, {component: 'composer', view: 'desktop', stage: 'primary'}, cells, changes);
+  assert.deepEqual(draft.composer.common.primary.rows['2'], {right: ['stop', 'send'], left: ['mic', 'chat-options']});
+  // The widget's own row 2 (the app's) stays the widget's, though Common changed under it.
+  assert.deepEqual(draft.composer.widget.primary.rows['2'], {right: ['send']});
+  assert.deepEqual(draftEffective(FOOTER, draft).components.composer.widget.primary.rows['2'].right, ['send']);
+  // The widget's own bar row differs in the app, so an edit there stays the widget's.
+  assert.equal(layoutLayer({}, FOOTER, 'composer', 'widget', ['primary', 'rows', '2', 'right']), 'widget');
+  assert.equal(layoutLayer({}, FOOTER, 'composer', 'mobile', ['primary', 'rows', '2', 'right']), 'common');
+  assert.equal(layoutLayer({}, FOOTER, 'composer', 'mobile', ['primary', 'rows', '2', 'right'], true), 'mobile');
+  cells = layoutCells('composer', draftEffective(FOOTER, draft).components.composer.desktop.primary);
+  assert.deepEqual([...removeControl(cells, 'send').entries()], [['bar:2:right', ['stop']]]);
+  assert.deepEqual([...shiftControl(cells, 'bar:2:right', 'send', -1).entries()], [['bar:2:right', ['send', 'stop']]]);
+  assert.equal(shiftControl(cells, 'bar:2:right', 'stop', -1).size, 0);
+  // A band takes a control too, and leaves the bar.
+  const band = placeControl(cells, 'stop', 'above:2');
+  assert.deepEqual(band.get('above:2'), ['stop']);
+  writeLayout(draft, draftEffective(FOOTER, draft), FOOTER, {component: 'composer', view: 'desktop', stage: 'primary'}, cells, band);
+  assert.deepEqual(draft.composer.common.primary.above.rows['2'].controls, ['stop']);
+});
+
+test('the header writes its three rows whole, in the layout that has its own', () => {
+  const rows = [{left: [], center: [], right: ['session-title']}, {left: [], center: [], right: []}, {left: [], center: [], right: []}];
+  const mobileRows = [{left: ['sidebar'], center: [], right: ['session-title']}, rows[1], rows[2]];
+  const HEADER = {components: {header: {common: {rows}, desktop: {rows}, mobile: {rows: mobileRows}, widget: {rows}}}};
+  const draft = {};
+  const effective = draftEffective(HEADER, draft);
+  const cells = layoutCells('header', effective.components.header.mobile);
+  const changes = placeControl(cells, 'agent-name', 'bar:1:center');
+  writeLayout(draft, effective, HEADER, {component: 'header', view: 'mobile'}, cells, changes);
+  assert.deepEqual(draft.header.mobile.rows[0], {left: ['sidebar'], center: ['agent-name'], right: ['session-title']});
+  assert.equal(draft.header.common, undefined);
+  // From Desktop the edit goes to Common, and the phone keeps its own rows.
+  const wide = {};
+  const before = draftEffective(HEADER, wide);
+  const wideCells = layoutCells('header', before.components.header.desktop);
+  writeLayout(wide, before, HEADER, {component: 'header', view: 'desktop'}, wideCells, placeControl(wideCells, 'agent-name', 'bar:1:left'));
+  assert.deepEqual(wide.header.common.rows[0].left, ['agent-name']);
+  assert.deepEqual(draftEffective(HEADER, wide).components.header.mobile.rows[0].left, ['sidebar']);
 });

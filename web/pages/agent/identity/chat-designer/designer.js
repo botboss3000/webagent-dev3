@@ -26,7 +26,8 @@ import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
 import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
-  clearPart, chatTemplateOf, asPartSources} from './designer-model.js';
+  clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
+  placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
@@ -41,6 +42,18 @@ const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appea
 const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['bubble-agent', ''], ['bubble-user', ''],
   ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['launcher', ''], ['window', '']];
 const sheet = () => window.matchMedia('(max-width: 800px)').matches;
+// The footer and the header have two modes: Design (their look) and Content (which control sits where).
+const LAYOUT_PARTS = new Set(['composer', 'header']);
+const BAR_NAMES = {composer: 'footer', header: 'header'};
+const componentOf = part => (part === 'header' ? 'header' : 'composer');
+// The part that sets one control's look: the message field and the progress note have their own.
+const controlPart = (component, id) => (component === 'header' ? {part: 'header-control', sub: id}
+  : id === 'input' ? {part: 'field', sub: 'input'} : id === 'progress' ? {part: 'chips', sub: ''} : {part: 'composer-control', sub: id});
+// Shorter names for the grid's narrow cells.
+const SHORT_NAMES = {input: 'Field', 'chat-options': 'Options', 'chat-configurator': 'Designer'};
+const STAGE_HINTS = {idle: 'Shows while the field is empty and not in use (the sample shows this one).',
+  compact: 'Shows while the field is in use and its text fits on one line.', primary: 'Shows once the text needs more than one line.'};
+
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -443,7 +456,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   const device = node('div', 'cd-device');
   device.dataset.designerFrame = '';
   const host = node('div', 'cd-host');
-  device.append(host);
+  // The footer's or header's layout grid: in Content mode it stands where that bar is in the sample.
+  const board = node('div', 'cd-board');
+  board.hidden = true;
+  device.append(host, board);
   const launcherSlot = node('div', 'cd-launcher');
   launcherSlot.dataset.designerLauncher = '';
   const hover = node('div', 'cd-outline');
@@ -467,7 +483,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   paintViews();
 
   // Every press inside the sample picks a part instead of working the chat; scrolling still works.
-  const inside = target => canvas.contains(target);
+  const inside = target => canvas.contains(target) && !board.contains(target);
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'contextmenu',
     'dragstart', 'submit', 'keydown', 'input', 'change']) {
     canvas.addEventListener(type, event => {
@@ -479,6 +495,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     }, {capture: true});
   }
   canvas.addEventListener('click', event => {
+    if (board.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     requestTouchVibration(event);
@@ -489,6 +506,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   }, {capture: true});
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType !== 'mouse') return;
+    if (board.contains(event.target)) { hover.hidden = true; return; }
     const found = partAt(canvas, event.clientX, event.clientY, event.target);
     outline(hover, found?.element);
   });
@@ -594,7 +612,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const windowLook = docs('widget')['chat-widget.json']?.window || {};
     device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
     await drawLauncher(docs);
-    if (popover.current?.element && !popover.current.element.isConnected) clip.hidden = true;
+    // The footer and the header are found again in the new sample, so their glow stays on.
+    const picked = popover.current;
+    if (picked?.element && !picked.element.isConnected) {
+      const again = picked.part === 'composer' ? host.querySelector('footer.composer') : picked.part === 'header' ? host.querySelector('.chat-panel-head') : null;
+      if (again) { picked.element = again; follow(() => popover.focus()); } else clip.hidden = true;
+    }
   }
   let launcher = null;
   async function drawLauncher(docs) {
@@ -681,16 +704,22 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (!document.querySelector(`link[href^="${SLIDE_CSS}"]`)) linkCss(SLIDE_CSS);
     const slide = createShelf({side: 'bottom', panel, home: {panel: {parent: document.body, next: null}}});
     const api = {current: null, anchor: null,
+      mode: 'design', // the footer and the header: Design (their look) or Content (what sits where)
+      layout: {stage: 'idle', cell: '', control: '', only: false},
       open(found, anchor) {
-        api.current = found;
+        // The footer and the header are picked whole, wherever in them the click landed.
+        const whole = found.part === 'composer' ? 'footer.composer' : found.part === 'header' ? '.chat-panel-head' : '';
+        api.current = whole && found.element ? {...found, element: found.element.closest(whole) || found.element} : found;
         api.anchor = anchor;
+        api.mode = 'design';
+        api.layout = {stage: 'idle', cell: '', control: '', only: false};
         if (!panel.isConnected) { document.body.append(scrim, panel); dragOn(panel); }
         api.refresh(true);
         panel.hidden = false;
         scrim.hidden = true;
         place();
         if (sheet()) slide.open();
-        follow(() => api.current?.element);
+        follow(() => api.focus());
         panel.focus({preventScroll: true});
         keepInView();
       },
@@ -698,7 +727,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       marks() {
         const old = panel.querySelector('.cd-templates');
         if (!api.current || panel.hidden || !old) return;
-        const {part, sub} = api.current;
+        const {part, sub} = api.shown();
         const left = old.querySelector('.cd-template-list')?.scrollLeft || 0;
         const next = templateStrip(part, sub, panel.getAttribute('aria-label') || '');
         old.replaceWith(next);
@@ -712,26 +741,70 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         clearTimeout(settleTimer);
         settleTimer = setTimeout(() => { place(); keepInView(); }, 220);
       },
+      // The element the glow sits on: in Content mode the picked cell or control of the grid.
+      focus() {
+        if (!api.current) return null;
+        if (!board.hidden) return board.querySelector('[data-focus]') || board;
+        return api.current.element;
+      },
+      // The part whose options show: in Content mode, the control picked on the grid.
+      shown() {
+        if (!api.current) return {part: '', sub: ''};
+        if (laying() && api.layout.control) return controlPart(componentOf(api.current.part), api.layout.control);
+        return {part: api.current.part, sub: api.current.sub};
+      },
       refresh(fresh = false) {
         if (!api.current || (panel.hidden && !fresh) || !web) return;
-        const {part, sub} = api.current;
+        drawBoard();
+        const layingOut = laying();
+        // The glow follows the grid's picked cell or control, or the part itself.
+        if (layingOut || api.current.element) follow(() => api.focus()); else unfollow();
+        const control = layingOut ? api.layout.control : '';
+        const {part, sub} = api.shown();
         const keep = panel.querySelector('.cd-pop-body')?.scrollTop || 0;
         const open = new Set([...panel.querySelectorAll('details[open]')].map(item => item.dataset.group));
-        let groups = partOptions(part, web.inherited, sub, extras());
-        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited, '', extras()), ...groups];
-        const title = PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+        const bar = BAR_NAMES[componentOf(api.current.part)];
+        const title = control ? CONTROL_TITLES[control] || titleOf(control)
+          : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+        const hint = control ? 'One control in the ' + bar + '. Back returns to the ' + bar + '’s grid.'
+          : layingOut ? 'What sits where in the ' + bar + '. Tap a cell in the sample to add, move or remove controls; tap a control to change it.'
+            : PARTS[part].hint;
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
+        panel.dataset.mode = LAYOUT_PARTS.has(api.current.part) ? api.mode : '';
         const head = node('div', 'cd-pop-head');
         const titles = node('div', 'cd-pop-titles');
-        titles.append(node('h3', 'cd-heading', title), node('p', 'ac-hint', PARTS[part].hint));
+        titles.append(node('h3', 'cd-heading', title), node('p', 'ac-hint', hint));
+        if (layingOut) {
+          const back = button('‹ Back', () => goBack(), 'ac-btn ac-btn-sm cd-back');
+          back.setAttribute('aria-label', control ? 'Back to the ' + bar + '’s grid' : 'Back to the sample chat');
+          head.append(back);
+        }
         head.append(titles, button('Close', () => api.close(), 'ac-btn ac-btn-sm cd-pop-close'));
+        const modes = LAYOUT_PARTS.has(api.current.part) && !control ? modeSwitch(bar) : null;
+        const grip = node('button', 'cd-grip');
+        grip.type = 'button';
+        grip.setAttribute('aria-label', 'Make the options taller or shorter');
+        grip.append(node('span', 'cd-grip-line'));
+        grip.addEventListener('click', () => { if (dragMoved) return; snap(panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
+        if (layingOut && !control) {
+          const scroll = layoutBody();
+          panel.replaceChildren(...[grip, head, modes, scroll].filter(Boolean));
+          if (!fresh) scroll.scrollTop = keep;
+          return;
+        }
+        let groups = partOptions(part, web.inherited, sub, extras());
+        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited, '', extras()), ...groups];
+        // What sits where is the Content mode's grid, so the Design mode leaves the row lists out.
+        if (LAYOUT_PARTS.has(part)) groups = groups.map(group => ({...group, options: group.options.filter(option => option.spec.kind !== 'slots')}))
+          .filter(group => group.options.length);
         const columns = node('div', 'cd-columns');
         columns.append(node('span', 'cd-columns-label', 'Value'));
         const marks = node('div', 'cd-ticks cd-ticks-head');
         for (const layer of ['common', ...PROFILES]) marks.append(Object.assign(node('span', '', PROFILE_TITLES[layer].charAt(0)), {title: PROFILE_TITLES[layer]}));
         columns.append(marks);
         const scroll = node('div', 'cd-pop-body');
+        if (control) scroll.append(controlActions(control));
         if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the Theme sets its look.'));
         groups.forEach((group, index) => {
           const section = node('details', 'cd-group');
@@ -742,16 +815,13 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
           if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
           scroll.append(section);
         });
-        const grip = node('button', 'cd-grip');
-        grip.type = 'button';
-        grip.setAttribute('aria-label', 'Make the options taller or shorter');
-        grip.append(node('span', 'cd-grip-line'));
-        grip.addEventListener('click', () => { if (dragMoved) return; snap(panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
-        panel.replaceChildren(grip, head, templateStrip(part, sub, title), columns, scroll);
+        panel.replaceChildren(...[grip, head, modes, templateStrip(part, sub, title), columns, scroll].filter(Boolean));
         if (!fresh) scroll.scrollTop = keep;
       },
       close() {
         api.current = null;
+        api.mode = 'design';
+        drawBoard();
         if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
         else panel.hidden = true;
         scrim.hidden = true;
@@ -800,7 +870,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     function dragOn(element) {
       let start = null;
       element.addEventListener('pointerdown', event => {
-        if (!sheet() || !event.target.closest('.cd-grip, .cd-pop-head') || event.target.closest('.cd-pop-close')) return;
+        if (!sheet() || !event.target.closest('.cd-grip, .cd-pop-head') || event.target.closest('.cd-pop-head button')) return;
         start = {y: event.clientY, height: element.offsetHeight, time: event.timeStamp, lastY: event.clientY, lastTime: event.timeStamp, speed: 0};
         dragMoved = false;
         element.setPointerCapture?.(event.pointerId);
@@ -865,6 +935,242 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       if (left < 12) left = Math.max(12, window.innerWidth - width - 12);
       const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12 - below));
       Object.assign(panel.style, {left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto'});
+    }
+    // ---- Content mode: the footer's or header's grid in the sample, and its cell or control in the shelf
+    function laying() { return !!api.current && api.mode === 'content' && LAYOUT_PARTS.has(api.current.part); }
+    function modeSwitch(bar) {
+      const box = node('div', 'cd-modes');
+      box.setAttribute('role', 'radiogroup');
+      box.setAttribute('aria-label', 'Change the ' + bar + '’s design or content');
+      for (const [id, label] of [['design', 'Design'], ['content', 'Content']]) {
+        const item = button(label, () => {
+          if (api.mode === id) return;
+          api.mode = id;
+          api.layout = {...api.layout, cell: '', control: ''};
+          api.refresh(true);
+          place();
+          keepInView();
+        }, 'cd-mode');
+        item.dataset.mode = id;
+        item.setAttribute('role', 'radio');
+        item.setAttribute('aria-checked', String(api.mode === id));
+        box.append(item);
+      }
+      return box;
+    }
+    function goBack() {
+      if (api.layout.control) api.layout = {...api.layout, control: ''};
+      else { api.mode = 'design'; api.layout = {...api.layout, cell: '', control: ''}; }
+      api.refresh(true);
+      place();
+      keepInView();
+    }
+    // The layout the sample shows now: the viewed layout's stage of the footer, or its header.
+    function layoutNow() {
+      const component = componentOf(api.current.part);
+      const layer = effective?.components?.[component]?.[view] || {};
+      const stage = api.layout.stage;
+      const tree = component === 'header' ? layer : (layer[stage] || layer.primary || {});
+      return {component, stage, tree, cells: layoutCells(component, tree)};
+    }
+    function editLayout(changes) {
+      const {component, stage, cells} = layoutNow();
+      writeLayout(draft, effective, web.inherited, {component, view, stage, only: api.layout.only}, cells, changes);
+      memory.clear();
+      changed();
+    }
+    const cellName = (component, cell) => {
+      const side = {left: 'left', center: 'centre', right: 'right'}[cell.cell];
+      if (cell.zone === 'bar') return (component === 'header' ? 'Row ' : 'Bar, row ') + cell.row + ', ' + side;
+      return ZONE_TITLES[cell.zone] + ', row ' + cell.row;
+    };
+    const controlName = id => CONTROL_TITLES[id] || titleOf(id);
+    function pickCell(key) {
+      api.layout = {...api.layout, cell: key, control: ''};
+      api.refresh();
+    }
+    function pickControl(key, id) {
+      api.layout = {...api.layout, cell: key, control: id};
+      api.refresh(true);
+    }
+    // The grid where the bar was: bands above and below, the side columns, and the bar's three rows
+    // of three cells. Each cell lists its controls; a tap picks the cell, a tap on a control picks it.
+    function drawBoard() {
+      const on = laying();
+      device.classList.toggle('is-laying-out', on);
+      device.dataset.layout = on ? componentOf(api.current.part) : '';
+      if (!on) { board.hidden = true; board.replaceChildren(); return; }
+      const {component, cells} = layoutNow();
+      const top = board.scrollTop;
+      board.dataset.component = component;
+      board.setAttribute('role', 'group');
+      board.setAttribute('aria-label', 'The ' + BAR_NAMES[component] + '’s layout');
+      const cellView = cell => {
+        const box = node('div', 'cd-cell');
+        box.dataset.cell = cell.key;
+        box.dataset.zone = cell.zone;
+        const name = cellName(component, cell);
+        box.title = name;
+        if (api.layout.cell === cell.key && !api.layout.control) { box.classList.add('is-focus'); box.dataset.focus = ''; }
+        box.addEventListener('click', event => { if (!event.target.closest('.cd-chip')) pickCell(cell.key); });
+        for (const id of cell.ids) {
+          const chip = button(SHORT_NAMES[id] || controlName(id), () => pickControl(cell.key, id), 'cd-chip');
+          chip.dataset.control = id;
+          chip.setAttribute('aria-label', controlName(id) + ', in ' + name.toLowerCase());
+          if (api.layout.control === id && api.layout.cell === cell.key) { chip.classList.add('is-focus'); chip.dataset.focus = ''; }
+          box.append(chip);
+        }
+        const add = button('+', () => pickCell(cell.key), 'cd-chip cd-add');
+        add.setAttribute('aria-label', 'Add a control to ' + name.toLowerCase());
+        box.append(add);
+        return box;
+      };
+      const zone = (id, label, list, className = 'cd-zone') => {
+        const box = node('div', className);
+        box.dataset.zone = id;
+        box.append(node('span', 'cd-zone-label', label), ...list);
+        return box;
+      };
+      const grid = node('div', 'cd-bar-grid');
+      grid.append(...cells.filter(cell => cell.zone === 'bar').map(cellView));
+      if (component === 'header') board.replaceChildren(zone('bar', 'Header', [grid]));
+      else {
+        const of = id => cells.filter(cell => cell.zone === id).map(cellView);
+        const middle = node('div', 'cd-mid');
+        middle.append(zone('left', 'Left', of('left'), 'cd-zone cd-side'), zone('bar', 'Bar', [grid]), zone('right', 'Right', of('right'), 'cd-zone cd-side'));
+        board.replaceChildren(zone('above', 'Above', of('above')), middle, zone('below', 'Below', of('below')));
+      }
+      // The grid stays clear of the other bar (the header over the footer's grid, and the other way).
+      const frame = device.getBoundingClientRect();
+      const other = host.querySelector(component === 'header' ? 'footer.composer' : '.chat-panel-head')?.getBoundingClientRect();
+      const clear = !other?.height ? 0 : component === 'header' ? frame.bottom - other.top : other.bottom - frame.top;
+      board.style.setProperty('--cd-board-clear', Math.max(0, Math.round(clear)) + 'px');
+      board.hidden = false;
+      board.scrollTop = top;
+    }
+    // The shelf in Content mode: the stage, where edits go, and the picked cell's controls.
+    function layoutBody() {
+      const scroll = node('div', 'cd-pop-body cd-layout-body');
+      const {component, stage, tree, cells} = layoutNow();
+      if (component === 'composer') {
+        const stages = node('div', 'cd-modes cd-stages');
+        stages.setAttribute('role', 'radiogroup');
+        stages.setAttribute('aria-label', 'Stage');
+        for (const [id, label] of STAGES) {
+          const item = button(label, () => { api.layout = {...api.layout, stage: id, control: ''}; api.refresh(); }, 'cd-mode');
+          item.dataset.stage = id;
+          item.setAttribute('role', 'radio');
+          item.setAttribute('aria-checked', String(stage === id));
+          stages.append(item);
+        }
+        scroll.append(node('div', 'cd-subhead', 'Stage'), stages, node('p', 'ac-hint cd-stage-hint', STAGE_HINTS[stage]));
+      }
+      const scope = node('label', 'cd-scope');
+      const only = node('input');
+      only.type = 'checkbox';
+      only.checked = api.layout.only;
+      only.addEventListener('change', () => { api.layout = {...api.layout, only: only.checked}; api.refresh(); });
+      scope.append(only, node('span', '', 'Only on ' + PROFILE_TITLES[view] + ' (else every layout that has no layout of its own here)'));
+      scroll.append(scope);
+      const cell = cells.find(item => item.key === api.layout.cell);
+      if (!cell) {
+        scroll.append(node('p', 'ac-hint', 'Pick a cell in the sample: the bands above and below, the side columns, or one of the bar’s nine cells.'));
+        return scroll;
+      }
+      const name = cellName(component, cell);
+      const box = node('section', 'cd-cellbox');
+      box.setAttribute('aria-label', name);
+      const layer = layoutLayer(draft, web.inherited, component, view, cellPath(component, stage, cell), api.layout.only);
+      box.append(node('h4', 'cd-cell-title', name), node('p', 'ac-hint', layer === 'common'
+        ? 'Changes here go to every layout that has no layout of its own here.'
+        : 'Changes here go to the ' + PROFILE_TITLES[layer] + ' layout only.'));
+      const placed = node('ul', 'cd-placed');
+      cell.ids.forEach((id, index) => {
+        const line = node('li', 'cd-placed-row');
+        line.dataset.control = id;
+        const earlier = button('‹', () => editLayout(shiftControl(cells, cell.key, id, -1)), 'ac-btn ac-btn-sm cd-shift');
+        earlier.setAttribute('aria-label', 'Move ' + controlName(id) + ' earlier');
+        earlier.disabled = index === 0;
+        const later = button('›', () => editLayout(shiftControl(cells, cell.key, id, 1)), 'ac-btn ac-btn-sm cd-shift');
+        later.setAttribute('aria-label', 'Move ' + controlName(id) + ' later');
+        later.disabled = index === cell.ids.length - 1;
+        const change = button('Change', () => pickControl(cell.key, id));
+        change.setAttribute('aria-label', 'Change ' + controlName(id));
+        const remove = button('Remove', () => editLayout(removeControl(cells, id)));
+        remove.setAttribute('aria-label', 'Remove ' + controlName(id));
+        if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the bar.'; }
+        line.append(node('span', 'cd-placed-name', controlName(id)), earlier, later, change, remove);
+        placed.append(line);
+      });
+      if (!cell.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
+      box.append(placed);
+      const adds = node('div', 'cd-addlist');
+      adds.setAttribute('aria-label', 'Add to ' + name.toLowerCase());
+      for (const id of LAYOUT_IDS[component]) {
+        if (cell.ids.includes(id)) continue;
+        if (component === 'composer' && id === 'input' && cell.zone !== 'bar') continue;
+        const from = cells.find(item => item.ids.includes(id));
+        const chip = button('+ ' + controlName(id), () => editLayout(placeControl(cells, id, cell.key)), 'cd-template cd-add-control');
+        chip.dataset.control = id;
+        chip.title = from ? 'Moves here from ' + cellName(component, from).toLowerCase() : 'Adds it here';
+        if (from) chip.classList.add('is-placed');
+        adds.append(chip);
+      }
+      box.append(node('div', 'cd-subhead', 'Add a control'), adds);
+      if (cell.zone !== 'bar') box.append(zoneSettings(component, stage, tree, cell));
+      scroll.append(box);
+      return scroll;
+    }
+    // A band row's alignment and wrap, or a side column's alignment and fold.
+    function zoneSettings(component, stage, tree, cell) {
+      const box = node('div', 'cd-zone-settings');
+      const band = cell.zone === 'above' || cell.zone === 'below';
+      const write = (key, value) => {
+        const path = zoneSettingPath(stage, cell, key);
+        setAt(draft, [component, layoutLayer(draft, web.inherited, component, view, path, api.layout.only), ...path], value);
+        changed();
+      };
+      const current = key => getAt(tree, zoneSettingPath(stage, cell, key).slice(1));
+      const choice = (key, label, options, fallback) => {
+        const field = node('label', 'cd-zone-setting');
+        const select = node('select', 'ac-input ac-input-sm cd-select');
+        select.setAttribute('aria-label', label);
+        for (const [value, text] of options) select.append(Object.assign(node('option', '', text), {value}));
+        select.value = current(key) ?? fallback;
+        select.addEventListener('change', () => write(key, select.value));
+        field.append(node('span', '', label), select);
+        return field;
+      };
+      box.append(node('div', 'cd-subhead', band ? 'This row' : 'This column'));
+      if (band) {
+        box.append(choice('align', 'Align', [['start', 'Start'], ['center', 'Centre'], ['end', 'End']], 'start'),
+          choice('wrap', 'When it is full', [['wrap', 'Wrap to a new line'], ['scroll', 'Scroll sideways']], 'wrap'));
+      } else {
+        box.append(choice('align', 'Align', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], 'bottom'));
+        const fold = node('label', 'cd-scope');
+        const input = node('input');
+        input.type = 'checkbox';
+        input.checked = current('fold') !== false;
+        input.addEventListener('change', () => write('fold', input.checked));
+        fold.append(input, node('span', '', 'On screens under 600 px wide, fold into the bar’s last row'));
+        box.append(fold);
+      }
+      return box;
+    }
+    // A control picked on the grid: where it sits, and taking it out.
+    function controlActions(id) {
+      const box = node('div', 'cd-control-actions');
+      const {component, cells} = layoutNow();
+      const at = cells.find(cell => cell.key === api.layout.cell) || cells.find(cell => cell.ids.includes(id));
+      if (at) box.append(node('span', 'ac-hint', 'In ' + cellName(component, at).toLowerCase() + '.'));
+      const remove = button('Remove from the ' + BAR_NAMES[component], () => {
+        api.layout = {...api.layout, control: ''};
+        editLayout(removeControl(cells, id));
+      });
+      remove.dataset.action = 'remove-control';
+      if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the bar.'; }
+      box.append(remove);
+      return box;
     }
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && api.current) api.close(); });
     document.addEventListener('pointerdown', event => {

@@ -511,3 +511,143 @@ export function changedCount(options, draft) {
   return options.filter(option => ['common', ...PROFILES].some(layer => ownAt(draft, option, layer) !== undefined)).length;
 }
 export {same};
+
+// ---------------------------------------------------------------------------- footer and header layout
+
+/** The footer's stages (chat-footer.json): idle while the field is empty, compact while one line fits,
+ *  primary once the text needs more. */
+export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Primary']];
+/** The controls each bar can hold, in the order the add list shows them. */
+export const LAYOUT_IDS = {
+  composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'progress', 'details', 'context-summary',
+    'chat-configurator'],
+  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
+    'window-close'],
+};
+export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode',
+  models: 'Models', 'chat-options': 'Chat options', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
+  'chat-configurator': 'Chat designer', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
+  'session-shelf': 'Sessions', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
+  'window-close': 'Close'};
+export const ZONE_TITLES = {above: 'Above', bar: 'Bar', left: 'Left side', right: 'Right side', below: 'Below'};
+const CELLS = ['left', 'center', 'right'];
+const ROWS = ['1', '2', '3'];
+const ids = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+
+/** The cells of one footer stage (`tree` is the stage as a layout resolves it) or of the header
+ *  (`tree` is the header's layer): each {key, zone, row, cell, ids}. Bands and side columns show
+ *  their filled rows and one more, up to three; the bar always shows three rows of three cells. */
+export function layoutCells(component, tree) {
+  const cells = [];
+  const bar = row => {
+    const at = component === 'header' ? (Array.isArray(tree?.rows) ? tree.rows[Number(row) - 1] : undefined) : tree?.rows?.[row];
+    for (const cell of CELLS) cells.push({key: 'bar:' + row + ':' + cell, zone: 'bar', row, cell, ids: ids(at?.[cell])});
+  };
+  if (component === 'header') { ROWS.forEach(bar); return cells; }
+  const extra = (zone, read) => {
+    const filled = ROWS.filter(row => read(row).length);
+    const last = filled.length ? Number(filled.at(-1)) : 0;
+    for (const row of ROWS.slice(0, Math.min(3, last + 1))) cells.push({key: zone + ':' + row, zone, row, cell: '', ids: read(row)});
+  };
+  extra('above', row => ids(tree?.above?.rows?.[row]?.controls));
+  extra('left', row => ids(tree?.left?.rows?.[row]));
+  ROWS.forEach(bar);
+  extra('right', row => ids(tree?.right?.rows?.[row]));
+  extra('below', row => ids(tree?.below?.rows?.[row]?.controls));
+  return cells;
+}
+
+/** Where a cell's list sits in a layer: the header keeps its rows as one list, the footer a path per cell. */
+export function cellPath(component, stage, cell) {
+  if (component === 'header') return ['rows'];
+  if (cell.zone === 'bar') return [stage, 'rows', cell.row, cell.cell];
+  if (cell.zone === 'above' || cell.zone === 'below') return [stage, cell.zone, 'rows', cell.row, 'controls'];
+  return [stage, cell.zone, 'rows', cell.row];
+}
+
+/** The layer a layout edit goes to: the viewed layout's own when the person asked for that, when the
+ *  draft already holds that layout's own value there, or when the app gives that layout a value of its
+ *  own there; Common otherwise (and `writeLayout` keeps the other layouts' own values). */
+export function layoutLayer(draft, inherited, component, view, path, only = false) {
+  if (only) return view;
+  if (getAt(draft, [component, view, ...path]) !== undefined) return view;
+  const layers = inherited?.components?.[component] || {};
+  return same(getAt(layers[view], path), getAt(layers.common, path)) ? 'common' : view;
+}
+
+/** The changes that put `id` in the cell `to` (at `index`, else last), taking it out of any other cell. */
+export function placeControl(cells, id, to, index = -1) {
+  const changes = new Map();
+  for (const cell of cells) {
+    if (cell.key === to) continue;
+    if (cell.ids.includes(id)) changes.set(cell.key, cell.ids.filter(item => item !== id));
+  }
+  const target = cells.find(cell => cell.key === to);
+  if (!target) return changes;
+  const list = target.ids.filter(item => item !== id);
+  list.splice(index < 0 || index > list.length ? list.length : index, 0, id);
+  changes.set(to, list);
+  return changes;
+}
+/** The changes that take `id` out of every cell. */
+export function removeControl(cells, id) {
+  const changes = new Map();
+  for (const cell of cells) if (cell.ids.includes(id)) changes.set(cell.key, cell.ids.filter(item => item !== id));
+  return changes;
+}
+/** The change that moves `id` one place earlier (-1) or later (+1) in its cell. */
+export function shiftControl(cells, key, id, delta) {
+  const cell = cells.find(item => item.key === key);
+  const list = [...(cell?.ids || [])];
+  const at = list.indexOf(id);
+  const to = at + delta;
+  if (at < 0 || to < 0 || to >= list.length) return new Map();
+  [list[at], list[to]] = [list[to], list[at]];
+  return new Map([[key, list]]);
+}
+
+/**
+ * Writes layout changes (cell key → list of ids) into the draft for the viewed layout. The footer
+ * writes each cell's own list in the layer `layoutLayer` picks; the header's rows are one list, so
+ * its whole three rows are written (each row keeps any surface it had).
+ */
+export function writeLayout(draft, effective, inherited, {component, view, stage, only = false}, cells, changes) {
+  if (!changes.size) return draft;
+  if (component === 'header') {
+    const now = getAt(effective, ['components', 'header', view, 'rows']);
+    const rows = ROWS.map((row, index) => structuredClone((Array.isArray(now) ? now[index] : undefined) || {}));
+    for (const [key, list] of changes) {
+      const cell = cells.find(item => item.key === key);
+      if (cell) rows[Number(cell.row) - 1][cell.cell] = list;
+    }
+    for (const row of rows) for (const cell of CELLS) if (!Array.isArray(row[cell])) row[cell] = [];
+    const layer = layoutLayer(draft, inherited, 'header', view, ['rows'], only);
+    if (layer === 'common') keepOwn(draft, effective, inherited, 'header', ['rows']);
+    setAt(draft, ['header', layer, 'rows'], rows);
+    return draft;
+  }
+  for (const [key, list] of changes) {
+    const cell = cells.find(item => item.key === key);
+    if (!cell) continue;
+    const path = cellPath(component, stage, cell);
+    const layer = layoutLayer(draft, inherited, component, view, path, only);
+    if (layer === 'common') keepOwn(draft, effective, inherited, component, path);
+    setAt(draft, [component, layer, ...path], list);
+  }
+  return draft;
+}
+/** Before an edit goes to Common: each layout the app gives its own value at `path` (and the draft
+ *  does not) keeps the value it shows now, in its own layer, so the Common edit does not wipe it out. */
+function keepOwn(draft, effective, inherited, component, path) {
+  for (const profile of PROFILES)
+    if (getAt(draft, [component, profile, ...path]) === undefined && layoutLayer(draft, inherited, component, profile, path) === profile) {
+      const now = getAt(effective, ['components', component, profile, ...path]);
+      if (now !== undefined) setAt(draft, [component, profile, ...path], now);
+    }
+}
+
+/** The path, in a stage, of a zone row's or side column's own setting (align, wrap, fold). */
+export function zoneSettingPath(stage, cell, key) {
+  if (cell.zone === 'above' || cell.zone === 'below') return [stage, cell.zone, 'rows', cell.row, key];
+  return [stage, cell.zone, key];
+}
