@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks) and refinement 2 (three-way merge on the stored base) are done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
+summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-4 (re-merge open drafts after each release, conflict and overlap notices) are done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -97,11 +97,19 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    matching a patch's context lines. A change whose neighbouring lines moved or shifted (an
    edit meant for line 50 that is now at line 53) merges cleanly; only overlapping edits
    conflict. This removes most false conflicts from edits within a few lines of each other.
-3. **Re-merge open drafts after every release.** When a release lands, the broker merges it
+3. **Re-merge open drafts after every release.** Done (broker task `remerge-open-drafts`):
+   `_remerge_open_drafts` in `build-service/host.py`, run by `_rebuild_closeout` after the commit;
+   a clean merge updates the draft and its `baseline.tar` silently, a same-line conflict leaves
+   the draft and posts one notice naming path and lines; a draft whose release is queued or
+   running is not rewritten. See `build-service/README.md` "Re-merge after each release".
+   When a release lands, the broker merges it
    into every open draft in the background. Drafts stay close to current source, so agents
    read current files, and a conflict is reported within minutes while its agent is still
    working, not at that task's release.
-4. **Overlap notice.** When a landed release changed a file that an open draft also changes
+4. **Overlap notice.** Done in a narrower form (same task): after each release, every pair of
+   open drafts that change the same file each get one notice naming the other task and the
+   shared files. The notice does not yet list the other change's hunks. Original plan:
+   When a landed release changed a file that an open draft also changes
    (different lines, so it merged), the broker sends that task's chat a notice naming the
    file, the other task and its changed hunks. This applies while the task is editing and
    while its own build is queued or running: the agent reviews the effect of the other

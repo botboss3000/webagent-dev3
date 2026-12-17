@@ -73,9 +73,13 @@ class LineMergeTests(unittest.TestCase):
         self.assertIn("new-c\n",text);self.assertIn("LINE10\n",text);self.assertEqual(text.splitlines().index("LINE10"),12)
     def test_same_line_code_conflict_reports_base_lines_and_keeps_the_rest(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
-        src="fn a() {}\nfn b() {}\nfn c() {}\n"
-        with self.assertRaises(release.SourceConflict)as caught:self.code(src,src.replace("b()","live()"),src.replace("b()","task()"))
-        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("src/lib.rs",["2-2"])])
+        src="fn a() {}\n\nfn b() {}\n\nfn c() {}\n"
+        draft=src.replace("b()","task()").replace("c()","kept()")
+        with self.assertRaises(release.SourceConflict)as caught:self.code(src,src.replace("b()","live()"),draft)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("src/lib.rs",["3-3"])])
+        # Only the conflicting line is reported: once the agent takes the live line, the draft's other edit lands.
+        text=self.code(src,src.replace("b()","live()"),draft.replace("task()","live()"))
+        self.assertIn("fn kept() {}\n",text);self.assertIn("fn live() {}\n",text)
     def test_docs_index_is_never_merged_and_keeps_live(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
         base=release.entries(fixtures.context(extra={"v3/docs/index.md":"a\n","v3/docs/m.md":"m\n"}),validate);mode=base["v3/docs/index.md"][0]
@@ -84,6 +88,54 @@ class LineMergeTests(unittest.TestCase):
         arc=lambda x:release.archive(x,validate)
         merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
         self.assertEqual(release.entries(merged,validate)["v3/docs/index.md"][1],b"live\n")
+
+class DraftRemergeTests(unittest.TestCase):
+    """After a release lands, open drafts are re-merged onto it and told about conflicts and overlaps."""
+    from test_scheduler_broker import SchedulerBrokerTests as _base
+    tearDown=_base.tearDown
+    call=_base.call
+    begin=_base.begin
+    write=_base.write
+    publish=_base.publish
+    def setUp(self):
+        self._base.setUp(self)
+        # Docs take no blocking claim, so two open drafts can edit the same file.
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/r.md":"a\nb\nc\nd\ne\n"})
+        # The fixture has no board service: record posted notices in memory.
+        posted=self.posted=[]
+        board=self.broker.scheduler.board
+        board.call=lambda note:posted.append(note)
+        board.notes=lambda task,limit,archived=False:{"notes":[n for n in posted if n["to_task"]==task]}
+    def land(self,item,path):
+        job,_=self.publish(item);job["changed_paths"]=["v3/"+path]
+        self.broker._remerge_open_drafts(job,item,self.runner.blob)
+        return job
+    def doc(self,item):
+        return (Path(item["workspace_path"])/"docs/r.md").read_text()
+    def notes(self,item):
+        return [n["text"]for n in self.posted if n["to_task"]==item["task_id"]]
+    def test_clean_remerge_updates_the_open_draft_and_its_base(self):
+        open_draft=self.begin("remerge-open");released=self.begin("remerge-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        self.land(released,"docs/r.md")
+        self.assertEqual(self.doc(open_draft),"A\nb\nc\nd\nE\n")
+        base=self.broker.scheduler_entries((Path(open_draft["workspace_path"]).parent/"baseline.tar").read_bytes())
+        self.assertEqual(base["v3/docs/r.md"][1],b"a\nb\nc\nd\nE\n")
+        self.assertFalse(any("same lines"in t for t in self.notes(open_draft)))
+    def test_same_line_conflict_keeps_the_draft_and_posts_one_notice(self):
+        open_draft=self.begin("conflict-open");released=self.begin("conflict-released")
+        self.write(open_draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        job=self.land(released,"docs/r.md");self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(self.doc(open_draft),"a\nOPEN\nc\nd\ne\n")
+        conflicts=[t for t in self.notes(open_draft)if"same lines"in t]
+        self.assertEqual(len(conflicts),1);self.assertIn("docs/r.md lines 2-2",conflicts[0]);self.assertIn("conflict-released",conflicts[0])
+    def test_two_open_drafts_on_one_file_each_get_an_overlap_notice(self):
+        first=self.begin("overlap-first");second=self.begin("overlap-second");other=self.begin("overlap-release")
+        self.write(first,"docs/r.md","A\nb\nc\nd\ne\n");self.write(second,"docs/r.md","a\nb\nc\nd\nE\n")
+        self.write(other,"docs/other.md","x\n")
+        self.land(other,"docs/other.md")
+        self.assertTrue(any("overlap-second also changes docs/r.md"in t for t in self.notes(first)))
+        self.assertTrue(any("overlap-first also changes docs/r.md"in t for t in self.notes(second)))
 
 class LiveFileTests(unittest.TestCase):
     def setUp(self):

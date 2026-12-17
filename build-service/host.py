@@ -6575,6 +6575,67 @@ class Broker:
             with self.lock:
                 self.scheduler.touch_task({"task_id": job["task_id"]}, trusted, workspace)
 
+    def _draft_notice(self, item, text):
+        """Post one broker notice to a task's chat, skipping text it already received."""
+        try:
+            history = self.scheduler.board.notes(item["task_id"], 200)
+            if history and any(n.get("text") == text for n in history.get("notes", [])):
+                return
+            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": item["task_id"], "text": text[:1000]})
+        except Exception:  # noqa: BLE001 - notice only; the release stands
+            pass
+
+    # Re-merge every open draft that changed a released file onto the new release, and notify on conflicts and overlaps.
+    def _remerge_open_drafts(self, job, item, live):
+        released = {p for p in job.get("changed_paths", []) if p.startswith("v3/") and not p.startswith("v3/data/")}
+        drafts = {}
+        for other in list(self.work.values()):
+            if other is item or other.get("status") != "open" or other.get("mode") != "isolated" or not other.get("workspace_path"):
+                continue
+            tree = Path(other["workspace_path"]).parent
+            try:
+                base = (tree / "baseline.tar").read_bytes()
+                draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+                base_files, draft_files = release.entries(base, context_digest), release.entries(draft, context_digest)
+                changed = {p for p in set(base_files) | set(draft_files) if p.startswith("v3/") and not p.startswith("v3/data/")
+                           and not release.inspection_path(p) and base_files.get(p) != draft_files.get(p)}
+                drafts[other["task_id"]] = changed
+                if not changed & released:
+                    continue
+                try:
+                    merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True)
+                except release.SourceConflict as conflict:
+                    lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
+                    self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
+                                       + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.")
+                    continue
+                active = self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}
+                if active:
+                    # A sealed release is not rewritten; it merges again at its own turn.
+                    continue
+                temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
+                for folder in (temporary, previous):
+                    if folder.exists():
+                        shutil.rmtree(folder)
+                release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
+                (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(live, tree))
+                tree.rename(previous)
+                temporary.rename(tree)
+                shutil.rmtree(previous)
+                other["base_inputs_sha256"] = context_digest(live)[0]
+                drafts[other["task_id"]] = changed
+            except Exception as error:
+                broker_log("draft re-merge failed: " + type(error).__name__)
+        self._save_work()
+        # Two open drafts that change the same file each hear about the other once.
+        for name, paths in drafts.items():
+            for peer, peer_paths in drafts.items():
+                shared = sorted(p.removeprefix("v3/") for p in paths & peer_paths)
+                if peer != name and shared:
+                    target = next(w for w in self.work.values() if w.get("task_id") == name)
+                    self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
+                                       + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
+
     def _closes_itself(self, job):
         """A rebuild or a finished release is committed and closed by the broker on success, for every caller."""
         return job.get("status") == "completed" and (bool(job.get("rebuild")) or
@@ -6638,6 +6699,7 @@ class Broker:
                     break
             job["rebuild_closeout"] = {"status": "complete" if result.get("state") == "complete" else "partial",
                                        "commit": commit, "claims": result.get("state")}
+            self._remerge_open_drafts(job, item, candidate.read_bytes())
         except Exception as error:
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
         with self.lock:

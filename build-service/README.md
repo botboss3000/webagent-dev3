@@ -1792,6 +1792,19 @@ draft. A merged draft whose base moved is built and tested as the merged candida
 build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
 old base do not stand in for that build.
 
+### Re-merge after each release
+
+After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the
+released source into every open isolated draft that changed a released file, using the same
+`release.candidate` three-way merge. A clean merge rewrites the draft tree and its
+`baseline.tar` to the new source silently (built beside the tree and swapped in by rename;
+inspection snapshots are kept). A same-line conflict leaves the draft untouched and posts one
+board notice to that task naming each path and its base line ranges. A draft whose own release
+is queued or running is not rewritten; it merges again at its own turn. Afterwards every pair
+of open drafts that change the same file each get one overlap notice naming the other task and
+the shared files. Notices go through `_draft_notice`, which skips text the task already
+received; they are information only and never pause a build.
+
 ## Docs never claim or block
 
 Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except
