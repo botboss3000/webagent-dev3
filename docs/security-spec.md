@@ -69,7 +69,6 @@ users.**
 Internet ─ Cloudflare ─ tunnel (host unit) ─ 127.0.0.1/100.87.9.65:8081
   └─ webagent-dev-v3 (API, uid 1100)  ── tool worker (uid 1103, Landlock + seccomp)
   └─ webagent-dev-v3-loop (uid 1100, /code read-only)
-  └─ webagent-dev-v3-gate (uid 1102, network none)
   ── Unix sockets in runtime/ ──> build broker (root), host helper (root), board
 Host: ar-server, Tailscale, ufw, sshd, systemd units
 ```
