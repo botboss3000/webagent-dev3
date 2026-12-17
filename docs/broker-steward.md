@@ -84,17 +84,20 @@ Planned.
 The detector runs on each new event and once a minute. Thresholds live in the scheduler JSON
 config's `steward` section (`build-service/scheduler-defaults.json`).
 
-| Rule id | Opens when | Default |
-| --- | --- | --- |
-| `wait_other` | A job waits on anything other than the build slot or the Rust compile token | > 5 min |
-| `queued_idle` | A job stays queued while the broker is not busy | > 3 min |
-| `revoked_not_terminal` | A job is revoked or its lease expired but it is not terminal | immediately |
-| `needs_input` | A session owning an open task waits on its user with no reply | > 5 min |
-| `approval_waiting` | An approval card waits undecided | > 10 min |
-| `install_refused` | A broker install is refused | immediately |
-| `stage_stalled` | A stage passes its p95 with no progress | the monitor's `stall_watch` rule |
-| `timer_missed` | A timer's heartbeat is missing | 2 periods |
-| `provider_error` | A run stops on a provider error while its session owns an open task | immediately |
+| Rule id | Opens when | Config key (`steward.`) | Default |
+| --- | --- | --- | --- |
+| `wait_other` | A job waits on anything other than the build slot or the Rust compile token | `wait_other_seconds` | 300 (> 5 min) |
+| `queued_idle` | A job stays queued while the broker is not busy | `queued_idle_seconds` | 180 (> 3 min) |
+| `revoked_not_terminal` | A job is revoked or its lease expired but it is not terminal | `revoked_not_terminal_seconds` | 0 (immediately) |
+| `needs_input` | A session owning an open task waits on its user with no reply | `needs_input_seconds` | 300 (> 5 min) |
+| `approval_waiting` | An approval card waits undecided | `approval_waiting_seconds` | 600 (> 10 min) |
+| `install_refused` | A broker install is refused | `install_refused_seconds` | 0 (immediately) |
+| `stage_stalled` | A stage passes its p95 with no progress | none: the monitor's `stall_watch` rule and its settings | `stall_watch` |
+| `timer_missed` | A timer's heartbeat is missing | `timer_missed_periods` | 2 periods |
+| `provider_error` | A run stops on a provider error while its session owns an open task | `provider_error_seconds` | 0 (immediately) |
+
+Other `steward` keys: `reopen_window_seconds` (86400; a closed incident recurring within it
+reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
 
 An incident is keyed by rule and task (or timer). An event with the key of an open incident
 adds to it instead of opening another. An incident closes when its condition clears. A closed
@@ -132,6 +135,28 @@ actions not built).
 An in-app Administrator agent with the `broker_steward` ability (its primary skill) and the
 Host Admin tools `broker_events`, `broker_incidents`, `steward_action` and `build_work`. Its
 model and backup model are assigned by the user. It edits no code and approves no cards.
+
+### Steward run launch and concurrency
+
+Planned.
+
+- **Trigger.** The detector asks for a steward run when an incident opens or reopens and has no
+  `steward_action` yet. The minute tick asks again for an open incident whose last steward
+  action is older than `steward.retry_seconds` (default 600).
+- **Concurrency and dedupe.** At most `steward.max_runs` runs at once (default 1). One run per
+  incident: an incident with a run active, or a steward action within `retry_seconds`, gets no
+  new run. Requests beyond the limit wait; a run reads `broker_incidents` and handles every
+  open incident without a recent action before it ends, so queued requests usually clear in
+  the same run.
+- **Session.** The app starts each run as a new session of the Steward agent, owned by the
+  administrator who owns the agent, the way build audits launch their auditors. The session id
+  is stored on each incident it handles (`steward_session_id`) and the card links to it. While
+  the agent has no model assigned no run starts, and the card shows the incident as waiting on
+  the user.
+- **End.** A run ends with a short reply once each incident it took has a `steward_action`
+  (acted, messaged, or fix task opened). A run that stops early leaves its incidents open;
+  the next tick after `retry_seconds` may start another. `runs_active` counts running steward
+  sessions.
 
 ### What it does, by who owns the blocker
 
