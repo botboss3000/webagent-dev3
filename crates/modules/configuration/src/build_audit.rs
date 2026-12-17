@@ -3,7 +3,10 @@ use anyhow::{bail, ensure, Result};
 use serde_json::Value;
 
 /// The auditor roles; each holds an agent id or an empty string when unassigned.
-pub const ROLES: [&str; 3] = ["prebuild", "postbuild", "second"];
+pub const ROLES: [&str; 4] = ["prebuild", "postbuild", "second", "docs"];
+
+/// The model a newly created docs auditor agent starts on, and its reasoning effort.
+pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
 
 /// Reject unknown keys, non-string roles and ids that cannot name an agent.
 pub fn validate(value: &Value) -> Result<()> {
@@ -44,27 +47,42 @@ mod tests {
 
     #[test]
     fn accepts_unassigned_roles_and_real_agent_ids() {
-        validate(&json!({"prebuild": "", "postbuild": "", "second": ""})).unwrap();
+        validate(&json!({"prebuild": "", "postbuild": "", "second": "", "docs": ""})).unwrap();
         validate(&json!({
             "_instructions": "note",
             "prebuild": "reviewer",
             "postbuild": "a-1_b",
-            "second": ""
+            "second": "",
+            "docs": "docs-auditor"
         }))
         .unwrap();
     }
 
     #[test]
+    fn docs_auditor_defaults_to_haiku_at_low_effort() {
+        assert_eq!(DOCS_AUDITOR_MODEL, ("Haiku 5.5", "low"));
+        assert!(ROLES.contains(&"docs"));
+    }
+
+    #[test]
     fn rejects_unknown_roles_missing_roles_and_bad_ids() {
-        assert!(validate(&json!({"prebuild": "", "postbuild": ""})).is_err());
-        assert!(
-            validate(&json!({"prebuild": "", "postbuild": "", "second": "", "third": ""})).is_err()
-        );
-        assert!(validate(&json!({"prebuild": 7, "postbuild": "", "second": ""})).is_err());
-        assert!(
-            validate(&json!({"prebuild": "Reviewer One", "postbuild": "", "second": ""})).is_err()
-        );
-        assert!(validate(&json!({"prebuild": "", "postbuild": "", "second": "../etc"})).is_err());
+        assert!(validate(&json!({"prebuild": "", "postbuild": "", "second": ""})).is_err());
+        assert!(validate(
+            &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "third": ""})
+        )
+        .is_err());
+        assert!(validate(
+            &json!({"prebuild": 7, "postbuild": "", "second": "", "docs": ""})
+        )
+        .is_err());
+        assert!(validate(
+            &json!({"prebuild": "Reviewer One", "postbuild": "", "second": "", "docs": ""})
+        )
+        .is_err());
+        assert!(validate(
+            &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "../etc"})
+        )
+        .is_err());
         assert!(validate(&json!([])).is_err());
     }
 }

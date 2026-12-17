@@ -28,7 +28,7 @@ const models={
  'aud-d':{provider:'openai_api',model:'gpt-6.3-mini'},
  'aud-e':{provider:'anthropic_api',model:'claude-opus-5-5'}
 };
-let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c'};
+let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
 let digest='digest-1';
 const puts=[];
 const server=http.createServer(async(req,res)=>{
@@ -114,19 +114,22 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mobile of[false,true]){
   for(const light of[false,true]){
-   config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c'};
+   config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
    digest='digest-1';puts.length=0;
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile,
     colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
    // The three dropdowns start at the saved roles; every one lists None and the user's agents.
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),
-    ['aud-a','aud-b','aud-c']);
+    ['aud-a','aud-b','aud-c','']);
+   // The docs auditor is the fourth role on the page.
+   assert.match(await page.locator('#tab-builds .build-auditors').innerText(),/Docs auditor/);
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>[...s.options].map(o=>o.textContent))),
     [['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
+     ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
      ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
      ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer']]);
    // The second auditor shares the post-build auditor's model family and lacks post-build_audit.
@@ -167,7 +170,7 @@ try{
    if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
-   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e'}},csrf:'fixture-csrf'}]);
+   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e',docs:''}},csrf:'fixture-csrf'}]);
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // The next save uses the digest the first save returned.
    await choose(page,0,'');
@@ -176,7 +179,7 @@ try{
    await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
-   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e'}});
+   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e',docs:''}});
    assert.equal(errors.length,0);
    await context.close();
   }
