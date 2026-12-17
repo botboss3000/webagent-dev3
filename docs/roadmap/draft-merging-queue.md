@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap - refinement 1 (docs never block) is done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
+summary: Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks) and refinement 2 (three-way merge on the stored base) are done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -36,6 +36,14 @@ The interim step "parked tasks release their claims" is not built; until item 1 
 operator resolves loops by hand.
 
 ### 1. Drafts instead of locks
+
+Done (broker task `drafts-instead-of-locks`): ordinary code claims are advisory
+(`ADVISORY_PREFIXES`, `advisory`, `blocking_overlap` in `build-service/ownership.py`; `blockers`
+ignores them, so `wait_cycles` no longer forms between code tasks). Exclusive: the build slot,
+`execution:*`, `module:workspace` and unrecognised claim tokens. Release merges three-way via
+`release.candidate` (refinement 2). A merged draft whose base moved is built and tested as the
+merged candidate; no separate pre-build re-check was added. See `build-service/README.md`
+"Code claims are advisory".
 
 - Any number of tasks may edit the same files at once, each in its own draft. Editing never
   waits on another task.
@@ -82,7 +90,9 @@ These refine items 1, 2 and 4 above. Build them in the order listed.
    claim, is never merged (live wins) and the broker regenerates it. A same-line conflict
    returns `SourceConflict` with the overlapping base line ranges in each row's
    `base_lines`; the rest of the draft is kept.
-2. **Three-way merge on the stored base.** Every draft already keeps the base it started
+2. **Three-way merge on the stored base.** Done: R1's `merge_lines` already applied to every
+   non-live file in `release.candidate`; `drafts-instead-of-locks` added code-file tests (different
+   functions both land, shifted lines merge, same-line conflict names `base_lines`). Every draft already keeps the base it started
    from. Merge with base, draft and current source (as `git merge-file` does) instead of
    matching a patch's context lines. A change whose neighbouring lines moved or shifted (an
    edit meant for line 50 that is now at line 53) merges cleanly; only overlapping edits

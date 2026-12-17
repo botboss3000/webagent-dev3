@@ -54,6 +54,28 @@ class LineMergeTests(unittest.TestCase):
         release,validate,base,task,live=self.three("a\nb\nc\nd\n","a\nb\nTASK\nd\n","a\nb\nLIVE\nd\n")
         with self.assertRaises(release.SourceConflict)as caught:release.candidate(base,task,live,validate)
         self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("docs/m.md",["3-3"])])
+    def code(self,base_text,*drafts):
+        """Land each code draft (all from one base) in turn onto the previous result."""
+        release=fixtures.host.release;validate=fixtures.host.context_digest;arc=lambda x:release.archive(x,validate)
+        base=release.entries(fixtures.context(extra={"v3/src/lib.rs":base_text}),validate);mode=base["v3/src/lib.rs"][0];live=arc(base)
+        for text in drafts:
+            task=dict(base);task["v3/src/lib.rs"]=(mode,text.encode());live,_=release.candidate(arc(base),arc(task),live,validate)
+        return release.entries(live,validate)["v3/src/lib.rs"][1].decode()
+    def test_two_code_tasks_editing_different_functions_of_one_file_both_land(self):
+        src="fn one() {\n    1\n}\n\nfn two() {\n    2\n}\n\nfn three() {\n    3\n}\n"
+        text=self.code(src,src.replace("    1\n","    10\n"),src.replace("    3\n","    30\n"))
+        self.assertIn("    10\n",text);self.assertIn("    30\n",text)
+    def test_code_edits_a_few_lines_apart_merge_after_lines_shift(self):
+        src="".join(f"line{i}\n" for i in range(1,21))
+        # Live inserts three lines at the top; the draft's edit at line 10 now sits at line 13.
+        live=src.replace("line1\n","line1\nnew-a\nnew-b\nnew-c\n");draft=src.replace("line10\n","LINE10\n")
+        text=self.code(src,live,draft)
+        self.assertIn("new-c\n",text);self.assertIn("LINE10\n",text);self.assertEqual(text.splitlines().index("LINE10"),12)
+    def test_same_line_code_conflict_reports_base_lines_and_keeps_the_rest(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        src="fn a() {}\nfn b() {}\nfn c() {}\n"
+        with self.assertRaises(release.SourceConflict)as caught:self.code(src,src.replace("b()","live()"),src.replace("b()","task()"))
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("src/lib.rs",["2-2"])])
     def test_docs_index_is_never_merged_and_keeps_live(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
         base=release.entries(fixtures.context(extra={"v3/docs/index.md":"a\n","v3/docs/m.md":"m\n"}),validate);mode=base["v3/docs/index.md"][0]
@@ -2167,7 +2189,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         holder=self.begin("blocker-holder");self.write(holder,"README.md","holder\n")
         waiter=self.begin("blocker-waiter")
         self.broker.scheduler.store.acquire(waiter["key"],self.broker.scheduler.store.get(waiter["key"])["owner"],
-            self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["path:README.md"],"blocker-fixture")
+            self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["module:workspace","path:README.md"],"blocker-fixture")
         rows=self.broker.scheduler.list(self.trusted,self.workspace,task_id="blocker-waiter")["tasks"]
         blocked=rows[0]["blocked_by"]
         self.assertEqual(blocked[0]["task"],"blocker-holder");self.assertIn("take_over",blocked[0]["clear_with"])
@@ -2176,7 +2198,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         holder=self.begin("owned-holder");self.write(holder,"README.md","holder\n")
         waiter=self.begin("owned-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
         v=store.get(waiter["key"]);self.assertEqual(v["state"],"owned")
-        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"owned-wait")["acquired"])
+        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"owned-wait")["acquired"])
         rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
         self.assertEqual([b["task"]for b in rows["owned-waiter"]["blocked_by"]],["owned-holder"])
         self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
@@ -2186,12 +2208,14 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         waiter=self.begin("status-waiter");self.write(waiter,"tools/own.txt","mine\n");store=self.broker.scheduler.store
         value=store.get(waiter["key"])
         self.assertFalse(store.acquire(waiter["key"],value["owner"],value["revision"],value["epoch"],
-            ["path:README.md"],"status-wait")["acquired"])
+            ["module:workspace","path:README.md"],"status-wait")["acquired"])
         row=self.broker.scheduler.list(self.trusted,self.workspace,task_id="status-waiter")["tasks"][0]
         status={item["scope"]:item for item in row["requested_status"]}
         self.assertTrue(status["path:tools/own.txt"]["granted"])
-        self.assertFalse(status["path:README.md"]["granted"])
-        self.assertEqual([item["task"] for item in status["path:README.md"]["blocked_by"]],["status-holder"])
+        # Path claims are advisory: only the exclusive module:workspace claim is blocked.
+        self.assertEqual(status["path:README.md"]["blocked_by"],[])
+        self.assertFalse(status["module:workspace"]["granted"])
+        self.assertEqual([item["task"] for item in status["module:workspace"]["blocked_by"]],["status-holder"])
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()
@@ -2199,12 +2223,12 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
     def test_closed_and_abandoned_tasks_drop_queued_requests_at_once(self):
         holder=self.begin("queue-holder");self.write(holder,"README.md","holder\n")
         item=self.begin("queued-closed");store=self.broker.scheduler.store
-        v=store.get(item["key"]);self.assertFalse(store.acquire(item["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"queue-wait")["acquired"])
+        v=store.get(item["key"]);self.assertFalse(store.acquire(item["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"queue-wait")["acquired"])
         item.update(status="closed",job_id="cancelled-queue-job")
         self.broker.jobs["cancelled-queue-job"]={"job_id":"cancelled-queue-job","ownership_id":item["key"],"status":"cancelled"}
         self.broker.scheduler.settle();self.assertEqual(store.get(item["key"])["requested"],[])
         abandoned=self.begin("queued-abandoned");v=store.get(abandoned["key"])
-        store.acquire(abandoned["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"queue-wait-2")
+        store.acquire(abandoned["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"queue-wait-2")
         abandoned["status"]="abandoned";self.broker.scheduler.settle()
         self.assertEqual((store.get(abandoned["key"])["state"],store.get(abandoned["key"])["requested"]),("abandoned",[]))
         self.assertTrue(store.get(holder["key"])["scopes"])

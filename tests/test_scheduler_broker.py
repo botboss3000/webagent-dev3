@@ -1011,8 +1011,8 @@ class SchedulerBrokerTests(unittest.TestCase):
         for item in (holder,fix):item["summary"]="Folder move [origin=claude-code; session=UI shared]"
         store=self.broker.scheduler.store
         with store.transaction()as db:
-            db.execute("UPDATE tasks SET state='owned',scopes=? WHERE id=?",(json.dumps(["module:broker"]),mine["key"]))
-            db.execute("UPDATE tasks SET state='waiting',requested=? WHERE id=?",(json.dumps(["module:broker","path:build-service/host.py"]),fix["key"]))
+            db.execute("UPDATE tasks SET state='owned',scopes=? WHERE id=?",(json.dumps(["module:workspace"]),mine["key"]))
+            db.execute("UPDATE tasks SET state='waiting',requested=? WHERE id=?",(json.dumps(["module:workspace","path:Cargo.toml"]),fix["key"]))
         now=time.time()
         self.broker.jobs["held-job"]={"job_id":"held-job","task_id":"cycle-holder","status":"uncertain","phase":"checking_ui","effects_started":True,
             "created_at":now-60,"finished_at":now-30,"ownership_id":holder["key"],"operation":"build_deploy","isolated":True}
@@ -1020,7 +1020,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         mine["job_id"]="mine-job"
         cycles=self.broker.wait_cycles(mine["key"])
         self.assertEqual(len(cycles),1)
-        self.assertEqual((cycles[0]["task_id"],cycles[0]["waiting_task_id"],cycles[0]["held"]),("cycle-holder","cycle-fix",["module:broker"]))
+        self.assertEqual((cycles[0]["task_id"],cycles[0]["waiting_task_id"],cycles[0]["held"]),("cycle-holder","cycle-fix",["module:workspace"]))
         self.assertIn('queued behind cycle-holder (session "UI shared"), its uncertain release',cycles[0]["text"])
         self.assertEqual(self.broker.wait_cycles(holder["key"]),[])  # only a queued job can be in this cycle
         self.board()

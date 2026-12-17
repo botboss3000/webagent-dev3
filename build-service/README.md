@@ -62,8 +62,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    line and kind of match, never printed). Build test fixtures without credential-shaped literals.
 4. `inputs --task TASK` gives the digest; `apply TASK --patch PATCH --expected DIGEST --request-id TASK-apply-N`.
    Apply again with a new patch from the same workcopy for later edits.
-   The reply lists the claims the edit took (`module:` scopes); broad ones such
-   as `module:broker` or `module:workspace` block other writers.
+   The reply lists the claims the edit took (`module:` scopes). Ordinary code claims
+   are advisory (see "Code claims are advisory"); only `module:workspace` blocks other writers.
    **Queued applies.** When another task holds the files, the apply is refused with
    the blockers and `queued_patch` (your request ID, paths and `fit`): the broker
    stores the patch on your waiting task. Apply again with the same request ID,
@@ -1772,6 +1772,25 @@ Every revoke records a `revoke_reason` on the job (`revoked: build permission ch
 lease says `host job authorization expired`. A trusted `revoke_reason` is accepted only
 with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
 revokes only its own `workspace_leases` entry, never the session's build jobs.
+
+## Code claims are advisory
+
+Any number of tasks may edit the same source files at once, each in its own draft. Path
+claims and the module claims derived for ordinary code (`path:`, `module:backend:`,
+`module:crate:`, `module:general`, `module:ui:`, `module:web:`, `module:asset:`,
+`module:ability:`, `module:engine-component:`, `module:service:`, `module:broker`; see
+`ADVISORY_PREFIXES`, `advisory` in `ownership.py`) are still recorded and shown on the board and
+in path awareness (`scope_overlap`), but `blockers` uses `blocking_overlap`, so they never make
+an edit or apply wait and cannot form a wait cycle (`wait_cycles` reads the same blockers).
+What stays exclusive: the build slot, the execution tokens (`execution:rust-build`,
+`execution:rust-check`), `module:workspace` (`Cargo.toml`, `Cargo.lock`, `build.rs`,
+`Dockerfile` and unknown top-level paths) and any unrecognised claim token. At release
+`release.candidate` merges every file both the draft and live source changed three-way on the
+task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
+overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its
+draft. A merged draft whose base moved is built and tested as the merged candidate by the
+build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
+old base do not stand in for that build.
 
 ## Docs never claim or block
 

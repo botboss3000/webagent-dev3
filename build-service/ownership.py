@@ -50,6 +50,17 @@ def mergeable_doc(path):
     path=path.removeprefix("v3/")
     return path.endswith(".md")and path!="docs/index.md"and path.startswith(("docs/","abilities/"))
 
+# Claims the broker derives for ordinary source files: shown for coordination, never blocking, since drafts merge three-way at release.
+ADVISORY_PREFIXES=("path:","module:advisory:","module:backend:","module:crate:","module:general","module:ui:","module:web:","module:asset:","module:ability:","module:engine-component:","module:service:","module:broker")
+
+def advisory(scope):
+    """Whether a claim only informs other tasks; module:workspace, execution:* and unknown tokens stay exclusive."""
+    return scope.startswith(ADVISORY_PREFIXES)
+
+def blocking_overlap(left,right):
+    """Overlap that makes a task wait: both claims exclusive and overlapping."""
+    return not advisory(left)and not advisory(right)and scope_overlap(left,right)
+
 def scope_overlap(left,right):
     """Retain legacy UI module exclusions when a new task requests only write paths."""
     # A stored legacy module:engine is an ordinary token: it conflicts only with itself, never with Rust owners.
@@ -312,13 +323,13 @@ class Ownership:
             candidates=other["scopes"]if other["state"]in ACTIVE else []
             if other["state"]=="waiting" and (other["created"],other["id"])<(task["created"],task["id"]):
                 new=[s for s in scopes if s not in task["scopes"]]
-                modules=[s for s in new if s.startswith("module:")and s!=ADVISORY_DOCS]
+                modules=[s for s in new if s.startswith("module:")and not advisory(s)]
                 queued=other["requested"]
                 if modules:
                     if set(modules)&set(queued):result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]});continue
-                elif not any(s.startswith("module:")and s!=ADVISORY_DOCS for s in scopes):
+                elif not any(s.startswith("module:")and not advisory(s)for s in scopes):
                     candidates+=queued
-            if any(scope_overlap(a,b)for a in scopes for b in candidates):
+            if any(blocking_overlap(a,b)for a in scopes for b in candidates):
                 result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]})
         return result
     def check(self,task,owner,revision,epoch,db):
