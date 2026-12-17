@@ -857,9 +857,16 @@ impl<
         tracing::info!(task, status = %reply["status"], acquired = %reply["output"]["acquired"],
             "claim wait retried the reservation");
         if reply["output"]["acquired"] == true {
-            if replay.is_some() {
-                // The next poll sends the queued edit once more and reports what became of it.
-                return Ok(BuildPoll::Waiting(None));
+            if let Some(edit) = replay {
+                // Send the queued edit in this same poll, so the agent wakes as soon as the
+                // claims are won; a still-blocked or refused send is retried next poll.
+                let reply = Self::replay(app, run, sid, edit).await;
+                return Ok(match replayed(&reply) {
+                    outcome @ (Replayed::Applied(_) | Replayed::NoLongerFits(..)) => {
+                        BuildPoll::Done(granted(task, edit, &outcome))
+                    }
+                    Replayed::Queued | Replayed::NotApplied(_) => BuildPoll::Waiting(None),
+                });
             }
             return done("claims_granted", format!("Task {task} now holds its claims. Repeat the call that was refused (a check or finish: run it again); edits already in your draft are kept."));
         }
