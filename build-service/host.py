@@ -455,6 +455,11 @@ MAX_CONTEXT = 128 * 1024 * 1024
 MIN_DEPLOY_FREE = 8 * 1024 * 1024 * 1024
 MIN_SEQUENCE_FREE = 5 * 1024 * 1024 * 1024
 
+# Path of a sibling broker module; a broker run from a file descriptor reads it from the module root.
+def _broker_module_file(name):
+    return _module_root / name if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name(name)
+
+
 _release_file = (_module_root / "release.py"
                  if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name("release.py"))
 _release_spec = importlib.util.spec_from_file_location(
@@ -9928,7 +9933,7 @@ class Broker:
                         if plan.get("broker_install_required") and CONFIG.get("install_root"):
                             try:
                                 import importlib.util
-                                spec = importlib.util.spec_from_file_location("lifecycle_conflict", Path(__file__).with_name("lifecycle.py"))
+                                spec = importlib.util.spec_from_file_location("lifecycle_conflict", _broker_module_file("lifecycle.py"))
                                 lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
                                 install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
                                                                               CONFIG["checkout_root"], CONFIG["install_root"], self.state)

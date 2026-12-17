@@ -82,6 +82,18 @@ class BaseBehindTests(unittest.TestCase):
         self.assertIsNotNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
 
 
+class BrokerModuleFileTests(unittest.TestCase):
+    def test_a_broker_run_from_a_file_descriptor_reads_siblings_from_the_module_root(self):
+        with patch.object(host, "__file__", "/proc/self/fd/7"):
+            path = host._broker_module_file("lifecycle.py")
+        self.assertEqual(path, host._module_root / "lifecycle.py")
+        self.assertTrue(path.is_file())
+
+    def test_a_broker_run_from_its_file_reads_siblings_beside_it(self):
+        self.assertEqual(host._broker_module_file("lifecycle.py").name, "lifecycle.py")
+        self.assertTrue(host._broker_module_file("lifecycle.py").is_file())
+
+
 class QueueBusyTests(unittest.TestCase):
     def test_busy_refusal_names_the_running_job_and_the_wait_call(self):
         me = types.SimpleNamespace(active="job-main-1", active_ui="job-ui-2")
