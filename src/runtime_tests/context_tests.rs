@@ -1415,7 +1415,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
         &id,
         "load_skill",
         json!({
-        "ability_id":"base","kind":"ability","skill_id":core_id}),
+        "skill":core_id}),
     )
     .await;
     assert_eq!(ack["output"]["status"], "already_available", "{ack}");
@@ -1426,7 +1426,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
     let sentinel = "DURABLE_SELECTED_SKILL_GUIDANCE";
     app.store
         .mutate_own_skill(
-            "journey_steps",
+            "own_journey_steps",
             Some("when testing visibility"),
             Some(sentinel),
             Some("selectable"),
@@ -1443,7 +1443,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
         &id,
         "load_skill",
         json!({
-        "ability_id":"base","kind":"own","skill_id":"journey_steps"}),
+        "skill":"own_journey_steps"}),
     )
     .await;
     assert_eq!(result["status"], "success", "{result}");
@@ -1475,7 +1475,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
         .as_array()
         .unwrap()
         .iter()
-        .any(|row| row["skill_id"] == "journey_steps"));
+        .any(|row| row["skill_id"] == "own_journey_steps"));
     let full = visibility_native_call(
         &app,
         &sid,
@@ -1490,7 +1490,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["skill_id"] == "journey_steps")
+            .find(|row| row["skill_id"] == "own_journey_steps")
             .unwrap()["availability"],
         "activated"
     );
@@ -1500,14 +1500,14 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
         &id,
         "load_skill",
         json!({
-        "ability_id":"base","kind":"own","skill_id":"journey_steps"}),
+        "skill":"own_journey_steps"}),
     )
     .await;
     assert_eq!(ack["output"]["status"], "already_available");
     assert!(ack["output"].get("text").is_none());
     app.store
         .mutate_own_skill(
-            "journey_steps",
+            "own_journey_steps",
             None,
             Some("REPLACEMENT"),
             None,

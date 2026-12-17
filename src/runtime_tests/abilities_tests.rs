@@ -265,7 +265,7 @@ async fn enabled_tools_are_sent_and_load_skill_returns_tool_skill_text() {
                 captured.push(body);
                 let output = match captured.len() {
                     1 => json!([{"type":"function_call","call_id":"skill",
-                        "name":"load_skill","arguments":"{\"tool_name\":\"file_read\"}"}]),
+                        "name":"load_skill","arguments":"{\"skill\":\"file_read\"}"}]),
                     2 => json!([{"type":"message","role":"assistant",
                         "content":[{"type":"output_text","text":"Done."}]}]),
                     _ => panic!("Unexpected provider turn"),
@@ -1651,9 +1651,7 @@ async fn tool_skill_loads_by_name_and_obeys_mode_denial_and_suppression() {
         .unwrap();
     let load = |name: &'static str| {
         let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
-        async move {
-            visibility_native_call(&app, &sid, &id, "load_skill", json!({"tool_name":name})).await
-        }
+        async move { visibility_native_call(&app, &sid, &id, "load_skill", json!({"skill":name})).await }
     };
     let loaded = load("state_inspect").await;
     assert_eq!(loaded["status"], "success", "{loaded}");

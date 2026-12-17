@@ -1175,7 +1175,7 @@ pub(crate) async fn live_context_default_stack_journey() {
             captured.push(body);
             let output=match captured.len() {
                 1=>json!([{"type":"function_call","call_id":"select-live-skill","name":"load_skill",
-                    "arguments":"{\"ability_id\":\"web_access\",\"kind\":\"selectable\",\"skill_id\":\"live_refresh\"}"}]),
+                    "arguments":"{\"skill\":\"live_refresh\"}"}]),
                 2=>{
                     std::fs::write(&skill,live_context_fixture_skill("LIVE_SKILL_CURRENT")).unwrap();
                     Box::pin(store.upsert_prompt_slot("live_refresh","LIVE_SLOT_CURRENT",None,None,None,slot_revision)).await.unwrap();
