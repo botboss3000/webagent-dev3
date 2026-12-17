@@ -78,12 +78,25 @@ per message (`intent_criteria`); task-list sections and operator steering never 
 criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
 role user rows with a `message_kind` of operator, agent_message, which includes background
 notices, or after_stop, and page events), and a release with no user message is refused rather than audited.
-Only messages sent after the same chat session's previous task closed (released, completed
-or abandoned: its latest `finished_at`, `Broker._previous_task_closed`) count, so a second
-task in one chat is not audited on the first task's requests; a session with no closed task
-uses every message (`messages_since` in `build-service/audit.py`). Each raw message's send
-time is its `at` field, in seconds or milliseconds, which `intent_record` copies from the
-chat row's `created_at`; a message without one is kept. The
+**Request naming.** `build_work finish` takes `requests`, the task-list labels (`u7`, 1-16)
+of the user messages this task delivers, and an optional `part` (at most 200 characters)
+naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The criteria
+are exactly the cited messages (`cited_messages`, criterion ids `request-u7`) plus a `part`
+criterion when a part is given. A label that is not one of this chat's user messages
+(operator, agent_message and after_stop messages carry no label) refuses finish with a clear
+message. The uncited user messages since the chat's last released task reach the auditor
+under "Other recent requests, not claimed by this task": it may flag one that looks
+forgotten as a finding, never as a failure by itself. The cited labels, part and those other
+requests are stored in the `audits` table of `audit.sqlite` (`cited_requests`, `part`,
+`other_requests`). Without citations (older clients) the criteria are the messages sent
+after the same chat's last released task closed (status closed with a completed release
+job, `Broker._last_released_task`); abandoned or failed tasks do not move that point, and a
+chat with no released task uses every message (`messages_since` in
+`build-service/audit.py`). Each raw message's send time is its `at` field, in seconds or
+milliseconds, which `intent_record` copies from the chat row's `created_at`; a message
+without one is kept. The app attaching each message's `label` is In progress (not
+released, follow-up Rust task after `audit-cited-requests-broker`); until it ships, cited
+labels are refused and finish without `requests` uses the fallback. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 
