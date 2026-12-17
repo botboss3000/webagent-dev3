@@ -1773,6 +1773,20 @@ lease says `host job authorization expired`. A trusted `revoke_reason` is accept
 with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
 revokes only its own `workspace_leases` entry, never the session's build jobs.
 
+## Docs never claim or block
+
+Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except
+`docs/index.md`) and under `abilities/` (`mergeable_doc`) claims no path: it holds only the
+advisory claim `module:advisory:docs` (`ADVISORY_DOCS`), which satisfies the ownership checks
+but never overlaps any scope, itself included, and is ignored in the waiting-queue order. So
+editing a doc or ability skill never waits on, or blocks, another task. At release
+`release.candidate` merges each such file three-way on the task's stored base
+(`merge_lines`, `git merge-file`): edits in different places of one doc both land. A
+same-line conflict raises `SourceConflict`; each conflict row names the overlapping base line
+ranges in `base_lines` (also for other text files), and the task keeps the rest of its draft
+to fix those lines and finish again. `docs/index.md` is never merged: when live changed it,
+live wins and the broker regenerates it (below).
+
 ## Release-time docs index
 
 At release the broker regenerates `docs/index.md` from the candidate's documents. The

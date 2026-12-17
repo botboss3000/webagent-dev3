@@ -158,8 +158,16 @@ class OwnershipTests(unittest.TestCase):
     def test_root_abilities_folder_reserves_the_same_ability_scope(self):
         root=Path(self.root.name);folder=root/"abilities/Developer/test";folder.mkdir(parents=True)
         (folder/"plugin.json").write_text(json.dumps({"dispatch":"isolated"}))
-        for p in ["abilities/Developer/test/src/main.rs","abilities/Developer/test/skills/test.skill.md"]:
-            self.assertEqual(m.Components(root).scopes([p]),["module:ability:Developer/test","path:"+p])
+        p="abilities/Developer/test/src/main.rs"
+        self.assertEqual(m.Components(root).scopes([p]),["module:ability:Developer/test","path:"+p])
+    def test_docs_and_ability_markdown_hold_only_the_advisory_claim(self):
+        root=Path(self.root.name);c=m.Components(root)
+        for p in ["docs/build-audit.md","docs/roadmap/x.md","abilities/Developer/test/skills/test.skill.md"]:
+            self.assertEqual(c.scopes([p]),[m.ADVISORY_DOCS])
+        self.assertEqual(c.scopes(["docs/index.md"]),["module:asset:docs/index.md","path:docs/index.md"])
+        self.assertEqual(c.scopes(["docs/a.md","src/app.rs"]),sorted(c.scopes(["src/app.rs"])+[m.ADVISORY_DOCS]))
+        for other in [m.ADVISORY_DOCS,"module:general","module:asset:docs/a.md","path:docs/a.md","path:docs"]:
+            self.assertFalse(m.scope_overlap(m.ADVISORY_DOCS,other));self.assertFalse(m.scope_overlap(other,m.ADVISORY_DOCS))
     def test_deleted_isolated_manifest_retains_plugin_scope_without_hiding_core_inputs(self):
         """Ability files reserve their ability whether native, isolated, deleted or compiler-attested."""
         import io,tarfile
@@ -298,6 +306,18 @@ class CargoModuleReservationTests(unittest.TestCase):
             self.assertTrue(result['acquired'])
         self.assertEqual(m.Components(self.root).scopes(['crates/modules/models/src/public.rs','src/app.rs']),
             ['module:backend:models','module:general','path:crates/modules/models/src/public.rs','path:src/app.rs'])
+    def test_docs_tasks_never_block_each_other_or_code_tasks(self):
+        self.write('src/app.rs','fn app() {}\n')
+        db=m.Ownership(Path(self.temp.name)/'claims.sqlite')
+        held={}
+        for name,paths in [('doc-one',['docs/build-audit.md']),('doc-two',['docs/build-audit.md','abilities/A/b/skill.md']),
+                           ('code',['src/app.rs','docs/build-audit.md'])]:
+            value=db.begin(identity(name),name,name,'begin-'+name)
+            result=db.acquire(value['id'],name,value['revision'],value['epoch'],m.Components(self.root).scopes(paths),'claim-'+name)
+            self.assertTrue(result['acquired'],name);held[name]=result['task']
+        again=db.acquire(held['doc-one']['id'],'doc-one',held['doc-one']['revision'],held['doc-one']['epoch'],
+                         m.Components(self.root).scopes(['docs/other.md']),'claim-doc-one-again')
+        self.assertTrue(again['acquired'])
     def test_tools_files_reserve_only_their_own_asset(self):
         self.assertEqual(self.scopes('tools/harness-bridge/harness-bridge.py'),
             ['module:asset:tools/harness-bridge/harness-bridge.py','path:tools/harness-bridge/harness-bridge.py'])

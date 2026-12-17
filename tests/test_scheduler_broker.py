@@ -567,9 +567,9 @@ class SchedulerBrokerTests(unittest.TestCase):
     def test_current_state_allows_owned_scope_expansion(self):
         """Creation receipts must not reset ownership to revision zero."""
         item=self.begin("current-state-task");self.write(item,"README.md","first\n")
-        self.write(item,"docs/scheduler.md","second\n")
+        self.write(item,"tools/scheduler.txt","second\n")
         current=self.broker.scheduler.ensure(item,self.trusted,self.workspace)
-        self.assertEqual(current["generation"],2);self.assertIn("path:docs/scheduler.md",current["scopes"])
+        self.assertEqual(current["generation"],2);self.assertIn("path:tools/scheduler.txt",current["scopes"])
     def test_conflicting_write_has_no_source_effect(self):
         """An unrelated task cannot edit a held module before explicit completion."""
         first=self.begin("owner-first-task");second=self.begin("owner-second-task")

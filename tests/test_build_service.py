@@ -39,6 +39,29 @@ class LineMergeTests(unittest.TestCase):
         with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate)
         release,validate,base,task,live=self.three("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n")
         with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate,merge=False)
+    def test_two_tasks_editing_different_sections_of_one_doc_both_land(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        doc="# T\n\n## One\nx\n\n## Two\ny\n\n## Three\nz\n"
+        base=release.entries(fixtures.context(extra={"v3/docs/m.md":doc}),validate);mode=base["v3/docs/m.md"][0]
+        first=dict(base);first["v3/docs/m.md"]=(mode,doc.replace("x\n","x\nfirst\n").encode())
+        second=dict(base);second["v3/docs/m.md"]=(mode,doc.replace("z\n","z\nsecond\n").encode())
+        arc=lambda x:release.archive(x,validate)
+        live,_=release.candidate(arc(base),arc(first),arc(base),validate)
+        live,_=release.candidate(arc(base),arc(second),live,validate)
+        text=release.entries(live,validate)["v3/docs/m.md"][1].decode()
+        self.assertIn("x\nfirst\n",text);self.assertIn("z\nsecond\n",text)
+    def test_same_line_doc_conflict_names_its_lines(self):
+        release,validate,base,task,live=self.three("a\nb\nc\nd\n","a\nb\nTASK\nd\n","a\nb\nLIVE\nd\n")
+        with self.assertRaises(release.SourceConflict)as caught:release.candidate(base,task,live,validate)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("docs/m.md",["3-3"])])
+    def test_docs_index_is_never_merged_and_keeps_live(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        base=release.entries(fixtures.context(extra={"v3/docs/index.md":"a\n","v3/docs/m.md":"m\n"}),validate);mode=base["v3/docs/index.md"][0]
+        task=dict(base);task["v3/docs/index.md"]=(mode,b"task\n");task["v3/docs/m.md"]=(mode,b"M\n")
+        live=dict(base);live["v3/docs/index.md"]=(mode,b"live\n")
+        arc=lambda x:release.archive(x,validate)
+        merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
+        self.assertEqual(release.entries(merged,validate)["v3/docs/index.md"][1],b"live\n")
 
 class LiveFileTests(unittest.TestCase):
     def setUp(self):
@@ -2160,13 +2183,13 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
     def test_requested_status_says_which_paths_are_granted_and_which_are_blocked(self):
         """A claim-wait notice can name a partial grant path by path instead of claiming the whole request."""
         holder=self.begin("status-holder");self.write(holder,"README.md","holder\n")
-        waiter=self.begin("status-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
+        waiter=self.begin("status-waiter");self.write(waiter,"tools/own.txt","mine\n");store=self.broker.scheduler.store
         value=store.get(waiter["key"])
         self.assertFalse(store.acquire(waiter["key"],value["owner"],value["revision"],value["epoch"],
             ["path:README.md"],"status-wait")["acquired"])
         row=self.broker.scheduler.list(self.trusted,self.workspace,task_id="status-waiter")["tasks"][0]
         status={item["scope"]:item for item in row["requested_status"]}
-        self.assertTrue(status["path:docs/own.md"]["granted"])
+        self.assertTrue(status["path:tools/own.txt"]["granted"])
         self.assertFalse(status["path:README.md"]["granted"])
         self.assertEqual([item["task"] for item in status["path:README.md"]["blocked_by"]],["status-holder"])
     def test_completed_release_keeps_claims_until_commit_release(self):

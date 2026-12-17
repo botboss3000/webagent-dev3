@@ -1,6 +1,6 @@
 ---
-status: planned
-summary: Roadmap - replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
+status: wip
+summary: Roadmap - refinement 1 (docs never block) is done; the rest is planned. Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock regenerated on merge, and one ordered queue instead of loop breaking.
 ---
 
 # Drafts instead of claim locks (roadmap)
@@ -73,9 +73,15 @@ instead of only posting a note:
 
 These refine items 1, 2 and 4 above. Build them in the order listed.
 
-1. **Docs never block ships first, as its own release.** Item 2 needs no draft machinery:
-   Markdown under `docs/` and ability skills stops being claimed and is merged as text at
-   release. `docs/index.md` is never merged; the broker regenerates it.
+1. **Docs never block ships first, as its own release.** Done (broker task
+   `docs-never-block`). Markdown under `docs/` and `abilities/**/*.md` claims no path; it holds
+   only the advisory claim `module:advisory:docs`, which never conflicts with any task, itself
+   or another docs task included (`mergeable_doc`, `ADVISORY_DOCS` in
+   `build-service/ownership.py`; the ownership store requires every editing task to hold a claim) and is merged three-way on the task's
+   stored base at release (`merge_lines` in `release.candidate`). `docs/index.md` keeps its
+   claim, is never merged (live wins) and the broker regenerates it. A same-line conflict
+   returns `SourceConflict` with the overlapping base line ranges in each row's
+   `base_lines`; the rest of the draft is kept.
 2. **Three-way merge on the stored base.** Every draft already keeps the base it started
    from. Merge with base, draft and current source (as `git merge-file` does) instead of
    matching a patch's context lines. A change whose neighbouring lines moved or shifted (an
@@ -117,7 +123,8 @@ merged, and `Cargo.lock` is regenerated on merge.
 
 ## Where the code is
 
-- Claims and scopes: `build-service/scheduler.py` (scope derivation, `failure_grace_seconds`,
+- Claims and scopes: `Components.scopes` in `build-service/ownership.py`;
+  `build-service/scheduler.py` (`job_scopes`, `failure_grace_seconds`,
   `orphan_after_seconds`).
 - Queued patches and rebasing: `queued_patch_fit`, `queued_patch_fits` in
   `build-service/host.py`.

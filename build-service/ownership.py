@@ -42,9 +42,18 @@ def overlap(left,right):
     """Directory reservations conflict with every descendant, not string-prefix siblings."""
     return left==right or left.startswith(right+"/")or right.startswith(left+"/")
 
+# The advisory claim a docs or ability-skill edit holds: it satisfies ownership but never conflicts, even with itself.
+ADVISORY_DOCS="module:advisory:docs"
+
+def mergeable_doc(path):
+    """Markdown under docs/ (except the generated index) or an ability, merged as text instead of claimed."""
+    path=path.removeprefix("v3/")
+    return path.endswith(".md")and path!="docs/index.md"and path.startswith(("docs/","abilities/"))
+
 def scope_overlap(left,right):
     """Retain legacy UI module exclusions when a new task requests only write paths."""
     # A stored legacy module:engine is an ordinary token: it conflicts only with itself, never with Rust owners.
+    if ADVISORY_DOCS in (left,right):return False
     if left.startswith("module:ui:")and right.startswith("path:ui/"):
         return overlap("ui/"+left.removeprefix("module:ui:"),right[5:])
     if right.startswith("module:ui:")and left.startswith("path:ui/"):
@@ -185,7 +194,10 @@ class Components:
         attestations decide the release lane and never widen these claims."""
         output=set()
         for raw in paths:
-            path=source_path(raw);parts=path.split("/");output.add("path:"+path)
+            path=source_path(raw);parts=path.split("/")
+            # Docs and ability skills merge as text at release: they hold only the advisory claim, which never blocks.
+            if mergeable_doc(path):output.add(ADVISORY_DOCS);continue
+            output.add("path:"+path)
             package=self.package_scopes(path,patch)
             if package is not None:output.update(package)
             elif path.startswith("abilities/")and len(parts)>=3:output.add("module:ability:"+"/".join(parts[1:3]))
@@ -300,11 +312,11 @@ class Ownership:
             candidates=other["scopes"]if other["state"]in ACTIVE else []
             if other["state"]=="waiting" and (other["created"],other["id"])<(task["created"],task["id"]):
                 new=[s for s in scopes if s not in task["scopes"]]
-                modules=[s for s in new if s.startswith("module:")]
+                modules=[s for s in new if s.startswith("module:")and s!=ADVISORY_DOCS]
                 queued=other["requested"]
                 if modules:
                     if set(modules)&set(queued):result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]});continue
-                elif not any(s.startswith("module:")for s in scopes):
+                elif not any(s.startswith("module:")and s!=ADVISORY_DOCS for s in scopes):
                     candidates+=queued
             if any(scope_overlap(a,b)for a in scopes for b in candidates):
                 result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]})

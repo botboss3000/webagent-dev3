@@ -1930,7 +1930,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("conflict", report["status"])
         self.assertFalse(report["promoted"])
         self.assertEqual(["README.md"], [row["path"] for row in report["conflicts"]])
-        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256", "base_lines"},
                          set(report["conflicts"][0]))
         self.assertEqual("reopen", report["unblock"])
         self.assertTrue(report["can"]["reopen"] and report["can"]["abandon"])
@@ -1967,7 +1967,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("edit_draft", report["unblock"])
         self.assertTrue(report["can"]["abandon"])
         self.assertFalse(report["can"]["reopen"] or report["can"]["synchronize"] or report["can"]["proceed"])
-        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256", "base_lines"},
                          set(report["conflicts"][0]))
         self.assertEqual(builds, len([call for call in self.runner.calls if call[0] == "build"]))
         status = self.call("v3_build_work", {"action": "status", "task_id": "conflict-two"})["own"][0]

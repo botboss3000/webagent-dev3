@@ -21,7 +21,12 @@ def diff(path,before,after,new=False,mode=None):
     return head+"".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),"/dev/null"if new else"a/"+path,"b/"+path))
 
 class QueueRebaseTests(unittest.TestCase):
-    setUp=base.SchedulerBrokerTests.setUp;tearDown=base.SchedulerBrokerTests.tearDown
+    tearDown=base.SchedulerBrokerTests.tearDown
+    def setUp(self):
+        # These fixtures contest docs/shared.md as an ordinary claimed file; docs normally never claim.
+        held=patch.object(fixtures.host.scheduler_module.ownership,"mergeable_doc",lambda path:False)
+        held.start();self.addCleanup(held.stop)
+        base.SchedulerBrokerTests.setUp(self)
     call=base.SchedulerBrokerTests.call;begin=base.SchedulerBrokerTests.begin
     write=base.SchedulerBrokerTests.write;board=base.SchedulerBrokerTests.board
     def prepare(self):

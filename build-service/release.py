@@ -1,5 +1,6 @@
 """Frozen task contexts and versioned development release mounts."""
 import concurrent.futures
+import difflib
 import fnmatch
 import io
 import hashlib
@@ -555,7 +556,29 @@ def conflict_row(name, base, task, live):
         kind = "modified"
     return {"path": name.removeprefix("v3/"), "kind": kind,
             "base_sha256": digest(base), "task_sha256": digest(task),
-            "live_sha256": digest(live)}
+            "live_sha256": digest(live), "base_lines": conflict_lines(base, task, live)}
+
+
+def conflict_lines(base, task, live):
+    """Name the base line ranges both the task and live source changed, so the agent can fix only those."""
+    if base is None or task is None or live is None:
+        return []
+    try:
+        old, mine, theirs = (value[1].decode("utf-8").splitlines() for value in (base, task, live))
+    except UnicodeDecodeError:
+        return []
+    def edits(other):
+        matcher = difflib.SequenceMatcher(None, old, other, autojunk=False)
+        return [(i1, i2) for tag, i1, i2, _, _ in matcher.get_opcodes() if tag != "equal"]
+    found = []
+    for a1, a2 in edits(mine):
+        for b1, b2 in edits(theirs):
+            if a1 <= b2 and b1 <= a2:
+                start = min(a1, b1) + 1
+                label = f"{start}-{max(a2, b2, start)}"
+                if label not in found:
+                    found.append(label)
+    return found[:10]
 
 
 MAX_MERGE_BYTES = 4 * 1024 * 1024
@@ -604,6 +627,9 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
     merged = {name: value for name, value in live.items() if not retired(name)}
     conflicts = []
     for name in changed:
+        if name == "v3/docs/index.md" and live.get(name) not in (base.get(name), task.get(name)):
+            # The docs index is never merged: keep live and let the broker regenerate it.
+            continue
         if name not in held and live.get(name) not in (base.get(name), task.get(name)):
             # Both sides changed the file: keep both when their lines do not overlap.
             joined = merge_lines(base.get(name), task.get(name), live.get(name)) if merge else None
