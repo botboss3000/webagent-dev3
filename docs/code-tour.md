@@ -474,8 +474,26 @@ The UI and machine messaging API share session creation and message admission.
 Unnamed creation stores `New chat`. Storage naming hooks atomically derive the
 `New: <60 characters>` placeholder from the first accepted user message and
 queue naming alongside the first successful terminal publication.
-`src/session_naming.rs` owns optional System-only dispatch and recovery;
-`src/storage/naming.rs` owns encrypted state, leases and conditional commits.
+`crates/modules/chat/host/session_naming/mod.rs` owns optional System-only dispatch and recovery;
+`crates/modules/chat/host/storage/naming.rs` owns encrypted state, leases and conditional commits.
+Settings and defaults come from `config/configuration/prompts/session_naming.json`
+(model role `session_naming`): `request_timeout_seconds` 45 per call, `attempts_per_job` 3
+calls per job with `retry_delay_ms` 400 between them, `max_job_attempts` 3 jobs per session,
+`recovery_retry_delay_seconds` 60 before a failed job is retried. A job snapshots these
+settings when claimed. The service runs at most 2 naming workers; lease recovery runs every
+60 s and picks up at most 10 expired claims per pass.
+
+A claim or renewal sets the lease to 30 s ahead; the worker renews it every 10 s. A lost
+lease ends the job without writing a title. When every attempt fails or times out, the job is
+exhausted and the `New: …` placeholder is kept; a blank model answer is retried, never
+published. A worker error logs only "Session naming deferred" and leaves the claim for
+recovery.
+
+The naming model call runs with no database transaction open; each storage step (claim, plan pin, lease renewal,
+finish) is its own short transaction. The lease renewal (`under_lease`) and the per-second
+authority check in `generate` run alongside the call and never pause it, so neither can wait
+on the store's write gate while the paused call holds it (2026-12-17: that pause held the
+account database's write transaction until restart).
 Manual title patches lock this state, including while a naming call is running.
 No assistant text enters the title prompt and no naming result enters chat history.
 
