@@ -157,7 +157,8 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
     },
     published(item) {
       builds.published(item);
-      if (item?.role === 'assistant') { void actions.refresh(); void issues.refresh(); }
+      // A reply may follow a new sub-agent, so the family list reloads with it.
+      if (item?.role === 'assistant') { void actions.refresh(); void issues.refresh(); void subagents.load(); }
     },
     /** Called when any section changes. */
     watch(fn) { changed = fn || (() => {}); },
