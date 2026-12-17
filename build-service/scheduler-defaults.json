@@ -2,6 +2,7 @@
   "mode": "observe",
   "orphan_after_seconds": 300,
   "park_after_minutes": 15,
+  "startup_ready_seconds": 90,
   "closeout_grace_seconds": 604800,
   "failed_scratch_retention_seconds": 86400,
   "cargo_download_retention_seconds": 1209600,

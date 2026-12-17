@@ -1,6 +1,6 @@
 ---
 status: living (cite security-spec IDs)
-summary: Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer
+summary: Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer, broker startup readiness wait
 ---
 
 # Host administrator specification
@@ -105,6 +105,19 @@ agents: decisions belong to the human administrator.
 Profile: root-owned `/etc/webagent/host-profile.json` (`window_openers`, `approvers`, `units`,
 `containers`, `operator_account`, `allow_max_seconds`, `terminal_drop_groups`). Log:
 `/var/lib/webagent-host/log.jsonl`.
+
+Broker startup readiness (`broker_install` health test and every broker start): the supervisor
+(`build-service/install.py` `_supervisor`) forks the broker and probes `build.sock` every 0.1 s
+until the broker's accept loop answers. It waits up to `scheduler.startup_ready_seconds`: default
+90 in `build-service/scheduler-defaults.json`; the installation JSON may set a whole number from
+10 to 900, and `config.validate` refuses anything else. Startup time grows with the number of job
+receipts, because the broker parses every receipt and runs its recovery passes before it accepts
+connections. A broker that exits first fails with "broker exited during startup"; one that never
+answers fails with "broker did not become ready within N seconds (scheduler
+startup_ready_seconds)". In both cases the supervisor sends SIGTERM to the broker's process group,
+waits up to 10 s, then SIGKILLs it and publishes `ready.json` as `{"ready": false}`; the broker's
+stderr is in `broker-error.log` under the runtime root. During `broker_install` that failure fails
+the health test, so the helper restores the previous release.
 
 ## 3a. File Manager outside the checkout (humans only)
 

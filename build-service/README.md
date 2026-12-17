@@ -462,6 +462,17 @@ Use lifecycle validate, start, stop, status, drain and resume. A source release
 cannot replace the installed service; operators install an exact reviewed tree
 with --install-tree HASH while idle.
 
+Startup readiness: the supervisor (`install._supervisor`) forks the broker, then probes `build.sock` every
+0.1 s until the broker's accept loop answers. It waits up to `scheduler.startup_ready_seconds`
+(default 90 in `scheduler-defaults.json`; the installation JSON may set a whole number of
+seconds from 10 to 900). A broker that exits first fails with "broker exited during startup";
+one that never answers fails with "broker did not become ready within N seconds (scheduler
+startup_ready_seconds)". Either way the supervisor sends SIGTERM, waits up to 10 s, then
+SIGKILLs the process group and publishes `ready.json` as `{"ready":false}`; the broker's
+stderr is in `broker-error.log` under the runtime root. Startup time grows with the number of
+job receipts: `Broker.__init__` parses every `*.json` receipt in the state root and runs its
+recovery passes over all jobs before it accepts connections.
+
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
 job starts except that exact local operator task's. Isolated task work (begin,
 edits, reservations, checks and finish) is still admitted; its checks and

@@ -556,6 +556,11 @@ def remove_stale_socket(directory_fd,name,owner):
     if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid!=owner:raise PermissionError("Snapshot socket replaced")
     os.unlink(name,dir_fd=directory_fd)
 
+def startup_ready_seconds(config):
+    """Seconds the supervisor waits for a starting broker to accept its probe."""
+    return config.get("scheduler", {}).get("startup_ready_seconds", 90)
+
+
 def _supervisor(service, ready):
     _COPY_STOP.clear()
     stopping = False
@@ -648,7 +653,9 @@ def _supervisor(service, ready):
         threading.Thread(target=resource_namespace["serve"],args=(resource_listener,snapshot_stopping,CONFIG),daemon=True).start()
         publish(runtime, "supervisor.pid", str(os.getpid()).encode())
         publish(runtime, "broker.pid", str(child).encode())
-        deadline = time.monotonic() + 10
+        # Wait for the starting broker to answer its socket; scheduler startup_ready_seconds (default 90).
+        ready_seconds = startup_ready_seconds(CONFIG)
+        deadline = time.monotonic() + ready_seconds
         while time.monotonic() < deadline:
             pid, _ = os.waitpid(child, os.WNOHANG)
             if pid:
@@ -667,7 +674,7 @@ def _supervisor(service, ready):
             except (OSError, TimeoutError):
                 time.sleep(.1)
         else:
-            raise RuntimeError("broker did not become ready")
+            raise RuntimeError("broker did not become ready within " + str(ready_seconds) + " seconds (scheduler startup_ready_seconds)")
         publish(runtime, "ready.json", json.dumps({"ready": True, "supervisor_pid": os.getpid(), "broker_pid": child}).encode())
         os.write(ready, b"ready\n")
         os.close(ready)
