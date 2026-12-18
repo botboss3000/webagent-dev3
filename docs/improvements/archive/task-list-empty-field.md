@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. task_list_write refused a section patch over an empty optional field.
+---
+
 # `task_list_write` refuses a section patch over an empty optional field
 
 ## 1. `"summary": ""` rejects the whole step update

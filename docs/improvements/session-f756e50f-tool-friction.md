@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in.
+---
+
 # Session f756e50f tool friction
 
 Found during the open-registration visitor work (session "Open Registration Login Bypass",

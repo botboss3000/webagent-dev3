@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Bumping one ?v= stamp fails; the stamp must move everywhere at once.
+---
+
 # Web asset release stamp bump
 
 ## 1. Bumping one asset's `?v=` stamp fails the build

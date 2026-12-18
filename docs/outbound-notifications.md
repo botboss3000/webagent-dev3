@@ -127,11 +127,12 @@ uses disposable development sessions, verifies persisted final replies and the
 matching events, tests long-poll and SSE, rejects unauthenticated reads and
 confirms connection caps and reader revocation through authenticated APIs.
 
-Automation event_subscribe and delivery-channel tools remain unavailable
-until Phase 2 has subscriptions and delivery. Do not mark the whole Automation
-ability ready because this read/emission foundation exists. Event Runtime's
-outbound foundation is partial; inbound event sources and triggering agents
-remain outside Phase 1.
+Phase 2, subscriptions and signed delivery, is built as the optional Outbound
+Notifications package (`src/plugin_packages/outbound_notifications`, its README has
+the contract; install from Admin > Modules, `docs/removable-modules.md`). Automation's
+`event_subscribe`, `event_unsubscribe`, `list_event_subscriptions` and
+`list_delivery_channels` tools exist under `abilities/Core/automation/tools`. Inbound
+event sources and triggering agents remain outside this document.
 
 ## Per-session callbacks (stage 1)
 
@@ -179,5 +180,14 @@ Owner routes (browser CSRF rules apply):
 Both answer 404 for another account's session and only ever read the caller's own
 store. Settings: `config/notifications/callbacks.json`, described by
 `config/notifications/callbacks.settings.json`.
+
+Known limits (`crates/modules/notifications/host/callbacks.rs`):
+- A credential without `auth_epoch` cannot create a callback (403). The owner fence is
+  `generation` plus `auth_epoch`; if the identity document ever gains an account-instance
+  number, the fence should move to it.
+- `concurrency` (1–4) is validated, but the dispatcher is one sequential loop, so it bounds
+  policy rather than parallelism.
+- A stale `sending` claim is requeued after 60 seconds, so an attempt that is merely slow
+  past its timeout can be sent twice; receivers should dedupe on `X-WebAgent-Event-ID`.
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

@@ -6,9 +6,9 @@ summary: Web chat appearance and configuration: surface schema, styles, per-agen
 # Web chat appearance and configuration
 
 How the `web/` chat surface is styled and configured: one surface schema, shared style
-recipes, colour declared per component, and per-agent overrides. The machine-readable
-version of this design lives in [`web-chat-config.json`](./web-chat-config.json); this
-page explains it and says what is built and what is not.
+recipes, colour declared per component, and per-agent overrides. The live settings are
+the files under `config/web/chat/` and `config/web/styles.json`; this page explains them
+and says what is built and what is not.
 
 Status: the surface layer is implemented and released. Per-agent overrides are built on the
 server (storage, validation, the resolved serving route, the management API and the agent
@@ -419,6 +419,22 @@ setting rows use): its list floats on the page, so a popover's scroll never clip
 popover treats a press in that list as inside (it stays open; Escape closes only the list). The Context view of Chat
 options and the Components page's surface playground use it; other control panels may move
 onto it as they are touched.
+
+### Session sections and the Sessions switcher
+
+Chat options also lists what the open session has beyond its messages, one row per section
+that has items: **Sessions**, **Tasks**, **Issues tracker**, **Builds**, **Artifacts**,
+**Actions** and **Main Notes** (`mountDetails` in `web/chat/session/details.js`; each row opens
+its section in its own popover).
+
+**Sessions** is a switcher for the chat's family. It reads the open session's tree
+(`GET /api/v3/sessions/{id}/tree`), walks up to the root and lists **Main session** (the root),
+each sub-agent below it (**Sub-agent 1**, 2, ...) and the root's build audit chats
+(`GET /api/v3/sessions/{id}/audit-launches`, labelled Pre-build, Post-build or Second audit with
+their launch state). One tap opens that session; the open one is marked current. The row's
+count is the sub-agents plus audit chats, and it shows "No other sessions." when there are
+none. This is the way to open a sub-agent session: the session list (`GET /api/v3/sessions`)
+leaves sub-agent sessions out.
 
 ### The Chat configurator page
 

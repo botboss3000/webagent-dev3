@@ -1,12 +1,12 @@
 ---
 status: current
-summary: Agent-written skills (own skills) and the single skill argument for load_skill: what shipped, how versioning works without a catalog version, and what is still undecided
+summary: Shipped feature (kept under roadmap/ only for its open questions) - agent-written skills (own skills) and the single skill argument for load_skill, how versioning works without a catalog version; only the Not decided items are open
 ---
 
 # Agent-written skills (own skills) and one skill argument
 
-Status: the single `skill` argument and the `own_` prefix ship with broker task
-`load-skill-plain-skill-id-v2`. The items under "Not decided" are roadmap only.
+Status: current. Own skills, the single `skill` argument and the `own_` prefix have shipped.
+Only the items under "Not decided" are open.
 
 ## How own skills fit the code
 

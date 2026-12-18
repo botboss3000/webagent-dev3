@@ -1,12 +1,15 @@
 ---
-status: planned
-summary: Roadmap - enforce docs upkeep at finish (coverage front matter, a required docs decision, pointer warnings with follow-ups, a Haiku docs reviewer) and a one-off cleanup of existing docs.
+status: wip
+summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). Not built yet - the docs decision at finish, the release-time pointer check with follow-ups, and the one-off cleanup.
 ---
 
 # Docs enforcement and cleanup (roadmap)
 
-Status: planned. Nothing in the "Planned" sections below has shipped.
 Category: broker, build audit, documentation.
+
+Shipped so far: `covers` front matter and a docs reviewer that runs as its own launch after
+each release and daily, in a different form from the plan below (see "Docs reviewer" under
+Planned 1). Everything else below is not built yet.
 
 ## Current behaviour (verified against code)
 
@@ -23,18 +26,28 @@ Category: broker, build audit, documentation.
 - **Docs never claim or block.** `ownership.mergeable_doc` treats `.md` under `docs/` and
   `abilities/` (except the index) as advisory claim `module:advisory:docs`; at release they
   merge three-way, and a same-line conflict raises `SourceConflict` with `base_lines`.
-- **Rules are guidance only.** The codebase_admin skill tells builders to keep `docs/`
-  current, update front matter in the same patch and mark unreleased sections `Planned`.
-  The session Task Progress "Close out" step asks for a per-doc decision, but it is a
-  session task-list feature, not a broker check: no broker code refuses a finish for
-  missing docs. A search of `build-service/*.py` finds no docs reviewer and no coverage
-  front matter; the only `coverage` check is test coverage in `audit._validate_tests`.
+- **Rules are guidance only at finish.** The codebase_admin skill tells builders to keep
+  `docs/` current, update front matter in the same patch and mark unreleased sections
+  `Planned`. The session Task Progress "Close out" step asks for a per-doc decision, but it
+  is a session task-list feature, not a broker check: no broker code refuses a finish for
+  missing docs.
+- **Coverage front matter and the docs reviewer.** A doc may list the code it describes in a
+  flat `covers:` front-matter key (comma-separated globs, `*` crossing `/`; read by
+  `_docs_covers` and matched by `docs_covering` in `build-service/audit.py`). After a
+  deploying release the broker queues one docs reviewer launch for the docs whose `covers`
+  match the changed paths, and a daily timer queues one run on open docs follow-up issues
+  (`DocsLaunchStore`, `docs_review_message`; `_docs_release_launch` and
+  `docs_daily_request` in `build-service/host.py`). The reviewer never holds or blocks a
+  build. Only `docs/build-audit.md` has `covers` today. Details and limits:
+  `docs/build-audit.md` "Docs reviewer launches".
 - **Audit pipeline.** Pre- and post-build auditors judge against a frozen intent record
   (`docs/build-audit.md`); they have no docs-specific criterion.
 
 ## Planned 1: docs enforcement
 
 ### Coverage front matter
+
+Shipped (the key and its matching); adding it to the other back-end docs is cleanup step 2.
 
 Each doc under `docs/` (not `roadmap/`, `improvements/` or the index) gains an optional
 flat front-matter key `covers:` listing path globs it describes, comma-separated, e.g.
@@ -43,6 +56,8 @@ inside the existing `_front_matter` parser. The index generator ignores it.
 
 ### Docs decision at finish
 
+Not built yet.
+
 At `build_work finish`, the broker maps the task's changed source paths to every doc whose
 `covers` matches. For each matched doc the task must either change it or record a decision
 (`unchanged` + reason) through `build_work evidence`. A finish without one is refused with
@@ -50,12 +65,22 @@ a message naming the docs. Docs-only tasks and paths no doc covers are exempt.
 
 ### Pointer warnings and follow-up
 
+Not built yet. Today the docs reviewer is asked to file one follow-up issue listing dead
+"Where the code is" pointers in the docs it reviews.
+
 Backtick paths and symbols in docs (`build-service/host.py`, `AuditStore.deploy_gate`)
 are pointers. At release the broker checks each pointer in changed docs, and in docs
 covering changed paths, against the candidate tree. A dead pointer warns (never refuses)
 and opens one issue-tracker follow-up per doc, deduplicated by error signature.
 
-### Haiku docs reviewer
+### Docs reviewer
+
+Shipped in a different form: the reviewer is its own agent (the `docs` auditor role), launched
+after each deploying release and daily, not a sub-step of the post-build audit, and it
+reviews the docs whose `covers` match, not a docs decision (there is no decision gate yet).
+Haiku at low effort is its recommended model, but it runs on its agent's own model. Its
+verdict is not stored and its findings do not reach the audit card or the feedback tracker.
+The original plan follows.
 
 A small, cheap model (Haiku) runs after the docs decision gate, as a sub-step of the
 existing post-build audit, not a new gate. Input: the diff, the matched docs and their
@@ -65,7 +90,7 @@ never refuses a release or edits source. Repeated misses feed the audit feedback
 
 ## Planned 2: docs cleanup
 
-One-off pass, one broker task per docs folder:
+Not built yet. One-off pass, one broker task per docs folder:
 
 1. Give every doc flat front matter with `status` and `summary` (docs relying on inline
    `Status:` lines move to front matter).

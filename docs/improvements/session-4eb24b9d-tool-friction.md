@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. Bridge grep, digest races, broker refusals and closeout.
+---
+
 # Tool friction from session 4eb24b9d
 
 Tool problems the agent in session `4eb24b9d-0349-458f-8b7f-50cddbbe0b84` (2026-12-11) hit

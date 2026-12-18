@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. A run status flag and note were shown after their run ended.
+---
+
 # Run status flag and note shown after their run ended
 
 Requested 2026-12-07 by the user (administrator) in session "Mobile Swipe Navigation and

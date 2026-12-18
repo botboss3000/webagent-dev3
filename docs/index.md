@@ -39,13 +39,11 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
-| [Parallel source work and serial V3 releases](parallel-release.md) | Parallel release/task isolation rules | runbook |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
 | [Recovery policy](recovery-policy.md) | Failure classes, retries, bridge/approval timers, and a build finish that got no broker reply | living |
 | [Optional service modules](removable-modules.md) | Removable module lifecycle | product |
 | [Recreate the development installation from Git](restore-development.md) | Recreate the dev installation from Git | runbook |
-| [Independent V3 development root](root-migration.md) | v3/ + ui/ virtual archive-prefix rule | historical rule |
 | [WebAgent v3 security specification](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) |
 | [Session creation and retry recovery](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract |
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
@@ -65,26 +63,25 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Agent follow-through: investigate before "blocked", record before "expected"](improvements/agent-follow-through.md) | Legacy backlog, partly done. Investigating refusals; dropped specs; unchecked unavailable results; UI bugs diagnosed without the focus trace; new tests not run on published source. | wip |
-| [A system prompt in the bridge tailored to each client](improvements/bridge-client-prompts.md) |  | current |
-| [Config port roadmap: legacy `ui/` settings → `web/`](improvements/config-port-roadmap.md) |  | open |
-| [Context panel follow-ups](improvements/context-panel-follow-ups.md) |  | done |
-| [Deferred features](improvements/deferred-features.md) |  | deferred |
-| [file_edit echoes the whole patch back](improvements/file-edit-diff-echo.md) |  | open |
-| [Friction review follow-ups](improvements/friction-review-follow-ups.md) |  | open |
-| [Loop process hangs on its process-wide gate](improvements/loop-gate-stall.md) |  | open |
-| [Background notice delivery held the loop dispatcher](improvements/notice-delivery-stall.md) |  | mitigated, root cause not yet named |
-| [Session 18730e5f tool friction](improvements/session-18730e5f-tool-friction.md) |  | proposed |
-| [Tool friction from session 4eb24b9d](improvements/session-4eb24b9d-tool-friction.md) |  | prompt fix released 2026-12-12 |
-| [Tool friction from session 9b12309b (removed catalog model fix, 2026-12-13)](improvements/session-9b12309b-tool-friction.md) |  | open |
-| [Session a3317c77 tool friction](improvements/session-a3317c77-tool-friction.md) |  | open |
-| [Per-session context rings](improvements/session-context-rings.md) |  | open |
-| [Session f756e50f tool friction](improvements/session-f756e50f-tool-friction.md) |  | open |
-| [Shell edge-swipe browser test fails](improvements/shell-edge-swipe-test.md) |  | open |
-| [Tool failure visibility](improvements/tool-failure-visibility.md) |  | open |
-| [Targeted ui_test checks miss a changed module's .test.cjs and dependent tests](improvements/ui-test-cjs-coverage.md) |  | proposed |
-| [ui_test failure notice redacts assertion values](improvements/ui-test-redacted-assertion.md) |  | open |
-| [An unfiltered check test times out before any test runs](improvements/unfiltered-check-timeout.md) |  | proposed |
-| [Web asset release stamp bump](improvements/web-asset-stamp-bump.md) |  | open |
+| [A system prompt in the bridge tailored to each client](improvements/bridge-client-prompts.md) | Legacy backlog, partly done. One system prompt per bridge client. | wip |
+| [Config port roadmap: legacy `ui/` settings → `web/`](improvements/config-port-roadmap.md) | Legacy backlog. Legacy ui/ settings still read by web/. | open |
+| [Context panel follow-ups](improvements/context-panel-follow-ups.md) | Legacy backlog, partly done. Context panel totals, fades and test gaps. | wip |
+| [Deferred features](improvements/deferred-features.md) | Legacy backlog. Per-tool publish hints; unused web module finder. | deferred |
+| [Friction review follow-ups](improvements/friction-review-follow-ups.md) | Legacy backlog, partly done. Friction review for non-admins and related gaps. | wip |
+| [Loop process hangs on its process-wide gate](improvements/loop-gate-stall.md) | Legacy backlog, partly done. The loop hangs on its process-wide gate until the watchdog restarts it. | wip |
+| [Background notice delivery held the loop dispatcher](improvements/notice-delivery-stall.md) | Legacy backlog. A background notice stalled the loop dispatcher; mitigated, root cause not yet named. | open |
+| [Session 18730e5f tool friction](improvements/session-18730e5f-tool-friction.md) | Legacy backlog. Ambiguous publish refusal; wrong write hints; 20 KB load_skill; no search over a stored result. | open |
+| [Tool friction from session 4eb24b9d](improvements/session-4eb24b9d-tool-friction.md) | Legacy backlog, partly done. Bridge grep, digest races, broker refusals and closeout. | wip |
+| [Tool friction from session 9b12309b (removed catalog model fix, 2026-12-13)](improvements/session-9b12309b-tool-friction.md) | Legacy backlog. not_run for a call that ran; edits staling running checks; digest-less refusal; empty filtered search; clipped match lines; paged reads; models catalog fixture. | open |
+| [Session a3317c77 tool friction](improvements/session-a3317c77-tool-friction.md) | Legacy backlog. Search timeouts and empty searches, broker sync and notice gaps, file-tool and browser guidance, ui_test load errors. | open |
+| [Per-session context rings](improvements/session-context-rings.md) | Legacy backlog, design. Per-session context usage in session rows. | proposed |
+| [Session f756e50f tool friction](improvements/session-f756e50f-tool-friction.md) | Legacy backlog. Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in. | open |
+| [Shell edge-swipe browser test fails](improvements/shell-edge-swipe-test.md) | Legacy backlog. Phone edge-swipe browser test fails though the feature works. | open |
+| [Tool failure visibility](improvements/tool-failure-visibility.md) | Legacy backlog. Hidden native tool errors; check=crate for ability crates. | open |
+| [Targeted ui_test checks miss a changed module's .test.cjs and dependent tests](improvements/ui-test-cjs-coverage.md) | Legacy backlog. Targeted ui_test checks miss a changed module's .test.cjs and dependent tests. | proposed |
+| [ui_test failure notice redacts assertion values](improvements/ui-test-redacted-assertion.md) | Legacy backlog. The ui_test failure notice redacts assertion values. | open |
+| [An unfiltered check test times out before any test runs](improvements/unfiltered-check-timeout.md) | Legacy backlog. An unfiltered check test times out before any test runs. | proposed |
+| [Web asset release stamp bump](improvements/web-asset-stamp-bump.md) | Legacy backlog. Bumping one ?v= stamp fails; the stamp must move everywhere at once. | open |
 
 ## improvements/archive/
 
@@ -112,22 +109,21 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Continue after user-message-interrupted tool calls](improvements/archive/interrupted-tool-call-resume.md) | Archived, done. Continue after tool calls interrupted by a user message. | done |
 | [Phone view swipe between the main page and the chat (archived)](improvements/archive/phone-view-swipe.md) | Archived, done. Phone view swipe between the main page and the chat. | done |
 | [`request_site` refuses the `_action` its published schema lists](improvements/archive/request-site-action-argument.md) | Archived, done. request_site refused the _action its published schema listed. | done |
-| [Run status flag and note shown after their run ended](improvements/archive/run-status-reset.md) |  | current |
-| [Session 42594818: release recovery friction (r18-r20)](improvements/archive/session-42594818-release-friction.md) |  | done |
-| [Tool friction from session 42594818 (chat header tap highlight)](improvements/archive/session-42594818-tool-friction.md) |  | done |
-| [Reading another session for a review](improvements/archive/session-review-reading.md) |  | current |
-| [Stale task base and the closed Components page](improvements/archive/stale-base-and-closed-gallery.md) |  | done |
-| [`task_list_write` refuses a section patch over an empty optional field](improvements/archive/task-list-empty-field.md) |  | done 2026-12-11 |
-| [Tool refusals read as "may or may not have taken effect"](improvements/archive/tool-refusals-read-as-unknown.md) |  | done |
+| [Run status flag and note shown after their run ended](improvements/archive/run-status-reset.md) | Archived, done. A run status flag and note were shown after their run ended. | done |
+| [Session 42594818: release recovery friction (r18-r20)](improvements/archive/session-42594818-release-friction.md) | Archived, done. Release recovery friction in session 42594818. | done |
+| [Tool friction from session 42594818 (chat header tap highlight)](improvements/archive/session-42594818-tool-friction.md) | Archived, done. Tool friction from session 42594818 (chat header tap highlight). | done |
+| [Reading another session for a review](improvements/archive/session-review-reading.md) | Archived, done. Reading another session for a review. | done |
+| [Stale task base and the closed Components page](improvements/archive/stale-base-and-closed-gallery.md) | Archived, done. Stale task base and the closed Components page. | done |
+| [`task_list_write` refuses a section patch over an empty optional field](improvements/archive/task-list-empty-field.md) | Archived, done. task_list_write refused a section patch over an empty optional field. | done |
+| [Tool refusals read as "may or may not have taken effect"](improvements/archive/tool-refusals-read-as-unknown.md) | Archived, done. Tool refusals read as may or may not have taken effect. | done |
 
 ## roadmap/
 
 | Document | Summary | Status |
 | --- | --- | --- |
-| [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) |  | roadmap, not scheduled |
-| [Agent-written skills (own skills) and one skill argument](roadmap/agent-own-skills.md) | Agent-written skills (own skills) and the single skill argument for load_skill: what shipped, how versioning works without a catalog version, and what is still undecided | current |
-| [Docs enforcement and cleanup (roadmap)](roadmap/docs-enforcement.md) | Roadmap - enforce docs upkeep at finish (coverage front matter, a required docs decision, pointer warnings with follow-ups, a Haiku docs reviewer) and a one-off cleanup of existing docs. | planned |
-| [Drafts instead of claim locks (roadmap)](roadmap/draft-merging-queue.md) | Roadmap - refinement 1 (docs never block), item 1 (drafts instead of locks), refinement 2 (three-way merge on the stored base) and refinements 3-5 (re-merge open drafts after each release, conflict and overlap notices, scoped re-checks) and 7 (one ordered queue) are done; refinement 6 is decided (B: Cargo.lock merges as text). Replace file claim locks with mergeable task drafts, let docs never block, and have the broker break wait cycles itself, so concurrent tasks cannot stall each other. Refined 2026-12-16 - docs-never-block first, three-way merge on the stored base, re-merge after each release with overlap notices, scoped re-checks, Cargo.lock merged as text, and one ordered queue instead of loop breaking. | wip |
-| [Improvement reports: final design (roadmap)](roadmap/improvement-reports.md) |  | deferred |
-| [Schema-aware normalization of repeat-guard identity](roadmap/schema-aware-repeat-normalization.md) |  | proposed |
-| [Small-model support and escalation (roadmap)](roadmap/small-model-support.md) | Roadmap (Phase 1 in progress (parallel test); shipped tool.json definitions are now checked by a test) - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak; docs enforcement spec linked. | planned |
+| [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) | Roadmap, not scheduled. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site. | planned |
+| [Agent-written skills (own skills) and one skill argument](roadmap/agent-own-skills.md) | Shipped feature (kept under roadmap/ only for its open questions) - agent-written skills (own skills) and the single skill argument for load_skill, how versioning works without a catalog version; only the Not decided items are open | current |
+| [Docs enforcement and cleanup (roadmap)](roadmap/docs-enforcement.md) | Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). Not built yet - the docs decision at finish, the release-time pointer check with follow-ups, and the one-off cleanup. | wip |
+| [Drafts instead of claim locks (roadmap)](roadmap/draft-merging-queue.md) | Roadmap, nearly all shipped. Drafts instead of claim locks, docs that never block, three-way merge on the stored base, re-merge after each release, scoped re-checks, Cargo.lock merged as text and one ordered queue are current and described in build-service/README.md. Still open - the overlap notice listing the other change's hunks. | wip |
+| [Schema-aware normalization of repeat-guard identity](roadmap/schema-aware-repeat-normalization.md) | Roadmap. Make the repeat guard treat calls its tool's schema sees as one call as duplicates. Step 1 (schema-free canonicalization) is built; step 2 (schema-aware) is not started. | wip |
+| [Small-model support and escalation (roadmap)](roadmap/small-model-support.md) | Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak. Shipped so far - file_edit line ranges and match fallbacks, a test that names an invalid shipped tool.json, and assertion messages kept in failure lines. Not built yet - the run-all-checks action, Part 2 and Part 3. | wip |

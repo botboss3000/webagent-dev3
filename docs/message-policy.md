@@ -154,7 +154,7 @@ cache still holds the beginning of the request:
 | --- | --- | --- | --- |
 | API and ChatGPT subscription | Kept | Kept | Kept |
 | Claude Code and Codex bridges | Kept: the client copies the harness session (Claude Code copies the session file, Codex forks the thread) | Lost: fresh harness session | Lost: fresh harness session |
-| Other bridges (OpenCode, Gemini, Antigravity, Grok, Copilot) | Lost: fresh harness session | Lost | Lost |
+| Other bridges (OpenCode, Muse, Gemini, Antigravity, Grok, Copilot) | Lost: fresh harness session | Lost | Lost |
 
 On any model kind the cache is also lost when the summary had to be reset. When it is lost and
 the agent's **Fold when the cache is lost** setting is on, the chat summarizes earlier messages

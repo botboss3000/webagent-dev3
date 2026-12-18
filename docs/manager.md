@@ -63,7 +63,7 @@ manager_pending:<session-id> (temporary queue pointer). Existing message retry
 receipts, attachments, chat and admitted runs stay in their current user plane.
 No new database file or runtime-data source snapshot is introduced.
 
-Future publication and tool gates should get separate modules under
-src/manager/gates with explicit event, evidence and effect contracts.
+Future publication and tool gates should get separate modules in the manager crate
+(`crates/modules/manager`) with explicit event, evidence and effect contracts.
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

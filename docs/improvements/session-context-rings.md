@@ -1,3 +1,8 @@
+---
+status: proposed
+summary: Legacy backlog, design. Per-session context usage in session rows.
+---
+
 # Per-session context rings
 
 Design for showing each session's context usage in the header session title, the

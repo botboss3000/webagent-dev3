@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. The ui_test failure notice redacts assertion values.
+---
+
 # ui_test failure notice redacts assertion values
 
 Status: open. Source: session 18730e5f (report r19). Index: [docs/index.md](../index.md).

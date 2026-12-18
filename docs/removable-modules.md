@@ -5,17 +5,21 @@ summary: Removable module lifecycle
 
 # Optional service modules
 
-Automation and Outbound Notifications are independent executable packages. Their
-source and distributable assets live under src/plugin_packages. The core binary
-contains the scoped host protocol, not the scheduling or webhook engines.
+Automation and Outbound Notifications are independent executable packages. Automation is
+an ability package in `abilities/Core/automation`; Outbound Notifications' source lives under
+`src/plugin_packages/outbound_notifications`. The core binary contains the scoped host
+protocol, not the scheduling or webhook engines.
 
-Explicit administrator installation copies a fixed reviewed distribution into
+Automation installs in place: an administrator's install writes a host activation marker
+(`modules/activation-automation.json` under the state root; `automation_lifecycle` in
+`crates/modules/extensions/host/modules.rs`), and nothing is copied. For Outbound
+Notifications, explicit administrator installation copies a fixed reviewed distribution into
 the installation's data-root plugins/services folder (/state/plugins/services in
 the containers, overridable by V3_MODULE_ROOT). Both API and loop share that
 installation directory; app source permissions are never widened. Startup never
 installs a missing package. Re-enable requires its last reviewed installation
 identity; changed or unregistered directories require explicit reinstallation.
-Installations can omit either service. App -> Modules controls installation;
+Installations can omit either service. Admin > Modules (`#/admin/modules`) controls installation;
 package-owned pages appear in the main catalog only while available.
 
 The host sends bounded protocol-1 JSON frames with server-authored caller,

@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Search timeouts and empty searches, broker sync and notice gaps, file-tool and browser guidance, ui_test load errors.
+---
+
 # Session a3317c77 tool friction
 
 Found while locating agent archive/delete callers in `web/` (2026-12-12).
@@ -32,7 +37,7 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 
 ## 4. Improvements README exceeds one read page
 
-- **Status:** open (same as the README item in [session-42594818-tool-friction](archive/session-42594818-tool-friction.md))
+- **Status:** open (same as the README item in the archived spec `session-42594818-tool-friction`)
 - **Evidence:** `file_read` limit 80 returned 10753 bytes (over 8192).
 - **Proposed fix:** move the Archive list to `archive/README.md`.
 
