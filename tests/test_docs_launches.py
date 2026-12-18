@@ -87,6 +87,12 @@ class DocsMessageTests(unittest.TestCase):
         self.assertIn("docs/audit.md", text)
         self.assertIn("never hold or block a build", text)
 
+    def test_release_message_uses_repository_paths_and_the_app_reader(self):
+        text = AUDIT.docs_review_message("release", ["docs/audit.md"], ["v3/build-service/audit.py"], "job-1")
+        self.assertIn("changed: build-service/audit.py.", text)
+        self.assertNotIn("v3/", text)
+        self.assertIn("file_read", text)
+
     def test_daily_message_scopes_the_fix_to_docs_only(self):
         self.assertIn("docs-only", AUDIT.docs_review_message("daily", [], [], "docs-daily-20260101"))
 

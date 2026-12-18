@@ -2666,9 +2666,14 @@ def docs_review_message(kind, docs, paths, key):
             "issues it fixed. Follow the docs_audit skill: say what the feature does, why, its limits and "
             "where the code is; no line numbers, pasted code or history. Do nothing when none are open."
         )
+    # Repository-relative paths: the v3/ archive prefix names no real folder, and a harness model
+    # resolved it against its own chat folder instead of the published checkout.
+    paths = [p[3:] if p.startswith("v3/") else p for p in paths if isinstance(p, str)]
     return (
         "You are the docs reviewer for WebAgent v3. Release " + key + " has completed and changed: "
-        + ", ".join(paths[:40]) + ". These docs cover those paths: " + ", ".join(docs) + ". You never "
+        + ", ".join(paths[:40]) + ". These docs cover those paths: " + ", ".join(docs) + ". All paths "
+        "are relative to the published source; read them with the Codebase Admin file_read tool, never "
+        "a file reader of your own (it cannot see the repository). You never "
         "hold or block a build and you edit nothing in this chat. For each doc, read it and the changed "
         "code, then call docs_audit_verdict. File one follow-up issue (feature docs) listing stale or "
         "missing text and every file and symbol pointer in 'Where the code is' that no longer exists."
