@@ -527,7 +527,28 @@ pub(crate) async fn resume_model_plans(
     }
     // Compaction is pinned beside System; without a usable one the run pauses only when a
     // fold needs the Compaction model.
-    let compaction_plan = super::chat_controls::compaction_plan(app, &catalog, agent_id)
+    // Run status is pinned the same way; without a usable one the closing status falls back.
+    let run_status_plan = super::chat_controls::role_plan(
+        app,
+        &catalog,
+        agent_id,
+        model_selection::ModelRole::RunStatus,
+    )
+    .await
+    .map(|mut plan| {
+        plan.candidates.retain(|candidate| {
+            candidate.platform.is_some()
+                || access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        });
+        plan
+    })
+    .filter(|plan| !plan.candidates.is_empty());
+    let compaction_plan = super::chat_controls::role_plan(
+        app,
+        &catalog,
+        agent_id,
+        model_selection::ModelRole::Compaction,
+    )
         .await
         .map(|mut plan| {
             plan.candidates.retain(|candidate| {
@@ -546,6 +567,7 @@ pub(crate) async fn resume_model_plans(
         "selection_plan":plan,
         "system_selection_plan":system_plan,
         "compaction_selection_plan":compaction_plan,
+        "run_status_selection_plan":run_status_plan,
         "provider_selection":selection.value(),
         // Role changes on the Models page after this revision apply at the next model call.
         "model_catalog_revision":catalog.revision,
@@ -876,7 +898,28 @@ async fn prepare_message_inner(
     }
     // Compaction is pinned beside System, keeping only the models this caller may use. Without
     // a usable one the run still starts; it pauses only when a fold needs the Compaction model.
-    let compaction_plan = super::chat_controls::compaction_plan(app, &catalog, &agent_id)
+    // Run status is pinned the same way; without a usable one the closing status falls back.
+    let run_status_plan = super::chat_controls::role_plan(
+        app,
+        &catalog,
+        &agent_id,
+        model_selection::ModelRole::RunStatus,
+    )
+    .await
+    .map(|mut plan| {
+        plan.candidates.retain(|candidate| {
+            candidate.platform.is_some()
+                || access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        });
+        plan
+    })
+    .filter(|plan| !plan.candidates.is_empty());
+    let compaction_plan = super::chat_controls::role_plan(
+        app,
+        &catalog,
+        &agent_id,
+        model_selection::ModelRole::Compaction,
+    )
         .await
         .map(|mut plan| {
             plan.candidates.retain(|candidate| {
@@ -928,6 +971,8 @@ async fn prepare_message_inner(
     let mut run = json!({"agent_id":agent_id,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"instructions":instructions,"provider_selection":selection.value(),"id":run_id,"session_id":id,"status":"queued","phase":"model","context_hydration_pending":true,"input":input,"calls":[],"call_index":0,"loaded_abilities":[],"ability_catalog_version":app.abilities.version(),
         "turns":0,"attempt":0,"pending":null,"generation":"","uncertain":false,"error":null,"created_at":now(),"updated_at":now()});
     run["requester_user_id"] = json!(crate::shared_chat::actor(app));
+    // The run status call summarises against this request, not the hydrated input's last item.
+    run["request_text"] = json!(text);
     if body["compaction_only"] == true {
         run["compaction_only"] = json!(true);
     }
@@ -936,6 +981,8 @@ async fn prepare_message_inner(
     run["system_selection_plan"] = json!(system_plan);
     run["compaction_selection_plan"] = json!(compaction_plan);
     run["compaction_failover_state"] = json!(model_selection::FailoverState::default());
+    run["run_status_selection_plan"] = json!(run_status_plan);
+    run["run_status_failover_state"] = json!(model_selection::FailoverState::default());
     // Role changes on the Models page after this revision apply at the next model call.
     run["model_catalog_revision"] = json!(catalog.revision);
     run["chat_model_mode"] = mode;

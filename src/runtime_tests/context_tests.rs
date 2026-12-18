@@ -1114,14 +1114,23 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
         post(move |body: String| {
             let (seen, kept) = (seen.clone(), kept.clone());
             async move {
-                kept.lock()
-                    .unwrap()
-                    .push(serde_json::from_str(&body).unwrap_or(Value::Null));
-                let text = match seen.fetch_add(1, Ordering::SeqCst) {
-                    0 => "Working on it\n\nflag: complete\nnote: Started",
-                    1 => "Still going\n\nflag: complete\nnote: Going",
-                    2 => "Stopping here\n\nflag: complete\nnote: Stopped",
-                    _ => "Which file should I use?\n\nflag: needs_input\nnote: Asked user",
+                // Run status calls use their own `:closing` session; only replies are counted.
+                let text = if body.contains(":closing") {
+                    if body.contains("Which file") {
+                        "flag: needs_input\nnote: Asked user"
+                    } else {
+                        "flag: complete\nnote: Going"
+                    }
+                } else {
+                    kept.lock()
+                        .unwrap()
+                        .push(serde_json::from_str(&body).unwrap_or(Value::Null));
+                    match seen.fetch_add(1, Ordering::SeqCst) {
+                        0 => "Working on it",
+                        1 => "Still going",
+                        2 => "Stopping here",
+                        _ => "Which file should I use?",
+                    }
                 };
                 let output = json!({"type":"message","role":"assistant",
                 "content":[{"type":"output_text","text":text}]});
@@ -1231,14 +1240,11 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
     server.abort();
 }
 
-/// A final reply labels its own run: the per-step guidance asks for `flag:`/`note:` lines,
-/// which leave the reply before it is shown or kept, so no second call follows. A reply
-/// without them is published at once; one status call then repeats the final request (for
-/// the provider cache) plus the reply and the closer message, outside the run. An invalid
-/// answer is retried with its error, then the fallback applies. Neither the lines nor the
-/// status call ever reach later context, and each run publishes its reply once.
+/// The working model never labels its own run: its reply is published as written, then one
+/// Run status call outside the run reads only the user's request and that reply (no tools,
+/// no history) and sets the flag and note. An invalid answer is asked again with its error.
 #[tokio::test]
-async fn the_run_status_comes_from_the_reply_or_one_call_after_publication() {
+async fn the_run_status_comes_from_one_run_status_call_after_publication() {
     use axum::{routing::post, Router};
     use std::sync::atomic::AtomicUsize;
     let (_root, mut app) = fixture().await;
@@ -1258,10 +1264,9 @@ async fn the_run_status_comes_from_the_reply_or_one_call_after_publication() {
                     .unwrap()
                     .push(serde_json::from_str(&body).unwrap_or(Value::Null));
                 let text = match seen.fetch_add(1, Ordering::SeqCst) {
-                    0 => "Final answer\n\nflag: complete\nnote: All done",
-                    1 => "Second answer",
-                    2 => "I think it went well",
-                    _ => "flag: finished",
+                    0 => "Final answer",
+                    1 => "I think it went well",
+                    _ => "flag: complete\nnote: All done",
                 };
                 let output = json!({"type":"message","role":"assistant",
                 "content":[{"type":"output_text","text":text}]});
@@ -1280,100 +1285,211 @@ async fn the_run_status_comes_from_the_reply_or_one_call_after_publication() {
         axum::serve(listener, mock).await.unwrap();
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
-    // Both runs share one session, as in any ongoing conversation.
     let sid = conversation(&app).await;
-    let mut runs = Vec::new();
-    for attempt in ["first", "second"] {
-        let id = queued(&app, &sid).await;
-        running(&app, &id, attempt).await;
-        execute_run(
-            app.clone(),
-            id.clone(),
-            attempt.into(),
-            CancellationToken::new(),
-        )
+    let id = queued(&app, &sid).await;
+    assert!(app.run(&id).await.unwrap()["run_status_selection_plan"].is_object());
+    running(&app, &id, "first").await;
+    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
         .await
         .unwrap();
-        // The reply is published before any status call ends.
-        assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
-        runs.push(id);
-    }
-    // The second run's status arrives after publication.
-    let mut second = Value::Null;
+    // The reply is published before the status call ends.
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    let mut run = Value::Null;
     for _ in 0..100 {
-        second = app.run(&runs[1]).await.unwrap();
-        if second["closing"].is_object() {
+        run = app.run(&id).await.unwrap();
+        if run["closing"].is_object() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(second["closing"]["fallback"], true, "{second}");
-    assert_eq!(
-        count.load(Ordering::SeqCst),
-        4,
-        "reply with its status; reply, two status calls"
-    );
+    assert_eq!(run["closing"]["flag"], "complete", "{run}");
+    assert_eq!(run["closing"]["notification"], "All done");
+    assert_eq!(count.load(Ordering::SeqCst), 3, "reply, invalid status, status");
     let bodies = bodies.lock().unwrap();
-    let input = |i: usize| bodies[i]["input"].as_array().unwrap().clone();
-    // The guidance rides on the per-step message only.
-    assert!(input(0).last().unwrap().to_string().contains("Run status:"));
-    // The first reply's status lines never reach a later request.
-    assert!(!bodies
-        .iter()
-        .skip(1)
-        .any(|body| body.to_string().contains("All done")));
-    // The status call repeats the final request's opening (instructions, tools and
-    // history); the final request's per-step message is not part of it.
-    let (final_input, closing_input) = (input(1), input(2));
-    let note = final_input
-        .last()
-        .is_some_and(|item| item["role"] == "developer");
-    let history = final_input.len() - usize::from(note);
-    assert_eq!(final_input[..history], closing_input[..history]);
-    assert_eq!(bodies[1]["instructions"], bodies[2]["instructions"]);
-    assert_eq!(bodies[1]["tools"], bodies[2]["tools"]);
-    assert!(closing_input[history].to_string().contains("Second answer"));
-    let message = closing_input.last().unwrap().to_string();
-    assert!(
-        message.contains("Your reply above") && message.contains("flag: <one flag key>"),
-        "{message}"
-    );
-    assert!(input(3)
-        .last()
-        .unwrap()
-        .to_string()
-        .contains("previous answer was invalid"));
-    // Each run published its own reply once, without the status lines.
+    // The working model is never asked for status lines.
+    assert!(!bodies[0].to_string().contains("Run status:"));
+    // The status call carries only the request and the reply, with no tools.
+    let status = bodies[1].to_string();
+    assert!(status.contains("hello") && status.contains("Final answer"), "{status}");
+    assert!(bodies[1]["tools"]
+        .as_array()
+        .is_none_or(|tools| tools.is_empty()));
+    assert!(bodies[2].to_string().contains("previous answer was invalid"));
     let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
     let replies = chat
         .iter()
         .filter(|row| row["role"] == "assistant")
         .map(|row| row["content"].to_string())
         .collect::<Vec<_>>();
-    assert_eq!(replies.len(), 2);
-    assert!(replies[0].contains("Final answer") && !replies[0].contains("flag:"));
-    assert!(replies[1].contains("Second answer"));
-    let first = app.run(&runs[0]).await.unwrap();
-    assert_eq!(first["closing"]["flag"], "complete");
-    assert_eq!(first["closing"]["notification"], "All done");
+    assert_eq!(replies.len(), 1);
+    assert!(replies[0].contains("Final answer"));
     let session = app
         .store
         .get(&format!("session:{sid}"))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        (session["flag"].as_str(), session["flag_source"].as_str()),
-        (Some("unflagged"), Some("system"))
-    );
-    // Status attempts are activity rows only.
+    assert_eq!(session["flag"], "complete", "{session}");
     let activity = app
         .store
-        .private_run_activity(&sid, &runs[1], 0)
+        .private_run_activity(&sid, &id, 0)
         .await
         .unwrap()
         .to_string();
-    assert!(activity.contains("closing_status") && activity.contains("fallback"));
+    assert!(activity.contains("closing_status"));
+    server.abort();
+}
+
+/// When every Run status answer is unusable the run still gets a status: the code-set
+/// fallback (`unflagged`, marked `fallback`), after `closer.attempts` calls and no more.
+#[tokio::test]
+async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
+    use axum::{routing::post, Router};
+    use std::sync::atomic::AtomicUsize;
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move |_body: String| {
+            let seen = seen.clone();
+            async move {
+                let text = match seen.fetch_add(1, Ordering::SeqCst) {
+                    0 => "Final answer",
+                    _ => "no status here",
+                };
+                let output = json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":text}]});
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[output]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    let mut run = Value::Null;
+    for _ in 0..100 {
+        run = app.run(&id).await.unwrap();
+        if run["closing"].is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(run["closing"]["flag"], "unflagged", "{run}");
+    assert_eq!(run["closing"]["fallback"], true, "{run}");
+    assert_eq!(count.load(Ordering::SeqCst), 3, "reply, then two status attempts");
+    server.abort();
+}
+
+/// Serves the working reply and counts Run status (`:closing`) calls separately.
+async fn closing_mock(
+    reply: &'static str,
+    status: &'static str,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>, tokio::task::JoinHandle<()>) {
+    use axum::{routing::post, Router};
+    use std::sync::atomic::AtomicUsize;
+    let closing = Arc::new(AtomicUsize::new(0));
+    let seen = closing.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                let text = if body.contains(":closing") {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    status
+                } else {
+                    reply
+                };
+                let output = json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":text}]});
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[output]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    (format!("http://{address}/responses"), closing, server)
+}
+
+/// A normally finished run takes its note from the Run status model, not the code fallback.
+#[tokio::test]
+async fn a_finished_run_takes_its_note_from_the_run_status_model() {
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let (url, closing, server) =
+        closing_mock("Final answer", "flag: complete\nnote: Summarised by model").await;
+    app.provider = provider::Provider::for_test(url);
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    let mut run = Value::Null;
+    for _ in 0..100 {
+        run = app.run(&id).await.unwrap();
+        if run["closing"].is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(run["closing"]["notification"], "Summarised by model", "{run}");
+    assert_eq!(run["closing"]["fallback"], false, "{run}");
+    assert_eq!(closing.load(Ordering::SeqCst), 1, "{run}");
+    server.abort();
+}
+
+/// An interrupted run gets its status from code: no Run status model call is made.
+#[tokio::test]
+async fn an_interrupted_run_gets_its_status_without_a_run_status_call() {
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let (url, closing, server) = closing_mock("Final answer", "flag: complete\nnote: x").await;
+    app.provider = provider::Provider::for_test(url);
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let _ = execute_run(app.clone(), id.clone(), "first".into(), cancel).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let run = app.run(&id).await.unwrap();
+    assert_ne!(run["status"], "completed", "{run}");
+    assert!(run["closing"].is_null(), "{run}");
+    assert_eq!(closing.load(Ordering::SeqCst), 0);
     server.abort();
 }
 

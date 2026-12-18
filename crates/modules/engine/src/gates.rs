@@ -257,7 +257,7 @@ pub mod controls {
     //! The loop calls gate behavior through these two integral modules.
     pub use super::closing::{
         agent_closing, closer_message, closer_prompt, closing_status, fallback_status,
-        parse_closer, split_trailer, trailer_guidance, AgentClosing, CloserSettings, ClosingConfig,
+        parse_closer, split_trailer, AgentClosing, CloserSettings, ClosingConfig,
         FlagSource, FlagSpec, SYSTEM_FLAGS,
     };
     pub use super::initial::{
@@ -810,39 +810,6 @@ mod closing {
         Ok(status)
     }
 
-    /// The per-step guidance for an agent that labels its own run: the final reply ends with
-    /// the `flag:`/`note:` lines this agent requires, which the app removes before anything
-    /// is shown or kept. Bridges never get it (their harness would keep the lines).
-    pub fn trailer_guidance(config: &ClosingConfig, settings: &AgentClosing) -> String {
-        let mut lines = Vec::new();
-        if settings.require_flag {
-            let flags = config
-                .flags
-                .iter()
-                .filter(|f| f.source == FlagSource::Agent)
-                .map(|f| format!("{} ({})", f.key, f.meaning.as_deref().unwrap_or("")))
-                .collect::<Vec<_>>()
-                .join("; ");
-            lines.push(format!("`flag: <key>` with one of: {flags}"));
-        }
-        if settings.require_notification {
-            let mut note = format!(
-                "`note: <about {} words>`, a glance-sized outcome or next step",
-                config.notification.target_words
-            );
-            if !settings.notification_guidance.trim().is_empty() {
-                note.push_str(&format!(" ({})", settings.notification_guidance.trim()));
-            }
-            lines.push(note);
-        }
-        format!(
-            "Run status: when you write your final reply (a reply with no tool calls), end it \
-             with these lines, each on its own line: {}. The app removes them before the user \
-             sees the reply. Never add them to a reply that calls tools.",
-            lines.join(", then ")
-        )
-    }
-
     /// Split a final reply into the text the user sees and the status its last lines give.
     /// `None` when the reply does not end with a valid `flag:`/`note:` block, so the caller
     /// asks for the status separately; the lines are then still removed from the text.
@@ -930,7 +897,6 @@ mod closing {
             );
             let only = "flag: complete\nnote: Done";
             assert_eq!(split_trailer(only, &config, &all).0, only);
-            assert!(trailer_guidance(&config, &all).contains("needs_input"));
         }
         #[test]
         fn closer_accepts_agent_flags_and_keeps_long_notifications() {

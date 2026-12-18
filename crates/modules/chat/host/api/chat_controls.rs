@@ -267,14 +267,16 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
         "selection_plan",
         "system_selection_plan",
         "compaction_selection_plan",
+        "run_status_selection_plan",
     ] {
         if run[field].is_object() && run[field]["backup_policy"] != policy {
             run[field]["backup_policy"] = policy.clone();
             changed = true;
         }
     }
-    // A run admitted before Compaction had its own plan pins it at its next call.
-    let unpinned = run.get("compaction_selection_plan").is_none();
+    // A run admitted before Compaction or Run status had its own plan pins it at its next call.
+    let unpinned = run.get("compaction_selection_plan").is_none()
+        || run.get("run_status_selection_plan").is_none();
     if !composer_changed && !roles_changed && !mode_changed && !unpinned {
         return Ok(changed);
     }
@@ -322,7 +324,7 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's Message admission and Compaction slots after a Models-page change. A removed
+/// Re-resolve the agent's Message admission, Compaction and Run status slots after a Models-page change. A removed
 /// appointment clears that role's plan; a resolution that fails keeps the pinned plan.
 async fn refresh_role_plans(
     app: &App,
@@ -341,6 +343,11 @@ async fn refresh_role_plans(
             model_selection::ModelRole::Compaction,
             "compaction_selection_plan",
             "compaction_failover_state",
+        ),
+        (
+            model_selection::ModelRole::RunStatus,
+            "run_status_selection_plan",
+            "run_status_failover_state",
         ),
     ] {
         let assigned = catalog
@@ -368,16 +375,15 @@ async fn refresh_role_plans(
     Ok(changed)
 }
 
-/// The agent's Compaction plan, resolved and pinned like System's; `None` without a usable
-/// appointment.
-pub(crate) async fn compaction_plan(
+/// The agent's plan for one pinned role (Compaction or Run status), resolved and pinned like
+/// System's; `None` without a usable appointment.
+pub(crate) async fn role_plan(
     app: &App,
     catalog: &model_selection::Catalog,
     agent: &str,
+    role: model_selection::ModelRole,
 ) -> Option<model_selection::SelectionPlan> {
-    let mut plan = catalog
-        .resolve_role(agent, model_selection::ModelRole::Compaction)
-        .ok()?;
+    let mut plan = catalog.resolve_role(agent, role).ok()?;
     app.pin_model_plan(&mut plan).await.ok()?;
     Some(plan)
 }

@@ -991,19 +991,11 @@ impl<
             run["cache_lost"] = json!({"reason":"fold","fold":false});
         }
     }
-    /// Ask for a published reply's status (flag and note) outside the run: never part of the
-    /// run, its history or the reply. A model the app calls directly repeats the final
-    /// request plus the reply (provider cache); a bridge that can fork answers from a
-    /// throwaway fork of the chat's harness session; any other bridge asks the System model
-    /// in its own bridge session. The status is recorded once, and never over a newer run's.
-    fn start_closing_call(
-        app: &Self,
-        run: &Value,
-        selection: &provider::ProviderSelection,
-        request: (Vec<Value>, Vec<Value>, String),
-        output: &[Value],
-    ) {
-        let (app, run, selection) = (app.clone(), run.clone(), selection.clone());
+    /// Ask the System model for a published reply's status (flag and note) outside the run:
+    /// never part of the run, its history or the reply. The status is recorded once, and
+    /// never over a newer run's.
+    fn start_closing_call(app: &Self, run: &Value, output: &[Value]) {
+        let (app, run) = (app.clone(), run.clone());
         let reply: Vec<Value> = output
             .iter()
             .filter(|item| item["type"] == "message")
@@ -1011,25 +1003,18 @@ impl<
             .collect();
         tokio::spawn(async move {
             let rid = run["id"].as_str().unwrap_or_default().to_owned();
-            if let Err(error) = Self::closing_call(&app, &run, &selection, request, reply).await {
+            if let Err(error) = Self::closing_call(&app, &run, reply).await {
                 eprintln!("Run status for run {rid} not recorded: {error:#}");
             }
         });
     }
 
-    async fn closing_call(
-        app: &Self,
-        run: &Value,
-        selection: &provider::ProviderSelection,
-        request: (Vec<Value>, Vec<Value>, String),
-        reply: Vec<Value>,
-    ) -> Result<()> {
+    async fn closing_call(app: &Self, run: &Value, reply: Vec<Value>) -> Result<()> {
         let rid = run["id"].as_str().unwrap_or_default().to_owned();
-        let Some((status, rows, responses)) =
-            Self::ask_status(app, run, selection, request, reply).await?
-        else {
+        let Some((mut status, rows, responses)) = Self::ask_status(app, run, reply).await? else {
             return Ok(());
         };
+        task_left_flag(run, &mut status);
         // Record it on the finished run, once; a run saved since keeps what it has.
         let mut current = app.run(&rid).await?;
         if current["status"] != "completed" || !current["closing"].is_null() {
@@ -1055,14 +1040,17 @@ impl<
 
     /// The status call of [`Self::closing_call`] without recording it: the status, its
     /// activity rows and the provider responses (for usage), or `None` when the run may no
-    /// longer call a model. The turn-end task check asks a bridge for it before publication.
+    /// longer call a model. The System model answers from the user's request and the final
+    /// reply in its own session. A failed call follows the run's backup policy on the System
+    /// model's pinned plan (same-model retries, then its Models-page backups) without pausing
+    /// the run; an invalid answer is asked again up to `closer.attempts` times. The turn-end
+    /// task check asks for it before publication.
     async fn ask_status(
         app: &Self,
         run: &Value,
-        selection: &provider::ProviderSelection,
-        (input, schemas, instructions): (Vec<Value>, Vec<Value>, String),
         reply: Vec<Value>,
     ) -> Result<Option<(Value, Vec<Value>, Vec<Value>)>> {
+        use webagent_models::model_selection::{FailoverState, FailureKind, NextAction};
         let config = gate_registry::closing_config()?;
         let settings: gate_controls::AgentClosing =
             serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
@@ -1071,104 +1059,97 @@ impl<
         if let Some(left) = run["task_left"].as_str() {
             prompt = format!("{prompt}\n\n{left}");
         }
-        let sid = run["session_id"].as_str().unwrap_or_default().to_owned();
-        let bridge = selection.provider.is_bridge();
-        let fork = bridge && selection.provider.bridge_forks();
-        // The route: this model with the final request, or the System model with a short one.
-        let route = if !bridge || fork {
-            let mut base = input;
-            drop_call_note(&mut base);
-            base.extend(reply);
-            Some((
-                selection.clone(),
-                run.clone(),
-                base,
-                schemas,
-                instructions,
-                sid.clone(),
-            ))
-        } else {
-            match system_dispatch_run(run).and_then(|system_run| {
+        let sid = run["session_id"].as_str().unwrap_or_default();
+        // The latest user turn's text; a user item holds plain text or input parts.
+        let latest_request = |input: &[Value]| -> String {
+            input
+                .iter()
+                .rev()
+                .find(|item| item["role"] == "user")
+                .map(|item| match &item["content"] {
+                    Value::String(text) => text.clone(),
+                    parts => parts
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|part| part["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                })
+                .unwrap_or_default()
+        };
+        // The message that started the run, saved at admission; hydrated input may hold other
+        // user-role items (saved notes) after it, so it is only the fallback.
+        let request = run["request_text"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| latest_request(run["input"].as_array().map_or(&[], Vec::as_slice)));
+        let text = engine_output::text(&reply);
+        let base = vec![json!({"role":"user","content":format!(
+            "The user's request:\n{request}\n\nThe agent's final reply:\n{text}")})];
+        let mut status = None;
+        let mut rows = Vec::new();
+        let mut responses = Vec::new();
+        // A run without a pinned Run status plan falls back at once.
+        if let Ok(mut system_run) =
+            role_dispatch_run(run, webagent_models::model_selection::ModelRole::RunStatus)
+        {
+            if !app.run_model_authorized(&system_run).await {
+                return Ok(None);
+            }
+            let plan: webagent_models::model_selection::SelectionPlan =
+                serde_json::from_value(system_run["selection_plan"].clone())?;
+            let policy = plan.policy();
+            let mut state: FailoverState =
+                serde_json::from_value(system_run["failover_state"].clone())?;
+            let instructions = provider::Provider::instructions_for_snapshot(
+                provider::DEFAULT_INSTRUCTIONS,
+                crate::ports::AgentMetadata::root(app.store.records()),
+                app.abilities.source_root(),
+            )?;
+            // Its own session: the chat's harness session is never touched.
+            let session = format!("{sid}:closing");
+            let answers = u64::from(config.closer.attempts);
+            let (mut invalid, mut call) = (0u64, 0u64);
+            let mut error: Option<String> = None;
+            loop {
+                call += 1;
                 let selection = provider::ProviderSelection::parse(
                     &system_run["provider_selection"],
                     X::default_model(),
                 )?;
-                Ok((selection, system_run))
-            }) {
-                Ok((system, system_run)) => {
-                    let request = run["input"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .rev()
-                        .find(|item| item["role"] == "user")
-                        .map(|item| engine_output::text(std::slice::from_ref(item)))
-                        .unwrap_or_default();
-                    let text = engine_output::text(&reply);
-                    let base = vec![json!({"role":"user","content":format!(
-                        "The user's request:\n{request}\n\nThe agent's final reply:\n{text}")})];
-                    let instructions = provider::Provider::instructions_for_snapshot(
-                        provider::DEFAULT_INSTRUCTIONS,
-                        crate::ports::AgentMetadata::root(app.store.records()),
-                        app.abilities.source_root(),
-                    )?;
-                    // Its own bridge session: the chat's harness session is never touched.
-                    Some((
-                        system,
-                        system_run,
-                        base,
-                        Vec::new(),
-                        instructions,
-                        format!("{sid}:closing"),
-                    ))
-                }
-                Err(_) => None,
-            }
-        };
-        let mut status = None;
-        let mut rows = Vec::new();
-        let mut responses = Vec::new();
-        let attempts = u64::from(config.closer.attempts);
-        if let Some((call_selection, token_run, base, tools, instructions, session)) = route {
-            if !app.run_model_authorized(&token_run).await {
-                return Ok(None);
-            }
-            let mut error: Option<String> = None;
-            for attempt in 1..=attempts {
                 let mut input = base.clone();
                 input.push(
                     json!({"role":"user","content":gate_controls::closer_message(
                     &prompt, &config, &settings, error.as_deref())}),
                 );
                 let cancel = CancellationToken::new();
-                // The status call repeats the main request plus the reply, so it needs the
-                // same provider-window clamp as the main call.
-                let status_ratio = bytes_per_token(run, &call_selection).unwrap_or(4.0);
-                let status_prompt_tokens = (serde_json::to_vec(&input)
+                let ratio = bytes_per_token(&system_run, &selection).unwrap_or(4.0);
+                let prompt_tokens = (serde_json::to_vec(&input)
                     .map(|body| body.len())
                     .unwrap_or(0) as f64
-                    / status_ratio)
+                    / ratio)
                     .ceil() as usize;
-                let status_cap = output_allowance(&call_selection, status_prompt_tokens, 64_000);
+                let cap = output_allowance(&selection, prompt_tokens, 64_000);
                 let response = async {
                     let prepared = crate::provider::CallDraft::new(
-                        &call_selection,
+                        &selection,
                         input,
-                        tools.clone(),
+                        Vec::new(),
                         &session,
                         &instructions,
                     )
-                    .with_bridge_fork(fork)
-                    .with_output_cap(Some(status_cap))
+                    .with_output_cap(Some(cap))
                     .prepare(
                         crate::ports::AgentMetadata::root(app.store.records()),
                         &cancel,
                     )
                     .await?;
-                    let tokens = app.tokens_for(&call_selection, &token_run).await?;
+                    let tokens = app.tokens_for(&selection, &system_run).await?;
                     let ready = prepared
                         .bind_credentials(&tokens, &cancel)?
-                        .with_response_start(response_start(&token_run));
+                        .with_response_start(response_start(&system_run));
                     let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
                     let drain =
                         tokio::spawn(async move { while receiver.recv().await.is_some() {} });
@@ -1177,19 +1158,14 @@ impl<
                     response
                 }
                 .await;
-                let mut row = json!({"type":"closing_status","attempt":attempt,"of":attempts,
-                    "model":call_selection.model,"fork":fork,"system":bridge && !fork});
-                let answer = match response {
+                let mut row = json!({"type":"closing_status","attempt":call,
+                    "model":selection.model,"system":true});
+                match response {
                     Ok(response) => {
-                        let parsed = if response["output"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .any(|item| item["type"] == "function_call")
-                        {
+                        let output = response["output"].as_array().cloned().unwrap_or_default();
+                        let parsed = if output.iter().any(|item| item["type"] == "function_call") {
                             Err("a tool was called instead of answering".to_owned())
                         } else {
-                            let output = response["output"].as_array().cloned().unwrap_or_default();
                             gate_controls::parse_closer(
                                 &engine_output::text(&output),
                                 &config,
@@ -1198,22 +1174,54 @@ impl<
                             .map_err(|error| error.to_string())
                         };
                         responses.push(response);
-                        parsed
+                        match parsed {
+                            Ok(found) => {
+                                row["flag"] = found["flag"].clone();
+                                row["notification"] = found["notification"].clone();
+                                rows.push(row);
+                                status = Some(found);
+                                break;
+                            }
+                            Err(found) => {
+                                row["error"] = json!(found);
+                                rows.push(row);
+                                error = Some(found);
+                                invalid += 1;
+                                if invalid >= answers {
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    Err(error) => Err(error.to_string()),
-                };
-                match answer {
-                    Ok(found) => {
-                        row["flag"] = found["flag"].clone();
-                        row["notification"] = found["notification"].clone();
+                    Err(failure) => {
+                        row["error"] = json!(failure.to_string());
+                        let typed = failure.downcast_ref::<provider::ProviderFailure>();
+                        let kind = typed.map_or(FailureKind::Protocol, |typed| typed.kind);
+                        // The status call has no effects, so a cut-off answer may be asked
+                        // again: `response_started` stays false.
+                        let action = state.failed(&plan, kind, &policy);
+                        row["next"] = json!(format!("{action:?}"));
                         rows.push(row);
-                        status = Some(found);
-                        break;
-                    }
-                    Err(found) => {
-                        row["error"] = json!(found);
-                        rows.push(row);
-                        error = Some(found);
+                        match action {
+                            NextAction::Retry => {
+                                let wait = policy.delay(
+                                    state.retries,
+                                    typed.and_then(|typed| typed.retry_after),
+                                    now(),
+                                );
+                                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                            }
+                            NextAction::Backup => {
+                                let next = &plan.candidates[state.candidate_index];
+                                system_run["provider_selection"] = provider::ProviderSelection {
+                                    provider: next.transport.provider_id(),
+                                    model: next.upstream_model.clone(),
+                                }
+                                .value();
+                                system_run["failover_state"] = serde_json::to_value(&state)?;
+                            }
+                            NextAction::Terminal => break,
+                        }
                     }
                 }
             }
@@ -1288,15 +1296,12 @@ impl<
 
     /// The turn-end check: detected friction is filed first, then the task list's check (see
     /// [`Self::task_turn_end_tasks`]) and the unreleased-broker-work reminder.
-    #[allow(clippy::too_many_arguments)]
     async fn task_turn_end(
         app: &Self,
         run: &mut Value,
-        selection: &provider::ProviderSelection,
         sid: &str,
         settings: &Value,
         closing_enabled: bool,
-        request: Option<&(Vec<Value>, Vec<Value>, String)>,
         output: &[Value],
     ) -> Result<bool> {
         Box::pin(Self::improvement_flush(app, run, sid)).await;
@@ -1305,11 +1310,9 @@ impl<
             && Box::pin(Self::task_turn_end_tasks(
                 app,
                 run,
-                selection,
                 sid,
                 settings,
                 closing_enabled,
-                request,
                 output,
             ))
             .await?
@@ -1337,18 +1340,15 @@ impl<
     /// Work is left when an open section has steps not finished, or, after the Task Progress
     /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
     /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn only when the run
-    /// bears it out ([`closing_holds`]): it comes from the reply's own status lines, or for a
-    /// bridge from its status call, asked now. After
+    /// bears it out ([`closing_holds`]): an unanswered choice or form panel is `needs_input`
+    /// without a model call; otherwise the System model's status call is asked now. After
     /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
-    #[allow(clippy::too_many_arguments)]
     async fn task_turn_end_tasks(
         app: &Self,
         run: &mut Value,
-        selection: &provider::ProviderSelection,
         sid: &str,
         settings: &Value,
         closing_enabled: bool,
-        request: Option<&(Vec<Value>, Vec<Value>, String)>,
         output: &[Value],
     ) -> Result<bool> {
         run["task_left"] = Value::Null;
@@ -1374,34 +1374,31 @@ impl<
         else {
             return Ok(false);
         };
-        // A bridge states no status in its reply: ask its status call before deciding.
-        if used < of
-            && closing_enabled
-            && run["closing"].is_null()
-            && selection.provider.is_bridge()
-        {
-            if let Some(request) = request {
-                let reply = output
-                    .iter()
-                    .filter(|item| item["type"] == "message")
-                    .cloned()
-                    .collect();
-                if let Some((status, rows, responses)) =
-                    Self::ask_status(app, run, selection, request.clone(), reply).await?
-                {
-                    for response in &responses {
-                        X::record_usage(run, response);
-                    }
-                    let turn = model_turn(run);
-                    for (index, row) in rows.into_iter().enumerate() {
-                        compaction_activity(
-                            run,
-                            format!("closing:status:{turn}:early:{}", index + 1),
-                            row,
-                        );
-                    }
-                    run["closing"] = status;
+        // A panel the user has not answered yet waits on them: it holds as `needs_input`.
+        if used < of && open_panel(run) {
+            return Ok(false);
+        }
+        // Ask the Run status call before deciding; after the last reminder it is the run's
+        // status, so the task-left rule applies before publication.
+        if closing_enabled && run["closing"].is_null() {
+            let reply = output
+                .iter()
+                .filter(|item| item["type"] == "message")
+                .cloned()
+                .collect();
+            if let Some((status, rows, responses)) = Self::ask_status(app, run, reply).await? {
+                for response in &responses {
+                    X::record_usage(run, response);
                 }
+                let turn = model_turn(run);
+                for (index, row) in rows.into_iter().enumerate() {
+                    compaction_activity(
+                        run,
+                        format!("closing:status:{turn}:early:{}", index + 1),
+                        row,
+                    );
+                }
+                run["closing"] = status;
             }
         }
         let flag = run["closing"]["flag"].as_str().unwrap_or("").to_owned();
@@ -3830,23 +3827,6 @@ impl<
                         gate_controls::agent_closing(app.store.records(), &agent_id).await?;
                     // A final reply reuses these settings for its status.
                     run["closing_settings"] = serde_json::to_value(&closing)?;
-                    // RUN STATUS IN THE REPLY: a model the app calls directly ends its final
-                    // reply with the flag/note lines, which are removed before the reply is
-                    // shown or kept. A bridge's harness would keep them, so bridges get a
-                    // separate call after publication instead (see `start_closing_call`).
-                    if closing.active() && !selection.provider.is_bridge() {
-                        contributions.push(context_input::Contribution {
-                            id: "closing_trailer".into(),
-                            source: "native_closing_status".into(),
-                            lifetime: context_input::Lifetime::Call,
-                            content: gate_controls::trailer_guidance(
-                                &gate_registry::closing_config()?,
-                                &closing,
-                            ),
-                            turn: run["turns"].as_u64().unwrap_or(0),
-                            call: call_number,
-                        });
-                    }
                 }
                 // COMPACTION CONFIG: reread the app file at each call boundary, then the agent's
                 // agent-wide settings (the Model page's card) and the running model's row there:
@@ -5565,15 +5545,6 @@ impl<
                     )
                     .await;
                 }
-                // A final reply's separate status call repeats this request (provider cache,
-                // bridge fork), so keep a copy while the agent's run status is on.
-                let mut closer_request = run["closing_settings"].is_object().then(|| {
-                    (
-                        projected_input.clone(),
-                        schemas.clone(),
-                        instructions.to_string(),
-                    )
-                });
                 // A fork shares its original's subscription cache key; a bridge learns of an
                 // Undo (history revision), of the chat a fork came from, and of the latest
                 // fold (its compaction segment), so it tells a fold from other rewrites.
@@ -5996,26 +5967,9 @@ impl<
                             "output":result.to_string()}),
                             );
                         }
-                        // RUN STATUS IN THE REPLY: its flag/note lines leave the reply before
-                        // it joins history or is shown; a valid block is the run's status.
-                        let output = match reply_trailer(&run, &selection, &output)? {
-                            Some((stripped, status)) => {
-                                let turn = model_turn(&run);
-                                if let Some(status) = status {
-                                    compaction_activity(
-                                        &mut run,
-                                        format!("closing:status:{turn}:reply"),
-                                        json!({"type":"closing_status","attempt":0,"of":0,
-                                            "model":selection.model,"from_reply":true,
-                                            "flag":status["flag"],
-                                            "notification":status["notification"]}),
-                                    );
-                                    run["closing"] = status;
-                                }
-                                stripped
-                            }
-                            None => output,
-                        };
+                        // Stray flag/note lines a model copies from guidance or logs leave the
+                        // reply before it joins history or is shown.
+                        let output = reply_trailer(&run, &output)?.unwrap_or(output);
                         let output = &output;
                         let calls =
                             engine_output::tool_calls(output, crate::tool_output::CONTROL_NAME);
@@ -6159,11 +6113,9 @@ impl<
                                     match Self::task_turn_end(
                                         &app,
                                         &mut run,
-                                        &selection,
                                         &task_sid,
                                         &visibility["settings"]["task_progress"],
                                         closing_enabled,
-                                        closer_request.as_ref(),
                                         output,
                                     )
                                     .await
@@ -6286,11 +6238,7 @@ impl<
                                     // The reply is shown; a status the reply did not give is
                                     // asked for now, outside the run and its history.
                                     if closing_enabled && run["closing"].is_null() {
-                                        if let Some(request) = closer_request.take() {
-                                            Self::start_closing_call(
-                                                &app, &run, &selection, request, output,
-                                            );
-                                        }
+                                        Self::start_closing_call(&app, &run, output);
                                     }
                                     return Ok(());
                                 }
@@ -6610,15 +6558,10 @@ fn mark_step_end(run: &mut Value, output: &[Value]) -> Vec<Value> {
     marked
 }
 
-/// A final reply's run status block: the output with the `flag:`/`note:` lines cut from
-/// its last text, and the status they give (`None` when they are invalid, or when the
-/// agent's status is off or bridged: those lines are still cut, as bridge models copy them
-/// from guidance or logs). `None` when the reply has no such block or calls tools.
-fn reply_trailer(
-    run: &Value,
-    selection: &provider::ProviderSelection,
-    output: &[Value],
-) -> Result<Option<(Vec<Value>, Option<Value>)>> {
+/// A final reply with stray `flag:`/`note:` lines cut from its last text (models copy them
+/// from guidance or logs; the status comes from the System model's call). `None` when the
+/// reply has no such block or calls tools.
+fn reply_trailer(run: &Value, output: &[Value]) -> Result<Option<Vec<Value>>> {
     let Ok(settings) =
         serde_json::from_value::<gate_controls::AgentClosing>(run["closing_settings"].clone())
     else {
@@ -6627,7 +6570,6 @@ fn reply_trailer(
     if !engine_output::tool_calls(output, crate::tool_output::CONTROL_NAME).is_empty() {
         return Ok(None);
     }
-    let keep_status = settings.active() && !selection.provider.is_bridge();
     let config = gate_registry::closing_config()?;
     let Some(index) = output.iter().rposition(|item| item["type"] == "message") else {
         return Ok(None);
@@ -6648,12 +6590,12 @@ fn reply_trailer(
         },
         _ => return Ok(None),
     };
-    let (shown, status) = gate_controls::split_trailer(text, &config, &settings);
+    let (shown, _) = gate_controls::split_trailer(text, &config, &settings);
     if shown == *text {
         return Ok(None);
     }
     *text = shown;
-    Ok(Some((items, status.filter(|_| keep_status))))
+    Ok(Some(items))
 }
 
 /// A summary call that outlived `summary_timeout_seconds`. It is a temporary failure that
@@ -6696,6 +6638,29 @@ fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
         .map_or(unsaved, |mode| mode != "off")
 }
 
+/// Whether this turn showed the user a choice or form panel still awaiting an answer: one
+/// drawn since the user's last message (an answer arrives as a new user message).
+fn open_panel(run: &Value) -> bool {
+    let input = run["input"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let start = input
+        .iter()
+        .rposition(|item| item["role"] == "user")
+        .map_or(0, |index| index + 1);
+    input[start..].iter().any(|item| {
+        item["type"] == "function_call"
+            && item["name"]
+                .as_str()
+                .is_some_and(|name| name.ends_with("present_chat_component"))
+            && item["arguments"]
+                .as_str()
+                .and_then(|arguments| serde_json::from_str::<Value>(arguments).ok())
+                .is_some_and(|arguments| {
+                    matches!(arguments["type"].as_str(), Some("choice" | "form"))
+                        && arguments["dismiss"] != true
+                })
+    })
+}
+
 /// Whether a blocker status a reply claims holds against the run: `waiting` needs a
 /// background call or build still running, `failed` a tool call that failed this run;
 /// `needs_input` stays the model's judgement. A claim that does not hold gets the reminder.
@@ -6728,6 +6693,23 @@ mod closing_holds_tests {
     fn needs_input_holds_and_other_flags_do_not() {
         assert!(closing_holds("needs_input", false, 0));
         assert!(!closing_holds("complete", true, 1));
+    }
+
+    #[test]
+    fn only_an_unanswered_choice_or_form_panel_is_open() {
+        use super::open_panel;
+        use serde_json::json;
+        let panel = |kind: &str| {
+            json!({"type":"function_call","name":"present_chat_component",
+                "arguments":json!({"type":kind}).to_string()})
+        };
+        let user = json!({"role":"user","content":"hi"});
+        assert!(open_panel(&json!({"input":[user, panel("form")]})));
+        assert!(open_panel(&json!({"input":[user, panel("choice")]})));
+        assert!(!open_panel(&json!({"input":[user, panel("status")]})));
+        // An answer arrives as a later user message, closing the panel.
+        assert!(!open_panel(&json!({"input":[panel("form"), user]})));
+        assert!(!open_panel(&json!({"input":[user]})));
     }
 }
 

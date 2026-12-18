@@ -33,7 +33,7 @@ try{
    return [el.dataset.modelSlot,first.trim()];
   }));
  });
- for(const slot of ['role:compaction','role:session_naming','role:decision','role:admission','role:manager'])
+ for(const slot of ['role:compaction','role:session_naming','role:run_status','role:decision','role:admission','role:manager'])
   assert.match(labels[slot],/System default/,slot);
  for(const slot of ['mode:ask','role:image','role:voice','role:dictation'])
   assert.match(labels[slot],/Modes default/,slot);

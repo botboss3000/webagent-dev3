@@ -587,6 +587,8 @@ pub enum ModelRole {
     Compaction,
     /// Names new chats.
     SessionNaming,
+    /// Writes the flag and note a finished run leaves in the session list.
+    RunStatus,
     /// Classifies messages sent to a running chat.
     Admission,
     /// Runs the manager runtime and scheduler.
@@ -603,6 +605,7 @@ impl ModelRole {
             Self::Dictation => "Dictation",
             Self::Compaction => "Compaction",
             Self::SessionNaming => "Session naming",
+            Self::RunStatus => "Run status",
             Self::Admission => "Message admission",
             Self::Manager => "Manager",
         }
@@ -613,6 +616,7 @@ impl ModelRole {
             | Self::SystemDefault
             | Self::Compaction
             | Self::SessionNaming
+            | Self::RunStatus
             | Self::Admission
             | Self::Manager => "text",
             Self::Image => "image",
@@ -627,7 +631,11 @@ impl ModelRole {
     pub fn defaults(self) -> &'static [ModelRole] {
         match self {
             Self::Standard | Self::SystemDefault => &[],
-            Self::Compaction | Self::SessionNaming | Self::Admission | Self::Manager => {
+            Self::Compaction
+            | Self::SessionNaming
+            | Self::RunStatus
+            | Self::Admission
+            | Self::Manager => {
                 &[Self::SystemDefault, Self::Standard]
             }
             Self::Image | Self::Voice | Self::Decision | Self::Dictation => &[Self::Standard],

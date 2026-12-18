@@ -108,13 +108,14 @@ it, so it shows in the activity group (`docs/context-assembly.md`).
 A reply **names a blocker**, and ends the turn without a reminder, when its run status flag
 is `needs_input` (it asks the user for an answer or decision), `waiting` (it waits on
 background work) or `failed`. A run that ends waiting on its own background work is never
-reminded either. Models the app calls directly state the flag in the reply itself, at no
-cost. A bridge model states none, so its status call (a fork of its harness session, or the
-Message admission model) runs before the decision whenever a reminder is possible.
+reminded either. Code settles it first: background work still running, task failures, or a
+choice or form panel the user has not answered. Otherwise the run status call (the Run
+status model, `docs/context-assembly.md`) runs before the decision, on every route, and its
+flag decides; that status is then the run's, so no second call follows publication.
 
 After the last reminder the turn ends. The run status request then names the work left, and
-a `complete` or `unverified` flag becomes **`incomplete`**: stopped with task steps still
-open and no reason given.
+a `complete` or `unverified` flag becomes **`incomplete`** (`task_left_flag`): stopped with
+task steps still open and no reason given.
 
 **Unreleased broker work.** The run keeps the broker tasks it wrote to with a successful
 `file_edit` or `file_write` (`broker_drafts` on the run); a `finish` or `abandon` the broker
@@ -151,9 +152,10 @@ without administrator access, and a save by anyone else keeps their stored value
 
 ### Cost
 
-A turn with nothing left, or one whose reply names a blocker, costs nothing extra (a bridge
-pays one status call it would have made anyway, made earlier). Each reminder costs one model
-call, at most `turn_end_nudges` per turn, and adds one history row.
+A turn with nothing left, or one whose reply names a blocker, costs nothing extra (the run
+status call it would make anyway is made earlier, on the Run status model). Each reminder costs one model
+call plus one short Run status call (asked again for the next reply), at most
+`turn_end_nudges` per turn, and adds one history row.
 
 ## Out of scope
 

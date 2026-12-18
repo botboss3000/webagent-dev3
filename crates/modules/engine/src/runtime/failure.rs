@@ -15,6 +15,9 @@ fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'stat
         model_selection::ModelRole::Compaction => {
             Ok(("compaction_selection_plan", "compaction_failover_state"))
         }
+        model_selection::ModelRole::RunStatus => {
+            Ok(("run_status_selection_plan", "run_status_failover_state"))
+        }
         _ => Err(anyhow!("No pinned plan for the {} role", role.label())),
     }
 }

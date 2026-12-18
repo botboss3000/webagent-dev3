@@ -204,9 +204,8 @@ harness session, which it resumes while the history only grows.
   checkpoint fork's first prompt says it is the same chat, continued.
 - Private requests never enter the chat's harness session: a background summary is answered
   from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
-  otherwise by the Compaction model ([compaction.md, Summarizer](compaction.md#summarizer)); the run status call is answered from a throwaway fork
-  on Claude, OpenCode and Codex, and by the Message admission model on Muse, Antigravity and Gemini,
-  which cannot fork (Antigravity's CLI can only resume or continue a conversation). See **Run status (flag and note) stays out of
+  otherwise by the Compaction model ([compaction.md, Summarizer](compaction.md#summarizer)); the run status call is answered by the
+  Run status model in its own session on every route. See **Run status (flag and note) stays out of
   context**.
 - Every WebAgent tool reaches the harness model as a full native tool definition, so it can
   call any listed tool and load its skill by name. OpenCode runs its tool server with code
@@ -229,16 +228,27 @@ prompt and the attempts live in `config/engine/gates/closing_status.json` and
 about it is ever part of a model call's history, and the reply is never held for it
 (`crates/modules/engine/src/runtime/run.rs`, `crates/modules/engine/src/gates.rs`).
 
-| Route | When | How the status is made | What the model's context keeps |
-| --- | --- | --- | --- |
-| In the reply | A model the app calls directly | The per-step guidance message asks the final reply (no tool calls) to end with `flag:` and `note:` lines. `reply_trailer` cuts them from the reply before it joins the history or is published; a valid block is the status. No extra call | Nothing: the request is one call only and the lines never reach history |
-| Status call, same model | A direct model whose reply lacked a valid block | After publication, one call repeats the final request (instructions, tools, history, for the provider cache) plus the reply and the closer message; an invalid answer is retried with its error, then the fallback flag applies | Nothing: the call is outside the run |
-| Fork | Claude, OpenCode and Codex bridges (they never get the in-reply request: their harness would keep the lines) | The same status call, sent as a fork of the chat's harness session, answered and thrown away | Nothing: the chat's own harness session never sees the closer |
-| Message admission model | Muse, Antigravity and Gemini bridges (no fork) | The Message admission model (`system_selection_plan`) gets a short request (the user's request and the reply) in its own bridge session, `<session>:closing`, never the chat's; no such model means the fallback flag | Nothing |
+The working model never labels its own run and is never asked to. One status call, on every
+route, goes to the **Run status** model (pinned at admission in `run_status_selection_plan`,
+see [model-assignment.md](model-assignment.md#each-use)) in its own session
+`<session>:closing`, never the chat's. It gets a short request: the message that started the
+run (`request_text`, saved at admission) and the final reply, with no tools and no history.
+A failed call follows the backup policy on that plan (same-model retries, then the entry's
+Models-page backups) on a local cursor, without pausing the run; an invalid answer is asked
+again up to `closer.attempts` times; no usable plan or all attempts failing gives the
+fallback flag (`unflagged`, source `system`). Failed, stopped and cancelled runs get their
+flag from code and make no call.
 
-A bridge model or an agent with status off can still end a reply with `flag:`/`note:` lines
-(copied from guidance or a test log). `reply_trailer` cuts such a trailing block from every
-final reply on every route; only a direct model with status on keeps it as the run's status.
+When the turn-end task check finds steps still open and no code signal settles it (running
+background work, task failures, an unanswered choice or form panel), it asks the status
+call before publication and its flag feeds the reminder hold (`closing_holds`); that status is
+then the run's and no second call is made. Otherwise the call runs once after publication.
+Either way `task_left_flag` turns `complete`/`unverified` into `incomplete` when task work is
+left after the last reminder.
+
+A model can still end a reply with `flag:`/`note:` lines (copied from old guidance or a test
+log). `reply_trailer` cuts such a trailing block from every final reply; it never sets the
+status.
 
 The late status is recorded once on the finished run (`save_run` kind `closing_status`,
 which may change only `closing`, its usage and activity rows) and copied to the session

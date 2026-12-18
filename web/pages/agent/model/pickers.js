@@ -8,6 +8,7 @@ import {lookCard} from '../settings-look/settings-look.js';
 // System slots: role key, title, hint, the capability a model needs.
 export const SYSTEM_SLOTS = [
   ['session_naming', 'Session naming', 'Names new chats.', 'text'],
+  ['run_status', 'Run status', 'Writes the flag and note a finished run leaves.', 'text'],
   ['decision', 'Critical tool guard', 'Checks critical tool calls before they run.', 'decision'],
   ['admission', 'Message admission', 'Sorts messages sent while a chat is running.', 'text'],
   ['manager', 'Manager and scheduler', 'Runs the manager runtime and scheduled work.', 'text'],
@@ -17,7 +18,7 @@ export const SYSTEM_SLOTS = [
 ];
 
 // Slots that use the System default when empty; every other slot uses the Modes default.
-const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'decision', 'admission', 'manager'];
+const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'run_status', 'decision', 'admission', 'manager'];
 
 /** A titled page section, drawn as a settings-look card: heading, hint, then its content
  *  (returned). `className` adds the card's own class, such as look-jobs for picker tiles. */

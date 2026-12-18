@@ -31,10 +31,11 @@ Roles (`ModelRole`) and the capability each needs:
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
 | Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice, Decision and Dictation. |
-| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Message admission, Manager and the critical tool guard. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager and the critical tool guard. |
 | Compaction | text | Summaries the running model may not write itself. |
-| Admission ("Message admission") | text | Incoming-message review gate; status call on bridges that cannot fork. |
+| Admission ("Message admission") | text | Incoming-message review gate. |
 | SessionNaming ("Session naming") | text | Chat titles. |
+| RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list. |
 | Manager | text | Manager runtime and scheduler. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Image ("Image generation") | image | Image generation tool. |
@@ -56,7 +57,7 @@ Session naming, Message admission and Manager where those have none. Role-level
 
 - `resolve_role(agent, role)`: the role's own appointment; else the first of
   `ModelRole::defaults` whose model has the role's capability; else the error "<role> model
-  required". System slots (Compaction, Session naming, Message admission, Manager) try the
+  required". System slots (Compaction, Session naming, Run status, Message admission, Manager) try the
   System default, then the Modes default (an agent saved before the System default existed);
   Image, Voice, Decision and Dictation try the Modes default; the defaults have no stand-in,
   so a mode with no model of its own and no Modes default refuses to start.
@@ -79,7 +80,7 @@ candidate's default effort; a level the provider file no longer lists falls back
 provider default.
 
 **Compaction.** Pinned at admission in `compaction_selection_plan` with its own cursor
-`compaction_failover_state` (`compaction_plan`, `chat/host/api/chat_controls.rs`); the
+`compaction_failover_state` (`role_plan`, `chat/host/api/chat_controls.rs`); the
 Compaction appointment, else the System default, else the Modes default. Per running model, its row's `summarizer`:
 `self_within_cache` (default) lets the running model summarize itself only while its cache
 is warm (it made the chat's last call within its cache timeout: row value, else the
@@ -97,9 +98,16 @@ model's first, then the Compaction model's, in chunks when one call cannot hold 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
 unusable appointment refuses the message (409); otherwise it inherits the System default
 (else the Modes default) and is left
-out when that cannot resolve. Uses: the incoming-message review gate (an enabled gate needs
-it to resolve), and the run-status call on bridges that cannot fork (Muse, Antigravity,
-Gemini, Grok, Copilot; only Claude, OpenCode and Codex bridges fork, `ProviderId::bridge_forks`).
+out when that cannot resolve. Use: the incoming-message review gate (an enabled gate needs
+it to resolve). The run-status call no longer uses it; see Run status below.
+
+**Run status.** Pinned at admission in `run_status_selection_plan` with its own cursor
+`run_status_failover_state` (`role_plan`, `chat/host/api/chat_controls.rs`); the Run status
+appointment, else the System default, else the Modes default, left out when none resolves.
+One short call per finished run writes its flag and note
+([context-assembly.md](context-assembly.md#run-status-flag-and-note-stays-out-of-context)); a
+failed call takes same-model retries, then the entry's backups, without pausing the run, and
+with no plan the fallback flag applies.
 
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
