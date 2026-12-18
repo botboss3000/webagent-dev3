@@ -21,6 +21,15 @@ export function rowFlag(item) {
   if (isLive(item)) return '';
   return item?.flag && !item.flag_dismissed ? item.flag : '';
 }
+/** Whether a settled row's note is still being written (shows typing dots in its place). */
+export const notePending = item => !isLive(item) && item?.notification_pending === true && !item?.notification;
+// Load the typing-ellipsis stylesheet once, under the id the chat elements use.
+function ellipsisStyle() {
+  const id = 'chat-element-style-typing-ellipsis';
+  if (document.getElementById(id)) return;
+  const link = Object.assign(document.createElement('link'), {id, rel:'stylesheet', href:new URL('../../elements/typing-ellipsis/style.css', import.meta.url).href});
+  document.head.append(link);
+}
 /** Formats an age in seconds as 45s, 12m, 3h, 2d, 5w, then a short date. */
 export function elapsed(ts) {
   if (!ts) return '';
@@ -70,7 +79,12 @@ export function createBlock() {
   const block = make('srow-block');
   const top = make('srow-top'), bottom = make('srow-bottom');
   const note = make('srow-note');
-  note.append(make('srow-note-text'));
+  const dots = make('chat-typing-ellipsis srow-note-dots');
+  dots.hidden = true;
+  dots.setAttribute('role', 'status');
+  dots.setAttribute('aria-label', 'Writing note');
+  for (let i = 0; i < 3; i++) dots.append(Object.assign(make(''), {ariaHidden:'true'}));
+  note.append(make('srow-note-text'), dots);
   top.append(make('session-row-title-label'), make('srow-flag'));
   bottom.append(note, make('srow-time'));
   block.append(top, bottom);
@@ -92,6 +106,9 @@ export function fillBlock(block, item, title = item?.title || 'New Session') {
   const note = block.querySelector('.srow-note-text');
   if (note.textContent !== text) note.textContent = text;
   note.parentElement.title = text;
+  const pending = notePending(item), dots = block.querySelector('.srow-note-dots');
+  if (pending) ellipsisStyle();
+  if (dots) dots.hidden = !pending;
   const time = block.querySelector('.srow-time');
   const ts = live ? item?.run_started_at : item?.flag_set_at || item?.last_active_at;
   time.dataset.clock = live ? 'run' : 'since';

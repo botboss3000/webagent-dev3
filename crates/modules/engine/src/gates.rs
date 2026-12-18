@@ -257,7 +257,7 @@ pub mod controls {
     //! The loop calls gate behavior through these two integral modules.
     pub use super::closing::{
         agent_closing, closer_message, closer_prompt, closing_status, fallback_status,
-        parse_closer, split_trailer, AgentClosing, CloserSettings, ClosingConfig,
+        parse_closer, read_closer, split_trailer, AgentClosing, CloserSettings, ClosingConfig,
         FlagSource, FlagSpec, SYSTEM_FLAGS,
     };
     pub use super::initial::{
@@ -713,9 +713,9 @@ mod closing {
         }
         if settings.require_notification {
             text.push_str(&format!(
-                "\n\nThe note is about {} words: a glance-sized status or next step shown in \
-                 the session list.",
-                config.notification.target_words
+                "\n\nThe note is one line of about {} words and at most {} characters: a \
+                 glance-sized status or next step shown in the session list.",
+                config.notification.target_words, config.notification.max_chars
             ));
             if !settings.notification_guidance.trim().is_empty() {
                 text.push_str("\nAgent guidance for the note:\n");
@@ -802,11 +802,7 @@ mod closing {
         if notification.is_empty() {
             bail!("notification is empty");
         }
-        let kept: String = notification
-            .chars()
-            .take(config.notification.max_chars)
-            .collect();
-        status["notification"] = json!(kept.trim_end());
+        status["notification"] = json!(clip_note(notification, config.notification.max_chars));
         Ok(status)
     }
 
@@ -845,6 +841,67 @@ mod closing {
         let shown = lines[..start].join("\n").trim_end().to_owned();
         let status = parse_closer(&block.join("\n"), config, settings).ok();
         (shown, status)
+    }
+
+    /// Cut a note to `max` characters at the last whole word, ending it with "…" when cut.
+    pub fn clip_note(text: &str, max: usize) -> String {
+        let text = text.trim();
+        if text.chars().count() <= max {
+            return text.to_owned();
+        }
+        let head: String = text.chars().take(max.saturating_sub(1)).collect();
+        let cut = head
+            .rfind(char::is_whitespace)
+            .filter(|&at| at > 0)
+            .map_or(head.as_str(), |at| &head[..at]);
+        let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-'));
+        format!("{cut}…")
+    }
+
+    /// Read the flag and the note of a Run status answer each on its own, so a valid half
+    /// survives an invalid one. Filler lines are skipped; the note is its one `note:` line,
+    /// ending where an inline `flag:` starts (that inline flag counts when no `flag:` line
+    /// gives one), cut by [`clip_note`]. Each half is its value or what was wrong with it.
+    pub fn read_closer(
+        text: &str,
+        config: &ClosingConfig,
+    ) -> (std::result::Result<String, String>, std::result::Result<String, String>) {
+        let mark = |c: char| c.is_whitespace() || matches!(c, '*' | '`' | '"' | '-');
+        let (mut flag, mut inline, mut note) = (None::<String>, None::<String>, None::<String>);
+        for line in text.lines() {
+            let line = line.trim_matches(mark);
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            match key.trim_matches(mark).to_ascii_lowercase().as_str() {
+                "flag" if flag.is_none() => flag = Some(value.trim_matches(mark).to_owned()),
+                "note" if note.is_none() => {
+                    // ASCII lowercasing keeps byte offsets, so `at` indexes `value` too.
+                    let (text, rest) = match value.to_ascii_lowercase().find("flag:") {
+                        Some(at) => (&value[..at], Some(&value[at + 5..])),
+                        None => (value, None),
+                    };
+                    note = Some(text.trim_matches(mark).to_owned());
+                    inline = rest.map(|rest| rest.trim_matches(mark).to_owned());
+                }
+                _ => {}
+            }
+        }
+        let agent_flags = config.agent_flags();
+        let flag = match flag.or(inline) {
+            None => Err("flag is missing".to_owned()),
+            Some(flag) if agent_flags.contains(&flag.as_str()) => Ok(flag),
+            Some(flag) => Err(format!(
+                "flag '{flag}' is unsupported; use one of {}",
+                agent_flags.join(", ")
+            )),
+        };
+        let note = match note {
+            None => Err("note is missing".to_owned()),
+            Some(note) if note.is_empty() => Err("note is empty".to_owned()),
+            Some(note) => Ok(clip_note(&note, config.notification.max_chars)),
+        };
+        (flag, note)
     }
 
     /// The status recorded when the closer gives none: the configured fallback flag, only for
@@ -924,11 +981,10 @@ mod closing {
                 &all,
             )
             .unwrap();
-            assert_eq!(
-                kept["notification"],
-                long.trim(),
-                "a long notification is kept, not refused"
-            );
+            // A long note is kept, not refused: cut at a word to the limit, ending in "…".
+            let kept = kept["notification"].as_str().unwrap();
+            assert!(kept.ends_with("word…"), "{kept}");
+            assert!(kept.chars().count() <= config.notification.max_chars);
             let runaway = "x".repeat(config.notification.max_chars + 50);
             let cut = closing_status(
                 &json!({"flag":"waiting","notification":runaway}),
@@ -1078,6 +1134,29 @@ mod closing {
             };
             let status = parse_closer("flag: complete\nnote: ignored", &config, &flag_only);
             assert!(status.unwrap().get("notification").is_none());
+        }
+        #[test]
+        fn each_half_of_a_run_status_answer_is_read_on_its_own() {
+            let config = crate::gates::closing_config().unwrap();
+            let (flag, note) =
+                read_closer("Here is what you wanted\nnote: Tests pass\nflag: complete", &config);
+            assert_eq!((flag.unwrap(), note.unwrap()), ("complete".into(), "Tests pass".into()));
+            // A flag on the note's line ends the note and counts as the flag.
+            let (flag, note) = read_closer("note: All done. flag: complete", &config);
+            assert_eq!((flag.unwrap(), note.unwrap()), ("complete".into(), "All done.".into()));
+            // A bad flag keeps a good note, and a missing note keeps a good flag.
+            let (flag, note) = read_closer("flag: done\nnote: Shipped", &config);
+            assert!(flag.is_err());
+            assert_eq!(note.unwrap(), "Shipped");
+            let (flag, note) = read_closer("Summary: shipped\nflag: waiting", &config);
+            assert_eq!(flag.unwrap(), "waiting");
+            assert!(note.is_err());
+        }
+        #[test]
+        fn a_long_note_is_cut_at_a_word_with_an_ellipsis() {
+            assert_eq!(clip_note("Short note", 20), "Short note");
+            assert_eq!(clip_note("Deploy finished, checks pass now", 20), "Deploy finished…");
+            assert!(clip_note(&"word ".repeat(40), 100).chars().count() <= 100);
         }
     }
 }

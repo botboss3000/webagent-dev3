@@ -9,7 +9,7 @@
     },
     "notification": {
       "target_words": 5,
-      "max_chars": 200
+      "max_chars": 100
     },
     "fallback_flag": "unflagged",
     "flags": [

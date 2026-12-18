@@ -1025,6 +1025,9 @@ impl<
         }
         current["closing"] = status;
         current["closing_late"] = json!(true);
+        if let Some(object) = current.as_object_mut() {
+            object.remove("closing_pending");
+        }
         let turn = model_turn(&current);
         for (index, row) in rows.into_iter().enumerate() {
             compaction_activity(
@@ -1088,16 +1091,24 @@ impl<
         let text = engine_output::text(&reply);
         let base = vec![json!({"role":"user","content":format!(
             "The user's request:\n{request}\n\nThe agent's final reply:\n{text}")})];
-        let mut status = None;
         let mut rows = Vec::new();
         let mut responses = Vec::new();
         // A run without a pinned Run status plan falls back at once.
-        if let Ok(mut system_run) =
-            role_dispatch_run(run, webagent_models::model_selection::ModelRole::RunStatus)
-        {
-            if !app.run_model_authorized(&system_run).await {
-                return Ok(None);
-            }
+        // Each half (flag, note) keeps its latest valid answer across retries.
+        let (mut kept_flag, mut kept_note) = (None::<String>, None::<String>);
+        let dispatch =
+            match role_dispatch_run(run, webagent_models::model_selection::ModelRole::RunStatus) {
+                Ok(found) if app.run_model_authorized(&found).await => Some(found),
+                Ok(_) => {
+                    rows.push(json!({"type":"closing_status","error":"model not authorized"}));
+                    None
+                }
+                Err(error) => {
+                    rows.push(json!({"type":"closing_status","error":error.to_string()}));
+                    None
+                }
+            };
+        if let Some(mut system_run) = dispatch {
             let plan: webagent_models::model_selection::SelectionPlan =
                 serde_json::from_value(system_run["selection_plan"].clone())?;
             let policy = plan.policy();
@@ -1163,34 +1174,42 @@ impl<
                 match response {
                     Ok(response) => {
                         let output = response["output"].as_array().cloned().unwrap_or_default();
-                        let parsed = if output.iter().any(|item| item["type"] == "function_call") {
-                            Err("a tool was called instead of answering".to_owned())
+                        let mut wrong = Vec::new();
+                        if output.iter().any(|item| item["type"] == "function_call") {
+                            wrong.push("a tool was called instead of answering".to_owned());
                         } else {
-                            gate_controls::parse_closer(
-                                &engine_output::text(&output),
-                                &config,
-                                &settings,
-                            )
-                            .map_err(|error| error.to_string())
-                        };
-                        responses.push(response);
-                        match parsed {
-                            Ok(found) => {
-                                row["flag"] = found["flag"].clone();
-                                row["notification"] = found["notification"].clone();
-                                rows.push(row);
-                                status = Some(found);
-                                break;
-                            }
-                            Err(found) => {
-                                row["error"] = json!(found);
-                                rows.push(row);
-                                error = Some(found);
-                                invalid += 1;
-                                if invalid >= answers {
-                                    break;
+                            let (flag, note) =
+                                gate_controls::read_closer(&engine_output::text(&output), &config);
+                            match flag {
+                                Ok(flag) => kept_flag = Some(flag),
+                                Err(e) if settings.require_flag && kept_flag.is_none() => {
+                                    wrong.push(e)
                                 }
+                                Err(_) => {}
                             }
+                            match note {
+                                Ok(note) => kept_note = Some(note),
+                                Err(e) if settings.require_notification && kept_note.is_none() => {
+                                    wrong.push(e)
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        responses.push(response);
+                        row["flag"] = json!(kept_flag);
+                        row["notification"] = json!(kept_note);
+                        if wrong.is_empty() {
+                            rows.push(row);
+                            break;
+                        }
+                        let found = wrong.join("; ");
+                        row["error"] = json!(found);
+                        rows.push(row);
+                        // Every retry still asks for both lines.
+                        error = Some(found);
+                        invalid += 1;
+                        if invalid >= answers {
+                            break;
                         }
                     }
                     Err(failure) => {
@@ -1226,12 +1245,48 @@ impl<
                 }
             }
         }
-        let mut status = status.unwrap_or_else(|| {
+        let mut status = gate_controls::fallback_status(&config, &settings);
+        if settings.require_flag {
+            if let Some(flag) = kept_flag {
+                status["flag"] = json!(flag);
+                status["fallback"] = json!(false);
+            }
+        } else if kept_note.is_some() {
+            status["fallback"] = json!(false);
+        }
+        if settings.require_notification {
+            // A note that never came stays empty.
+            if let Some(note) = kept_note {
+                status["notification"] = json!(note);
+            }
+        }
+        if status["fallback"] == true {
             rows.push(json!({"type":"closing_status","fallback":true}));
-            gate_controls::fallback_status(&config, &settings)
-        });
+        }
+        // The code-decided flag always wins over the model's.
+        if let Some(flag) = Self::code_flag(app, run).await {
+            status["flag"] = json!(flag);
+            status["fallback"] = json!(false);
+            status["code_flag"] = json!(true);
+        }
         task_left_flag(run, &mut status);
         Ok(Some((status, rows, responses)))
+    }
+
+    /// The flag code can decide from the run alone: an unanswered choice or form panel is
+    /// `needs_input`, unfinished background work is `waiting`, task steps left are
+    /// `incomplete`; otherwise `None` and the Run status model's flag stands.
+    async fn code_flag(app: &Self, run: &Value) -> Option<&'static str> {
+        if open_panel(run) {
+            return Some("needs_input");
+        }
+        let sid = run["session_id"].as_str().unwrap_or_default();
+        if let Ok(tasks) = app.store.background_scan(Some(sid)).await {
+            if tasks.iter().any(|task| !super::background::finished(task)) {
+                return Some("waiting");
+            }
+        }
+        run["task_left"].is_string().then_some("incomplete")
     }
 
     /// Note the friction tool result `result` shows for the pending call on `run` (rules in
@@ -6260,6 +6315,12 @@ impl<
                                 // LONG-RUN S3: the next step reuses this copy (A4 rule).
                                 held_run = super::HeldRun::after_save(run, counter);
                                 continue;
+                            }
+                            // The status call answers after publication: the code-decided
+                            // flag (or none) is shown now and the note is marked pending.
+                            if closing_enabled && run["closing"].is_null() {
+                                run["closing_pending"] =
+                                    json!({"flag": Self::code_flag(&app, &run).await});
                             }
                             match publication::terminal(
                                 &app.store,

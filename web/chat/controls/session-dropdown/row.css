@@ -15,6 +15,9 @@
 .srow-flag[data-tone="info"] { color:var(--accent); }
 /* The note is one truncated line; hover or a sideways drag slides the rest into view. */
 .srow-note { flex:1 1 auto; min-width:0; overflow:hidden; touch-action:pan-y; }
+/* Typing dots in place of a note that is still being written, sized to the note line. */
+.srow-note .srow-note-dots { padding:0; vertical-align:middle; }
+.srow-note .srow-note-dots[hidden] { display:none; }
 .srow-note-text { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   vertical-align:bottom; transition:transform .25s ease-out; }
 .srow-note-text.srow-reveal,

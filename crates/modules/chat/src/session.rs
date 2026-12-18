@@ -154,6 +154,8 @@ pub fn public_session(value: &Value) -> Result<Value> {
         summary[field] = value[field].clone();
     }
     summary["flag_dismissed"] = json!(value["flag_dismissed"] == true);
+    // The run finished and its Run status note is still being written.
+    summary["notification_pending"] = json!(value["notification_pending"] == true);
     Ok(summary)
 }
 

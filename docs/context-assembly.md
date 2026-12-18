@@ -233,7 +233,8 @@ harness session, which it resumes while the history only grows.
 
 Each finished run leaves a status for the session list: a flag (`complete`, `needs_input`,
 `waiting`, `unverified`, `failed`; the app sets `incomplete` when task work is left after the
-last turn-end reminder) and a note of about five words. The flags, the closer
+last turn-end reminder) and a one-line note of about five words, at most `max_chars` (100),
+cut at a whole word with "…" when longer. The flags, the closer
 prompt and the attempts live in `config/engine/gates/closing_status.json` and
 `closing_status.md`; Agent Identity turns the status and its parts on or off. Nothing
 about it is ever part of a model call's history, and the reply is never held for it
@@ -245,10 +246,21 @@ see [model-assignment.md](model-assignment.md#each-use)) in its own session
 `<session>:closing`, never the chat's. It gets a short request: the message that started the
 run (`request_text`, saved at admission) and the final reply, with no tools and no history.
 A failed call follows the backup policy on that plan (same-model retries, then the entry's
-Models-page backups) on a local cursor, without pausing the run; an invalid answer is asked
-again up to `closer.attempts` times; no usable plan or all attempts failing gives the
-fallback flag (`unflagged`, source `system`). Failed, stopped and cancelled runs get their
-flag from code and make no call.
+Models-page backups) on a local cursor, without pausing the run. The answer's flag and note
+are read each on its own (`read_closer`): filler lines are skipped, the note ends where an
+inline `flag:` starts, and a valid half is kept while the other is asked again, every retry
+asking for both, up to `closer.attempts` times. A flag that never comes gives the fallback
+(`unflagged`, source `system`); a note that never comes stays empty. A model that is not
+authorized or a plan that cannot be prepared still writes that fallback, with a `closing:`
+activity row naming the error. Failed, stopped and cancelled runs get their flag from code
+and make no call.
+
+The flag code can decide always wins (`code_flag`): an unanswered choice or form panel is
+`needs_input`, unfinished background work is `waiting`, task steps left are `incomplete`;
+the model's flag is then ignored (source `system`). Before publication the run saves
+`closing_pending` with that code flag (or none), so the session list shows it at once with
+`notification_pending: true`; the session list draws typing dots in place of the note and
+leaves the flag blank until one is set (`web/chat/controls/session-dropdown/row.js`).
 
 When the turn-end task check finds steps still open and no code signal settles it (running
 background work, task failures, an unanswered choice or form panel), it asks the status
@@ -262,7 +274,7 @@ log). `reply_trailer` cuts such a trailing block from every final reply; it neve
 status.
 
 The late status is recorded once on the finished run (`save_run` kind `closing_status`,
-which may change only `closing`, its usage and activity rows) and copied to the session
+which may change only `closing`, `closing_pending`, its usage and activity rows) and copied to the session
 list, unless a newer run's flag is already there. Each attempt is a `closing:` activity
 row; context assembly skips those steps. A user's next message never waits for it.
 

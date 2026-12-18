@@ -86,7 +86,7 @@ mod usage_resume_tests {
 /// lists read those from the run itself.
 fn session_flag(run: &Value) -> Option<Value> {
     let status = run["status"].as_str()?;
-    let system = |flag: &str, note: Value| json!({"flag":flag,"flag_source":"system","notification":note,"flag_run_id":run["id"]});
+    let system = |flag: &str, note: Value| json!({"flag":flag,"flag_source":"system","notification":note,"notification_pending":false,"flag_run_id":run["id"]});
     let error = || {
         run["error"]
             .as_str()
@@ -96,17 +96,25 @@ fn session_flag(run: &Value) -> Option<Value> {
             })
     };
     Some(match status {
+        // Before the Run status call answers, only the code-decided flag (or none) shows and
+        // the note is pending.
+        "completed" if run["closing"].is_null() && run["closing_pending"].is_object() => {
+            let flag = &run["closing_pending"]["flag"];
+            let source = if flag.is_null() { Value::Null } else { json!("system") };
+            json!({"flag":flag,"flag_source":source,"notification":Value::Null,
+                "notification_pending":true,"flag_run_id":run["id"]})
+        }
         "completed" => {
             let flag = &run["closing"]["flag"];
             let source = if flag.is_null() {
                 Value::Null
-            } else if run["closing"]["fallback"] == true {
+            } else if run["closing"]["fallback"] == true || run["closing"]["code_flag"] == true {
                 json!("system")
             } else {
                 json!("agent")
             };
-            json!({"flag":flag,"flag_source":source,
-                "notification":run["closing"]["notification"],"flag_run_id":run["id"]})
+            json!({"flag":flag,"flag_source":source,"notification":run["closing"]["notification"],
+                "notification_pending":false,"flag_run_id":run["id"]})
         }
         "failed" | "paused" | "rejected" | "unavailable" | "stopped" | "cancelled"
             if run["uncertain"] == true =>
@@ -383,7 +391,13 @@ impl<
             {
                 return Ok(());
             }
-            let unchanged = ["flag", "flag_source", "notification", "flag_run_id"]
+            let unchanged = [
+                "flag",
+                "flag_source",
+                "notification",
+                "notification_pending",
+                "flag_run_id",
+            ]
                 .iter()
                 .all(|field| session[*field] == flag[*field]);
             if unchanged {
@@ -1919,6 +1933,7 @@ fn closing_only_update(previous: &Value, run: &Value) -> bool {
             for key in [
                 "closing",
                 "closing_late",
+                "closing_pending",
                 "usage",
                 "_activity_items",
                 "updated_at",

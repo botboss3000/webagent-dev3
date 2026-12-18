@@ -4,7 +4,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location = { search: '', origin: 'http://localhost' };
-const { rowFlag, isLive, elapsed, duration, flagToggle } = await import('./row.js');
+const { rowFlag, isLive, elapsed, duration, flagToggle, notePending } = await import('./row.js');
+
+test('a settled row shows typing dots only while its note is still pending', () => {
+  assert.equal(notePending({ run_status: 'completed', notification_pending: true }), true);
+  assert.equal(notePending({ run_status: 'completed', notification_pending: true, notification: 'Done' }), false);
+  assert.equal(notePending({ run_status: 'completed', notification_pending: false }), false);
+  assert.equal(notePending({ run_status: 'running', notification_pending: true }), false);
+  assert.equal(rowFlag({ run_status: 'completed', notification_pending: true }), '', 'flag stays blank until set');
+});
 
 test('a row shows the queued or approval flag, else the undismissed settled flag, and none while live', () => {
   assert.equal(rowFlag({ run_status: 'queued', flag: 'done' }), 'queued');
