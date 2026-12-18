@@ -60,6 +60,17 @@ class CandidateTests(unittest.TestCase):
         merged, _ = release.candidate(base, blob({CSS: b"new"}), live, NOOP)
         self.assertEqual(sorted(read(merged)), [CSS])
 
+    def test_a_delete_of_a_file_live_changed_conflicts_unless_kept(self):
+        gone, keep = "v3/abilities/x.skill.md", "v3/abilities/y.md"
+        base = blob({gone: b"old", keep: b"a"})
+        live = blob({gone: b"changed", keep: b"a"})
+        task = blob({keep: b"b"})
+        with self.assertRaises(release.SourceConflict) as caught:
+            release.candidate(base, task, live, NOOP)
+        self.assertEqual([row["kind"] for row in caught.exception.conflicts], ["deleted"])
+        merged, _ = release.candidate(base, task, live, NOOP, keep_deletes=True)
+        self.assertEqual(read(merged), {keep: b"b"})
+
 class ImageWindowTests(unittest.TestCase):
     def history(self, *names):
         return [{"phase": name, "at": index * 10} for index, name in enumerate(names)]

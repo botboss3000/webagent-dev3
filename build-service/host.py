@@ -7039,7 +7039,13 @@ class Broker:
             if plain(base) == plain(live):
                 return {"status": "current"}
             draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
-            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=self._checkout_live())
+            # A delete of a file live source changed since base cannot be line-merged; reopen keeps the
+            # delete and names the files, so the caller can restore one whose live edit should stay.
+            olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
+            dropped = sorted(name.removeprefix("v3/") for name in olds
+                             if name not in drafts and name in lives and lives[name] != olds[name])
+            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=self._checkout_live(),
+                                          keep_deletes=True)
         except release.SourceConflict as conflict:
             files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
             return {"status": "conflict", "files": files[:20],
@@ -7054,7 +7060,12 @@ class Broker:
         item["rebased"] = {"rebased": True, "rebased_onto": onto,
                            "check_evidence": "stale: earlier check results ran on a different base; check again"}
         self._save_work()
-        return {"status": "rebased", "rebased_onto": onto, "check_evidence": "stale"}
+        reply = {"status": "rebased", "rebased_onto": onto, "check_evidence": "stale"}
+        if dropped:
+            reply["deleted_changed"] = dropped[:20]
+            reply["message"] = ("The draft still deletes " + ", ".join(dropped[:10]) + ", which current source changed after the "
+                                "draft began; the delete is kept. Restore a file in the draft if its new content should stay.")
+        return reply
 
     def _carry_checks(self, other, item, released, changed, draft):
         """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""

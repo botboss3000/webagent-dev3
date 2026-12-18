@@ -1264,7 +1264,13 @@ reverts later releases. Their reply carries `rebase`: `current` (already on live
 source), `rebased` (with `rebased_onto`; earlier check results are stale and the
 task's carried checks are dropped, so check again), or `conflict` with the `files`
 whose same lines changed; the draft is then left unchanged on its old base and the
-action still succeeds, so a task is never locked out. The `base_behind_release`
+action still succeeds, so a task is never locked out. A task that deletes a file live source changed
+after the draft began is a `deleted` conflict row at `finish` (a delete cannot be
+line-merged), and editing the draft cannot clear it. `reopen` (or `take_over`) is the
+confirmation: its rebase keeps the delete, moves the draft onto current source and lists
+the files in `rebase.deleted_changed` with a `message`; restore any of them in the draft
+whose new content should stay, then finish. The automatic re-merge after other releases
+never drops a changed file this way; it leaves such a draft on its old base. The `base_behind_release`
 warning counts a newer file as read only when a non-Markdown, non-`build-service/`
 file the task changed contains its full path or full filename.
 

@@ -607,12 +607,17 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
-def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True, checkout=None):
+def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True, checkout=None,
+              keep_deletes=False):
     """Merge a task onto live source; `checkout` (the checkout's bytes) is the live side of live files.
 
     The release snapshot keeps stale bytes for live files the app saves in place, so without
     `checkout` a live file takes the task's bytes; with it, a live file is three-way merged like
-    any other file and overlapping lines are a SourceConflict."""
+    any other file and overlapping lines are a SourceConflict.
+
+    A task that deletes a file live source changed since base is a conflict (a delete cannot be
+    line-merged), unless `keep_deletes`: then the delete wins. Only reopen/take_over's rebase
+    passes it, and it reports those files so the caller sees the live edit it drops."""
     (base,base_inspection),(task,task_inspection),(live,_) = (_parsed_once(value,validate)for value in (base_blob,task_blob,live_blob))
     current = _parsed_once(checkout,validate)[0] if checkout is not None else None
     # Same attested identity without holding private inspection bodies in memory.
@@ -638,6 +643,9 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
             continue
         other = live.get(name) if name not in held else current.get(name) if current is not None else task.get(name)
         if other not in (base.get(name), task.get(name)):
+            if keep_deletes and name not in task:
+                merged.pop(name, None)
+                continue
             # Both sides changed the file: keep both when their lines do not overlap.
             joined = merge_lines(base.get(name), task.get(name), other) if merge else None
             if joined is not None:
