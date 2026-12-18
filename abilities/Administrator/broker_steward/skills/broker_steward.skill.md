@@ -63,11 +63,19 @@ These have no approval card and no owner to ask; they are what you resolve.
 
 ## Fixing the cause
 
+First read the rule's history: `broker_incidents` with `state: "all"` and `rule` (or
+`task_id`) returns each incident's `time_lost_seconds`, `repeats` and `fix_task`, and a
+`history` row per rule with the time lost and how many incidents already have a fix task.
+An incident whose `fix_task` shows a `fix_commit` and still repeats means that fix did not
+hold: say so in the new task.
+
 Open one broker task per cause with `build_work` `begin` and a summary naming it. Write
 the cause, the incident id and its evidence (event ids), the test that should fail without
 the fix, and the doc to update into the task's first note, then leave the code change to a
-working agent: you edit no code. One fix task per cause; when one is already open for the
-same cause, add the new incident to its board instead.
+working agent: you edit no code. Then tie the incident to it with `steward_action`
+`link_fix` (`target_task_id` the new task's label); the card then shows the fix task, its
+state and its release commit. One fix task per cause; when one is already open for the
+same cause, add the new incident to its board and `link_fix` it to that task instead.
 
 ## Never
 

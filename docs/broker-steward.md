@@ -144,7 +144,8 @@ steward runs exist (section 4).
 
 Planned (agent and ability scaffold in broker task `broker-steward-ability-docs`). The unblock
 actions `resubmit_check` and `kick_queue` and the `check_dropped` rule are current (broker
-task `broker-steward-unblock-actions`, commit `22189abd`).
+task `broker-steward-unblock-actions`, commit `22189abd`); `link_fix` and incident history are
+current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`).
 
 An in-app Administrator agent with the `broker_steward` ability (its primary skill) and the
 Host Admin tools `broker_events`, `broker_incidents`, `steward_action` and `build_work`. Its
@@ -200,7 +201,28 @@ call is logged as a `steward_action` event with the incident id, like `note_owne
 
 **Fixing the cause.** For a repeating rule the steward opens one broker task per cause, with
 the cause, the incident and its event evidence, the test that must fail without the fix and
-the doc to update. A working agent makes the change; the steward edits no code.
+the doc to update. A working agent makes the change; the steward edits no code. It then ties
+the incident to that task with `steward_action` `link_fix` (`target_task_id` the fix task's
+label, required and a known task). A reopened repeat keeps the link, so an incident that
+repeats after its fix task released shows the fix did not hold.
+
+### Incident history and fix tracking
+
+Current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`). The agent
+reaches it through the Host Admin tools, which are still in progress (see section 4).
+
+- Each incident carries `waited_seconds` (its current occurrence) and `time_lost_seconds`
+  (every occurrence: the broker adds each occurrence's wait to the incident's `lost_seconds`
+  column when it closes, and the open one runs to now).
+- Each incident carries `fix_task` (set by `link_fix`), `fix_task_state` (that task's
+  status) and `fix_commit` (the commit of its latest completed release); the broker fills the
+  last two when it answers `broker_incidents` and the Builds dashboard.
+- `broker_incidents` takes optional `rule` and `task_id` filters. A `closed` or `all` page
+  adds `history`: one row per rule over the same filters with `incidents`, `repeats`,
+  `time_lost_seconds` and `with_fix_task`, most time lost first. The steward reads it before
+  opening a fix task.
+- An `events.sqlite` made before this release gains the `fix_task`, `fix_at` and
+  `lost_seconds` columns in place when the broker opens it; its incidents are kept.
 
 ### Approvals
 
@@ -217,10 +239,11 @@ broker install; the steward never decides it.
 - change any agent's model or backup model;
 - touch production.
 
-Every steward act calls `steward_action` (`incident_id`, `action` `note_owner` or `record`,
-`reason` 1-500, optional `target_task_id`), which logs a `steward_action` event with the
-incident id and records the action on the incident; `note_owner` also posts a board note
-(author `broker`) on the incident's task or the target task. The broker request is current
+Every steward act calls `steward_action` (`incident_id`, `action` `note_owner`, `record`,
+`resubmit_check`, `kick_queue` or `link_fix`, `reason` 1-500, optional `target_task_id`),
+which logs a `steward_action` event with the incident id and records the action on the
+incident; `note_owner` also posts a board note (author `broker`) on the incident's task or
+the target task. The broker request is current
 (commit `5a82edff`, administrators only); the Host Admin tool that calls it is in progress
 (not released, broker task `steward-app-tools-and-writers`).
 
