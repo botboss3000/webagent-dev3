@@ -202,8 +202,11 @@ harness session, which it resumes while the history only grows.
   other rewrite (an Undo, a changed earlier message) starts a plain fresh session, since a
   harness fork tells the model it is a copy whose original may still be running. A
   checkpoint fork's first prompt says it is the same chat, continued.
-- Usage-limit resume: with `auto_resume_on_usage_reset` on (app-wide backup policy, off by
-  default; also a switch on the Models page), a bridge usage limit with no backup model left
+- Usage-limit resume: with `auto_resume_on_usage_reset` on for the failing model (a per-model
+  flag on the catalog entry or the owner's My Models entry, bridge models only, off by default;
+  a switch under the Aliases note in the model's row details, shown on the catalog page and for
+  the caller's own bridge models; an adopted catalog model carries the catalog's value, and the
+  retired app-wide backup-policy key is ignored), a bridge usage limit with no backup model left
   parks the run until the provider's reported reset plus 60 s (`failure.rs`, at most two
   waits per run, none beyond 8 days, never after a reply started or with an uncertain tool
   effect). The run then re-sends the same turn: the session's `usage_resumes` counter is

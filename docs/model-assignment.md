@@ -8,7 +8,7 @@ summary: Which model serves each kind of call, backups, pinning, Claude API wire
 Which model serves each kind of model call, its backups, and when a choice is pinned or
 changed. Limits and compaction for the chosen model are in
 [compaction.md](compaction.md); failure handling in
-[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-17.
+[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-18.
 Paths are relative to the checkout; "sel" is `crates/modules/models/src/selection.rs`.
 
 ## Roster and appointments
@@ -61,11 +61,22 @@ Session naming, Message admission and Manager where those have none. Role-level
   System default, then the Modes default (an agent saved before the System default existed);
   Image, Voice, Decision and Dictation try the Modes default; the defaults have no stand-in,
   so a mode with no model of its own and no Modes default refuses to start.
-- `resolve_roster`: the chosen entry, then its aliases in order. The chosen entry must be
-  usable or the call fails; an unusable alias is skipped. Usable (`usable`): in the roster,
+- `resolve_roster`: the chosen entry, then its backups in `backup_order` (sel): first the
+  entry's Model Catalog backups (`platform_catalog::Entry.backups`, read from the agent's
+  platform pin), each followed by its own catalog backups, then the agent's aliases for the
+  entry, each again followed by its catalog backups. A model already listed is skipped and
+  the list stops at `MAX_CANDIDATES` (8). The chosen entry must be
+  usable or the call fails; an unusable backup is skipped. Catalog backups are set per
+  catalog model on the Model Catalog page (at most 8, other catalog models only, never
+  itself, no duplicates) and are adopted with the model when an agent adds it, where the
+  owner may use them. Usable (`usable`): in the roster,
   has the capability, connection not revoked, and both entry and connection allow this
   agent. Each candidate carries its default effort, any platform pin, and whether it has
   `vision`.
+- Usage-limit auto-resume is per model: `auto_resume_on_usage_reset` on the catalog entry
+  (copied into the adopted entry) or the owner's own entry, bridge models only, carried on
+  each candidate; `failure.rs` reads the failing candidate's value (see
+  [context-assembly.md](context-assembly.md#bridge-harnesses-claude-opencode-muse)).
 - Vision: a candidate with the `vision` capability receives sent images directly; others
   get the stored text description.
 
