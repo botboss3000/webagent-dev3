@@ -202,6 +202,17 @@ harness session, which it resumes while the history only grows.
   other rewrite (an Undo, a changed earlier message) starts a plain fresh session, since a
   harness fork tells the model it is a copy whose original may still be running. A
   checkpoint fork's first prompt says it is the same chat, continued.
+- Usage-limit resume: with `auto_resume_on_usage_reset` on (app-wide backup policy, off by
+  default; also a switch on the Models page), a bridge usage limit with no backup model left
+  parks the run until the provider's reported reset plus 60 s (`failure.rs`, at most two
+  waits per run, none beyond 8 days, never after a reply started or with an uncertain tool
+  effect). The run then re-sends the same turn: the session's `usage_resumes` counter is
+  added to `webagent_history.revision`, so the client starts a fresh harness session with
+  no script change, while the session's own `history_revision` and caches stay as they
+  were. If a background summary is running, the first resumed call waits for it and sends
+  the folded context. The chat's activity log shows a "Usage limit reached · resuming…"
+  row, a `usage_resumed` row (revision sent, fold, whether it waited for a summary) and,
+  when the wait is allowed but not possible, a `usage_reset_unscheduled` row naming why.
 - Private requests never enter the chat's harness session: a background summary is answered
   from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
   otherwise by the Compaction model ([compaction.md, Summarizer](compaction.md#summarizer)); the run status call is answered by the
