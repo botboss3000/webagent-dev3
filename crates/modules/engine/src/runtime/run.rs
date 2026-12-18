@@ -1010,10 +1010,39 @@ impl<
     }
 
     async fn closing_call(app: &Self, run: &Value, reply: Vec<Value>) -> Result<()> {
+        // The whole status call has a deadline; a hung, failed or unusable call still records a
+        // status, so the session list's pending note always clears.
+        const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
         let rid = run["id"].as_str().unwrap_or_default().to_owned();
-        let Some((mut status, rows, responses)) = Self::ask_status(app, run, reply).await? else {
-            return Ok(());
+        let asked = tokio::time::timeout(DEADLINE, Self::ask_status(app, run, reply)).await;
+        let failed = |error: String| vec![json!({"type":"closing_status","error":error})];
+        let (mut status, rows, responses) = match asked {
+            Ok(Ok(Some(found))) => found,
+            Ok(Ok(None)) => (
+                Self::unavailable_status(app, run).await,
+                failed("no status".into()),
+                Vec::new(),
+            ),
+            Ok(Err(error)) => (
+                Self::unavailable_status(app, run).await,
+                failed(format!("{error:#}")),
+                Vec::new(),
+            ),
+            Err(_) => (
+                Self::unavailable_status(app, run).await,
+                failed(format!("timed out after {}s", DEADLINE.as_secs())),
+                Vec::new(),
+            ),
         };
+        let settings: gate_controls::AgentClosing =
+            serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
+        if settings.require_notification
+            && status["notification"]
+                .as_str()
+                .map_or(true, |note| note.trim().is_empty())
+        {
+            status["notification"] = json!(NOTE_UNAVAILABLE);
+        }
         task_left_flag(run, &mut status);
         // Record it on the finished run, once; a run saved since keeps what it has.
         let mut current = app.run(&rid).await?;
@@ -1271,6 +1300,23 @@ impl<
         }
         task_left_flag(run, &mut status);
         Ok(Some((status, rows, responses)))
+    }
+
+    /// The status saved when the Run status call times out, fails or gives nothing: the
+    /// code-decided flag, else the configured fallback flag (`unflagged`).
+    async fn unavailable_status(app: &Self, run: &Value) -> Value {
+        let settings: gate_controls::AgentClosing =
+            serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
+        let mut status = match gate_registry::closing_config() {
+            Ok(config) => gate_controls::fallback_status(&config, &settings),
+            Err(_) => json!({"flag":"unflagged","fallback":true}),
+        };
+        if let Some(flag) = Self::code_flag(app, run).await {
+            status["flag"] = json!(flag);
+            status["fallback"] = json!(false);
+            status["code_flag"] = json!(true);
+        }
+        status
     }
 
     /// The flag code can decide from the run alone: an unanswered choice or form panel is
@@ -6585,6 +6631,9 @@ struct BackgroundFold {
     reason: &'static str,
     focus: Option<String>,
 }
+
+/// The session-list note shown when the Run status call gives no note.
+const NOTE_UNAVAILABLE: &str = "Summary note not available";
 
 /// Queue one activity row for the next run save. Rows are stored in `interactions`
 /// under an activity-only step (`compaction:`, `usage:`), which session context assembly

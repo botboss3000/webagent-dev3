@@ -250,9 +250,11 @@ Models-page backups) on a local cursor, without pausing the run. The answer's fl
 are read each on its own (`read_closer`): filler lines are skipped, the note ends where an
 inline `flag:` starts, and a valid half is kept while the other is asked again, every retry
 asking for both, up to `closer.attempts` times. A flag that never comes gives the fallback
-(`unflagged`, source `system`); a note that never comes stays empty. A model that is not
-authorized or a plan that cannot be prepared still writes that fallback, with a `closing:`
-activity row naming the error. Failed, stopped and cancelled runs get their flag from code
+(`unflagged`, source `system`); a note that never comes reads "Summary note not available".
+The whole call has a 60-second deadline (`closing_call`): a call that times out, errors
+(including a model that is not authorized or a plan that cannot be prepared) or gives no
+status still writes that fallback, with a `closing:` activity row naming the error, so the
+pending-note marker always clears. Failed, stopped and cancelled runs get their flag from code
 and make no call.
 
 The flag code can decide always wins (`code_flag`): an unanswered choice or form panel is

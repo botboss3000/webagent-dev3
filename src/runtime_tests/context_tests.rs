@@ -1341,7 +1341,8 @@ async fn the_run_status_comes_from_one_run_status_call_after_publication() {
 }
 
 /// When every Run status answer is unusable the run still gets a status: the code-set
-/// fallback (`unflagged`, marked `fallback`), after `closer.attempts` calls and no more.
+/// fallback (`unflagged`, marked `fallback`) with the "Summary note not available" note and
+/// the pending-note marker cleared, after `closer.attempts` calls and no more.
 #[tokio::test]
 async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
     use axum::{routing::post, Router};
@@ -1395,6 +1396,8 @@ async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
     }
     assert_eq!(run["closing"]["flag"], "unflagged", "{run}");
     assert_eq!(run["closing"]["fallback"], true, "{run}");
+    assert_eq!(run["closing"]["notification"], "Summary note not available", "{run}");
+    assert!(run["closing_pending"].is_null(), "{run}");
     assert_eq!(count.load(Ordering::SeqCst), 3, "reply, then two status attempts");
     server.abort();
 }
