@@ -1,0 +1,15 @@
+{
+  "display_name": "Self-Editing",
+  "kind": "virtual_core",
+  "description": "Lets the agent read and edit its own prompt and save or remove its own selectable skills. Turning it off removes these tools; the prompt and saved skills are kept.",
+  "tools": [],
+  "icon": "pencil",
+  "color": "#7dcfff",
+  "order": 23,
+  "placeholder": false,
+  "readiness": "ready",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

@@ -44,6 +44,7 @@ async fn saved_approval_lets_matching_calls_run_without_asking() {
         .await
         .unwrap();
     fixture_model(&app, "pinned-model").await;
+    enable_ability(&app, "utilities").await;
     set_tool_permission(&app, "get_time", access::Permission::Ask).await;
     let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured = requests.clone();

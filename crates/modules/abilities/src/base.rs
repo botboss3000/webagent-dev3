@@ -5,8 +5,20 @@
 
 pub const ID: &str = "base";
 pub const NAME: &str = "Base";
-pub const DESCRIPTION: &str = "Core conversation tools for bounded utilities, caller-owned session search, context compaction and recall, prompt and skill edits, action ledger reads, declarative presentation and the caller-private credential vault. Remaining declarations need separate V3 contracts.";
-pub const MIGRATION_NOTE: &str = "Native V3 Base tools include utilities, discovery, skills, private profiles and ratings, task artifacts, presentations, context controls, protected account/connection setup and the caller-private credential vault; private webhook inboxes are the separate Webhooks ability and session scripts the separate Scripts ability. Live policy and exact owning API authority still apply.";
+pub const DESCRIPTION: &str = "Core conversation tools for caller-owned session search, context compaction and recall, action ledger reads and declarative presentation. Remaining declarations need separate V3 contracts.";
+pub const MIGRATION_NOTE: &str = "Native V3 Base tools include discovery, skills, private profiles and ratings, task artifacts, presentations, context controls and protected account/connection setup; private webhook inboxes, session scripts, the credential vault, self-editing and clock/arithmetic utilities are separate abilities (Webhooks, Scripts, Credentials & Vault, Self-Editing, Utilities). Live policy and exact owning API authority still apply.";
+
+/// Tools of the Credentials & Vault ability (`abilities/Core/credentials`).
+pub const CREDENTIAL_TOOLS: &[&str] = &["request_credential", "check_credential", "list_vault_keys"];
+/// Tools of the Self-Editing ability (`abilities/Core/self_editing`).
+pub const SELF_EDITING_TOOLS: &[&str] = &[
+    "read_own_prompt",
+    "edit_own_prompt",
+    "save_own_skill",
+    "remove_own_skill",
+];
+/// Tools of the Utilities ability (`abilities/Core/utilities`).
+pub const UTILITY_TOOLS: &[&str] = &["get_time", "get_date", "calculate"];
 pub const ICON: &str = "box";
 pub const COLOR: &str = "#7dcfff";
 
@@ -16,16 +28,9 @@ pub const TOOLS: &[&str] = &[
     "load_skill",
     "context_assets",
     "set_execution_mode",
-    "get_time",
-    "get_date",
-    "calculate",
     "read_attachment",
     "recall_compacted",
     "search_this_session",
-    "read_own_prompt",
-    "edit_own_prompt",
-    "save_own_skill",
-    "remove_own_skill",
     "register_user",
     "action_ledger_read",
     "background_calls_read",
@@ -34,9 +39,6 @@ pub const TOOLS: &[&str] = &[
     "manage_agent_profiles",
     "rate_skill",
     "request_agent_login",
-    "request_credential",
-    "check_credential",
-    "list_vault_keys",
     #[cfg(feature = "test-support")]
     "test_owner_purchase",
 ];
@@ -73,6 +75,17 @@ mod tests {
     #[test]
     fn script_tools_belong_to_the_scripts_ability() {
         for tool in crate::scripts::TOOLS {
+            assert!(!owns(tool), "{tool} must not be a Base tool");
+        }
+    }
+
+    #[test]
+    fn credential_self_editing_and_utility_tools_are_not_base_tools() {
+        for tool in CREDENTIAL_TOOLS
+            .iter()
+            .chain(SELF_EDITING_TOOLS)
+            .chain(UTILITY_TOOLS)
+        {
             assert!(!owns(tool), "{tool} must not be a Base tool");
         }
     }

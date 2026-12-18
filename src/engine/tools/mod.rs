@@ -144,6 +144,9 @@ pub(crate) fn folder_handlers() -> impl Iterator<Item = &'static str> {
         core_image_generation::TOOLS,
         core_config_controller::TOOLS,
         webagent_abilities::base::FOLDER_TOOLS,
+        webagent_abilities::base::CREDENTIAL_TOOLS,
+        webagent_abilities::base::SELF_EDITING_TOOLS,
+        webagent_abilities::base::UTILITY_TOOLS,
         webagent_abilities::scripts::TOOLS,
         native::app_control::TOOLS,
         native::orchestration::TOOLS,
@@ -408,6 +411,9 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(webagent_git_hosts::TOOLS));
     schemas.extend(native::schemas(webagent_abilities::base::TOOLS));
     schemas.extend(native::schemas(webagent_abilities::scripts::TOOLS));
+    schemas.extend(native::schemas(webagent_abilities::base::CREDENTIAL_TOOLS));
+    schemas.extend(native::schemas(webagent_abilities::base::SELF_EDITING_TOOLS));
+    schemas.extend(native::schemas(webagent_abilities::base::UTILITY_TOOLS));
     schemas.extend(native::schemas(native::issue_reporting::TOOLS));
     #[cfg(test)] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",
             "authorization":{"kind":"credential_owner","credential_kind":"test"},

@@ -1,0 +1,15 @@
+{
+  "display_name": "Utilities",
+  "kind": "virtual_core",
+  "description": "Local clock and arithmetic helpers: current time, current date and bounded calculation. Turning it off removes these tools.",
+  "tools": [],
+  "icon": "calculator",
+  "color": "#7dcfff",
+  "order": 24,
+  "placeholder": false,
+  "readiness": "ready",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

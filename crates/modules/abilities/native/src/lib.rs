@@ -40,7 +40,7 @@ pub mod main_notes;
 pub mod mode;
 #[path = "../../../../../abilities/Core/agent_management/tools/shared/orchestration.rs"]
 pub mod orchestration;
-#[path = "../../../../../abilities/Core/base/tools/read_own_prompt/read_own_prompt.rs"]
+#[path = "../../../../../abilities/Core/self_editing/tools/read_own_prompt/read_own_prompt.rs"]
 pub mod prompt;
 #[path = "../../../../../abilities/Core/base/tools/recall_compacted/recall_compacted.rs"]
 pub mod recall;
@@ -48,7 +48,7 @@ pub mod recall;
 pub mod reply_buttons;
 #[path = "../../../../../abilities/Core/sandbox/tools/shared/sandbox.rs"]
 pub mod sandbox;
-#[path = "../../../../../abilities/Core/base/tools/shared/self_edit.rs"]
+#[path = "../../../../../abilities/Core/self_editing/tools/shared/self_edit.rs"]
 pub mod self_edit;
 #[path = "../../../../../abilities/Core/base/tools/shared/session.rs"]
 pub mod session;
@@ -60,9 +60,9 @@ pub mod task_list;
 pub mod text_search;
 #[path = "../../../../../abilities/Core/user_files/tools/shared/user_files.rs"]
 pub mod user_files;
-#[path = "../../../../../abilities/Core/base/tools/shared/utilities.rs"]
+#[path = "../../../../../abilities/Core/utilities/tools/shared/utilities.rs"]
 pub mod utilities;
-#[path = "../../../../../abilities/Core/base/tools/shared/vault.rs"]
+#[path = "../../../../../abilities/Core/credentials/tools/shared/vault.rs"]
 pub mod vault;
 #[path = "../../../../../abilities/Web/web_access/tools/shared/web_access.rs"]
 pub mod web_access;

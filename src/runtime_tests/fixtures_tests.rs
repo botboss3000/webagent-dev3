@@ -416,6 +416,19 @@ pub(crate) async fn set_tool_permission(app: &App, name: &str, permission: acces
     );
 }
 
+/// Turn ability `id` on at the default agent's operator level (split-out abilities are off by default).
+pub(crate) async fn enable_ability(app: &App, id: &str) {
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    level
+        .ability_exposure
+        .insert(id.into(), access::capabilities::Exposure::Loaded);
+    app.store
+        .save_capability_level("shared_default", level, levels.revision)
+        .await
+        .unwrap();
+}
+
 pub(crate) async fn activate_codebase(app: &App, sid: &str) {
     let state = session_ability_set(
         State(app.clone()),
@@ -1599,6 +1612,7 @@ pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Valu
     use axum::routing::post;
 
     let (_root, mut app) = fixture().await;
+    enable_ability(&app, "self_editing").await;
     let mut settings = app.store.agent_abilities().await.unwrap();
     let revision = settings["revision"].as_u64().unwrap();
     if !settings["settings"].is_object() {

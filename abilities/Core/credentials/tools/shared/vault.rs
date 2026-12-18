@@ -1,4 +1,4 @@
-//! Base credential vault tools: human-entered generic credentials remain encrypted and are
+//! Credentials & Vault tools: human-entered generic credentials remain encrypted and are
 //! never returned to models.
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, Result};
@@ -23,8 +23,8 @@ pub fn owns(name: &str) -> bool {
         "check_credential" | "request_credential" | "list_vault_keys"
     )
 }
-/// Built-in Base tools this module executes; each one's schema and effect live in its
-/// `abilities/Core/base/tools/<tool>/<tool>.tool.json`.
+/// Credentials & Vault tools this module executes; each one's schema and effect live in its
+/// `abilities/Core/credentials/tools/<tool>/<tool>.tool.json`.
 pub const TOOLS: &[&str] = &["check_credential", "request_credential", "list_vault_keys"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
