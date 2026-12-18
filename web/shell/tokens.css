@@ -124,7 +124,7 @@ body.light-mode,
   --palette-lift: 80%;
   --palette-tint: 4%;
   --palette-border: 13%;
-  --palette-muted: 53%;
+  --palette-muted: 40%;
   --palette-brand-strong: 22%;
   --palette-accent-soft: 14%;
   --palette-accent-mid: 38%;
@@ -180,7 +180,7 @@ body,
   --border-soft: color-mix(in oklab, var(--border) 55%, var(--bg-0));
   --border-strong: color-mix(in oklab, var(--border) 65%, var(--fg-1));
   --fg-2: color-mix(in oklab, var(--fg-1) 65%, var(--fg-3));
-  --fg-4: color-mix(in oklab, var(--fg-3) 70%, var(--bg-0));
+  --fg-4: color-mix(in oklab, var(--fg-3) 85%, var(--bg-0));
 
   --brand-strong: color-mix(in oklab, var(--brand), var(--bg-0) var(--palette-brand-strong));
   --accent: var(--brand);

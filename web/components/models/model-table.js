@@ -598,8 +598,21 @@ export function mountModelTable(host, opts = {}) {
   const keyCtrl = document.createElement('span');
   keyCtrl.className = 'ac-model-cfg-control';
   const keyInput = document.createElement('input');
-  keyInput.type = 'text'; keyInput.className = 'ac-input ac-input-sm';
+  keyInput.type = 'password'; keyInput.className = 'ac-input ac-input-sm';
   keyInput.placeholder = 'sk-...'; keyInput.autocomplete = 'off';
+  keyInput.setAttribute('aria-label', 'API key');
+  // Shows or hides the typed API key; it starts hidden so the key is not on screen.
+  const keyToggle = document.createElement('button');
+  keyToggle.type = 'button'; keyToggle.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  keyToggle.textContent = 'Show'; keyToggle.setAttribute('aria-label', 'Show API key');
+  keyToggle.setAttribute('aria-pressed', 'false');
+  keyToggle.addEventListener('click', () => {
+    const show = keyInput.type === 'password';
+    keyInput.type = show ? 'text' : 'password';
+    keyToggle.textContent = show ? 'Hide' : 'Show';
+    keyToggle.setAttribute('aria-label', (show ? 'Hide' : 'Show') + ' API key');
+    keyToggle.setAttribute('aria-pressed', String(show));
+  });
   const keyCheck = makeCheck();
   const loadCredentialBtn = document.createElement('button');
   loadCredentialBtn.type = 'button'; loadCredentialBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
@@ -631,7 +644,7 @@ export function mountModelTable(host, opts = {}) {
     keyInput.value = `hbl_${harness || 'bridge'}_` + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     keyInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  keyCtrl.append(keyInput, generateLinkBtn, keyCheck);
+  keyCtrl.append(keyInput, keyToggle, generateLinkBtn, keyCheck);
   keyRow.appendChild(keyCtrl);
   table.appendChild(keyRow);
 

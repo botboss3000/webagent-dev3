@@ -1348,3 +1348,38 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     await page.close();
   }, missing);
 });
+
+test('the sidebar says when agents fail to load, retries, and shows an empty list without fake agents', async () => {
+  await withPage(false, async ({ browser, origin }) => {
+    for (const [width, touch] of [[1280, false], [390, true]]) {
+      const context = await browser.newContext({ viewport: { width, height: touch ? 844 : 900 }, hasTouch: touch, isMobile: touch });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.setDefaultTimeout(8000);
+      let fail = true;
+      await page.route('**/api/v3/models/agents', (route) => (fail
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' })
+        : route.fulfill({ status: 200, contentType: 'application/json', body: '{"agents":[]}' })));
+      await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+      await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+      if (touch) {
+        await page.click('#sidebar-button');
+        await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
+      }
+      const note = page.locator('#sidebar-nav .nav-note');
+      await note.waitFor();
+      assert.match(await note.textContent(), /Couldn't load agents/, `error note (${width}px)`);
+      assert.equal(await page.locator('#sidebar-nav .nav-label', { hasText: /Code Reviewer|Draft Writer/ }).count(), 0, 'no fake agents');
+      const box = await note.boundingBox();
+      const side = await page.locator('#sidebar').boundingBox();
+      assert.ok(box.x >= side.x && box.x + box.width <= side.x + side.width + 0.5, `note stays inside the sidebar (${width}px)`);
+      fail = false;
+      await note.locator('.nav-retry').click();
+      await page.waitForFunction(() => /No agents yet/.test(document.querySelector('#sidebar-nav .nav-note')?.textContent || ''));
+      assert.equal(await page.locator('#sidebar-nav .nav-retry').count(), 0, 'Retry goes once agents load');
+      assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+      await context.close();
+    }
+  });
+});

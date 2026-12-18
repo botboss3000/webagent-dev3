@@ -38,6 +38,23 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   const expandedApprovals = new Set();
   const expandedRecovery = new Set();
   const key = (text) => text + ':' + crypto.randomUUID();
+  // One request id per approval decision, kept for retries until the server confirms it. The decision
+  // route stores its receipt only for a decision it applied, so a retry after a failure is processed
+  // afresh, and a retry after a lost reply returns the applied result instead of deciding twice.
+  const decisionKeys = new Map();
+  const decisionKey = (name) => { if (!decisionKeys.has(name)) decisionKeys.set(name, key(name)); return decisionKeys.get(name); };
+  // Says a new approval request out loud once, in a polite live region beside the cards.
+  const announcer = Object.assign(document.createElement('div'), { className: 'chat-approval-announcer' });
+  announcer.setAttribute('role', 'status');
+  announcer.setAttribute('aria-live', 'polite');
+  host.append(announcer);
+  const announced = new Set();
+  let announceTimer = null;
+  const announce = (text) => {
+    clearTimeout(announceTimer);
+    announcer.textContent = '';
+    announceTimer = setTimeout(() => { announcer.textContent = text; }, 100);
+  };
 
   function runs(items) {
     const relevant = items.filter((run) => !run.session_id || run.session_id === sessionId);
@@ -47,10 +64,13 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
       const cancel = () => client.cancel(run.id, { client_request_id: key('cancel:' + run.id) }).then(refresh);
       if (run.pending && run.status === 'waiting_approval' && run.pending.id && run.pending.can_decide !== false) {
         const p = run.pending;
+        if (!announced.has(p.id)) { announced.add(p.id); announce('Approval needed: ' + (p.name || 'a tool call')); }
         actions.showTool({
           approval: p, run, active, agentId: run.agent_id, expanded: expandedApprovals,
           decide: async (decision, extra = {}) => {
-            await client.decide(p.id, { decision, ...extra, client_request_id: key('approval:' + p.id + ':' + decision) });
+            const name = 'approval:' + p.id + ':' + decision;
+            await client.decide(p.id, { decision, ...extra, client_request_id: decisionKey(name) });
+            decisionKeys.delete(name);
             await refresh();
           },
           cancel,
@@ -217,5 +237,5 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function access(detail, session) { actions.showAccess(detail, session); }
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
-  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); } };
+  return { runs, components, credential, access, site, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
 }

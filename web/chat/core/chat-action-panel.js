@@ -47,7 +47,8 @@ export function createChatAction({title,message,details,body,actions=[],document
 }
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
-// the notice when they succeed and show their error otherwise.
+// the notice when they succeed and show their error otherwise. A notice with actions stays until it
+// is used or dismissed, and an action's error keeps it open, so neither vanishes before it is read.
 export function showNotification({key,title,message='',actions=[],timeout=10000,documentObject=globalThis.document}) {
   const panel=documentObject.getElementById('chat-action-panel');
   let host=panel?.closest('#composer')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
@@ -58,12 +59,12 @@ export function showNotification({key,title,message='',actions=[],timeout=10000,
   let timer=null,node=null;
   const close=()=>{clearTimeout(timer);node?.remove();};
   const wrap=item=>({...item,run:async()=>{
-    try{await item.run();close();}catch(error){node.querySelector('.chat-action-message').textContent=error?.message||'Action failed';}
+    try{await item.run();close();}catch(error){clearTimeout(timer);const text=node.querySelector('.chat-action-message');text.textContent=error?.message||'Action failed';text.setAttribute('role','alert');}
   }});
   node=createChatAction({title,message,documentObject,actions:[...actions.map(wrap),{label:'Dismiss',kind:'neutral',run:close}]});
   node.setAttribute('role','status');if(key)node.dataset.notificationKey=key;
   host.append(node);
-  if(timeout)timer=setTimeout(close,timeout);
+  if(timeout&&!actions.length)timer=setTimeout(close,timeout);
   return {close};
 }
 export function mountChatActionPanel({root,guard,request,note}) {
@@ -433,17 +434,29 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // The engine offers "Remember this approval" only where a saved approval may apply.
     const saved=!toAuto&&approval.remember&&typeof approval.remember==='object'?rememberPicker(approval.id,approval.remember,agentId):null;
     const plan=toAuto&&approval.arguments?.plan&&typeof approval.arguments.plan==='object'?approval.arguments.plan:null;
+    // While a decision is being sent the card is busy and its buttons are off, so a double tap sends one
+    // request; a failure is shown on the card and the buttons come back for a retry.
+    let node=null;
+    const error=document.createElement('p');error.className='chat-action-message chat-action-error';error.setAttribute('role','alert');error.hidden=true;
+    const pending=fn=>async()=>{
+      if(node.dataset.pending)return;
+      node.dataset.pending='true';node.setAttribute('aria-busy','true');error.hidden=true;
+      const buttons=[...node.querySelectorAll('.chat-action-actions button')];buttons.forEach(button=>{button.disabled=true;});
+      try{await fn();}
+      catch(failure){error.textContent=(failure?.message||'Your decision was not sent')+'. Try again.';error.hidden=false;}
+      finally{delete node.dataset.pending;node.removeAttribute('aria-busy');buttons.forEach(button=>{button.disabled=false;});}
+    };
     const actions=toAuto?[
-      {label:'Authorize Auto and continue',kind:'approve',run:()=>decide('approve')},
-      {label:'Continue in Ask mode',kind:'neutral',run:()=>decide('approve',{alternate_mode:'ask'})},
-      {label:plan?'Keep planning':'Deny',kind:'deny',run:()=>decide('deny')}
+      {label:'Authorize Auto and continue',kind:'approve',run:pending(()=>decide('approve'))},
+      {label:'Continue in Ask mode',kind:'neutral',run:pending(()=>decide('approve',{alternate_mode:'ask'}))},
+      {label:plan?'Keep planning':'Deny',kind:'deny',run:pending(()=>decide('deny'))}
     ]:[
       // Decision callbacks are supplied by the panel and perform the authenticated API action.
-      {label:approval.repeat_of ? 'Approve repeat' : approval.new_intent_confirmation ? 'Approve additional action' : 'Approve',kind:'approve',run:()=>decide('approve',saved?.choice()?{remember:saved.choice()}:{})},
-      {label:'Deny',kind:'deny',run:()=>decide('deny')}
+      {label:approval.repeat_of ? 'Approve repeat' : approval.new_intent_confirmation ? 'Approve additional action' : 'Approve',kind:'approve',run:pending(()=>decide('approve',saved?.choice()?{remember:saved.choice()}:{}))},
+      {label:'Deny',kind:'deny',run:pending(()=>decide('deny'))}
     ];
-    if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:cancel});
-    const node=card({title:plan?'Start this plan? Auto stops asking for tool approvals; Ask keeps them.':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:{toggle,body:details},actions});
+    if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
+    node=card({title:plan?'Start this plan? Auto stops asking for tool approvals; Ask keeps them.':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -453,6 +466,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
     if(saved)node.insertBefore(saved.node,node.lastChild);
     if(plan)node.insertBefore(planSummary(plan),node.lastChild);
+    node.insertBefore(error,node.lastChild);
     return node;
   }
   // "Remember this approval": a checkbox, closed by default, that opens two pickers: Match (these

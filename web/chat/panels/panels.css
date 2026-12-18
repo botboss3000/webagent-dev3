@@ -144,3 +144,24 @@ body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[typ
 
 /* The cards hide themselves with [hidden]; the chat surface has no global [hidden] rule. */
 #chat-action-panel [hidden] { display: none !important; }
+
+/* The approval announcer: read by screen readers, never drawn. */
+.chat-approval-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* An approval decision that failed to send, shown on its card. */
+#chat-action-panel .chat-action-error {
+  color: var(--danger);
+}
+
+/* A card whose decision is being sent. */
+#chat-action-panel .chat-action[aria-busy="true"] .chat-action-actions {
+  opacity: 0.6;
+}

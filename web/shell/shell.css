@@ -180,6 +180,43 @@ body.sidebar-collapsed #sidebar {
   flex: 0 0 auto;
 }
 
+/* The Agent Management note when there are no agents, or they failed to load, with its Retry button. */
+.nav-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--nav-pad-x);
+  color: var(--fg-2);
+  font-size: 13px;
+}
+
+.nav-retry {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.nav-retry:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+body.sidebar-collapsed .nav-note {
+  display: none;
+}
+
 /* An agent row: drag handle, the agent link, a new-chat button and a star on one line. */
 .nav-agent-row {
   position: relative;

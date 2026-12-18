@@ -121,7 +121,33 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     root: surface || host, scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
     config: (await loadSessionConfig(profile)).zoom,
   });
-  host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
+  // Reads each new agent reply to screen readers once. The transcript log itself is aria-live off,
+  // because a streamed reply replaces its row on every update and would be re-read each time; here a
+  // reply is spoken when its updates pause (it completed, or stopped for a while), and never again.
+  const spoken = new Set();
+  const pendingReplies = new Map();
+  const replyRegion = document.createElement('div');
+  replyRegion.className = 'chat-reply-announcer';
+  replyRegion.setAttribute('role', 'status');
+  replyRegion.setAttribute('aria-live', 'polite');
+  replyRegion.style.cssText = 'position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
+  host.append(replyRegion);
+  const announceReply = (message) => {
+    if (message.role !== 'assistant' || spoken.has(message.id)) return;
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!text) return;
+    clearTimeout(pendingReplies.get(message.id));
+    pendingReplies.set(message.id, setTimeout(() => {
+      pendingReplies.delete(message.id);
+      spoken.add(message.id);
+      replyRegion.textContent = text.length > 600 ? text.slice(0, 600) + '…' : text;
+    }, 1500));
+  };
+  host.disposeScroll = () => {
+    for (const timer of pendingReplies.values()) clearTimeout(timer);
+    pendingReplies.clear();
+    scroll.destroy(); stopZoom(); host.stopGutterClock?.();
+  };
   // Opt-in focus and scroll trace for diagnosing UI bugs (ui_design skill): with localStorage
   // 'webagent.debug.focus' set to '1' the console shows what scrolled the transcript, what took
   // focus and which row holding a field was removed. It names elements only, never their text.
@@ -172,6 +198,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   };
   host.addMessage = (message) => {
     if (!shown(message)) return;
+    // Live replies are announced whether or not their row is in the drawn window.
+    announceReply(message);
     // Every message enters the window's memory, a panel answer that draws no row too (it closes the
     // run's live slot). Rows outside the drawn window wait until the reader scrolls to them.
     if (!scroll.windowing.accept(message) || answers.hides(message)) return;

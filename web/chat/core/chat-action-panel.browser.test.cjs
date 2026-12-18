@@ -45,3 +45,29 @@ for(const mobile of [false,true])for(const light of [false,true])test(`shared no
  await p.evaluate(()=>{notifications.clearRuns();repository('');});assert.equal(await p.locator('.chat-action:not([hidden])').count(),0);
  await p.evaluate(()=>{notifications.destroy();});assert.equal(await p.locator('#chat-action-panel > *').count(),0);assert.deepEqual(await p.evaluate(()=>errors),[]);
 });
+// An approval card sends one decision per tap while busy, shows a failure on the card and offers a retry, at phone and desktop width.
+for(const mobile of [false,true])test(`approval card pending and error ${mobile?'mobile':'desktop'}`,async t=>{
+ const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/panels/panels.css"><main id="chat-panel"><div id="chat-action-panel"></div></main>';
+ const server=http.createServer((req,res)=>{const rel=new URL(req.url,'http://localhost').pathname;if(rel==='/'){res.setHeader('content-type','text/html');return res.end(html);}const p=path.resolve(WEB,rel.replace(/^\/web\//,''));if(!p.startsWith(WEB+path.sep)){res.writeHead(403);return res.end();}fs.readFile(p,(e,b)=>{res.writeHead(e?404:200,{'content-type':p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':'text/plain'});res.end(e?'missing':b);});});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});
+ t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});
+ const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1200,height:900},isMobile:mobile,hasTouch:mobile});const p=await context.newPage();p.setDefaultTimeout(8000);await p.goto('http://127.0.0.1:'+server.address().port);
+ await p.evaluate(async()=>{
+  const {mountChatActionPanel}=await import('/web/chat/core/chat-action-panel.js');
+  window.calls=0;window.release=null;window.fail=true;
+  const ui=mountChatActionPanel({root:document,guard:fn=>fn,request:async()=>({routes:[]}),note:()=>{}});
+  ui.showTool({approval:{id:'a',name:'file_write',arguments:{path:'x'}},run:{id:'r'},expanded:new Set(),decide:()=>{calls++;return new Promise((ok,no)=>{window.release=()=>fail?no(Error('Network down')):ok();});}});
+ });
+ const approve=p.getByRole('button',{name:'Approve',exact:true});
+ await approve.click();
+ assert.equal(await approve.isDisabled(),true);
+ assert.equal(await p.locator('.chat-action[aria-busy="true"]').count(),1);
+ await p.evaluate(()=>release());
+ const alert=p.getByRole('alert');await alert.waitFor();
+ assert.match(await alert.innerText(),/Network down\. Try again\./);
+ assert.equal(await approve.isDisabled(),false);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ if(process.env.EVIDENCE_DIR)await p.screenshot({path:path.join(process.env.EVIDENCE_DIR,`approval-error-${mobile?'mobile':'desktop'}.png`),fullPage:true});
+ await p.evaluate(()=>{fail=false;});await approve.click();await p.evaluate(()=>release());
+ assert.equal(await p.evaluate(()=>calls),2);
+});

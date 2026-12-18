@@ -164,14 +164,16 @@ async function loadMe() {
   }
 }
 
-// Real agents when the API answers; three mocks keep the shell usable without it.
+// The caller's agents from the API. A failed read returns an empty list and sets
+// state.agentsFailed, so the sidebar says it could not load them and offers Retry.
 async function loadAgents() {
+  state.agentsFailed = false;
   try {
     const response = await fetch('/api/v3/models/agents', { headers: { accept: 'application/json' } });
     if (response.ok) {
       const body = await response.json();
       const list = Array.isArray(body) ? body : body.agents || [];
-      if (list.length) {
+      {
         return list.map((agent) => ({
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
@@ -183,13 +185,41 @@ async function loadAgents() {
       }
     }
   } catch {
-    /* fall through to the mocks */
+    /* reported below */
   }
-  return [
-    { id: 'mock-webagent', name: 'WebAgent', owned: true },
-    { id: 'mock-reviewer', name: 'Code Reviewer', owned: true },
-    { id: 'mock-writer', name: 'Draft Writer', owned: false },
-  ];
+  state.agentsFailed = true;
+  return [];
+}
+
+// The Agent Management note shown with no agents: "No agents yet", or a load failure with Retry.
+function agentsNote() {
+  const note = document.createElement('div');
+  note.className = 'nav-note';
+  note.setAttribute('role', 'status');
+  note.textContent = state.agentsFailed ? "Couldn't load agents" : 'No agents yet';
+  if (state.agentsFailed) note.append(retryAgentsButton());
+  return note;
+}
+
+// Rereads the agents and redraws the sidebar; the button is disabled only while it runs.
+function retryAgentsButton() {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'nav-retry';
+  button.textContent = 'Retry';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      state.agents = await loadAgents();
+      await loadAgentSidebar(state.agents, agentColor);
+      renderNav();
+    } catch (error) {
+      console.warn('agents:', error?.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 /* ── Sidebar markup ── */
@@ -323,6 +353,7 @@ function renderNav() {
   const asItem = (node) => ({ node, href: node.querySelector('.nav-item').dataset.href });
   const rows = agentRows(state.agents, link);
   const agentItems = rows.active.map(asItem);
+  if (!rows.active.length) agentItems.push({ node: agentsNote(), href: '' });
   agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
   host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
