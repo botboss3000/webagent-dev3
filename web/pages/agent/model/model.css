@@ -18,11 +18,12 @@
 .model-row-compaction { display: grid; gap: 2px; margin: 10px 0 4px; }
 .model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }
 
-/* Page sections (Models, Modes, Compaction, System): heading and hint, then the content.
-   Pickers put their dropdown under the title at every width. */
-.model-section { margin-top: 18px; min-width: 0; }
-.model-section-title { margin: 0 0 4px; font-size: 15px; font-weight: 650; color: var(--fg-1); }
-.model-section-hint { margin: 0 0 8px; }
+/* Page sections (Your models, Chat modes, App jobs, Compaction, Usage) are settings-look cards
+   (../settings-look/settings-look.css). Pickers put their dropdown under the title at every width. */
+.model-section { min-width: 0; }
+.model-jobs { margin-top: var(--look-gap, 20px); }
+.v3-reference-models > .model-section + .model-section,
+.v3-reference-models > .model-jobs + .model-section { margin-top: var(--look-gap, 20px); }
 .model-section .cfr-stacked > .ac-config-control { width: 100%; min-width: 0; max-width: 100%; }
 .model-section .cfr-stacked > .ac-config-control > * { width: 100%; max-width: 100%; }
 .model-section .cfr-stacked .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }

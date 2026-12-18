@@ -93,10 +93,39 @@ export function createSelect({label = '', options = [], value = '', disabled = f
       }
     }
   };
+  // The list joins the field on the side it opens: the field's corners on that side go square
+  // and the list's far corners take the field's own radius, so any rounding, a pill's included,
+  // lines up with the list (a square field stays square). Set inline while open, because page
+  // styles may round the field more specifically, and put back on every close.
+  const JOIN = {below: ['border-bottom-left-radius', 'border-bottom-right-radius'],
+    above: ['border-top-left-radius', 'border-top-right-radius']};
+  let joined = null;
+  const cornerRadius = (value, height) => {
+    const size = parseFloat(value) || 0;
+    return Math.min(String(value).trim().endsWith('%') ? size / 100 * height : size, height / 2);
+  };
+  const join = side => {
+    const style = getComputedStyle(input);
+    const height = input.getBoundingClientRect().height;
+    const corner = side === 'below' ? ['borderTopLeftRadius', 'borderTopRightRadius']
+      : ['borderBottomLeftRadius', 'borderBottomRightRadius'];
+    panel.style.setProperty('--ctl-select-radius-l', cornerRadius(style[corner[0]], height) + 'px');
+    panel.style.setProperty('--ctl-select-radius-r', cornerRadius(style[corner[1]], height) + 'px');
+    joined = JOIN[side].map(prop => [prop, input.style.getPropertyValue(prop), input.style.getPropertyPriority(prop)]);
+    JOIN[side].forEach(prop => input.style.setProperty(prop, '0px', 'important'));
+  };
+  const unjoin = () => {
+    joined?.forEach(([prop, value, priority]) => {
+      if (value) input.style.setProperty(prop, value, priority); else input.style.removeProperty(prop);
+    });
+    joined = null;
+  };
   const place = () => {
     const rect = input.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom - 8;
     const up = below < Math.min(panel.scrollHeight, 200) && rect.top > below;
+    unjoin();
+    join(up ? 'above' : 'below');
     panel.dataset.placement = input.dataset.open = up ? 'above' : 'below';
     panel.style.left = rect.left + 'px';
     panel.style.width = rect.width + 'px';
@@ -133,6 +162,7 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     if (!panel) return;
     panel.remove();
     panel = null;
+    unjoin();
     delete input.dataset.open;
     input.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);

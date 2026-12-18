@@ -3,6 +3,7 @@
 // model marked Modes default or System default in the list) or one roster model, saved in the shared model draft:
 // a mode in `roster.mode_models[mode]`, every other slot in `roster.roles[slot]`.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
+import {lookCard} from '../settings-look/settings-look.js';
 
 // System slots: role key, title, hint, the capability a model needs.
 export const SYSTEM_SLOTS = [
@@ -18,14 +19,14 @@ export const SYSTEM_SLOTS = [
 // Slots that use the System default when empty; every other slot uses the Modes default.
 const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'decision', 'admission', 'manager'];
 
-/** A titled page section: heading, hint, then its content (returned). */
-export function modelSection(host, title, hint) {
-  const el = document.createElement('section'); el.className = 'model-section';
-  const h = document.createElement('h3'); h.className = 'model-section-title'; h.textContent = title;
-  el.append(h);
-  if (hint) { const p = document.createElement('p'); p.className = 'ac-hint model-section-hint'; p.textContent = hint; el.append(p); }
-  host.append(el);
-  return el;
+/** A titled page section, drawn as a settings-look card: heading, hint, then its content
+ *  (returned). `className` adds the card's own class, such as look-jobs for picker tiles. */
+export function modelSection(host, title, hint, className = '') {
+  const card = lookCard({title, hint, className: 'model-section' + (className ? ' ' + className : '')});
+  card.head.querySelector('.look-card-title')?.classList.add('model-section-title');
+  card.head.querySelector('.look-card-hint')?.classList.add('ac-hint', 'model-section-hint');
+  host.append(card.element);
+  return card.body;
 }
 
 /** Fills `host` with pickers over `draft` (the adapter's draft actions); `slots` are
@@ -35,6 +36,7 @@ export function renderPickers(host, draft, slots, {canEdit}) {
   const roster = draft.roster() || {};
   const ids = roster.entry_ids || [];
   const list = createConfigList(host, {label: 'Model choices'});
+  list.classList.add('look-job-list');
   for (const [kind, key, title, hint, cap] of slots) {
     const value = (kind === 'mode' ? roster.mode_models?.[key] : roster.roles?.[key]?.entry_id) || '';
     const options = [['', SYSTEM_DEFAULT_SLOTS.includes(key) ? 'System default' : 'Modes default'], ...ids.filter((id) => draft.capabilities(id).includes(cap)).map((id) => [id, draft.modelName(id)])];
@@ -46,6 +48,8 @@ export function renderPickers(host, draft, slots, {canEdit}) {
       return draft.save(draftNow);
     }});
     row.row.classList.add('cfr-stacked');
+    // A job with its own model, not the Default, is marked for the look's accent ring.
+    if (value) row.row.dataset.picked = ''; else delete row.row.dataset.picked;
     row.control.dataset.modelSlot = kind + ':' + key;
   }
 }

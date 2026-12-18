@@ -98,6 +98,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       credential_configured:!!statuses.get(c.id)?.connected,
       credential_email:c.owner_id===data.caller_id ? (statuses.get(c.id)?.account_email||'') : '',
       catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo',
+      // The caller's own saved model (My Models), which the row's More menu may delete.
+      own_entry:e.owner_id===data.caller_id&&!catalog.platform_sources?.[e.id],
       // A catalog model's name in the Model Catalog, shown as its Model name.
       catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):''};
   });

@@ -1,0 +1,276 @@
+/* The agent settings look (settings-look.js): the format of the Models and Abilities pages.
+   A hero with the page title in the display serif, rounded cards with a soft lift, summary
+   chips, and a side column. Everything is scoped to .agent-look and coloured from the theme
+   tokens (shell/tokens.css), so light, dark and custom palettes all carry it; the shared
+   components inside keep their behaviour and only take on the look here. */
+
+.agent-look {
+  --look-serif: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --look-radius: calc(22px * var(--radius-scale, 1));
+  --look-radius-sm: calc(16px * var(--radius-scale, 1));
+  --look-pad: 22px;
+  --look-gap: 36px;
+  --look-card-bg: var(--bg-elev);
+  --look-card-ring: color-mix(in oklab, var(--border) 60%, transparent);
+  --look-card-shadow: 0 20px 50px -34px rgba(var(--shadow-rgb), calc(0.55 * var(--shadow-strength, 1))),
+    0 0 0 var(--border-width, 1px) var(--look-card-ring);
+  --look-cell: color-mix(in oklab, var(--accent) 9%, var(--bg-elev));
+  --look-cell-fg: color-mix(in oklab, var(--accent) 55%, var(--fg-1));
+  --look-muted: var(--fg-3);
+  max-width: 1400px;
+  margin: 0 auto;
+  min-width: 0;
+  /* The page sizes itself to its own width, not the window's: beside the chat pane a desktop
+     window can leave the page phone-narrow. */
+  container: agent-look / inline-size;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ── Hero ─────────────────────────────────────────────────────────── */
+.agent-look .look-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 24px;
+  margin: 6px 0 22px;
+}
+.agent-look .look-hero-text { flex: 1 1 420px; min-width: 0; }
+.agent-look .look-eyebrow {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--accent) 75%, var(--fg-2));
+}
+.agent-look .look-title {
+  margin: 0;
+  font-family: var(--look-serif);
+  font-weight: 400;
+  font-size: clamp(38px, 5.2vw, 54px);
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--fg-1);
+}
+.agent-look .look-lead {
+  margin: 8px 0 0;
+  max-width: 660px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.agent-look .look-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-look .look-stats[hidden] { display: none; }
+.agent-look .look-stat {
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: var(--r-pill);
+  background: var(--look-cell);
+  color: var(--look-cell-fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.agent-look .look-stat.is-accent { background: var(--accent); color: var(--bg-0); }
+.agent-look .look-stat.is-warning { background: var(--warning-soft); color: var(--warning); }
+.agent-look .look-stat.is-danger { background: var(--danger-soft); color: var(--danger); }
+.agent-look .look-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.agent-look .look-hero-actions:empty { display: none; }
+
+/* ── Cards ────────────────────────────────────────────────────────── */
+/* A section is open: its heading sits on the page, and each item in it (a table,
+   a list, a picker) is the one box. Nothing is boxed inside another box. */
+.agent-look .look-card { min-width: 0; }
+.agent-look .look-card + .look-card { margin-top: var(--look-gap); }
+.agent-look .look-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 14px;
+}
+.agent-look .look-card-title {
+  margin: 0;
+  font-family: var(--look-serif);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1.1;
+  color: var(--fg-1);
+}
+.agent-look .look-card-hint {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--look-muted);
+}
+.agent-look .look-card-body { min-width: 0; }
+.agent-look .look-card-body > :first-child { margin-top: 0; }
+
+/* ── Columns: main, and a side column beside it when the page is wide enough ─ */
+.agent-look .look-cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--look-gap) 24px; }
+.agent-look .look-main { flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: var(--look-gap); }
+.agent-look .look-main > .look-card + .look-card { margin-top: 0; }
+.agent-look .look-side { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: var(--look-gap); }
+.agent-look .look-side:empty { display: none; }
+/* Rows in the narrow side column keep whole words in their names, and the control drops
+   under the name when both don't fit on one line. */
+.agent-look .look-side .cfr-row { flex-wrap: wrap; }
+.agent-look .look-side .cfr-row:not(.cfr-stacked) > .cfr-label { flex: 1 1 150px; }
+.agent-look .look-side .ac-ability-name { overflow-wrap: normal; word-break: normal; }
+/* A status line with nothing to say takes no room between the cards. */
+.agent-look .look-main > p:empty { display: none; }
+
+/* ── Shared rows inside a card: rounder lists, roomier rows, readable hints ─ */
+.agent-look .look-card .ac-list:not(.ac-list .ac-list),
+.agent-look .look-card .model-bridge-computers,
+.agent-look .look-card .agent-context-composition,
+.agent-look .look-card .member-policy-selector {
+  border: 0;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+}
+.agent-look .look-card .model-bridge-computers { padding: 14px 16px; }
+/* Wrappers that used to draw a card around an item only hold it now. */
+.agent-look .look-card-body .card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* The ability register is one list: its outer page shell is the box. */
+.agent-look .ab-register-card .look-card-body > .spl-shell {
+  padding: 8px 14px 14px;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+}
+/* The models table's header row draws no line across its top. */
+.agent-look .ac-saved-head { border-top: 0; }
+/* The provider's model list runs borderless, edge to edge, inside the provider box:
+   its row drops the side padding and the chevron slot, and lines split filters,
+   search and results. */
+.agent-look .look-card .ac-model-cfg-model { padding: 4px 0 0; }
+.agent-look .look-card .ac-model-cfg-model::before { display: none; }
+.agent-look .look-card .ac-model-config .ac-model-search-wrap {
+  border: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+  border-radius: 0;
+  background: transparent;
+}
+.agent-look .look-card .ac-model-search-wrap .ac-model-cap-filters { padding: 10px 14px 4px; }
+.agent-look .look-card .ac-model-search-wrap .ac-model-search-field { border-bottom-color: var(--look-card-ring); }
+.agent-look .look-card .ac-model-search-wrap .ac-model-search-field > .ac-input { padding-left: 14px; }
+.agent-look .look-card .ac-hint { color: var(--look-muted); }
+.agent-look .ac-btn { border-radius: var(--r-pill); }
+.agent-look .ac-btn-primary { font-weight: 600; }
+.agent-look .conn-toggle:checked + .conn-toggle-track { background: var(--accent); border-color: var(--accent); }
+
+/* Job tiles: a list of model pickers (Modes, App jobs, Compaction). The list is the one box;
+   each job sits on it with no box of its own. */
+.agent-look .look-jobs .ac-list.look-job-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 0 12px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+  overflow: visible;
+}
+.agent-look .look-jobs .ac-list.look-job-list > * + * { border-top: 0; }
+.agent-look .look-jobs .look-job-list > .ac-ability-row {
+  align-content: flex-start;
+  padding: 12px 10px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.agent-look .look-jobs .look-job-list .ac-ability-name { font-size: 14px; }
+.agent-look .look-jobs .look-job-list .ac-ability-desc { margin-left: 0; font-size: 12.5px; }
+.agent-look .look-jobs .look-job-list select,
+.agent-look .look-jobs .look-job-list .ac-input { border-radius: 12px; }
+/* A job given its own model, not the Default, has its picker ringed in the accent. */
+.agent-look .look-jobs .look-job-list > .ac-ability-row[data-picked] select {
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 var(--border-width, 1px) color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+/* Compaction: the Compaction model and the agent-wide settings are one card. Its body is
+   the box; the picker and the setting lists sit on it, split by lines. */
+.agent-look .model-compaction-one > .look-card-body {
+  overflow: hidden;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+}
+.agent-look .look-jobs.model-compaction-one .ac-list.look-job-list {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.agent-look .look-jobs.model-compaction-one .look-job-list > .ac-ability-row { padding: 14px 16px; }
+.agent-look .model-compaction-one .model-compaction-host {
+  margin-top: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+}
+.agent-look .model-compaction-one .look-card-body .model-compaction-card { gap: 8px; padding: 14px 16px 0; }
+.agent-look .model-compaction-one .model-compaction-card .card-title { font-size: 14px; }
+.agent-look .look-card.model-compaction-one .model-compaction-card .ac-list:not(.ac-list .ac-list) {
+  margin: 0 -16px;
+  border: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.agent-look .look-jobs-group + .look-jobs-group { margin-top: 18px; }
+.agent-look .look-jobs-label {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--look-muted);
+}
+.agent-look .look-jobs-hint { margin: -4px 0 10px; font-size: 13px; color: var(--look-muted); }
+
+/* ── Save shelf: a rounded bar floating over the page's bottom edge ─────── */
+.agent-look .save-shelf {
+  border: 0;
+  border-radius: var(--look-radius) var(--look-radius) 0 0;
+  background: color-mix(in oklab, var(--bg-elev) 92%, var(--fg-1));
+  box-shadow: 0 -18px 40px -24px rgba(var(--shadow-rgb), calc(0.7 * var(--shadow-strength, 1))),
+    0 0 0 var(--border-width, 1px) var(--look-card-ring);
+}
+.agent-look .save-shelf-btn { min-height: 40px; padding: 0 18px; border-radius: var(--r-pill); }
+
+/* ── Phone ────────────────────────────────────────────────────────── */
+@container agent-look (max-width: 640px) {
+  /* A query can't restyle its own container, so the narrow sizes go on its children. */
+  .agent-look > * { --look-pad: 14px; --look-gap: 28px; --look-radius: calc(18px * var(--radius-scale, 1)); }
+  .agent-look .look-hero { margin: 2px 0 16px; }
+  .agent-look .look-lead { font-size: 14.5px; }
+  .agent-look .look-card-title { font-size: 26px; }
+}
+
+/* The side column is too narrow for the context readout's two halves or the level
+   picker's label beside it, so both stack there as they do on a phone. */
+.agent-look .look-side .agent-context-composition { grid-template-columns: minmax(0, 1fr); }
+.agent-look .look-side .agent-context-composition-primary { order: -1; }
+.agent-look .look-side .member-policy-selector { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.agent-look .look-side .member-policy-select { width: 100%; }

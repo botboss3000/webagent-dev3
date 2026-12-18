@@ -8,7 +8,12 @@
 .ac-model-analytics {
   margin: 14px 0;
 }
-.ac-model-analytics-head { position: relative; display: flex; justify-content: flex-end; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.ac-model-analytics-head { position: relative; display: flex; justify-content: space-between; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+/* USAGE-CHART-LAYOUT: the header figure is the range total at rest and the focused
+   bucket's total while one is pointed at; the other metric and the dates follow. */
+.ac-model-analytics-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.ac-model-analytics-sum b { color: var(--fg-1); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.ac-model-analytics-sum span { color: var(--fg-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* MODEL-FOCUS-NOTE: the transient "no usage yet" note the chart raises when the row
    the user opened names a model it cannot plot. Absolutely positioned inside the
@@ -37,19 +42,30 @@
 .ac-model-analytics-note.on { opacity: 1; visibility: visible; }
 .ac-model-analytics-head h3 { margin: 0; font-size: 15px; color: var(--fg-1); }
 .ac-model-analytics-head p { margin: 3px 0 0; font-size: 12px; color: var(--fg-3); }
-.ac-model-analytics-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ac-model-analytics-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.ac-model-analytics-toggle[hidden] { display: none; }
+.ac-model-analytics-range .ac-btn { padding: 4px 10px; }
+/* In a segmented control only the chosen segment is filled. */
+.ac-model-analytics-toggle .ac-btn:not(.active) { background: transparent; color: var(--fg-2); }
+.ac-model-analytics-toggle .ac-btn:not(.active):hover { color: var(--fg-1); }
 .ac-model-analytics-toggle { display: inline-flex; gap: 3px; padding: 2px; border: var(--border-width) solid var(--border); border-radius: 7px; background: var(--bg-0); }
-.ac-model-analytics-chart { margin-top: 4px; min-height: 38px; }
-.ac-model-analytics-svg { display: block; width: 100%; height: auto; min-height: 190px; overflow: visible; }
-/* The y axis was removed from the chart, so no grid line rule remains here. */
-.ac-model-analytics-axis { fill: var(--fg-3); font-size: 10px; }
-.ac-model-analytics-legend-item { display: inline-flex; align-items: center; gap: 5px; max-width: 200px; padding: 0; overflow: hidden; border: 0; background: transparent; color: var(--fg-2); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.ac-model-analytics-legend-item:hover { color: var(--accent); }
+.ac-model-analytics-chart { margin-top: 10px; min-height: 38px; }
+/* USAGE-CHART-SIZE: the drawing is laid out at its real pixel width (render()
+   measures the chart), so it is shown 1:1 rather than scaled. */
+.ac-model-analytics-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ac-model-analytics-axis { fill: var(--fg-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* USAGE-CHART-SCALE: a few faint lines on round values, labelled at the left. */
+.ac-model-analytics-grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 4; }
+.ac-model-analytics-grid-label { fill: var(--fg-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.ac-model-analytics-baseline { stroke: var(--border-strong); stroke-width: 1; }
+.ac-model-analytics-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: opacity .15s ease; }
+.ac-model-analytics-dot { transition: opacity .15s ease; }
+.ac-model-analytics-svg .is-dim { opacity: .22; }
 .ac-model-analytics-popover { position: fixed; inset: auto; width: min(290px, calc(100vw - 32px)); margin: 0; padding: 14px; border: var(--border-width) solid var(--border-strong); border-radius: 10px; background: var(--bg-1); color: var(--fg-1); box-shadow: 0 14px 36px rgba(0, 0, 0, .2); }
 .ac-model-analytics-popover::backdrop { background: rgba(0, 0, 0, .18); }
 .ac-model-analytics-popover label { display: grid; gap: 6px; font-size: 12px; font-weight: 650; }
 .ac-model-analytics-popover small { display: block; margin-top: 7px; color: var(--fg-3); font-size: 11px; }
-.ac-model-analytics-popover [data-model-analytics-models] { display: grid; gap: 7px; max-height: 260px; margin-top: 9px; overflow: auto; }
+.ac-model-analytics-popover [data-model-analytics-models] { display: grid; gap: 7px; max-height: min(320px, 60vh); margin-top: 9px; overflow: auto; }
 .ac-model-analytics-popover [data-model-analytics-models] label { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; font-weight: 500; }
 .ac-model-analytics-model-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 
@@ -61,10 +77,24 @@
 .ac-model-analytics-history-clear.warning { color: var(--danger, #dc2626); background: rgba(var(--danger-rgb, 220, 38, 38), .12); }
 .ac-model-analytics-history-clear.deleting { color: var(--danger, #dc2626); cursor: wait; }
 .ac-model-analytics-bar { transition: opacity .15s ease; }
-.ac-model-analytics-bar:hover { opacity: .72; }
-.ac-model-analytics-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 5px; font-size: 11px; color: var(--fg-2); }
-.ac-model-analytics-legend span { display: inline-flex; align-items: center; gap: 5px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ac-model-analytics-legend i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+/* USAGE-CHART-LAYOUT: one list under the plot is both the legend and the figures:
+   the range totals at rest, the focused bucket's values while one is pointed at.
+   A row opens the picker that chooses what the chart shows. */
+.ac-model-analytics-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 18px; margin-top: 8px; }
+.ac-model-analytics-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 28px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ac-model-analytics-row:hover { background: var(--bg-2); color: var(--fg-1); }
+.ac-model-analytics-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-model-analytics-row i { width: 10px; height: 10px; border-radius: 3px; }
+.ac-model-analytics-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-model-analytics-row b { color: var(--fg-1); font-weight: 650; font-variant-numeric: tabular-nums; }
+.ac-model-analytics-row.is-zero b { color: var(--fg-4); font-weight: 500; }
+.ac-model-analytics-list-more { display: none; justify-self: start; padding: 4px 6px; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ac-model-analytics-list-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Custom range menu. */
+.ac-model-analytics-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.ac-model-analytics-dates input { width: 100%; min-width: 0; }
+.ac-model-analytics-popover-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.ac-model-analytics-popover > .ac-model-analytics-menu-label { display: block; }
 
 /* ── MODEL-ANALYTICS CHART MENU ─────────────────────────────────────────────
    Metric / stacking / grouping live behind the top-right kebab so the header
@@ -80,11 +110,9 @@
 /* The popover's generic `label` rule lays out a grid; a checkbox needs one row. */
 .ac-model-analytics-popover .ac-model-analytics-check { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; }
 .ac-model-analytics-check input { margin: 0; }
-/* Sessions mode replaces the legend with a count, not a list of 155 names. */
-.ac-model-analytics-legend-count { display: block; color: var(--fg-2); font-size: 12px; font-weight: 650; }
-/* Keep the trend path available for hover-node geometry, but hide its bar-top
-   overlay. Opacity preserves SVG length measurements used by the glowing node. */
-.ac-model-analytics-trend { opacity: 0; fill: none; stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; pointer-events: none; }
+/* Keep the bar-top curve for hover-node geometry, but never draw it. Opacity
+   preserves the SVG length measurements used by the glowing node. */
+.ac-model-analytics-trend { opacity: 0; fill: none; stroke: currentColor; stroke-width: 2; pointer-events: none; }
 /* The sessions tooltip is deliberately capped, so say so instead of looking cut off. */
 .ac-model-analytics-tip-note { margin-top: 4px; padding-top: 4px; border-top: var(--border-width) solid var(--border); color: var(--fg-3); font-size: 11px; font-weight: 650; }
 .ac-model-analytics-empty { margin: 13px 0; font-size: 12px; color: var(--fg-3); }
@@ -137,10 +165,12 @@
 .ac-model-analytics-reset-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 650px) {
   .ac-model-analytics { padding: 12px; }
-  /* The header holds only the kebab now, so keep it hard against the right edge. */
-  .ac-model-analytics-controls { width: 100%; justify-content: flex-end; }
-  .ac-model-analytics-svg { min-height: 160px; }
-  /* Keep the pinned hover panel from obscuring the shorter phone plot. */
+  .ac-model-analytics-sum b { font-size: 16px; }
+  /* USAGE-CHART-LAYOUT: on a phone the list shows its first rows until opened. */
+  .ac-model-analytics-list { grid-template-columns: minmax(0, 1fr); }
+  .ac-model-analytics-list:not(.is-open) > [data-extra] { display: none; }
+  .ac-model-analytics-list-more { display: block; }
+  /* Shared pinned panel (sessions activity chart) on the shorter phone plot. */
   .ac-model-analytics-tip { min-width: 148px; padding: 5px 6px; font-size: 10px; line-height: 1.25; }
   .ac-model-analytics-tip-date { margin-bottom: 3px; }
   .ac-model-analytics-tip-row { grid-template-columns: 6px minmax(0, 1fr) auto; gap: 4px; }

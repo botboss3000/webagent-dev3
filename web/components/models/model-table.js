@@ -108,10 +108,13 @@ function flashCheck(el, ok, errMsg = '') {
     el._fadeT = setTimeout(() => { el.classList.remove('error'); el.textContent = ''; }, 4000);
   }
 }
+// One token format across the table and the usage chart: 950, 9.5K, 66K, 1.2M.
 function fmtTokens(n) {
   if (!n) return '—';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  const short = (v, unit) => `${v.toFixed(v >= 10 ? 0 : 1).replace(/\.0$/, '')}${unit}`;
+  if (n >= 1_000_000_000) return short(n / 1_000_000_000, 'B');
+  if (n >= 1_000_000) return short(n / 1_000_000, 'M');
+  if (n >= 1000) return short(n / 1000, 'K');
   return String(n);
 }
 function fmtContext(ctx) {
@@ -392,6 +395,9 @@ export function mountModelTable(host, opts = {}) {
   // PROVIDER-DETAILS: a catalog model's provider accounts and usage belong to the app administrator,
   // so only the Model Catalog page itself shows them (tooltip and Over limit flag).
   const showsProviderDetails = (p) => catalogOnly || !isCatalogRow(p);
+  // A row's provider as its details name it: catalog rows read as the WebAgent Catalog.
+  const rowProviderName = (p) => (isCatalogRow(p) && !showsProviderDetails(p) ? catalogProviderName()
+    : (S.presets?.[p.provider]?.name || p.provider || 'custom'));
   const accountsOf = (p) => modelAccounts(p, S.bridgeClients || []);
   // Level 1 — the model name. A catalog row shows the catalog's alias; a BYO row
   // shows its real model id. A blank catalog alias shows the neutral label below
@@ -528,6 +534,28 @@ export function mountModelTable(host, opts = {}) {
   const saved = document.createElement('div');
   saved.className = 'ac-list ac-model-config ac-model-saved-list';
   savedCard.appendChild(saved);
+  // MODEL-DETAIL-COLUMNS: opts.detailColumns [{key, label, title, width, value(p, info, ctx)}]
+  // adds a column per model detail (context, ceiling, effort...). A table wide enough for them
+  // shows them between the name and Usage; a narrower one keeps Model, Usage and More in view
+  // and scrolls sideways to the rest, as the Sessions page does.
+  const detailCols = Array.isArray(opts.detailColumns) ? opts.detailColumns.filter(col => col && col.key) : [];
+  const detailCells = new Set();
+  let detailResize = null;
+  if (detailCols.length) {
+    const widths = detailCols.map(col => Math.max(48, Number(col.width) || 76));
+    const columnsWidth = widths.reduce((sum, width) => sum + width + 2, 0);   // each column and its 2px gap
+    saved.classList.add('mt-has-cols');
+    saved.style.setProperty('--mt-col-tpl', widths.map(width => width + 'px').join(' '));
+    saved.style.setProperty('--mt-cols-w', columnsWidth + 'px');
+    // Wide: every column beside a readable name (grip, name, usage, more and the row's padding).
+    const wideAt = columnsWidth + 20 + 200 + 38 + 20 + 40;
+    const fit = () => saved.classList.toggle('mt-wide', saved.clientWidth >= wideAt);
+    if (typeof ResizeObserver === 'function') { detailResize = new ResizeObserver(fit); detailResize.observe(saved); }
+    fit();
+  }
+  // MODEL-ROW-MENU: the More menu also sets the row's effort and removes or deletes the model;
+  // a page whose viewer can't change the roster passes rowMenuActions: false.
+  const rowMenuActions = opts.rowMenuActions !== false;
   // Holds the always-visible add-model table; hidden whole on the read-only catalog.
   const addWrap = document.createElement('div');
 
@@ -1836,20 +1864,42 @@ export function mountModelTable(host, opts = {}) {
     else cb.addEventListener('change', () => onChange(cb.checked, cb));
     cell.appendChild(cb); return cell;
   }
-  function usageLine(title) {
-    const line = document.createElement('span'); line.className = 'ac-saved-usage-line'; line.title = title;
+  function usageLine(title, extraClass) {
+    const line = document.createElement('span'); line.className = 'ac-saved-usage-line' + (extraClass ? ' ' + extraClass : ''); line.title = title;
     const val = document.createElement('span'); val.className = 'ac-saved-usage-v'; val.textContent = '—';
     line.appendChild(val); return { line, val };
+  }
+  // USAGE-CELL: a row's usage cell is its total tokens, a bar for its share of
+  // the busiest row's tokens, and its cost. The input/output split stays in the
+  // row's details.
+  function usageCellParts() {
+    const cell = document.createElement('span'); cell.className = 'ac-saved-usage';
+    const tokens = usageLine('Total tokens (input + output)', 'ac-saved-usage-tokens');
+    const bar = document.createElement('span'); bar.className = 'ac-saved-usage-bar'; bar.setAttribute('aria-hidden', 'true');
+    bar.appendChild(document.createElement('i'));
+    const cost = usageLine('Total cost', 'ac-saved-usage-cost');
+    cell.append(tokens.line, bar, cost.line);
+    return { cell, stat: { tokens: tokens.val, cost: cost.val } };
+  }
+  function refreshUsageBars() {
+    const cells = [...(saved?.querySelectorAll('.ac-saved-usage[data-tokens]') || [])];
+    const max = Math.max(0, ...cells.map(cell => Number(cell.dataset.tokens) || 0));
+    cells.forEach(cell => {
+      const share = max > 0 ? (Number(cell.dataset.tokens) || 0) / max : 0;
+      const fill = cell.querySelector('.ac-saved-usage-bar i');
+      if (fill) fill.style.width = `${(share * 100).toFixed(1)}%`;
+    });
   }
   // Canonical cost string: prefer the published-price total_cost_usd (computed
   // per call at its own model's rate, summed across chat + background), falling
   // back to the provider-billed cents only when no USD figure is present.
   function fmtUsageCost(u) {
-    if (u && typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0) {
-      return u.total_cost_usd >= 1 ? `$${u.total_cost_usd.toFixed(2)}` : `$${u.total_cost_usd.toFixed(4)}`;
-    }
-    const c = (u && u.total_cost_cents) || 0;
-    return c >= 100 ? `$${(c / 100).toFixed(2)}` : `${c}¢`;
+    const usd = u && typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0
+      ? u.total_cost_usd
+      : ((u && u.total_cost_cents) || 0) / 100;
+    if (!usd) return '$0';
+    if (usd < 0.01) return `$${usd.toFixed(4)}`;
+    return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
   // Build one role toggle row inside the floating popover: label + capability checkbox.
   // Mirrors the look of the session-dropdown more-menu info rows.
@@ -1925,7 +1975,7 @@ export function mountModelTable(host, opts = {}) {
       ? `usage|${scope}|id|${id}`
       : `usage|${scope}|mp|${p?.provider || ''}|${p?.model || ''}`;
   }
-  async function fillUsage(p, statIn, statOut, statCost, inherited) {
+  async function fillUsage(p, stat, inherited) {
     const k = _usageKey(p, inherited);
     if (!usageCache[k]) {
       // Rows written before entry_id existed carry no row identity. Fold those
@@ -1942,10 +1992,15 @@ export function mountModelTable(host, opts = {}) {
       if (d) usageCache[k] = d;
     }
     const u = usageCache[k] || {};
-    if (u.total_input_tokens != null) {
-      if (statIn) statIn.textContent = fmtTokens(u.total_input_tokens);
-      if (statOut) statOut.textContent = fmtTokens(u.total_output_tokens);
-      if (statCost) statCost.textContent = fmtUsageCost(u);
+    if (u.total_input_tokens != null && stat) {
+      const inT = u.total_input_tokens || 0, outT = u.total_output_tokens || 0;
+      if (stat.tokens) {
+        stat.tokens.textContent = fmtTokens(inT + outT);
+        stat.tokens.parentElement.title = `${fmtTokens(inT)} input · ${fmtTokens(outT)} output tokens`;
+        const cell = stat.tokens.closest('.ac-saved-usage');
+        if (cell) { cell.dataset.tokens = String(inT + outT); refreshUsageBars(); }
+      }
+      if (stat.cost) stat.cost.textContent = fmtUsageCost(u);
     }
   }
 
@@ -2021,7 +2076,7 @@ export function mountModelTable(host, opts = {}) {
     if (!wrap || !provider || !body) return null;
     wrap.classList.add('expanded');
     const stats = wrap.querySelectorAll('.ac-saved-usage-v');
-    await loadSavedDetail(provider, body, stats[0], stats[1], stats[2], false);
+    await loadSavedDetail(provider, body, { tokens: stats[0], cost: stats[1] }, false);
     return body.querySelector('.ac-model-meta-nameline');
   }
   // BRIDGE-ROUTE-CHOICE: the computer and route a saved bridge row runs on, with its sandbox warning.
@@ -2042,8 +2097,8 @@ export function mountModelTable(host, opts = {}) {
     return line;
   }
 
-  async function loadSavedDetail(p, body, statIn, statOut, statCost, readOnly) {
-    await fillUsage(p, statIn, statOut, statCost, readOnly);
+  async function loadSavedDetail(p, body, stat, readOnly) {
+    await fillUsage(p, stat, readOnly);
     const usage = usageCache[_usageKey(p, readOnly)] || {};
     if (body.dataset.loaded === '1') return;
     body.dataset.loaded = '1';
@@ -2163,8 +2218,7 @@ export function mountModelTable(host, opts = {}) {
     // expanded details. Inherited rows return above before either is rendered.
     // MODEL-CATALOG-IDENTITY: catalog rows are branded as the WebAgent Catalog and never
     // disclose the real upstream provider, except on the Model Catalog page that manages them.
-    const provName = isCatalogRow(p) && !showsProviderDetails(p) ? catalogProviderName()
-      : (S.presets[p.provider]?.name || p.provider || 'custom');
+    const provName = rowProviderName(p);
     const automaticRouting = p.routing_mode === 'openrouter_free'
       ? '<div class="ac-hint" style="margin:8px 0 0;"><strong>Automatically routed:</strong> OpenRouter selects a currently available free model for each request. This slot is not pinned to a static model.</div>'
       : '';
@@ -2416,18 +2470,8 @@ export function mountModelTable(host, opts = {}) {
       const effortWrap = document.createElement('div');
       effortWrap.className = 'chat-model-list-panel ac-model-effort';
       // A Model Catalog model's default is the catalog's effort when it sets one.
-      const effortControl = createEffortSlider({ defaultName: p.catalog_effort ? 'Catalog default' : 'Provider default', onCommit: async (level) => {
-        const previous = p.default_effort;
-        if (level) p.default_effort = level; else delete p.default_effort;
-        _markSaving(effortLine);
-        try { await saveRoster(); _flashSaveCheck(effortLine, SAVED); }
-        catch (error) {
-          if (previous) p.default_effort = previous; else delete p.default_effort;
-          _flashSaveCheck(effortLine, false, error?.message || 'Save failed');
-          throw error;
-        }
-      } });
-      effortControl.set({ levels: savedEfforts.levels, value: p.default_effort || null, defaultEffort: p.catalog_effort || savedEfforts.providerDefault });
+      const effortControl = createEffortSlider({ defaultName: p.catalog_effort ? 'Catalog default' : 'Provider default', onCommit: level => saveRowEffort(p, level, effortLine) });
+      trackRowEffort(p, effortControl);
       effortWrap.appendChild(effortControl.element);
       effortWrap.addEventListener('click', (event) => event.stopPropagation());
       effortLine.append(effortKey, effortWrap);
@@ -2483,38 +2527,9 @@ export function mountModelTable(host, opts = {}) {
       delBtn.setAttribute('aria-label', removeLabel);
       delBtn.textContent = removeLabel;
     };
-    const removeFromRoster = async () => {
-      // A model holding a default may leave only once the default moved, unless no other
-      // text model could take it.
-      const held = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
-      const heir = S.providers.some(x => x._uid !== p._uid && x.text_capable !== false);
-      if (held.length && heir) {
-        const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
-        _flashSaveCheck(node, false, `Assign the ${held.join(' and ')} to another model before removing this one`);
-        if (agentLocalRoster) resetAgentRemoval();
-        return;
-      }
+    const removeFromRoster = () => {
       delBtn.disabled = true;
-      const removedIndex = S.providers.findIndex(x => x._uid === p._uid);
-      const removed = S.providers[removedIndex];
-      S.providers = S.providers.filter(x => x._uid !== p._uid);
-      const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
-      const fade = _fadeSavedRow(node);
-      try {
-        await saveRoster();
-        await fade;
-        // Rebuild after the faded row leaves so every remaining row animates to
-        // its new position, including role-sorted rows above/below the deletion.
-        renderSaved({ animate: true });
-      } catch (err) {
-        await fade;
-        // Restore the exact roster position and fade the still-present row back
-        // in when persistence fails.
-        if (removed) S.providers.splice(Math.max(0, removedIndex), 0, removed);
-        await _fadeSavedRow(node, true);
-        if (agentLocalRoster) resetAgentRemoval(); else delBtn.disabled = false;
-        _flashSaveCheck(node, false, (err && err.message) || 'Remove failed');
-      }
+      return removeSavedRow(p, () => { if (agentLocalRoster) resetAgentRemoval(); else delBtn.disabled = false; });
     };
     if (agentLocalRoster) {
       delBtn.title = removeLabel;
@@ -2536,6 +2551,84 @@ export function mountModelTable(host, opts = {}) {
       });
     }
     delWrap.appendChild(delBtn); body.appendChild(delWrap);
+  }
+  // Removes saved row `p` from the roster and saves; on failure the row fades back in and
+  // `onFail` resets whichever control asked.
+  async function removeSavedRow(p, onFail = () => {}) {
+    // A model holding a default may leave only once the default moved, unless no other
+    // text model could take it.
+    const held = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
+    const heir = S.providers.some(x => x._uid !== p._uid && x.text_capable !== false);
+    if (held.length && heir) {
+      const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
+      _flashSaveCheck(node, false, `Assign the ${held.join(' and ')} to another model before removing this one`);
+      onFail();
+      return;
+    }
+    const removedIndex = S.providers.findIndex(x => x._uid === p._uid);
+    const removed = S.providers[removedIndex];
+    S.providers = S.providers.filter(x => x._uid !== p._uid);
+    const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
+    const fade = _fadeSavedRow(node);
+    try {
+      await saveRoster();
+      await fade;
+      // Rebuild after the faded row leaves so every remaining row animates to
+      // its new position, including role-sorted rows above/below the deletion.
+      renderSaved({ animate: true });
+    } catch (err) {
+      await fade;
+      // Restore the exact roster position and fade the still-present row back
+      // in when persistence fails.
+      if (removed) S.providers.splice(Math.max(0, removedIndex), 0, removed);
+      await _fadeSavedRow(node, true);
+      onFail();
+      _flashSaveCheck(node, false, (err && err.message) || 'Remove failed');
+    }
+  }
+  // DEFAULT-EFFORT: saves row `p`'s default effort (null: the default) and repaints every
+  // effort control and column showing it; `line` shows the save state.
+  const rowEffortControls = new WeakMap();
+  function trackRowEffort(p, control) {
+    let controls = rowEffortControls.get(p);
+    if (!controls) rowEffortControls.set(p, controls = new Set());
+    controls.add(control);
+    paintRowEffort(p, control);
+  }
+  function paintRowEffort(p, control) {
+    const efforts = modelEfforts(S.presets?.[p.provider], p.model);
+    control.set({ levels: efforts.levels, value: p.default_effort || null, defaultEffort: p.catalog_effort || efforts.providerDefault });
+  }
+  async function saveRowEffort(p, level, line) {
+    const previous = p.default_effort;
+    if (level) p.default_effort = level; else delete p.default_effort;
+    _markSaving(line);
+    try { await saveRoster(); _flashSaveCheck(line, SAVED); }
+    catch (error) {
+      if (previous) p.default_effort = previous; else delete p.default_effort;
+      _flashSaveCheck(line, false, error?.message || 'Save failed');
+      throw error;
+    }
+    for (const control of rowEffortControls.get(p) || []) paintRowEffort(p, control);
+    refreshColumns();
+  }
+  // MODEL-DETAIL-COLUMNS: fills one row's detail cells; a blank value shows a dash.
+  function fillDetailCells(entry) {
+    const ctx = { providerName: rowProviderName(entry.p), effortLevels: modelEfforts(S.presets?.[entry.p.provider], entry.p.model).levels };
+    for (const [col, cell] of entry.cells) {
+      let text = '';
+      try { text = col.value ? col.value(entry.p, entry.info || {}, ctx) ?? '' : ''; } catch (_) { text = ''; }
+      text = String(text);
+      cell.textContent = text || '—';
+      cell.title = (col.title || col.label || '') + (text ? ': ' + text : '');
+    }
+  }
+  /** Repaints every row's detail columns from the latest data (a page calls it after a draft change). */
+  function refreshColumns() {
+    for (const entry of detailCells) {
+      if (!entry.wrap.isConnected) detailCells.delete(entry);
+      else fillDetailCells(entry);
+    }
   }
   function colCells(parent, cols) {
     for (const [label, title] of cols) {
@@ -2560,7 +2653,7 @@ export function mountModelTable(host, opts = {}) {
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
     rowWrap.dataset.entryId = String(p.entry_id || '');  // a page's draft tint finds its model's row
     const row = document.createElement('div'); row.className = 'ac-ability-row ac-saved-row';
-    row.style.gridTemplateColumns = SAVED_GRID;
+    if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
     // Every writable roster row shares one persisted order. Role assignment is
     // metadata shown beside its model name, never a separate fixed row class.
     if (!readOnly) {
@@ -2610,6 +2703,13 @@ export function mountModelTable(host, opts = {}) {
       label.querySelector('.ac-saved-model-name').appendChild(overFlag);
     }
     // The model's context limit (its hard cap for compaction), filled once its catalog info loads.
+    // MODEL-DETAIL-COLUMNS: one cell per detail column, after More; the table's width decides
+    // whether they sit beside the name or scroll in from the right.
+    const detailEntry = { p, wrap: rowWrap, info: null, cells: detailCols.map(col => {
+      const cell = document.createElement('span'); cell.className = 'ac-saved-col'; cell.dataset.col = col.key;
+      return [col, cell];
+    }) };
+    if (detailEntry.cells.length) { detailCells.add(detailEntry); fillDetailCells(detailEntry); }
     const ctxCell = document.createElement('span');
     ctxCell.className = 'ac-saved-ctx';
     ctxCell.title = 'Context limit and maximum output';
@@ -2620,6 +2720,8 @@ export function mountModelTable(host, opts = {}) {
       const ctx = (typeof info?.context === 'number') ? fmtContext(info.context).replace(' ctx', '') : '';
       const out = (typeof info?.max_output === 'number') ? fmtContext(info.max_output).replace(' ctx', '') : '';
       ctxCell.textContent = ctx && out ? `${ctx} · out ${out}` : ctx || (out ? `out ${out}` : '');
+      detailEntry.info = info || {};
+      fillDetailCells(detailEntry);
     });
 
     // Roles more-button — opens a floating popover with the Default toggle. The account-level
@@ -2691,6 +2793,7 @@ export function mountModelTable(host, opts = {}) {
         (v, cb) => { if (!v) { cb.checked = true; return; } persistRole(role, v, cb); }, locked, lockHint);
     });
     popover.appendChild(rolesSection);
+    if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
 
     // ── Wire popover open/close ──
     const openRoles = () => {
@@ -2738,11 +2841,10 @@ export function mountModelTable(host, opts = {}) {
       else closeRolesPopover?.();
     });
     } // end !catalogOnly role-popover block
-    const usageCell = document.createElement('span'); usageCell.className = 'ac-saved-usage';
-    const statIn = usageLine('Total input tokens'), statOut = usageLine('Total output tokens'), statCost = usageLine('Total provider cost');
-    usageCell.appendChild(statIn.line); usageCell.appendChild(statOut.line); usageCell.appendChild(statCost.line);
+    const { cell: usageCell, stat: usageStat } = usageCellParts();
     row.appendChild(usageCell);
     row.appendChild(rolesCell);
+    for (const [, cell] of detailEntry.cells) row.appendChild(cell);
     const body = document.createElement('div'); body.className = 'ac-ability-body';
     body.innerHTML = '<div class="ac-hint" style="margin:0;">Loading details…</div>';
     label.addEventListener('click', () => {
@@ -2755,26 +2857,90 @@ export function mountModelTable(host, opts = {}) {
         if (open) _publishModelFocus(focusKey);
         else _releaseModelFocus();
       }
-      if (open) loadSavedDetail(p, body, statIn.val, statOut.val, statCost.val, readOnly);
+      if (open) loadSavedDetail(p, body, usageStat, readOnly);
     });
     rowWrap.appendChild(row); rowWrap.appendChild(body);
     saved.insertBefore(rowWrap, cfgAnchor);
-    fillUsage(p, statIn.val, statOut.val, statCost.val, readOnly);
+    fillUsage(p, usageStat, readOnly);
     return rowWrap;
+  }
+
+  // MODEL-ROW-MENU: the More menu's Effort slider, then Remove (two presses: the first arms it)
+  // and, for the caller's own saved model, Delete from My Models.
+  function _buildRowMenuActions(popover, p) {
+    const section = (title) => {
+      const el = document.createElement('div'); el.className = 'ac-pm-section';
+      const head = document.createElement('div'); head.className = 'ac-pm-section-head';
+      const label = document.createElement('span'); label.className = 'ac-pm-section-title'; label.textContent = title;
+      head.appendChild(label); el.appendChild(head); popover.appendChild(el);
+      return el;
+    };
+    if (modelEfforts(S.presets?.[p.provider], p.model).levels.length) {
+      const effort = section('Effort');
+      const wrap = document.createElement('div'); wrap.className = 'chat-model-list-panel ac-model-effort ac-pm-effort';
+      const control = createEffortSlider({ defaultName: p.catalog_effort ? 'Catalog default' : 'Provider default', onCommit: level => saveRowEffort(p, level, wrap) });
+      wrap.appendChild(control.element);
+      effort.appendChild(wrap);
+      trackRowEffort(p, control);
+    }
+    const actions = section('Model');
+    const action = (text, onClick) => {
+      const btn = document.createElement('button'); btn.type = 'button';
+      btn.className = 'ac-pm-action ac-pm-danger'; btn.textContent = text;
+      btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
+      actions.appendChild(btn);
+      return btn;
+    };
+    const removeLabel = agentLocalRoster ? 'Remove from agent' : 'Remove model';
+    const confirmLabel = agentLocalRoster ? 'Press again to remove from this agent' : 'Press again to remove';
+    action(removeLabel, btn => {
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1'; btn.textContent = confirmLabel;
+        clearTimeout(btn._disarm);
+        btn._disarm = setTimeout(() => { delete btn.dataset.armed; btn.textContent = removeLabel; }, 4000);
+        return;
+      }
+      clearTimeout(btn._disarm);
+      closeRolesPopover?.();
+      void removeSavedRow(p);
+    });
+    // Only the caller's own saved models (never a catalog model) can be deleted from My Models.
+    if (typeof adapter.deleteMyModel === 'function' && p.own_entry && p.entry_id) {
+      action('Delete from My Models', async btn => {
+        const name = rowDisplayName(p);
+        if (!window.confirm(`Delete “${name}” from My Models?\n\nThis removes it from your available models and from every agent currently using it, including any role it fills there.`)) return;
+        btn.disabled = true;
+        try {
+          await adapter.deleteMyModel(p.entry_id);
+          closeRolesPopover?.();
+          await reload();
+          setModelStatus(`Deleted ${name} from My Models.`, true);
+        } catch (error) {
+          btn.disabled = false;
+          setModelStatus(error?.message || 'Could not delete the model.');
+        }
+      });
+    }
   }
 
   // Build the saved-list header (Model · Usage · (empty for More)) once.
   function _buildSavedHead(cfgAnchor) {
     const head = document.createElement('div');
     head.className = 'ac-ability-row ac-saved-head ac-saved-row ac-saved-injected';
-    head.style.gridTemplateColumns = SAVED_GRID;
+    if (!detailCols.length) head.style.gridTemplateColumns = SAVED_GRID;
     // Empty slot for the drag-handle column
     head.appendChild(document.createElement('span'));
     const headName = document.createElement('span'); headName.className = 'ac-ability-label';
     headName.innerHTML = '<span class="ac-saved-th">Model</span>'; head.appendChild(headName);
     const headUsage = document.createElement('span'); headUsage.className = 'ac-saved-th ac-saved-usage-th';
     headUsage.textContent = 'Usage'; headUsage.title = 'Total tokens in / out and provider cost'; head.appendChild(headUsage);
-    head.appendChild(document.createElement('span')); // empty — More button has no header label
+    const moreHead = document.createElement('span'); moreHead.className = 'ac-saved-more-th';
+    head.appendChild(moreHead); // empty — More button has no header label
+    for (const col of detailCols) {
+      const th = document.createElement('span'); th.className = 'ac-saved-th ac-saved-col ac-saved-col-th';
+      th.dataset.col = col.key; th.textContent = col.label || col.key; th.title = col.title || col.label || '';
+      head.appendChild(th);
+    }
     saved.insertBefore(head, cfgAnchor);
   }
 
@@ -3209,6 +3375,8 @@ export function mountModelTable(host, opts = {}) {
         // An agent-derived BYO row is shown as available but is not part of the
         // account roster write lane (the adapter retains it for display only).
         catalog_entry_source: p.catalog_entry_source || '',
+        // The caller's own saved model, which the row's More menu can delete from My Models.
+        own_entry: !!p.own_entry,
         provider: p.provider || 'openrouter', auth_mode: p.auth_mode || (p.provider === 'openai_subscription' ? 'chatgpt' : 'api_key'), base_url: p.base_url || '', api_key: p.api_key || '', model: p.model || '',
         decision_capable: !!p.decision_capable, text_capable: p.text_capable !== false, vision_capable: !!p.vision_capable,
         image_capable: !!p.image_capable,
@@ -3257,9 +3425,10 @@ export function mountModelTable(host, opts = {}) {
     modelDd.remove();
     clearTimeout(credentialValidationTimer);
     bridgeComputers?.destroy();
+    detailResize?.disconnect();
     host.innerHTML = '';
   }
 
   reload();
-  return { reload, destroy, getState: () => ({ ...S }) };
+  return { reload, destroy, refreshColumns, getState: () => ({ ...S }) };
 }

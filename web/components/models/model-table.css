@@ -27,7 +27,9 @@
   margin-top: 0;
   height: 216px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  /* No containment: a wheel or swipe scrolls the list to its end, then carries on to the page,
+     and an empty or short list never holds the page still. */
+  overscroll-behavior: auto;
   scrollbar-gutter: stable;
   background: transparent;
   border: 0;
@@ -310,7 +312,7 @@
 .ac-model-config .ac-saved-row {
   display: grid;
   /* Drag · Model · Flags · Usage · More (JS sets the same grid inline). */
-  grid-template-columns: 20px minmax(0, 1fr) 38px 20px;
+  grid-template-columns: 20px minmax(0, 1fr) 64px 20px;
   align-items: center;
   column-gap: 2px;
   padding-top: 3px;
@@ -599,28 +601,40 @@ body.light-mode .ac-saved-roles-popover {
 .ac-saved-name-click { cursor: pointer; }
 .ac-saved-name-click:hover .ac-saved-model-name { color: var(--accent); }
 
-/* ── Stacked usage block — three tiny labelled lines that sit inside the row
-   height (the row never grows taller than the two-line name cell). ── */
+/* ── USAGE-CELL: total tokens, a thin bar for the row's share of the busiest
+   row's tokens, then the cost. The row never grows past its two-line name. ── */
 .ac-saved-usage {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
+  align-items: stretch;
+  gap: 2px;
   min-width: 0;
 }
 .ac-saved-usage-line {
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
-  font-size: 9px;
   line-height: 1.15;
   white-space: nowrap;
 }
 .ac-saved-usage-v {
-  font-weight: 600;
-  color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
+.ac-saved-usage-tokens { font-size: 12px; }
+.ac-saved-usage-tokens .ac-saved-usage-v { font-weight: 650; color: var(--fg-1); }
+.ac-saved-usage-cost { font-size: 11px; }
+.ac-saved-usage-cost .ac-saved-usage-v { font-weight: 500; color: var(--fg-3); }
+.ac-saved-usage-bar {
+  display: block;
+  height: 3px;
+  margin-left: auto;
+  width: 100%;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.ac-saved-usage-bar i { display: block; width: 0; height: 100%; margin-left: auto; border-radius: 2px; background: var(--fg-3); }
 
 /* ── Delete control inside the expanded panel ── */
 .ac-saved-del-row { margin-top: 10px; }
@@ -697,3 +711,76 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .ac-bridge-route-warning { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--danger); box-shadow: inset 0 0 0 1px currentColor; }
 .model-bridge-route-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .model-bridge-route-pick select { min-width: 0; max-width: 100%; }
+
+/* ── MODEL-DETAIL-COLUMNS: one column per model detail (model-table.js) ──────────
+   Narrow (the default): each row is the visible width plus the detail columns, so
+   Model, Usage and More fill the view and the list scrolls sideways to the details
+   after More, as the Sessions page does. Wide (.mt-wide, set when every column fits):
+   the details sit between the name and Usage with no scrolling. Rows' details panels
+   and the list's other rows stay pinned to the visible width while it scrolls. */
+.ac-model-saved-list.mt-has-cols {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  container: mt-saved / inline-size;
+}
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected {
+  box-sizing: border-box;
+  width: calc(100cqi + var(--mt-cols-w, 0px));
+}
+.ac-model-saved-list.mt-has-cols > :not(.ac-saved-injected),
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: 100cqi;
+}
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body { width: 100cqi; }
+.ac-model-config.mt-has-cols .ac-saved-row {
+  grid-template-columns: 20px minmax(0, 1fr) 64px 20px var(--mt-col-tpl);
+}
+.ac-model-config.mt-has-cols .ac-saved-ctx { display: none; }
+.ac-saved-col {
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-2);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ac-saved-col.ac-saved-th { color: var(--fg-3); font-size: 10px; font-weight: 700; }
+.ac-saved-col[data-col="provider"] { text-align: left; }
+.ac-model-saved-list.mt-wide > .ac-saved-injected { width: auto; }
+.ac-model-config.mt-has-cols.mt-wide .ac-saved-row {
+  grid-template-columns: 20px minmax(0, 1fr) var(--mt-col-tpl) 64px 20px;
+}
+.ac-model-config.mt-wide .ac-saved-row > .ac-saved-col { order: 1; }
+.ac-model-config.mt-wide .ac-saved-row > :is(.ac-saved-usage, .ac-saved-usage-th, .ac-saved-roles-cell, .ac-saved-more-th) { order: 2; }
+
+/* MODEL-ROW-MENU: the More menu's effort slider and its Remove / Delete actions. */
+.ac-saved-roles-popover { max-width: 260px; }
+.ac-saved-roles-popover:has(.ac-pm-effort) { min-width: 240px; }
+.ac-pm-effort { padding: 2px 0; }
+.ac-pm-action {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--fg-1);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ac-pm-action:hover { background: var(--bg-tint); }
+.ac-pm-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-pm-action:disabled { opacity: 0.5; cursor: default; }
+.ac-pm-danger { color: var(--danger); }
+.ac-pm-danger[data-armed="1"] { background: var(--danger-soft); }
