@@ -1,0 +1,20 @@
+{
+  "display_name": "Scripts",
+  "kind": "virtual_core",
+  "description": "Named sequences of read-only or Browser Control tool calls: save them for this conversation tree or propose them as saved scripts for later conversations, list them and run them. Turning it off removes the script tools; stored scripts are kept.",
+  "tools": [],
+  "icon": "scroll-text",
+  "color": "#7dcfff",
+  "order": 21,
+  "placeholder": false,
+  "readiness": "ready",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "loaded",
+    "visitor": "loaded"
+  },
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

@@ -6,7 +6,7 @@
 pub const ID: &str = "base";
 pub const NAME: &str = "Base";
 pub const DESCRIPTION: &str = "Core conversation tools for bounded utilities, caller-owned session search, context compaction and recall, prompt and skill edits, action ledger reads, declarative presentation and the caller-private credential vault. Remaining declarations need separate V3 contracts.";
-pub const MIGRATION_NOTE: &str = "Native V3 Base tools include utilities, discovery, skills, private profiles and ratings, task artifacts, presentations, context controls, bounded saved functions, protected account/connection setup and the caller-private credential vault; private webhook inboxes are the separate Webhooks ability. Live policy and exact owning API authority still apply.";
+pub const MIGRATION_NOTE: &str = "Native V3 Base tools include utilities, discovery, skills, private profiles and ratings, task artifacts, presentations, context controls, protected account/connection setup and the caller-private credential vault; private webhook inboxes are the separate Webhooks ability and session scripts the separate Scripts ability. Live policy and exact owning API authority still apply.";
 pub const ICON: &str = "box";
 pub const COLOR: &str = "#7dcfff";
 
@@ -34,9 +34,6 @@ pub const TOOLS: &[&str] = &[
     "manage_agent_profiles",
     "rate_skill",
     "request_agent_login",
-    "script_save",
-    "script_list",
-    "script_run",
     "request_credential",
     "check_credential",
     "list_vault_keys",
@@ -69,6 +66,13 @@ mod tests {
     #[test]
     fn webhook_tools_belong_to_the_webhooks_ability() {
         for tool in ["register_webhook", "list_webhooks", "delete_webhook", "get_webhook_log"] {
+            assert!(!owns(tool), "{tool} must not be a Base tool");
+        }
+    }
+
+    #[test]
+    fn script_tools_belong_to_the_scripts_ability() {
+        for tool in crate::scripts::TOOLS {
             assert!(!owns(tool), "{tool} must not be a Base tool");
         }
     }

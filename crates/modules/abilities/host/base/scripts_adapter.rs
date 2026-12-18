@@ -557,14 +557,16 @@ mod tests {
         result
     }
 
-    /// The root fixture with Base granted and visible, as an operator's agent has it.
+    /// The root fixture with Base and Scripts granted and visible, as an operator's agent has them.
     async fn fixture() -> (tempfile::TempDir, App) {
         let (root, app) = crate::runtime_tests::fixture().await;
         let levels = app.store.capability_levels("shared_default").await.unwrap();
         let mut level = levels.levels["operator"].clone();
-        level
-            .ability_permissions
-            .insert("base".into(), access::Permission::Auto);
+        for ability in ["base", "scripts"] {
+            level
+                .ability_permissions
+                .insert(ability.into(), access::Permission::Auto);
+        }
         app.store
             .save_capability_level("shared_default", level, levels.revision)
             .await
@@ -572,6 +574,7 @@ mod tests {
         let mut visibility = app.store.agent_abilities().await.unwrap();
         let revision = visibility["revision"].as_u64().unwrap();
         visibility["visibility"]["base"] = json!("loaded");
+        visibility["visibility"]["scripts"] = json!("loaded");
         // Tools are discoverable by default; these tests run them as if already loaded.
         for tool in [
             "script_save",
