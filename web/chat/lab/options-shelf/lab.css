@@ -1,0 +1,96 @@
+/* Options shelf lab: a settings strip over the chat. On a phone the chat fills the rest of the
+   screen; on a wide screen it sits in a phone-sized frame. Colours come from the app's tokens. */
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body[data-lab] {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-0);
+  color: var(--fg-1);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lab-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  border-bottom: var(--border-width, 1px) solid var(--border-soft);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+
+.lab-group {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--bg-2);
+}
+
+.lab-chip {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lab-chip[aria-pressed="true"] {
+  background: var(--bg-elev);
+  color: var(--fg-1);
+  box-shadow: 0 0 0 var(--border-width, 1px) var(--border-soft);
+}
+
+.lab-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lab-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+/* Phone, and the framed copy inside the desk view: the chat takes the rest of the screen. */
+body[data-lab="phone"] .lab-stage,
+body[data-lab="framed"] .lab-stage {
+  padding: 6px;
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+
+body[data-lab="framed"] {
+  background: var(--bg-0);
+}
+
+/* Wide screen: a 390 × 844 phone in the middle. */
+body[data-lab="desk"] .lab-stage {
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg-1);
+}
+
+#lab-frame {
+  width: 390px;
+  height: min(844px, 100%);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--r-3xl);
+  background: var(--bg-0);
+}

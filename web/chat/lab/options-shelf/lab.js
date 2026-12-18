@@ -1,0 +1,147 @@
+// Options shelf lab: the real chat panel, mounted as the phone's chat page on a sample session,
+// to try the Chat options bottom sheet (chat/controls/chat-options/panel.js) before it ships.
+// The bar switches the theme and the phone's panel (sheet or the desktop popover) and resets the
+// sample. On a wide screen the page shows itself in a phone-sized frame, so the phone's layout
+// and media queries apply inside it.
+
+import { answerApi, repo } from './paths.js';
+import { labApi, labTransport, SESSION } from './fixtures.js';
+
+const params = new URLSearchParams(location.search);
+const framed = params.get('frame') === '1';
+const THEME_KEY = 'options-shelf-lab-theme';
+const SURFACE_KEY = 'options-shelf-lab-surface';
+const meta = { name: 'Lab agent', avatar_color: '#7c6cf0' };
+
+answerApi(async (path) => labApi(path));
+
+const theme = () => localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+const surface = () => (localStorage.getItem(SURFACE_KEY) === 'popover' ? 'popover' : 'shelf');
+function applyTheme() {
+  document.body.classList.toggle('light-mode', theme() === 'light');
+  document.documentElement.style.colorScheme = theme();
+}
+
+/* ── Chat config: the app's files resolved here as the server does (common, then the profile) ── */
+
+const FILES = ['chat-footer.json', 'chat-header.json', 'chat-messages.json', 'chat-shell.json', 'chat-scroll.json', 'chat-session.json', 'screen-wake.json'];
+const none = (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && value.$none === true;
+const clean = (value) => (none(value) ? null : Array.isArray(value) ? value.map(clean)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clean(item)])) : value);
+const keyed = (items) => items.length > 0 && items.every((item) => typeof item?.id === 'string');
+/* Profile over common: objects key by key, lists of items with ids item by item, else replace. */
+function merge(base, over) {
+  if (none(over)) return null;
+  if (base && over && typeof base === 'object' && typeof over === 'object' && !Array.isArray(base) && !Array.isArray(over)) {
+    const out = { ...base };
+    for (const [key, value] of Object.entries(over)) out[key] = key in base ? merge(base[key], value) : clean(value);
+    return out;
+  }
+  if (Array.isArray(base) && Array.isArray(over) && keyed(base) && keyed(over)) {
+    const out = [];
+    for (const item of base) {
+      const next = over.find((row) => row.id === item.id);
+      if (!next) out.push(item);
+      else if (next.removed !== true) { const { removed, ...rest } = next; out.push(merge(item, rest)); }
+    }
+    for (const next of over) if (next.removed !== true && !base.some((item) => item.id === next.id)) out.push(clean(next));
+    return out;
+  }
+  return clean(over);
+}
+const layer = (doc, name) => (doc?.[name] && typeof doc[name] === 'object' ? doc[name] : {});
+
+let raw = null;
+async function chatDocs(profile, phoneSurface) {
+  raw ??= Object.fromEntries(await Promise.all(FILES.map(async (file) => {
+    const response = await fetch(repo('/config/web/chat/' + file));
+    return [file, response.ok ? await response.json() : {}];
+  })));
+  const docs = Object.fromEntries(FILES.map((file) => [file, merge(layer(raw[file], 'common'), layer(raw[file], profile))]));
+  const footer = docs['chat-footer.json'];
+  footer.controls = { ...footer.controls, 'chat-options': { ...footer.controls?.['chat-options'], phone_surface: phoneSurface } };
+  return docs;
+}
+
+/* ── The chat ── */
+
+let mounted = 0;
+async function mount() {
+  const host = document.getElementById('lab-chat');
+  const agentId = 'lab~' + surface();
+  const { seedChatConfig } = await import('../../../components/chat-config/chat-config.js');
+  for (const profile of ['mobile', 'desktop']) seedChatConfig({ agent: agentId, profile, docs: await chatDocs(profile, surface()) });
+  const { mountChat } = await import('../../chat.js');
+  const turn = ++mounted;
+  host.dataset.chatMount = '';
+  host.dataset.chatSecondary = '1';
+  await mountChat(host, 'mobile', agentId, labTransport({ agentId, meta, log: (path, method) => console.info('lab: no sample answer for', method, path) }),
+    { id: SESSION, agent_id: agentId, title: 'Options shelf lab' }, meta);
+  if (turn !== mounted) return;
+  // The header's menu button opens the app's sidebar, which the lab has none of.
+  host.querySelector('.chat-panel-head [data-chat-control="sidebar"]')?.setAttribute('aria-disabled', 'true');
+}
+
+/* ── The bar ── */
+
+function bar() {
+  const strip = document.getElementById('lab-bar');
+  const button = (label, pressed, run) => {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'lab-chip';
+    node.textContent = label;
+    node.setAttribute('aria-pressed', String(pressed));
+    node.addEventListener('click', run);
+    return node;
+  };
+  const group = (name, ...buttons) => {
+    const box = document.createElement('div');
+    box.className = 'lab-group';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', name);
+    box.append(...buttons);
+    return box;
+  };
+  const draw = () => {
+    strip.replaceChildren(
+      group('Theme',
+        button('Dark', theme() === 'dark', () => { localStorage.setItem(THEME_KEY, 'dark'); applyTheme(); draw(); tellFrame(); }),
+        button('Light', theme() === 'light', () => { localStorage.setItem(THEME_KEY, 'light'); applyTheme(); draw(); tellFrame(); })),
+      group('Panel on the phone',
+        button('Sheet', surface() === 'shelf', () => { localStorage.setItem(SURFACE_KEY, 'shelf'); draw(); reload(); }),
+        button('Popover', surface() === 'popover', () => { localStorage.setItem(SURFACE_KEY, 'popover'); draw(); reload(); })),
+      group('Sample', button('Reset', false, () => reload())),
+    );
+  };
+  draw();
+}
+
+const frame = () => document.getElementById('lab-frame');
+const tellFrame = () => frame()?.contentWindow?.postMessage({ lab: 'theme' }, location.origin);
+function reload() {
+  if (frame()) frame().contentWindow.location.reload();
+  else location.reload();
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin === location.origin && event.data?.lab === 'theme') applyTheme();
+});
+window.addEventListener('storage', (event) => { if (event.key === THEME_KEY) applyTheme(); });
+
+applyTheme();
+const wide = !framed && matchMedia('(min-width: 801px)').matches;
+document.body.dataset.lab = framed ? 'framed' : wide ? 'desk' : 'phone';
+if (!framed) bar();
+if (wide) {
+  // A phone-sized copy of this page, so the phone's layout and media queries apply inside it.
+  const url = new URL(location.href);
+  url.searchParams.set('frame', '1');
+  const iframe = Object.assign(document.createElement('iframe'), { id: 'lab-frame', src: url.href, title: 'Phone preview' });
+  document.getElementById('lab-stage').replaceChildren(iframe);
+} else {
+  void mount().catch((error) => {
+    document.getElementById('lab-chat').textContent = 'The lab could not mount the chat: ' + error.message;
+    console.error(error);
+  });
+}

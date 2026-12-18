@@ -1,5 +1,6 @@
 // Browser fixture for the shared slide-in shelf: one panel and its backdrop slide in from a
-// left or right edge inside the card that contains it, inherit that card's clip and corners,
+// left, right or bottom edge inside the card that contains it (a bottom shelf closes when its
+// grip is dragged down and springs back from a short drag), inherit that card's clip and corners,
 // return to their home slots (persistent) or are removed (ephemeral) after closing, and stay
 // immediate under reduced motion.
 
@@ -187,6 +188,80 @@ test('shared shelf slides left and right inside a clipped card and removes ephem
       assert.equal(closed.backdropConnected, false, 'the backdrop is removed after closing');
       assert.equal(closed.isOpen, false);
     }
+    assert.deepEqual(errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('a bottom shelf rises inside the card, springs back from a short drag and closes from a long one', async () => {
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const { server, origin } = await startServer();
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ['--no-sandbox'],
+  });
+  try {
+    const { context, page, errors } = await openPage(browser, origin);
+    const openSheet = () => page.evaluate(() => {
+      const panel = document.createElement('section');
+      panel.id = 'panel-bottom';
+      panel.style.cssText = 'height: 240px; background: rgb(42, 58, 80);';
+      const grip = document.createElement('div');
+      grip.id = 'grip-bottom';
+      grip.style.cssText = 'height: 28px;';
+      panel.append(grip);
+      const backdrop = document.createElement('div');
+      backdrop.id = 'backdrop-bottom';
+      window.__dragClosed = 0;
+      const shelf = window.__createShelf({ side: 'bottom', panel, backdrop, grip, onDragClose: () => { window.__dragClosed += 1; shelf.close(); } });
+      window.__shelf = shelf;
+      window.__panel = panel;
+      shelf.open(document.getElementById('stage'));
+    });
+    await openSheet();
+    await page.waitForFunction(() => getComputedStyle(window.__panel).transform === 'none');
+    const opened = await page.evaluate(() => {
+      const stage = document.getElementById('stage');
+      const border = parseFloat(getComputedStyle(stage).borderLeftWidth);
+      const stageBox = stage.getBoundingClientRect();
+      const box = window.__panel.getBoundingClientRect();
+      return {
+        side: window.__panel.dataset.shelfSide,
+        bottomGap: Math.abs(box.bottom - (stageBox.bottom - border)),
+        width: box.width,
+        inner: stageBox.width - 2 * border,
+        duration: getComputedStyle(window.__panel).transitionDuration,
+      };
+    });
+    assert.equal(opened.side, 'bottom');
+    assert.ok(opened.bottomGap <= 1, 'the sheet rests on the card\'s lower edge');
+    assert.ok(Math.abs(opened.width - opened.inner) <= 1, 'the sheet spans the card\'s width');
+    assert.equal(opened.duration, '0.28s', 'the sheet eases in over its longer slide');
+
+    const grip = await page.locator('#grip-bottom').boundingBox();
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    // A short, slow drag springs back.
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) { await page.mouse.move(x, y + step * 6); await page.waitForTimeout(40); }
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    const sprung = await page.evaluate(() => ({ open: window.__shelf.isOpen(), transform: window.__panel.style.transform, closed: window.__dragClosed }));
+    assert.deepEqual(sprung, { open: true, transform: '', closed: 0 }, 'a short drag leaves the sheet open');
+
+    // A long drag closes it through onDragClose and removes it.
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 10; step += 1) { await page.mouse.move(x, y + step * 16); await page.waitForTimeout(16); }
+    await page.mouse.up();
+    await page.waitForFunction(() => !window.__panel.isConnected);
+    const closed = await page.evaluate(() => ({ open: window.__shelf.isOpen(), closed: window.__dragClosed, backdrop: !!document.getElementById('backdrop-bottom') }));
+    assert.deepEqual(closed, { open: false, closed: 1, backdrop: false }, 'a long drag closes the sheet');
     assert.deepEqual(errors, []);
     await context.close();
   } finally {

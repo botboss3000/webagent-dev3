@@ -3,7 +3,9 @@
 // chat-footer.json sets it: controls.chat-options.icon is "avatar" (the open chat's agent, a
 // coloured circle with its initial) or any icon name such as "plus"; controls.chat-options.context_ring
 // (default true) draws the session's context usage around either face; controls.chat-options.items lists the
-// rows in order. The avatar is ringed by the session's context usage (controls/context-summary).
+// rows in order; controls.chat-options.phone_surface is "shelf" (default: in a mobile mount the
+// panel is a sheet rising from the chat's lower edge) or "popover" (the desktop's popover there
+// too). The avatar is ringed by the session's context usage (controls/context-summary).
 
 import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
 import { icon } from '../../../components/icon/icon.js';
@@ -43,6 +45,7 @@ export function create(settings = {}) {
   const glyph = typeof settings.icon === 'string' && settings.icon ? settings.icon : 'avatar';
   const ring = settings.context_ring !== false;
   const items = Array.isArray(settings.items) ? settings.items.filter((id) => typeof id === 'string') : DEFAULT_ITEMS;
+  const phoneSurface = settings.phone_surface === 'popover' ? 'popover' : 'shelf';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'composer-btn composer-btn-chat-options';
@@ -69,6 +72,7 @@ export function create(settings = {}) {
         label: 'Chat options',
         build: async (context) => (await Promise.all(items.map((id) => itemFor(id, context)))).flat(),
         onClose: () => { panel = null; },
+        phoneSurface,
       });
     } catch (error) {
       button.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
