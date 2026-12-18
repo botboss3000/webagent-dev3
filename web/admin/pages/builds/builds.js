@@ -18,7 +18,7 @@ export function provenance(summary) {
     .map(([key, ...value]) => [key.trim(), value.join('=').trim()]));
   // Session names are not stored on the server; fall back to the short session ID.
   const session = fields.session || (fields.session_id ? fields.session_id.slice(0, 8) : '');
-  return {text: match ? text.slice(0, match.index) : text, origin: fields.origin || '', session};
+  return {text: match ? text.slice(0, match.index) : text, origin: fields.origin || '', session, sessionId: fields.session_id || ''};
 }
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
 const owner = (origin, session) => String(origin || '').startsWith('t480')
@@ -907,6 +907,24 @@ export function mountBuilds(panel, onStatus = () => {}) {
     meta.className = 'tp-meta';
     meta.textContent = (group.task_id || main.job_id) + ' · ' + ownerText;
     titles.append(name, meta);
+    const sessionName = origin.session || '';
+    const sessionId = origin.sessionId || '';
+    if (sessionName || sessionId) {
+      const sessionLine = document.createElement('span');
+      sessionLine.className = 'tp-meta tp-session';
+      sessionLine.append(document.createTextNode('Session: '));
+      if (sessionId) {
+        const link = document.createElement('a');
+        link.className = 'tp-session-link';
+        link.href = '/app?session_id=' + encodeURIComponent(sessionId);
+        link.textContent = sessionName || sessionId.slice(0, 8);
+        link.title = 'Open session';
+        sessionLine.append(link);
+      } else {
+        sessionLine.append(document.createTextNode(sessionName));
+      }
+      titles.append(sessionLine);
+    }
     const side = document.createElement('div');
     side.className = 'tp-side';
     const position = document.createElement('span');
