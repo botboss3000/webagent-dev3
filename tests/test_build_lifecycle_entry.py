@@ -110,9 +110,20 @@ class StaleTreeGuardTests(unittest.TestCase):
         items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"open"}}))
         conflict=lifecycle.install_conflict(b,release,root,root,root)
         self.assertEqual([h["task_id"] for h in conflict["stale"]],["task-a"]);self.assertEqual(conflict["replaced"],[])
-        items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"closed"}}))
+        # Closed with its release not yet completed (no job, or a refused one) still holds its install.
+        job="0"*8+"-0000-0000-0000-"+"0"*12
+        for record in ({"task_id":"task-a","status":"closed"},{"task_id":"task-a","status":"closed","job_id":job}):
+            items.write_text(json.dumps({a.name:record}));(root/(job+".json")).write_text(json.dumps({"status":"failed"}))
+            conflict=lifecycle.install_conflict(b,release,root,root,root)
+            self.assertEqual([(h["task_id"],h["status"]) for h in conflict["stale"]],[("task-a","releasing")])
+        (root/(job+".json")).write_text(json.dumps({"status":"completed"}))
         conflict=lifecycle.install_conflict(b,release,root,root,root)
         self.assertEqual(conflict["stale"],[]);self.assertEqual([h["task_id"] for h in conflict["replaced"]],["task-a"])
+    def test_install_checks_the_live_config_against_the_new_release(self):
+        """12-18 outage: a tree whose config.py rejected a live setting crash-looped the broker after install."""
+        source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
+        check=source.index('module("reviewed_config",reviewed/"config.py").validate(dict(value))')
+        self.assertLess(check,source.index("atomic(config_path,value)"))
     def test_install_refuses_unless_explicitly_overridden(self):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)

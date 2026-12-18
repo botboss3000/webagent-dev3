@@ -1,5 +1,5 @@
 """Operator installation and lifecycle; no agent-controlled paths or commands."""
-import argparse,hashlib,importlib.util,json,os,pwd,subprocess,uuid,time,fcntl
+import argparse,hashlib,importlib.util,json,os,pwd,subprocess,uuid,time,fcntl,re
 from pathlib import Path
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -80,7 +80,15 @@ def task_states(state_root):
  """Each broker task's (task_id, status) by tree hash, read from the broker's task list; empty when unreadable."""
  try:items=json.loads((Path(state_root)/"coordination/items.json").read_text())
  except (OSError,ValueError):return {}
- return {k:(v.get("task_id"),v.get("status")) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
+ def status(v):
+  # Closed only means finish was submitted. Until its release job completed (committed), the task's installed
+  # bytes are live: a release refused or still queued would otherwise lose them to the next install (12-18 outage).
+  if v.get("status")!="closed":return v.get("status")
+  job=str(v.get("job_id") or "")
+  try:done=bool(re.fullmatch(r"[0-9a-f-]{36}",job)) and json.loads((Path(state_root)/(job+".json")).read_text()).get("status")=="completed"
+  except (OSError,ValueError,AttributeError):done=False
+  return "closed" if done else "releasing"
+ return {k:(v.get("task_id"),status(v)) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
 def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,report=None):
  """Broker files a tree would revert: it differs from the installed release and did not start from it.
 
@@ -282,6 +290,9 @@ def install(args):
  digest.update(b"ui-test.Dockerfile\0"+(reviewed/"ui-test.Dockerfile").read_bytes())
  digest.update(b"compiler.Dockerfile\0"+(reviewed/"compiler.Dockerfile").read_bytes())
  release=digest.hexdigest();value["service_dir"]=str(install_root/"releases"/release);cfg.validate(value)
+ # The new release must accept the live config it will start with: refuse now instead of crash-looping the broker.
+ try:module("reviewed_config",reviewed/"config.py").validate(dict(value))
+ except Exception as error:raise RuntimeError("The new release rejects the live broker config (remove or rename the setting first): "+str(error)[:300]) from None
  boot=boot_pin(value);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
  if boot:secure_dirs(boot_home)
  config_path=Path(args.config or "/etc/webagent/"+args.instance+"/build-service.json")

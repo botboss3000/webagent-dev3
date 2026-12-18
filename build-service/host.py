@@ -8216,6 +8216,14 @@ class Broker:
         if broken:
             refusal="Live JSON file does not parse: "+broken[0].removeprefix("v3/")
         leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
+        # Broker code the installer runs; docs beside it need no install.
+        broker_code=[p for p in broker_paths if p.endswith(".py") or p.rsplit("/",1)[-1] in ("scheduler-defaults.json","ui-test.Dockerfile","compiler.Dockerfile")]
+        if not host_only and not host_split and broker_code and not set(current_changed)<=self.host_source_scope()[1]:
+            # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
+            refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in broker_code[:5])
+                     +" while the old broker keeps running. "
+                     +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again; the other files then release in their own lane."
+                       if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again and the other files release in their own lane."))
         if not host_only and broker_paths and set(current_changed)<=self.host_source_scope()[1]:
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "

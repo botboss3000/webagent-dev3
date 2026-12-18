@@ -380,6 +380,16 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(self.broker.jobs[job["job_id"]]["broker_install"]["required"], True)
         self.assertEqual(self.broker.jobs[job["job_id"]]["broker_install"]["paths"], ["v3/build-service/README.md"])
 
+    def test_mixed_release_with_uninstalled_broker_code_is_refused(self):
+        """12-18: a mixed release committed build-service/host.py and the running broker never got it."""
+        digest = self.broker_fixture({"build-service/scheduler.py":"# edit\n", "README.md":"app edit"})
+        plan = self.call("v3_build_work", {"action":"preflight", "task_id":"broker-task"})["release_plan"]
+        self.assertIn("Broker code is not installed", plan["refusal"]);self.assertIn("build-service/scheduler.py", plan["refusal"])
+        jobs = set(self.broker.jobs)
+        with self.assertRaisesRegex(ValueError, "Broker code is not installed"):
+            self.call("v3_build_work", {"action":"finish", "task_id":"broker-task", "expected_inputs_sha256":digest})
+        self.assertEqual(set(self.broker.jobs), jobs)
+
     def test_installed_broker_files_leave_the_lane_to_the_rest(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit", "ui/app.css":"body{}"})
         installed_only = lambda changed, *_: all(p.startswith("v3/build-service/") for p in changed)
