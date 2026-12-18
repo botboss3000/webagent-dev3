@@ -55,7 +55,7 @@ def check(arguments):
     return {
         "doc": _doc(arguments.get("doc")),
         "decision": decision,
-        "reason": _text(arguments.get("reason"), 500, "reason"),
+        "reason": _text(arguments.get("reason"), 1500, "reason"),
         "necessary": necessary,
         "plain": plain,
         "follow_ups": _follow_ups(arguments.get("follow_ups")),

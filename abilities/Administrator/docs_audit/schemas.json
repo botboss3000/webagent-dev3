@@ -19,9 +19,9 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why the page did or did not need the change, in one or two plain sentences.",
+          "description": "Why the page did or did not need the change, in a few plain sentences (at most 1500 characters; put details in follow_ups).",
           "minLength": 1,
-          "maxLength": 500
+          "maxLength": 1500
         },
         "necessary": {
           "type": "boolean",
