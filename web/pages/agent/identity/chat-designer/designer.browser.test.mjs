@@ -313,6 +313,29 @@ try{
   const band=(await lastCall()).body.patch.header.common;
   assert.ok(Array.isArray(band.band.surface.margin_px)&&band.band.surface.margin_px[0]>=15&&band.band.surface.margin_px[3]>=20,'the drag writes the margin');
   assert.equal(typeof band.title.size_px,'number','the wheel writes the title size');
+  // With a mouse the picked part's edges are handles: a drag moves one side, a click opens its option.
+  if(touch)assert.equal(await page.locator('.cd-edges').isHidden(),true,'a touch screen shows no edge handles');
+  else{
+  await page.keyboard.press('Escape');await wait(300);
+  await openPart('Header');await wait(600);
+  const edge=async side=>page.locator(`.cd-edge[data-side="${side}"]`).boundingBox();
+  const left=await edge('left');
+  assert.ok(left&&left.height>10,'the picked part shows its edge handles');
+  const leftBefore=(await page.locator('.cd-host .chat-panel-head').boundingBox()).x;
+  await page.mouse.move(left.x+left.width/2,left.y+left.height/2);await page.mouse.down();
+  await page.mouse.move(left.x+left.width/2+30,left.y+left.height/2,{steps:6});
+  assert.match(await page.locator('.cd-gesture-tip').textContent(),/^Margin left \d+ px$/,'an edge drag names the side it sets');
+  await page.mouse.up();await wait(500);
+  assert.ok((await page.locator('.cd-host .chat-panel-head').boundingBox()).x>leftBefore,'only the left edge moved in');
+  assert.equal(await pop.getAttribute('data-part'),'header','an edge drag picks nothing else');
+  const top=await edge('top');
+  await page.mouse.click(top.x+top.width/2,top.y+top.height/2);await wait(600);
+  assert.equal(await page.locator('.cd-option.is-found').getAttribute('data-option'),'header:band.surface.margin_px','a click on an edge opens its option');
+  await save();
+  const moved=(await lastCall()).body.patch.header.common.band.surface.margin_px;
+  assert.ok(Array.isArray(moved)&&moved[3]>=band.band.surface.margin_px[3]+20,'the edge drag writes that side alone');
+  assert.equal(moved[0],band.band.surface.margin_px[0]);
+  }
   assert.deepEqual(errors,[]);
   await context.close();
  }

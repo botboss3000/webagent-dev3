@@ -556,7 +556,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (board.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (gestured) return;
+    if (gestured || event.target.closest?.('.cd-edge')) return;
     requestTouchVibration(event);
     const keyed = event.detail === 0;
     const found = wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
@@ -565,7 +565,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   }, {capture: true});
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType !== 'mouse' || gesture) return;
-    if (board.contains(event.target)) { hover.hidden = true; return; }
+    if (board.contains(event.target) || event.target.closest?.('.cd-edge') || edgeGesture) { hover.hidden = true; return; }
     const found = wholeFirst(partAt(canvas, event.clientX, event.clientY, event.target));
     outline(hover, found?.element);
   });
@@ -663,12 +663,14 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         if (glowOn?.isConnected) trace(glowOn);
       } else if (clip.hidden && !still()) grow(element, key);
       else { glowOn = element; glowKey = key; trace(element); }
+      placeEdges();
       following = requestAnimationFrame(step);
     };
     step();
   }
   function unfollow() {
     cancelAnimationFrame(following);
+    edges.hidden = true;
     if (!clip.hidden && !still()) {
       shrink();
       // The glow keeps to its part while it shrinks.
@@ -687,7 +689,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   tip.setAttribute('aria-live', 'polite');
   canvas.append(tip);
   function gestureOptions(part, sub) {
-    if (!web || !part || !PARTS[part]) return {margin: null, size: []};
+    if (!web || !part || !PARTS[part]) return {margin: null, padding: null, size: []};
     const options = partOptions(part, web.inherited, sub, extras()).flatMap(group => group.options);
     const numeric = option => option.spec.kind === 'number';
     const margin = options.find(option => option.path.at(-1) === 'margin_px' && option.spec.kind === 'box') || null;
@@ -696,14 +698,18 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     else if (part.endsWith('-control')) size = [options.find(option => option.path.join('.').endsWith('surface.height_px'))];
     else size = [options.find(option => ['size_px', 'font_size_px'].includes(option.path.at(-1)) && numeric(option))
       || options.find(option => option.path.at(-1) === 'height_px' && numeric(option))];
-    return {margin, size: size.filter(Boolean)};
+    const padding = options.find(option => option.path.at(-1) === 'padding_px' && option.spec.kind === 'box') || null;
+    return {margin, padding, size: size.filter(Boolean)};
   }
   // The row a gesture writes: the one the layout on show follows.
   // How the sample's gestures work on a part, for its options' hint.
   function gestureHint(part, sub) {
-    const {margin, size} = gestureOptions(part, sub);
+    const {margin, padding, size} = gestureOptions(part, sub);
     const touch = matchMedia('(pointer: coarse)').matches;
-    const drag = margin ? 'Drag it in the sample, any way, to set its margin.' : '';
+    const mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    let drag = margin ? 'Drag it in the sample, any way, to set its margin.' : '';
+    if (margin && mouse) drag += ' Drag one of its edges to move just that side' + (padding ? ', or hold Alt to set its padding' : '') + '; click an edge to jump to its option.';
+    if (part === 'window' && mouse && size.length) drag = 'Drag its sides to set its width and its lower edge to set its height.';
     const pinch = size.length ? (touch ? 'Pinch it with two fingers to change its ' : 'Pinch on a trackpad, or hold Ctrl and scroll, to change its ')
       + (size.length > 1 ? 'size.' : sizeName(size[0]).toLowerCase() + '.') : '';
     return [drag, pinch].filter(Boolean).map(text => ' ' + text).join('');
@@ -746,8 +752,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (!current || !board.hidden) return null;
     const element = current.part === 'window' ? device : current.element;
     if (!element?.isConnected || !canvas.contains(element)) return null;
-    const {margin, size} = gestureOptions(current.part, current.sub);
-    return margin || size.length ? {element, margin, size} : null;
+    const {margin, padding, size} = gestureOptions(current.part, current.sub);
+    return margin || size.length ? {element, margin, padding, size} : null;
   }
   const within = (element, x, y) => {
     const box = element.getBoundingClientRect();
@@ -818,7 +824,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     } else done.element.style.margin = done.element.style.scale = '';
   }
   const same = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
-  function letGo() { if (held) { held.style.margin = held.style.scale = ''; held = null; } }
+  function letGo() { if (held) { held.style.margin = held.style.padding = held.style.scale = ''; held = null; } }
   // The picked part takes no scroll or swipe from a finger, so a drag on it in any direction is
   // the part's own (on a phone, a sideways swipe would otherwise go to the page or the app).
   let grabbed = null;
@@ -833,6 +839,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   let press = null;
   canvas.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.target.closest?.('.cd-edge')) { press = null; return; }
     const target = gestureTarget();
     press = target?.margin && within(target.element, event.clientX, event.clientY) ? {target, x: event.clientX, y: event.clientY} : null;
   }, {capture: true});
@@ -917,11 +924,234 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     wheelTimer = setTimeout(() => gestureEnd(true), 450);
   }, {passive: false});
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !gesture) return;
+    if (event.key !== 'Escape' || (!gesture && !edgeGesture && !edgePress)) return;
     event.stopImmediatePropagation();
-    press = null;
+    press = edgePress = null;
     gestureEnd(false);
+    edgeEnd(false);
   }, {capture: true});
+  // ---- edge handles, for a mouse
+  // With a mouse, the picked part's four edges are handles. Dragging one moves that edge alone:
+  // the margin on that side, or with Alt held the part's padding. Clicking one opens the option it
+  // sets. On the widget's window the side edges set its width and the lower edge its height.
+  const fine = matchMedia('(hover: hover) and (pointer: fine)');
+  const SIDES = ['top', 'right', 'bottom', 'left'];
+  const edges = node('div', 'cd-edges');
+  edges.hidden = true;
+  const edgeOf = {};
+  for (const side of SIDES) {
+    const handle = node('div', 'cd-edge');
+    handle.dataset.side = side;
+    edges.append(handle);
+    edgeOf[side] = handle;
+  }
+  canvas.append(edges);
+  let edgeCache = {key: null, value: null};
+  let edgeGesture = null;
+  let edgePress = null;
+  // What the edges of the picked part set, worked out once per pick.
+  function edgeTarget() {
+    if (!fine.matches || leaving || gesture || !popover.current || !board.hidden) return null;
+    const key = glowKeyOf() + '|' + view;
+    if (edgeCache.key !== key) {
+      const target = gestureTarget();
+      let value = null;
+      if (target && popover.current.part === 'window') {
+        const width = target.size.find(option => option.path.at(-1) === 'width');
+        const height = target.size.find(option => option.path.at(-1) === 'height');
+        if (width || height) value = {part: 'window', width, height, sides: {top: null, right: width, bottom: height, left: width}};
+      } else if (target?.margin) value = {part: popover.current.part, margin: target.margin, padding: target.padding};
+      edgeCache = {key, value};
+    }
+    const value = edgeCache.value;
+    const element = value && (value.part === 'window' ? device : popover.current.element);
+    return element?.isConnected ? {...value, element} : null;
+  }
+  // The option an edge sets, with Alt held or not.
+  function edgeOption(target, side, alt) {
+    if (target.part === 'window') return target.sides[side] || null;
+    return alt && target.padding ? target.padding : target.margin;
+  }
+  function edgeTitle(target, side, alt) {
+    if (target.part === 'window') return side === 'bottom' ? 'Drag to set the window’s height; click for its option.'
+      : 'Drag to set the window’s width; click for its option.';
+    return 'Drag to set the ' + side + ' margin' + (target.padding ? ' (hold Alt for padding)' : '') + '; click for its option.';
+  }
+  // Keeps the handles on the picked part's edges, cut to the room where the part shows.
+  function placeEdges() {
+    const target = edgeGesture || edgeTarget();
+    if (!target) { edges.hidden = true; return; }
+    const element = target.element;
+    const room = region(element);
+    const a = element.getBoundingClientRect();
+    const left = a.left - room.canvasLeft;
+    const right = a.right - room.canvasLeft;
+    const top = a.top - room.canvasTop;
+    const bottom = a.bottom - room.canvasTop;
+    const low = room.top - room.canvasTop;
+    const high = room.bottom - room.canvasTop;
+    const from = Math.max(top, low);
+    const to = Math.min(bottom, high);
+    // Clear of the corners, so a small control keeps some middle to press.
+    const inset = side => Math.min(6, side / 4);
+    const place = (side, on, box) => {
+      const handle = edgeOf[side];
+      handle.hidden = !on || !edgeOption(target, side, false);
+      if (handle.hidden) return;
+      handle.style.left = box.left + 'px';
+      handle.style.top = box.top + 'px';
+      handle.style.width = box.width + 'px';
+      handle.style.height = box.height + 'px';
+      if (!edgeGesture) handle.title = edgeTitle(target, side, false);
+    };
+    const wide = Math.max(0, a.width - 2 * inset(a.width));
+    const tall = Math.max(0, to - from - 2 * inset(to - from));
+    place('top', top >= low - 1 && top <= high + 1, {left: left + inset(a.width), top, width: wide, height: 0});
+    place('bottom', bottom >= low - 1 && bottom <= high + 1, {left: left + inset(a.width), top: bottom, width: wide, height: 0});
+    place('left', tall > 6, {left, top: from + inset(to - from), width: 0, height: tall});
+    place('right', tall > 6, {left: right, top: from + inset(to - from), width: 0, height: tall});
+    edges.hidden = false;
+    edges.classList.toggle('is-dragging', Boolean(edgeGesture));
+    for (const side of SIDES) edgeOf[side].classList.toggle('is-active', edgeGesture?.side === side);
+  }
+  const twoOf = value => {
+    if (typeof value === 'number') return [value, value];
+    if (Array.isArray(value) && value.length && value.every(item => typeof item === 'number')) return [value[0], value[1] ?? value[0]];
+    return null;
+  };
+  function paddingOf(value, element) {
+    const known = twoOf(value);
+    if (known) return known;
+    const style = getComputedStyle(element);
+    return [Math.round(parseFloat(style.paddingTop) || 0), Math.round(parseFloat(style.paddingLeft) || 0)];
+  }
+  function edgeStart(press) {
+    const {target, side, alt, x, y} = press;
+    const option = edgeOption(target, side, alt);
+    const kind = target.part === 'window' ? 'size' : option === target.padding ? 'padding' : 'margin';
+    const row = rowNow(option);
+    const base = kind === 'margin' ? marginOf(row?.value, target.element)
+      : kind === 'padding' ? paddingOf(row?.value, target.element)
+        : sizeOf(option, target.element);
+    edgeGesture = {...target, side, kind, option, x, y, base, value: null};
+    target.element.classList.add('is-gesturing');
+    hover.hidden = true;
+  }
+  function edgeMove(x, y) {
+    const done = edgeGesture;
+    const dx = Math.round(x - done.x);
+    const dy = Math.round(y - done.y);
+    const {side, kind, option, element, base} = done;
+    const keep = value => Math.max(option.spec.min ?? 0, Math.min(option.spec.max ?? 64, value));
+    if (kind === 'margin') {
+      // The edge follows the pointer: the top and left margins grow as their edge moves in, the
+      // bottom and right ones as their edge moves back.
+      const next = [...base];
+      const index = SIDES.indexOf(side);
+      next[index] = keep(base[index] + {top: dy, right: -dx, bottom: -dy, left: dx}[side]);
+      done.value = next;
+      element.style.margin = next.map(item => item + 'px').join(' ');
+      showTip(element, 'Margin ' + side + ' ' + next[index] + ' px');
+    } else if (kind === 'padding') {
+      // Out from the middle grows the padding; it is even on both sides, so half the move each.
+      const out = {top: -dy, right: dx, bottom: dy, left: -dx}[side];
+      const next = [...base];
+      const index = side === 'top' || side === 'bottom' ? 0 : 1;
+      next[index] = keep(base[index] + Math.round(out / 2));
+      done.value = next;
+      element.style.padding = next[0] + 'px ' + next[1] + 'px';
+      showTip(element, 'Padding ' + next.join(' ') + ' px');
+    } else {
+      // The window stands in the middle of the sample, so its width grows on both sides at once.
+      const grow = {right: 2 * dx, left: -2 * dx, bottom: dy}[side] || 0;
+      done.value = clampSize(option, base + grow);
+      element.style.setProperty(side === 'bottom' ? '--cd-window-h' : '--cd-window-w', done.value + 'px');
+      showTip(element, sizeName(option) + ' ' + done.value + ' px');
+    }
+  }
+  function edgeEnd(commit) {
+    const done = edgeGesture;
+    edgeGesture = null;
+    if (!done) return;
+    tip.hidden = true;
+    done.element.classList.remove('is-gesturing');
+    const changedValue = done.value !== null && (Array.isArray(done.value) ? !same(done.value, done.base) : done.value !== done.base);
+    const row = changedValue && commit ? rowNow(done.option) : null;
+    if (row) {
+      let value = done.value;
+      if (Array.isArray(value) && value.every(item => item === value[0])) value = value[0];
+      setRowValue(done.option, row, value, draft);
+      held = done.element;
+      changed();
+      schedulePreview(0);
+    } else {
+      done.element.style.margin = done.element.style.padding = '';
+      if (done.kind === 'size') sizeWindow();
+    }
+  }
+  // Opens the option an edge sets in the part's options, scrolled to and lit for a moment.
+  function showOption(option) {
+    if (!option || !popover.current) return;
+    const group = partOptions(popover.current.part, web.inherited, popover.current.sub, extras())
+      .find(item => item.options.some(entry => entry.id === option.id))
+      || (popover.current.part === 'frame' && view === 'widget'
+        ? partOptions('window', web.inherited, '', extras()).find(item => item.options.some(entry => entry.id === option.id)) : null);
+    const section = group && [...document.querySelectorAll('.cd-pop details.cd-group')].find(item => item.dataset.group === group.title);
+    if (section && !section.open) section.open = true;
+    const light = (tries = 0) => {
+      const block = [...document.querySelectorAll('.cd-pop .cd-option')].find(item => item.dataset.option === option.id);
+      if (!block) { if (tries < 5) requestAnimationFrame(() => light(tries + 1)); return; }
+      block.scrollIntoView({block: 'nearest', behavior: still() ? 'auto' : 'smooth'});
+      block.classList.remove('is-found');
+      void block.offsetWidth;
+      block.classList.add('is-found');
+      setTimeout(() => block.classList.remove('is-found'), 1400);
+      block.querySelector('input, select, button')?.focus({preventScroll: true});
+    };
+    requestAnimationFrame(() => light());
+  }
+  canvas.addEventListener('pointerdown', event => {
+    const handle = event.target.closest?.('.cd-edge');
+    if (!handle || event.pointerType !== 'mouse' || event.button !== 0) return;
+    event.preventDefault();
+    const target = edgeTarget();
+    edgePress = target ? {target, side: handle.dataset.side, alt: event.altKey, x: event.clientX, y: event.clientY} : null;
+  }, {capture: true});
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse') return;
+    if (edgeGesture) { edgeMove(event.clientX, event.clientY); return; }
+    if (edgePress && Math.hypot(event.clientX - edgePress.x, event.clientY - edgePress.y) > 3) {
+      edgeStart(edgePress);
+      edgePress = null;
+      edgeMove(event.clientX, event.clientY);
+    }
+  }, {capture: true});
+  window.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'mouse') return;
+    if (edgeGesture) { edgeEnd(true); settleClick(); return; }
+    if (edgePress) {
+      const {target, side, alt} = edgePress;
+      edgePress = null;
+      settleClick();
+      showOption(edgeOption(target, side, alt));
+    }
+  }, {capture: true});
+  // Alt shows which handles set padding while the pointer is over the sample.
+  for (const type of ['keydown', 'keyup']) {
+    window.addEventListener(type, event => {
+      if (event.key === 'Alt') edges.classList.toggle('is-padding', event.type === 'keydown' && Boolean(edgeCache.value?.padding));
+    });
+  }
+  window.addEventListener('blur', () => edges.classList.remove('is-padding'));
+  // The widget's window in the sample takes its width and height from the design.
+  let windowShown = {};
+  function sizeWindow() {
+    const look = view === 'widget' ? windowShown : {};
+    for (const [key, name] of [['width', '--cd-window-w'], ['height', '--cd-window-h']]) {
+      if (typeof look[key] === 'number') device.style.setProperty(name, look[key] + 'px');
+      else device.style.removeProperty(name);
+    }
+  }
   // Scrolls the transcript, gently, so the picked message shows whole between header and message
   // box (its top, if it is taller than that room).
   function reveal(element) {
@@ -967,6 +1197,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     if (next && top !== null) next.scrollTop = top;
     const windowLook = docs('widget')['chat-widget.json']?.window || {};
     device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
+    windowShown = windowLook;
+    sizeWindow();
     await drawLauncher(docs);
     // The picked part is found again in the new sample, so its glow stays on. A message or panel
     // pressed in the sample is one of many, so its glow goes unless it was picked from the list.

@@ -592,6 +592,15 @@ Every change redraws the sample at once, before Save.
   over the part shows the value while the gesture runs; letting go writes the row that the layout
   on show follows (its own split row, or Common) and the sample redraws. Escape cancels. The
   options' hint says which gestures the part takes. The Content mode's grid keeps its own drag.
+- **Edge handles (mouse)**: with a mouse (`hover: hover` and `pointer: fine`), the picked part's
+  four edges carry thin handles with a grip, cut to the room where the part shows and hidden in the
+  Content mode. Dragging one moves that edge alone: its side of `margin_px`, the edge following the
+  pointer; with Alt held, the part's `padding_px` instead (vertical or horizontal, half the move on
+  each side, since padding is even). On the widget window the side edges set `window.width` (the
+  window stands centred, so it grows both ways) and the lower edge `window.height`; the sample's
+  window takes its width and height from `chat-widget.json`. A tip shows the value, Escape
+  cancels, and letting go writes the row the shown layout follows. Clicking an edge without moving
+  it opens the option it sets in the part's options, scrolled into view and lit for a moment.
 - **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
   **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
   current value; ticking a layout on a split row moves it there, unticking drops its own value,
