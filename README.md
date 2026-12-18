@@ -279,7 +279,8 @@ The model receives the schema of every enabled tool of its On abilities; Off too
 withheld. Execution checks the current policy again. Named Auto mode runs allowed tools without per-tool approval; Deny still blocks them. The authenticated
 `GET /api/v3/abilities` endpoint exposes the visible catalog and effective tool policies.
 The Administrator group (`abilities/Administrator/`) holds Codebase Admin, Diagnostics,
-Source Control (`git_control`), Host Admin, Remote Tunnel and Terminal Control. Tier and
+Source Control (`git_control`), Host Admin, Remote Tunnel and Terminal Control, plus the
+broker's own Broker Steward, Docs Audit, Pre-build Audit and Post-build Audit. Tier and
 capability-level grants do not expand merely because a plugin is installed. Their limits
 (repository connections, preview tunnels, browser recordings) are in
 [Host administrator](docs/host-administrator.md#7-app-side-administrator-ability-limits).

@@ -423,3 +423,357 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
     raised.follow_upper(&next, "visitor");
     assert!(raised.check_order(&next).is_err());
 }
+
+fn ability_defaults(id: &str, rungs: &[String]) -> Option<Exposure> {
+    let roles: &[(&str, Exposure)] = match id {
+        "fixture_all" => &[
+            ("operator", Exposure::Loaded),
+            ("member", Exposure::Loaded),
+            ("visitor", Exposure::Loaded),
+        ],
+        "fixture_operator" => &[("operator", Exposure::Loaded)],
+        "fixture_roles" => &[
+            ("operator", Exposure::Loaded),
+            ("member", Exposure::Loaded),
+            ("visitor", Exposure::Off),
+        ],
+        "fixture_request" => &[
+            ("operator", Exposure::OnRequest),
+            ("member", Exposure::OnRequest),
+            ("visitor", Exposure::Off),
+        ],
+        _ => return None,
+    };
+    rungs.iter().find_map(|rung| {
+        roles
+            .iter()
+            .find(|(role, _)| *role == rung)
+            .map(|(_, exposure)| *exposure)
+    })
+}
+
+fn ability_default_map(rungs: &[String]) -> std::collections::BTreeMap<String, Exposure> {
+    [
+        "fixture_all",
+        "fixture_operator",
+        "fixture_roles",
+        "fixture_request",
+    ]
+    .into_iter()
+    .map(|id| {
+        (
+            id.to_owned(),
+            ability_defaults(id, rungs).unwrap_or(Exposure::Off),
+        )
+    })
+    .collect()
+}
+
+fn install_ability_test_defaults() {
+    crate::capabilities::install_ability_defaults(ability_defaults, ability_default_map);
+}
+
+#[test]
+fn ability_availability_follows_manifest_defaults_for_the_level_role_and_base_stays_loaded() {
+    install_ability_test_defaults();
+    let mut levels = CapabilityLevels::default();
+    let mut trusted = levels.levels["member"].clone();
+    trusted.id = "trusted".into();
+    trusted.name = "Trusted".into();
+    trusted.revision = 1;
+    levels.levels.insert("trusted".into(), trusted);
+    levels.order.insert(1, "trusted".into());
+    let availability = |levels: &CapabilityLevels, level: &str, id: &str| {
+        levels.effective(level).unwrap().ability_availability(id)
+    };
+    // Base has no manifest and is always loaded, even on Visitor.
+    assert_eq!(availability(&levels, "visitor", "base"), Exposure::Loaded);
+    // An ability whose manifest names no role default is off everywhere.
+    assert_eq!(availability(&levels, "operator", "unlisted"), Exposure::Off);
+    // Each role's default applies independently.
+    assert_eq!(
+        availability(&levels, "operator", "fixture_operator"),
+        Exposure::Loaded
+    );
+    assert_eq!(
+        availability(&levels, "member", "fixture_operator"),
+        Exposure::Off
+    );
+    assert_eq!(
+        availability(&levels, "trusted", "fixture_operator"),
+        Exposure::Off
+    );
+    assert_eq!(
+        availability(&levels, "visitor", "fixture_operator"),
+        Exposure::Off
+    );
+    // A custom level uses the first built-in rung the manifest names.
+    assert_eq!(
+        availability(&levels, "trusted", "fixture_roles"),
+        Exposure::Loaded
+    );
+    assert_eq!(
+        availability(&levels, "member", "fixture_roles"),
+        Exposure::Loaded
+    );
+    assert_eq!(
+        availability(&levels, "visitor", "fixture_roles"),
+        Exposure::Off
+    );
+    // On-request defaults are available (not off).
+    assert_eq!(
+        availability(&levels, "operator", "fixture_request"),
+        Exposure::OnRequest
+    );
+    assert!(levels
+        .effective("operator")
+        .unwrap()
+        .ability_enabled("fixture_request"));
+    assert!(!levels
+        .effective("visitor")
+        .unwrap()
+        .ability_enabled("fixture_request"));
+    // A level's saved choice overrides the manifest default.
+    levels
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_operator".into(), Exposure::Loaded);
+    levels
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Off);
+    assert_eq!(
+        availability(&levels, "member", "fixture_operator"),
+        Exposure::Loaded
+    );
+    assert_eq!(
+        availability(&levels, "member", "fixture_all"),
+        Exposure::Off
+    );
+    assert_eq!(
+        availability(&levels, "visitor", "fixture_all"),
+        Exposure::Off
+    );
+    // A saved Base choice never turns Base off.
+    levels
+        .levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("base".into(), Exposure::Off);
+    assert_eq!(availability(&levels, "operator", "base"), Exposure::Loaded);
+    // The decorated visibility carries the same resolved map.
+    let mut visibility = json!({
+        "visibility": {"unrelated": "off"},
+        "skill_visibility": {"codebase_admin": "loaded"}
+    });
+    levels
+        .effective("member")
+        .unwrap()
+        .decorate_visibility(&mut visibility);
+    assert_eq!(visibility["visibility"]["base"], "loaded");
+    assert_eq!(visibility["visibility"]["fixture_operator"], "loaded");
+    assert_eq!(visibility["visibility"]["fixture_all"], "off");
+    assert_eq!(visibility["visibility"]["fixture_roles"], "loaded");
+    assert_eq!(
+        visibility["_capability_exposure"]["visibility"]["fixture_operator"],
+        "loaded"
+    );
+    assert_eq!(
+        visibility["skill_visibility"],
+        json!({"codebase_admin": "loaded"})
+    );
+}
+
+#[test]
+fn upper_ability_off_caps_unset_lower_levels_without_rewriting_them() {
+    install_ability_test_defaults();
+    let mut levels = CapabilityLevels::default();
+    levels
+        .levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Off);
+    // No saved lower choice: still in order, capped only when resolved, lower maps stay empty.
+    assert!(
+        levels.order_problems().unwrap().is_empty(),
+        "{:?}",
+        levels.order_problems()
+    );
+    assert_eq!(
+        levels
+            .effective("member")
+            .unwrap()
+            .ability_availability("fixture_all"),
+        Exposure::Off
+    );
+    assert!(levels.levels["member"].ability_exposure.is_empty());
+    assert!(levels
+        .effective("member")
+        .unwrap()
+        .ability_exposure
+        .is_empty());
+    // An explicit lower choice above the upper off is out of order and refused on save.
+    let before = levels.clone();
+    let mut raised = levels.clone();
+    raised
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Loaded);
+    assert!(raised.order_problems().unwrap().iter().any(|problem| {
+        problem.contains("Member")
+            && problem.contains("Operator")
+            && problem.contains("fixture_all")
+    }));
+    let error = raised.check_order(&before).unwrap_err().to_string();
+    assert!(
+        error.contains("Member") && error.contains("Operator") && error.contains("fixture_all"),
+        "{error}"
+    );
+    // Reads still clamp the lowered level to the saved cap above it.
+    assert_eq!(
+        raised
+            .effective("member")
+            .unwrap()
+            .ability_availability("fixture_all"),
+        Exposure::Off
+    );
+    // A saved lower off is fine and caps the levels below it.
+    let mut fixed = before.clone();
+    fixed
+        .levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Loaded);
+    fixed
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Off);
+    fixed.check_order(&before).unwrap();
+    assert_eq!(
+        fixed
+            .effective("visitor")
+            .unwrap()
+            .ability_availability("fixture_all"),
+        Exposure::Off
+    );
+}
+
+#[test]
+fn ability_override_saves_carry_explicit_lower_levels_down_and_back_on() {
+    install_ability_test_defaults();
+    let mut levels = CapabilityLevels::default();
+    levels
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Loaded);
+    levels
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_operator".into(), Exposure::Off);
+    levels
+        .levels
+        .get_mut("visitor")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Loaded);
+    let mut off = levels.clone();
+    off.levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Off);
+    off.levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_operator".into(), Exposure::Off);
+    off.follow_upper(&levels, "operator");
+    off.check_order(&levels).unwrap();
+    // Explicit loaded choices follow the upper off down.
+    assert_eq!(
+        off.levels["member"].ability_exposure["fixture_all"],
+        Exposure::Off
+    );
+    assert_eq!(
+        off.levels["visitor"].ability_exposure["fixture_all"],
+        Exposure::Off
+    );
+    // A Member already off stays off; Visitor has no explicit choice so it is not rewritten.
+    assert_eq!(
+        off.levels["member"].ability_exposure["fixture_operator"],
+        Exposure::Off
+    );
+    assert!(!off.levels["visitor"]
+        .ability_exposure
+        .contains_key("fixture_operator"));
+    assert!(off.levels["member"].revision > levels.levels["member"].revision);
+    assert!(off.levels["visitor"].revision > levels.levels["visitor"].revision);
+    // Back on: explicit lower offs follow up, then entries equal to the manifest default are dropped.
+    let mut on = off.clone();
+    on.levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_all".into(), Exposure::Loaded);
+    on.levels
+        .get_mut("operator")
+        .unwrap()
+        .ability_exposure
+        .insert("fixture_operator".into(), Exposure::Loaded);
+    on.follow_upper(&off, "operator");
+    on.check_order(&off).unwrap();
+    assert!(!on.levels["member"]
+        .ability_exposure
+        .contains_key("fixture_all"));
+    assert!(!on.levels["visitor"]
+        .ability_exposure
+        .contains_key("fixture_all"));
+    assert_eq!(
+        on.effective("member")
+            .unwrap()
+            .ability_availability("fixture_all"),
+        Exposure::Loaded
+    );
+    assert_eq!(
+        on.effective("visitor")
+            .unwrap()
+            .ability_availability("fixture_all"),
+        Exposure::Loaded
+    );
+    // fixture_operator defaults off on Member, so following Operator back on saves Loaded explicitly.
+    assert_eq!(
+        on.levels["member"].ability_exposure["fixture_operator"],
+        Exposure::Loaded
+    );
+    assert_eq!(
+        on.effective("member")
+            .unwrap()
+            .ability_availability("fixture_operator"),
+        Exposure::Loaded
+    );
+    // Visitor had no explicit choice, so its manifest default (none = off) still applies.
+    assert!(!on.levels["visitor"]
+        .ability_exposure
+        .contains_key("fixture_operator"));
+    assert_eq!(
+        on.effective("visitor")
+            .unwrap()
+            .ability_availability("fixture_operator"),
+        Exposure::Off
+    );
+}

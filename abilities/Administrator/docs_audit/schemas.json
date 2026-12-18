@@ -1,0 +1,61 @@
+[
+  {
+    "type": "function",
+    "name": "docs_audit_verdict",
+    "description": "Record one docs decision for a covering docs page after a release: whether it needed an edit, whether that edit is necessary and plain, and any pointer follow-ups.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "doc": {
+          "type": "string",
+          "description": "Repository path of the docs page, such as docs/build-audit.md.",
+          "minLength": 6,
+          "maxLength": 200
+        },
+        "decision": {
+          "type": "string",
+          "description": "update when the page needed an edit, unchanged when it still matches the code.",
+          "enum": ["update", "unchanged"]
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the page did or did not need the change, in one or two plain sentences.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "necessary": {
+          "type": "boolean",
+          "description": "Whether the edit is needed for a reader to use the feature correctly."
+        },
+        "plain": {
+          "type": "boolean",
+          "description": "Whether the edit keeps the style rule: what the feature does, why, its limits and where the code lives, with no line numbers, pasted code or history."
+        },
+        "follow_ups": {
+          "type": "array",
+          "description": "Broken pointers or stale statements to file as follow-up issues; empty when none.",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": ["title", "detail"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["doc", "decision", "reason", "necessary", "plain", "follow_ups"],
+      "additionalProperties": false
+    }
+  }
+]

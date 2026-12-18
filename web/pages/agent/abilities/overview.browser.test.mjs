@@ -15,6 +15,8 @@ import {renderAbilities} from '/web/pages/agent/abilities/page.js';
 
 const clone = value => structuredClone(value);
 let revision = 1;
+let levelsRevision = 1;
+let operatorLevel = {name:'Operator'};
 let compositionReads = 0;
 const requests = [];
 const abilityRows = () => [
@@ -36,7 +38,7 @@ const data = () => ({
   agent_id:'a',
   revision,
   permissions:{revision:1,ability_permissions:{},tool_permissions:{}},
-  capability_levels:{revision:1,order:['operator'],levels:{operator:{name:'Operator'}}},
+  capability_levels:{revision:levelsRevision,order:['operator'],levels:{operator:clone(operatorLevel)}},
   abilities:abilityRows(),
 });
 const composition = tokens => {
@@ -83,11 +85,12 @@ const request = async (url, method = 'GET', body) => {
         parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}}};
     throw new Error('Unexpected GET ' + url);
   }
-  const visibility = path.match(/\\/abilities\\/([^/]+)\\/visibility$/);
-  if (method === 'PUT' && visibility) {
-    if (body.expected_revision !== revision) { const error = Error('revision changed'); error.status = 409; throw error; }
-    revision += 1;
-    return {revision};
+  const capabilityLevel = path.match(/\\/capability-levels\\/([^/]+)$/);
+  if (method === 'PUT' && capabilityLevel) {
+    if (body.expected_revision !== levelsRevision) { const error = Error('revision changed'); error.status = 409; throw error; }
+    levelsRevision += 1;
+    operatorLevel = clone(body.level);
+    return {capability_levels:{revision:levelsRevision,order:['operator'],levels:{operator:clone(operatorLevel)}}};
   }
   throw new Error('Unexpected ' + method + ' ' + url);
 };
@@ -165,6 +168,7 @@ test('a save repaints only the chart, not the abilities page', async () => {
     assert.equal(after.exposure, 'off', 'ability exposure: ' + JSON.stringify(after));
     assert.equal(after.toggle, false, 'ability toggle state: ' + JSON.stringify(after));
     assert.ok(after.reads >= 2, 'composition must be re-read after the save');
+    assert.deepEqual(after.puts.map(url => url.split('?')[0]), ['/agents/a/capability-levels/operator']);
     assert.equal(await page.evaluate(() => window.fixture.requests.filter(item => item.method === 'PUT').length), 1);
   } finally {
     await browser?.close();

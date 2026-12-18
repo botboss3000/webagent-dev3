@@ -1,0 +1,1412 @@
+"""Phase 1: deterministic starting tier, audit state machine and card records."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+spec = importlib.util.spec_from_file_location(
+    "build_audit", Path(__file__).resolve().parents[1] / "build-service/audit.py"
+)
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+def finding(criterion, verdict="met", change=""):
+    return {"criterion": criterion, "verdict": verdict, "evidence": "checked", "required_change": change}
+
+
+class StartingTierTests(unittest.TestCase):
+    def test_docs_copy_and_styling_start_low(self):
+        self.assertEqual(audit.starting_tier(["docs/guide.md", "web/app.css", "web/copy/en.json"])[0], "low")
+
+    def test_ordinary_code_starts_normal(self):
+        self.assertEqual(audit.starting_tier(["src/feature.rs", "build-service/audit.py"])[0], "normal")
+
+    def test_each_sensitive_area_starts_high(self):
+        for path in ("config/access/policy.settings.json", "src/api/credential_routes.rs",
+                     "src/roles.rs", "src/payments/checkout.rs", "src/data/delete_job.rs",
+                     "abilities/Administrator/host_admin/tools/build_work/build_work.tool.json"):
+            self.assertEqual(audit.starting_tier([path])[0], "high", path)
+
+    def test_mixed_scope_is_high_and_lists_only_sensitive_files(self):
+        tier, reasons, files = audit.starting_tier(["docs/a.md", "src/auth_gate.rs"])
+        self.assertEqual((tier, files), ("high", ["src/auth_gate.rs"]))
+        self.assertIn("permission or role gate", reasons)
+
+    def test_paths_are_normalized(self):
+        self.assertEqual(audit.normalize_paths(["./docs//a.md", "docs/a.md"]), ["docs/a.md"])
+
+
+class ThreadTests(unittest.TestCase):
+    def test_a_store_opened_in_one_thread_serves_another(self):
+        import threading
+        with tempfile.TemporaryDirectory() as root:
+            store = audit.AuditStore(Path(root) / "audit.sqlite")
+            result = {}
+            worker = threading.Thread(target=lambda: result.update(launches=store.pending_launches()))
+            worker.start()
+            worker.join()
+            self.assertEqual(result, {"launches": []})
+
+
+class TrackerTests(unittest.TestCase):
+    """The performance tracker counts problems, test reviews and auditor results deterministically."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "session-1", None, ["src/a.rs"], "code change")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Fix it"}], {"steps": []})
+        self.store.freeze_intent(self.aid, [{"id": "fix", "text": "Fix it"}], "broker", "frozen")
+        self.store.start_build(self.aid, "a" * 64)
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_problems_tests_and_fixes_are_counted(self):
+        weak = {"criterion": "fix", "verdict": "not met", "evidence": "no test", "required_change": "Add a test",
+                "cause": "missing guidance", "area": "tests",
+                "tests": {"coverage": "missing", "missing_cases": ["fails on empty input"]}}
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "revise", [weak])
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "pass", [{
+            "criterion": "fix", "verdict": "met", "evidence": "test added",
+            "tests": {"coverage": "adequate", "missing_cases": []}}])
+        snapshot = self.store.metrics(30)
+        self.assertEqual(snapshot["problems"]["total"], 1)
+        self.assertEqual(snapshot["problems"]["fixable"], 1)
+        self.assertEqual(snapshot["problems"]["by_cause"]["missing guidance"], 1)
+        self.assertEqual(snapshot["tests"]["missing"], 1)
+        self.assertEqual(snapshot["tests"]["adequate"], 1)
+        self.assertEqual(snapshot["tests"]["missing_cases"], 1)
+        self.assertEqual(snapshot["totals"]["resolved_by_builder"], 1)
+        self.assertEqual(snapshot["builders"][0]["session_id"], "session-1")
+        auditor = snapshot["auditors"][0]
+        self.assertEqual((auditor["role"], auditor["verdicts"]["revise"], auditor["verdicts"]["pass"]),
+                         ("prebuild", 1, 1))
+        self.assertEqual(self.store.metrics(30)["digest"], snapshot["digest"])
+        with self.assertRaisesRegex(audit.AuditError, "window_days"):
+            self.store.metrics(3)
+
+    def test_weak_tests_must_name_cases(self):
+        with self.assertRaisesRegex(audit.AuditError, "missing_cases"):
+            self.store.record_verdict(self.aid, "pre", "agent-pre", "pass", [{
+                "criterion": "fix", "verdict": "met", "evidence": "ok", "tests": {"coverage": "weak"}}])
+
+    def test_summary_record_is_returned_with_metrics(self):
+        digest = self.store.metrics(7)["digest"]
+        self.store.record_summary("sess-9", "agent-x", 7, digest)
+        self.assertEqual(self.store.metrics(7)["summary"]["session_id"], "sess-9")
+        self.assertIsNone(self.store.metrics(30)["summary"])
+
+
+class StateMachineTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def intent(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        return self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def test_build_cannot_start_before_freeze_and_deploy_waits_for_pass(self):
+        with self.assertRaisesRegex(audit.AuditError, "frozen"):
+            self.store.start_build(self.aid)
+        with self.assertRaisesRegex(audit.AuditError, "not passed"):
+            self.store.before_deploy(self.aid)
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.store.before_deploy(self.aid)
+        self.store.mark_deployed(self.aid, "job-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "deployed")
+
+    def test_changed_inputs_after_pass_send_the_audit_back(self):
+        self.intent()
+        self.store.start_build(self.aid, "a" * 64)
+        self.assertFalse(self.store.bind_inputs(self.aid, "a" * 64))
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.assertFalse(self.store.bind_inputs(self.aid, "a" * 64))
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertTrue(self.store.bind_inputs(self.aid, "b" * 64))
+        snap = self.store.snapshot(self.aid)
+        self.assertEqual((snap["state"], snap["audited_inputs"]), ("revising", "b" * 64))
+        with self.assertRaisesRegex(audit.AuditError, "not passed"):
+            self.store.before_deploy(self.aid)
+
+    def test_gate_holds_while_a_reaudit_runs_and_revises_after_its_verdict(self):
+        self.intent()
+        self.store.start_build(self.aid, "a" * 64)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.assertTrue(self.store.bind_inputs(self.aid, "b" * 64))
+        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "brief")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
+        self.store.finish_launches(self.aid, "prebuild", "finished")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise")
+
+    def test_finding_must_name_a_frozen_criterion(self):
+        self.intent()
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.record_verdict(self.aid, "pre", "auditor", "pass",
+                                      [finding("invented")])
+
+    def test_three_fix_rounds_then_one_card_per_criterion(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        for _ in range(3):
+            result = self.store.record_verdict(
+                self.aid, "pre", "prebuild-auditor", "revise", [finding("guide", "not met", "Fix it")]
+            )
+            self.assertEqual(result["cards_for_user"], [])
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise", [finding("guide", "not met", "Fix it")]
+        )
+        self.assertEqual(result["cards_for_user"], ["guide"])
+        self.assertEqual(len(self.store.cards(self.aid)), 1)
+        self.assertEqual(result["audit"]["held_criteria"], ["guide"])
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_ask_holds_and_stop_never_deploys(self):
+        self.intent()
+        self.store.record_verdict(self.aid, "pre", "auditor", "ask", [finding("guide", "unclear", "Clarify")])
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+        self.store.record_verdict(self.aid, "pre", "auditor", "stop", [finding("guide", "not met", "Stop")])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "stopped")
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_timeout_policy_depends_on_tier(self):
+        self.intent()
+        result = self.store.record_verdict(
+            self.aid, "pre", "auditor", "ask", [finding("guide", "unclear")], timed_out=True
+        )
+        self.assertEqual(result["audit"]["state"], "prebuild_passed")
+        regular = self.store.create_audit("task-2", "s2", None, ["src/feature.rs"], "code")
+        rid = regular["id"]
+        self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
+        self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
+        held = self.store.record_verdict(
+            rid, "pre", "auditor", "pass", [finding("feature")], timed_out=True
+        )
+        self.assertEqual(held["audit"]["state"], "awaiting_user")
+        self.assertFalse(self.store.deployment_allowed(rid))
+
+    def test_card_is_tied_to_criterion_has_one_to_four_choices_and_accepts_free_text(self):
+        self.intent()
+        card = self.store.open_card(self.aid, "guide", "pre", "Which style?", ["Short", "Long"])
+        self.assertEqual(card["status"], "open")
+        with self.assertRaisesRegex(audit.AuditError, "one of the displayed"):
+            self.store.answer_card(card["id"], {"choice": "Other"})
+        answered = self.store.answer_card(card["id"], {"choice": "Short", "text": "keep it brief"}, "user-1")
+        self.assertEqual(answered["status"], "answered")
+        self.assertEqual(answered["outcome"]["choice"], "Short")
+        with self.assertRaisesRegex(audit.AuditError, "already answered"):
+            self.store.answer_card(card["id"], {"text": "again"})
+        with self.assertRaisesRegex(audit.AuditError, "1-4 choices"):
+            self.store.open_card(self.aid, "guide", "pre", "Too many?", ["a", "b", "c", "d", "e"])
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.open_card(self.aid, "nope", "pre", "Which?", ["Yes"])
+
+    def test_a_stage_card_holds_deploy_until_answered_and_proceed_advances(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual((gate["decision"], gate["deploy"]), ("hold", False))
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], ["guide"])
+        self.assertEqual([item["id"] for item in self.store.open_cards()], [card["id"]])
+        self.store.answer_card(card["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "allow")
+        self.assertEqual(self.store.open_cards(), [])
+
+    def test_stop_on_a_stage_card_stops_and_never_deploys(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        self.store.answer_card(card["id"], {"choice": "Stop this change"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "stopped")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "cancel")
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_one_proceed_answer_waits_for_the_last_open_card(self):
+        self.intent()
+        first = self.store.open_card(self.aid, "guide", "pre", "First?",
+                                     ["Proceed on best guess", "Stop this change"])
+        second = self.store.open_card(self.aid, "guide", "pre", "Second?",
+                                      ["Proceed on best guess", "Stop this change"])
+        self.store.answer_card(first["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertNotEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertEqual([item["id"] for item in self.store.open_cards()], [second["id"]])
+        self.store.answer_card(second["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_low_tier_silence_proceeds_with_a_recorded_gap(self):
+        self.intent()
+        self.assertEqual(self.store.snapshot(self.aid)["tier"], "low")
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        expired = self.store.sweep_timeouts(audit._now() + audit.AUDITOR_TIMEOUT_SECONDS["low"] + 1)
+        self.assertEqual([item["card_id"] for item in expired], [card["id"]])
+        self.assertEqual(self.store.card(card["id"])["status"], "answered")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], [])
+        gaps = self.store.gaps(self.aid)
+        self.assertEqual([(gap["card_id"], gap["criterion"]) for gap in gaps],
+                         [(card["id"], "guide")])
+        self.assertEqual(self.store.open_cards(), [])
+
+    def test_normal_tier_card_stays_open_past_the_low_deadline(self):
+        other = self.store.create_audit("task-2", "session-2", None, ["src/feature.rs"], "code")
+        rid = other["id"]
+        self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
+        self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
+        card = self.store.open_card(rid, "feature", "pre", "Which way?",
+                                    ["Proceed on best guess", "Stop this change"])
+        expired = self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertEqual([item for item in expired if item.get("card_id") == card["id"]], [])
+        self.assertEqual(self.store.card(card["id"])["status"], "open")
+        self.assertEqual(self.store.snapshot(rid)["held_criteria"], ["feature"])
+        self.assertFalse(self.store.deployment_allowed(rid))
+
+    def test_a_normal_tier_timeout_opens_a_card_the_user_can_answer(self):
+        other = self.store.create_audit("task-2", "session-2", None, ["src/feature.rs"], "code")
+        rid = other["id"]
+        self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
+        self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
+        self.store.record_timeout(rid, "pre", "auditor")
+        cards = [card for card in self.store.open_cards() if card["audit_id"] == rid]
+        self.assertEqual([card["choices"] for card in cards], [["Proceed on best guess", "Stop this change"]])
+        self.store.answer_card(cards[0]["id"], {"choice": "Proceed on best guess"}, "user-1")
+        self.assertEqual(self.store.snapshot(rid)["state"], "prebuild_passed")
+
+    def test_prebuild_can_only_raise_tier(self):
+        raised = self.store.raise_tier(self.aid, "normal", "more than docs")
+        self.assertEqual(raised["tier"], "normal")
+        raised = self.store.raise_tier(self.aid, "high", "touches a permission edge")
+        self.assertEqual(raised["tier"], "high")
+        with self.assertRaisesRegex(audit.AuditError, "not lower"):
+            self.store.raise_tier(self.aid, "normal", "try to lower")
+        self.assertEqual(self.store.snapshot(self.aid)["tier"], "high")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "intent_draft")
+
+    def test_snapshot_hides_auditor_wording_from_the_builder(self):
+        self.intent()
+        self.store.record_verdict(self.aid, "pre", "auditor", "revise", [finding("guide", "not met", "Fix it")])
+        view = self.store.snapshot(self.aid)
+        self.assertNotIn("Fix it", repr(view))
+        self.assertNotIn("checked", repr(view))
+
+
+class PostBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def intent(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def deployed(self):
+        self.intent()
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        self.store.mark_deployed(self.aid, "job-1")
+
+    def test_auditor_spec_is_separate_and_read_only(self):
+        spec = audit.auditor_spec("postbuild", model="frontier-model", family="family-a")
+        self.assertEqual(spec["ability"], "postbuild_audit")
+        self.assertEqual(spec["tools"], ["postbuild_audit_verdict"])
+        self.assertEqual(spec["write_tools"], [])
+        self.assertTrue(spec["read_only"])
+        self.assertIn("never edit source", spec["instructions"])
+        self.assertEqual(spec["model"], "frontier-model")
+        with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
+            audit.auditor_spec("nope")
+
+    def test_register_auditor_checks_role_ability_model_and_replaces(self):
+        with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
+            self.store.register_auditor(self.aid, "third", "agent-1", "postbuild_audit", "model-x")
+        with self.assertRaisesRegex(audit.AuditError, "must use the postbuild_audit ability"):
+            self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x")
+        with self.assertRaisesRegex(audit.AuditError, "model is required"):
+            self.store.register_auditor(self.aid, "postbuild", "agent-1", "postbuild_audit", "  ")
+        first = self.store.register_auditor(
+            self.aid, "postbuild", "agent-1", "postbuild_audit", "model-x", "family-a"
+        )
+        self.assertEqual((first["agent_id"], first["family"]), ("agent-1", "family-a"))
+        second = self.store.register_auditor(
+            self.aid, "postbuild", "agent-2", "postbuild_audit", "model-y"
+        )
+        self.assertEqual(second["agent_id"], "agent-2")
+        self.assertEqual([row["agent_id"] for row in self.store.auditors(self.aid)], ["agent-2"])
+
+    def test_postbuild_flow_needs_registered_auditor_and_evidence_for_every_criterion(self):
+        self.deployed()
+        with self.assertRaisesRegex(audit.AuditError, "register the postbuild auditor"):
+            self.store.start_postbuild(self.aid)
+        self.store.register_auditor(self.aid, "postbuild", "agent-1", "postbuild_audit", "model-x")
+        with self.assertRaisesRegex(audit.AuditError, "missing for criteria: guide"):
+            self.store.start_postbuild(self.aid)
+        saved = self.store.submit_evidence(
+            self.aid, "guide", "Verified the guide renders", [{"check": "ui"}]
+        )
+        self.assertEqual(saved["checks"], [{"check": "ui"}])
+        started = self.store.start_postbuild(self.aid)
+        self.assertEqual(started["state"], "postbuilding")
+        result = self.store.record_verdict(
+            self.aid, "post", "postbuild-auditor", "pass", [finding("guide")]
+        )
+        self.assertEqual(result["audit"]["state"], "complete")
+        view = self.store.snapshot(self.aid)
+        self.assertEqual(view["postbuild_verdict"], "pass")
+        self.assertEqual(view["auditors"][0]["role"], "postbuild")
+        self.assertEqual(view["evidence"][0]["criterion"], "guide")
+
+    def test_evidence_requires_frozen_criterion_valid_text_and_started_build(self):
+        self.intent()
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.submit_evidence(self.aid, "invented", "something")
+        with self.assertRaisesRegex(audit.AuditError, "after build work starts"):
+            self.store.submit_evidence(self.aid, "guide", "too early")
+        self.store.start_build(self.aid)
+        with self.assertRaisesRegex(audit.AuditError, "1-4000"):
+            self.store.submit_evidence(self.aid, "guide", "x" * 4001)
+        with self.assertRaisesRegex(audit.AuditError, "list or object"):
+            self.store.submit_evidence(self.aid, "guide", "checked", "text")
+
+
+class PostbuildAbilityPackageTests(unittest.TestCase):
+    PACKAGE = Path(__file__).resolve().parents[1] / "abilities/Administrator/postbuild_audit"
+
+    def run_runner(self, request):
+        completed = subprocess.run(
+            [sys.executable, "-I", "-B", str(self.PACKAGE / "runner.py")],
+            input=json.dumps(request), capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return json.loads(completed.stdout)
+
+    def test_package_matches_isolated_loader_contract(self):
+        manifest = json.loads((self.PACKAGE / "plugin.json").read_text())
+        ability = json.loads((self.PACKAGE / "postbuild_audit.json").read_text())
+        schemas = json.loads((self.PACKAGE / "schemas.json").read_text())
+        self.assertEqual(manifest["id"], "postbuild_audit")
+        self.assertEqual(manifest["dispatch"], "isolated")
+        self.assertEqual(manifest["protocol"], 1)
+        self.assertEqual(manifest["interface"], 1)
+        self.assertEqual(manifest["runtime"], "python3")
+        self.assertEqual(manifest["entrypoint"], "runner.py")
+        self.assertEqual(manifest["effect"], "write")
+        self.assertEqual(manifest["build"]["toolchain"], "image-python3")
+        names = [item["name"] for item in schemas]
+        self.assertEqual(manifest["tools"], names)
+        self.assertEqual(ability["tools"], names)
+        self.assertEqual(ability["owner_tier"], ["administrator"])
+        self.assertEqual(len(names), len(set(names)))
+        for schema in schemas:
+            self.assertEqual(schema["type"], "function")
+            self.assertEqual(schema["parameters"]["type"], "object")
+            self.assertIs(schema["parameters"]["additionalProperties"], False)
+        for path in manifest["build"]["inputs"] + manifest["build"]["assets"]:
+            self.assertTrue((self.PACKAGE / path).is_file(), path)
+
+    def test_runner_returns_canonical_verdict(self):
+        request = {
+            "protocol": 1, "invocation_id": "inv-1", "tool": "postbuild_audit_verdict",
+            "arguments": {
+                "criteria": [{"id": "guide", "text": "Write the guide"}],
+                "verdict": "pass",
+                "findings": [{"criterion": "guide", "verdict": "met", "evidence": " checked ",
+                              "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}],
+            },
+        }
+        result = self.run_runner(request)
+        self.assertEqual((result["protocol"], result["invocation_id"], result["status"]),
+                         (1, "inv-1", "success"))
+        output = result["output"]
+        self.assertEqual(output["verdict"], "pass")
+        self.assertEqual(output["findings"][0]["evidence"], "checked")
+        self.assertEqual(output["criteria_covered"], ["guide"])
+        self.assertEqual(output["unmet_criteria"], [])
+
+    def test_runner_refuses_inconsistent_or_unmapped_verdicts(self):
+        criteria = [{"id": "guide", "text": "Write the guide"}]
+        base = {"protocol": 1, "invocation_id": "inv-2", "tool": "postbuild_audit_verdict"}
+
+        def refused(verdict, finding_item):
+            result = self.run_runner({**base, "arguments": {
+                "criteria": criteria, "verdict": verdict, "findings": [finding_item]}})
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["invocation_id"], "inv-2")
+            return result["output"]["error"]
+
+        self.assertIn("pass cannot include a not met", refused("pass", {
+            "criterion": "guide", "verdict": "not met", "evidence": "missing",
+            "required_change": "Write it", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
+        self.assertIn("revise needs a not met finding", refused("revise", {
+            "criterion": "guide", "verdict": "met", "evidence": "ok",
+            "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
+        self.assertIn("frozen intent record", refused("pass", {
+            "criterion": "invented", "verdict": "met", "evidence": "ok",
+            "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}))
+        unknown = self.run_runner({**base, "tool": "other", "arguments": {}})
+        self.assertEqual(unknown["status"], "failed")
+        self.assertEqual(unknown["output"]["error"], "unknown tool")
+
+
+class AmendmentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def intent(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def request(self, criteria=None):
+        return self.store.request_amendment(
+            self.aid, "The guide needs a heading", "Readers lose the thread",
+            ["Add a heading", "Split the guide", "Leave it"], criteria,
+        )
+
+    def test_amendment_needs_frozen_intent_found_why_and_one_to_three_alternatives(self):
+        with self.assertRaisesRegex(audit.AuditError, "after the intent record is frozen"):
+            self.request()
+        self.intent()
+        with self.assertRaisesRegex(audit.AuditError, "what was found"):
+            self.store.request_amendment(self.aid, " ", "why", ["a"])
+        with self.assertRaisesRegex(audit.AuditError, "why it is needed"):
+            self.store.request_amendment(self.aid, "found", "", ["a"])
+        with self.assertRaisesRegex(audit.AuditError, "1-3 alternatives"):
+            self.store.request_amendment(self.aid, "found", "why", [])
+        with self.assertRaisesRegex(audit.AuditError, "1-3 alternatives"):
+            self.store.request_amendment(self.aid, "found", "why", ["a", "b", "c", "d"])
+        self.assertEqual(self.store.amendments(self.aid), [])
+
+    def test_how_only_change_is_approved_by_the_auditor_as_v2_with_approver_and_reason(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write the guide"}]
+        request = self.request(proposal)
+        self.assertEqual(request["status"], "requested")
+        decided = self.store.decide_amendment(
+            request["id"], "approve", "prebuild-auditor", "how-only clarification", proposal
+        )
+        self.assertEqual(decided["status"], "approved")
+        self.assertEqual(decided["approver"], "prebuild-auditor")
+        versions = self.store.intent_versions(self.aid)
+        self.assertEqual([v["version"] for v in versions], [1, 2])
+        self.assertEqual(versions[1]["approver"], "prebuild-auditor")
+        self.assertEqual(versions[1]["reason"], "how-only clarification")
+        self.assertEqual(self.store.snapshot(self.aid)["intent_version"], 2)
+
+    def test_auditor_cannot_approve_a_what_changes_amendment(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        request = self.request(proposal)
+        with self.assertRaisesRegex(audit.AuditError, "what-changes amendments need the user's decision"):
+            self.store.decide_amendment(request["id"], "approve", "prebuild-auditor", "shorter", proposal)
+        self.assertEqual(self.store.amendment(request["id"])["status"], "requested")
+        self.assertEqual(len(self.store.intent_versions(self.aid)), 1)
+        added = [{"id": "guide", "text": "Write the guide"}, {"id": "index", "text": "Add an index"}]
+        with self.assertRaisesRegex(audit.AuditError, "what-changes amendments need the user's decision"):
+            self.store.decide_amendment(request["id"], "approve", "prebuild-auditor", "more", added)
+
+    def test_what_changes_goes_to_an_audit_card_and_the_user_answer_creates_the_version(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        request = self.request(proposal)
+        waiting = self.store.decide_amendment(
+            request["id"], "user_card", "prebuild-auditor", "changes what the user asked for"
+        )
+        self.assertEqual(waiting["status"], "awaiting_user")
+        card = self.store.card(waiting["card_id"])
+        self.assertEqual(card["criterion"], "guide")
+        self.assertEqual(card["choices"], ["Approve change", "Reject change"])
+        self.assertEqual(card["batch"], "amendment")
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], ["guide"])
+        with self.assertRaisesRegex(audit.AuditError, "already decided"):
+            self.store.decide_amendment(request["id"], "reject", "prebuild-auditor", "again")
+        self.store.answer_card(card["id"], {"choice": "Approve change", "text": "short is fine"}, "user-1")
+        decided = self.store.amendment(request["id"])
+        self.assertEqual(decided["status"], "approved")
+        self.assertEqual(decided["approver"], "user-1")
+        versions = self.store.intent_versions(self.aid)
+        self.assertEqual(versions[-1]["criteria"], proposal)
+        self.assertIn("user approved", versions[-1]["reason"])
+        self.assertEqual(self.store.snapshot(self.aid)["intent_version"], 2)
+
+    def test_user_rejection_and_auditor_rejection_leave_the_frozen_version_in_place(self):
+        self.intent()
+        proposal = [{"id": "guide", "text": "Write a short guide"}]
+        first = self.request(proposal)
+        waiting = self.store.decide_amendment(first["id"], "user_card", "prebuild-auditor", "what changes")
+        self.store.answer_card(waiting["card_id"], {"choice": "Reject change"}, "user-1")
+        self.assertEqual(self.store.amendment(first["id"])["status"], "rejected")
+        second = self.request(proposal)
+        rejected = self.store.decide_amendment(
+            second["id"], "reject", "prebuild-auditor",
+            "dropping a requirement to dodge difficulty",
+        )
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertIn("dodge difficulty", rejected["reason"])
+        self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
+        self.assertEqual(self.store.snapshot(self.aid)["criteria"],
+                         [{"id": "guide", "text": "Write the guide"}])
+
+    def test_low_tier_silence_on_an_amendment_card_keeps_the_frozen_intent(self):
+        self.intent()
+        request = self.request([{"id": "guide", "text": "Write a short guide"}])
+        waiting = self.store.decide_amendment(
+            request["id"], "user_card", "prebuild-auditor", "what changes"
+        )
+        expired = self.store.sweep_timeouts(audit._now() + audit.AUDITOR_TIMEOUT_SECONDS["low"] + 1)
+        self.assertEqual([item["card_id"] for item in expired], [waiting["card_id"]])
+        self.assertEqual(self.store.amendment(request["id"])["status"], "rejected")
+        self.assertEqual([v["version"] for v in self.store.intent_versions(self.aid)], [1])
+        self.assertEqual(self.store.snapshot(self.aid)["held_criteria"], [])
+        self.assertEqual(self.store.gaps(self.aid), [])
+        self.assertEqual(self.store.open_cards(), [])
+
+
+class PrebuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.audit = self.store.create_audit("task-1", "session-1", None, ["docs/a.md"], "docs change")
+        self.aid = self.audit["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(
+            self.aid, [{"id": "guide", "text": "Write the guide"}], "prebuild-auditor", "raw request"
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def finding(self, verdict="met", change="", user_input=False):
+        return {"criterion": "guide", "verdict": verdict, "evidence": "checked",
+                "required_change": change, "user_input_needed": user_input}
+
+    def started(self, task, paths):
+        created = self.store.create_audit(task, "session-1", None, paths, task)
+        aid = created["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(aid)
+        return aid
+
+    def test_prebuild_role_registers_with_prebuild_ability_only(self):
+        with self.assertRaisesRegex(audit.AuditError, "prebuild auditor must use the prebuild_audit ability"):
+            self.store.register_auditor(self.aid, "prebuild", "agent-1", "postbuild_audit", "model-x")
+        bound = self.store.register_auditor(self.aid, "prebuild", "agent-1", "prebuild_audit", "model-x")
+        self.assertEqual(bound["role"], "prebuild")
+        self.assertEqual(bound["ability"], "prebuild_audit")
+
+    def test_auditor_spec_describes_prebuild_and_postbuild_agents(self):
+        pre = audit.auditor_spec("prebuild", "model-frontier", "family-a")
+        self.assertEqual(pre["name"], "Pre-build Auditor")
+        self.assertEqual(pre["ability"], "prebuild_audit")
+        self.assertEqual(pre["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(pre["write_tools"], [])
+        self.assertTrue(pre["read_only"])
+        self.assertIn("never edit source", pre["instructions"])
+        post = audit.auditor_spec("postbuild")
+        self.assertEqual(post["ability"], "postbuild_audit")
+        self.assertEqual(post["tools"], ["postbuild_audit_verdict"])
+        with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
+            audit.auditor_spec("third")
+
+    def test_prebuild_revise_holds_deploy_and_keeps_the_build_running_in_place(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [self.finding("not met", "Add a heading")],
+        )
+        self.assertEqual(result["audit"]["state"], "revising")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "revise")
+        self.assertFalse(gate["deploy"])
+        self.assertFalse(gate["cancel_job"])
+        with self.assertRaisesRegex(audit.AuditError, "pre-build audit has not passed"):
+            self.store.before_deploy(self.aid)
+
+    def test_revise_refuses_a_release_carrying_the_same_inputs(self):
+        self.store.start_build(self.aid, "digest-a")
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "revise",
+            [self.finding("not met", "Add a heading")],
+        )
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+            self.store.bind_inputs(self.aid, "digest-a")
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
+
+    def test_a_long_raw_request_keeps_criteria_and_evidence(self):
+        snapshot = {"id": "aud-1", "task_id": "task-1", "tier": "low", "tier_reasons": ["docs"],
+                    "intent_version": 1, "task_list": [{"title": "Write guide", "status": "done"}]}
+        criteria = [{"id": "guide", "text": "Write the guide"}, {"id": "gate", "text": "Gate the release"}]
+        evidence = [{"criterion": "guide", "evidence": "rendered the guide page"}]
+        raw = [{"text": "x" * 30000}, {"text": "second request"}]
+        message = audit.auditor_message(
+            "prebuild", snapshot, raw, criteria,
+            changed_paths=["v3/docs/a.md"], evidence=evidence, note="1 file",
+        )
+        self.assertIn("[guide] Write the guide", message)
+        self.assertIn("[gate] Gate the release", message)
+        self.assertIn("rendered the guide page", message)
+        self.assertIn("Write guide (done)", message)
+        self.assertIn("docs/a.md", message)
+        self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
+        self.assertLessEqual(len(message), 20000)
+
+    def test_an_ask_verdict_opens_a_card_and_a_stranded_ask_gets_one(self):
+        self.store.start_build(self.aid)
+        finding = [{"criterion": "guide", "verdict": "unclear", "evidence": "Which heading?",
+                    "required_change": "", "user_input_needed": True}]
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "ask", finding)
+        open_cards = self.store.db.execute(
+            "SELECT criterion FROM cards WHERE audit_id=? AND status='open'", (self.aid,)).fetchall()
+        self.assertEqual([row[0] for row in open_cards], ["guide"])
+        self.store.db.execute("UPDATE cards SET status='answered' WHERE audit_id=?", (self.aid,))
+        self.store.db.commit()
+        self.store.sweep_timeouts()
+        recovered = self.store.db.execute(
+            "SELECT criterion FROM cards WHERE audit_id=? AND status='open'", (self.aid,)).fetchall()
+        self.assertEqual([row[0] for row in recovered], ["guide"])
+
+    def test_prebuild_stop_cancels_the_job_before_deploy(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "stop",
+            [self.finding("not met", "Do not ship this")],
+        )
+        self.assertEqual(result["audit"]["state"], "stopped")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "cancel")
+        self.assertTrue(gate["cancel_job"])
+        self.assertFalse(gate["deploy"])
+        with self.assertRaisesRegex(audit.AuditError, "state stopped"):
+            self.store.before_deploy(self.aid)
+        self.assertFalse(self.store.deployment_allowed(self.aid))
+
+    def test_prebuild_pass_allows_deploy_and_moves_to_post_deployment(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [self.finding()])
+        self.assertEqual(result["audit"]["state"], "prebuild_passed")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(gate["decision"], "allow")
+        self.assertTrue(gate["deploy"])
+        self.assertFalse(gate["cancel_job"])
+        self.store.before_deploy(self.aid)
+        moved = self.store.mark_deployed(self.aid, "job-1")
+        self.assertEqual(moved["state"], "deployed")
+
+    def test_prebuild_ask_holds_deployment(self):
+        self.store.start_build(self.aid)
+        result = self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "ask", [self.finding("unclear", user_input=True)]
+        )
+        self.assertEqual(result["audit"]["state"], "awaiting_user")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
+
+    def test_timeout_policy_low_passes_and_normal_and_high_hold(self):
+        low = self.started("task-low", ["docs/a.md"])
+        normal = self.started("task-normal", ["build-service/audit.py"])
+        high = self.started("task-high", ["config/access/policy.json"])
+        low_result = self.store.record_timeout(low, "pre", "prebuild-auditor")
+        self.assertEqual(low_result["audit"]["tier"], "low")
+        self.assertEqual(low_result["audit"]["state"], "prebuild_passed")
+        self.assertEqual(low_result["audit"]["prebuild_verdict"], "pass")
+        for aid in (normal, high):
+            result = self.store.record_timeout(aid, "pre", "prebuild-auditor")
+            self.assertEqual(result["audit"]["state"], "awaiting_user")
+            self.assertEqual(result["audit"]["prebuild_verdict"], "ask")
+            self.assertEqual(self.store.deploy_gate(aid)["decision"], "hold")
+
+
+class PrebuildAbilityPackageTests(unittest.TestCase):
+    package = Path(__file__).resolve().parents[1] / "abilities" / "Administrator" / "prebuild_audit"
+    criteria = [{"id": "guide", "text": "Write the guide"}]
+
+    def run_runner(self, payload):
+        process = subprocess.run(
+            [sys.executable, "-I", "-B", str(self.package / "runner.py")],
+            input=json.dumps(payload), text=True, capture_output=True, check=True,
+        )
+        return json.loads(process.stdout)
+
+    def request(self, tool="prebuild_audit_verdict", verdict="pass", findings=None):
+        return {
+            "protocol": 1, "invocation_id": "inv-1", "tool": tool,
+            "arguments": {
+                "criteria": self.criteria, "verdict": verdict,
+                "findings": findings if findings is not None else [
+                    {"criterion": "guide", "verdict": "met", "evidence": "read",
+                     "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}
+                ],
+            },
+        }
+
+    def test_package_manifest_plugin_and_schemas_match_the_isolated_contract(self):
+        manifest = json.loads((self.package / "prebuild_audit.json").read_text())
+        plugin = json.loads((self.package / "plugin.json").read_text())
+        schemas = json.loads((self.package / "schemas.json").read_text())
+        self.assertEqual(manifest["kind"], "ability")
+        self.assertEqual(manifest["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(manifest["owner_tier"], ["administrator"])
+        self.assertEqual(plugin["id"], "prebuild_audit")
+        self.assertEqual(plugin["dispatch"], "isolated")
+        self.assertEqual(plugin["protocol"], 1)
+        self.assertEqual(plugin["interface"], 1)
+        self.assertEqual(plugin["runtime"], "python3")
+        self.assertEqual(plugin["entrypoint"], "runner.py")
+        self.assertEqual(plugin["schemas"], "schemas.json")
+        self.assertEqual(plugin["effect"], "write")
+        self.assertEqual(plugin["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(schemas[0]["name"], "prebuild_audit_verdict")
+        self.assertEqual(schemas[0]["parameters"]["type"], "object")
+        self.assertFalse(schemas[0]["parameters"]["additionalProperties"])
+        for asset in plugin["build"]["assets"]:
+            self.assertTrue((self.package / asset).is_file(), asset)
+        self.assertTrue((self.package / plugin["entrypoint"]).is_file())
+
+    def test_runner_validates_a_pass_verdict(self):
+        response = self.run_runner(self.request())
+        self.assertEqual(response["status"], "success")
+        self.assertEqual(response["output"]["verdict"], "pass")
+        self.assertEqual(response["output"]["criteria_covered"], ["guide"])
+        self.assertEqual(response["output"]["unmet_criteria"], [])
+
+    def test_runner_refuses_unsupported_verdicts_and_unknown_tools(self):
+        unmet = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
+                  "required_change": "fix", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
+        failed = self.run_runner(self.request(verdict="pass", findings=unmet))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "pass cannot include a not met criterion")
+        no_change = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
+                      "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
+        failed = self.run_runner(self.request(verdict="revise", findings=no_change))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "revise needs a not met finding with a required change")
+        unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
+                    "required_change": "", "user_input_needed": False,
+                     "tests": {"coverage": "not needed", "missing_cases": []}}]
+        failed = self.run_runner(self.request(findings=unknown))
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("frozen intent record", failed["output"]["error"])
+        failed = self.run_runner(self.request(tool="other_tool"))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["output"]["error"], "unknown tool")
+
+
+class FeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/a.md"], "docs change"
+        )["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(self.aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_verdict_findings_with_a_cause_queue_one_issue_then_occurrences(self):
+        findings = [
+            {"criterion": "guide", "verdict": "not met", "evidence": "no template",
+             "required_change": "add it", "cause": "missing guidance", "area": "docs"},
+        ]
+        result = self.store.record_verdict(self.aid, "pre", "auditor", "revise", findings)
+        self.assertEqual(result["findings"][0]["cause"], "missing guidance")
+        self.store.record_verdict_feedback(self.aid, result["findings"])
+        self.store.record_verdict_feedback(self.aid, result["findings"])
+        pending = self.store.pending_feedback()
+        # The second occurrence waits until the first has filed the Issue.
+        self.assertEqual([item["issue_request"]["action"] for item in pending], ["submit"])
+        self.assertEqual(pending[0]["issue_request"]["error_signature"],
+                         "audit-feedback:missing guidance:docs")
+        self.assertEqual(pending[0]["labels"], ["audit-feedback"])
+        self.store.feedback_filed(pending[0]["occurrence_id"], 41)
+        again = self.store.pending_feedback()
+        self.assertEqual([(item["issue_request"]["action"], item["issue_request"]["entry"])
+                          for item in again], [("occurrence", 41)])
+        self.store.feedback_filed(again[0]["occurrence_id"], 41)
+        self.assertEqual(self.store.pending_feedback(), [])
+        self.assertEqual(self.store.feedback()[0]["issue_entry"], 41)
+
+    def test_met_findings_and_findings_without_a_cause_file_nothing(self):
+        findings = [{"criterion": "guide", "verdict": "met", "evidence": "fine",
+                     "cause": "auditor false positive", "area": "docs"},
+                    {"criterion": "guide", "verdict": "partly", "evidence": "half"}]
+        result = self.store.record_verdict(self.aid, "pre", "auditor", "pass", findings)
+        self.assertEqual(self.store.record_verdict_feedback(self.aid, result["findings"]), [])
+        self.assertEqual(self.store.pending_feedback(), [])
+
+    def test_a_finding_cause_must_be_known_and_carry_an_area(self):
+        bad = [{"criterion": "guide", "verdict": "not met", "evidence": "x", "cause": "bad luck",
+                "area": "docs"}]
+        with self.assertRaisesRegex(audit.AuditError, "finding cause"):
+            self.store.record_verdict(self.aid, "pre", "auditor", "stop", bad)
+        bad[0].update(cause="missing guidance", area=" ")
+        with self.assertRaisesRegex(audit.AuditError, "needs an area"):
+            self.store.record_verdict(self.aid, "pre", "auditor", "stop", bad)
+
+    def test_one_grouped_issue_per_cause_and_area_adds_occurrences(self):
+        first = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "docs", "no template"
+        )
+        self.assertEqual(first["action"], "submit")
+        self.assertEqual(first["labels"], ["audit-feedback"])
+        self.assertEqual(audit.FEEDBACK_LABEL, "audit-feedback")
+        request = first["issue_request"]
+        self.assertEqual(request["action"], "submit")
+        self.assertEqual(request["kind"], "improvement")
+        self.assertEqual(request["feature"], "docs")
+        allowed = {"action", "kind", "feature", "title", "symptom", "evidence",
+                   "proposed_change", "benefit", "awkward", "cost", "error_signature",
+                   "confirm_new", "add_to", "entry", "note", "body"}
+        self.assertTrue(set(request) <= allowed)
+        item = first["feedback"]
+        self.assertEqual(item["occurrences"], 1)
+        self.assertIsNone(item["issue_entry"])
+        linked = self.store.link_feedback(item["id"], 42)
+        self.assertEqual(linked["issue_entry"], 42)
+        self.assertEqual(linked["status"], "filed")
+        second = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "docs", "still missing"
+        )
+        self.assertEqual(second["action"], "occurrence")
+        self.assertEqual(second["issue_request"]["entry"], 42)
+        self.assertIn("still missing", second["issue_request"]["note"])
+        self.assertEqual(second["feedback"]["occurrences"], 2)
+        self.assertEqual(len(self.store.feedback()), 1)
+        other_area = self.store.record_audit_feedback(
+            self.aid, "guide", "missing guidance", "web/chat", ""
+        )
+        self.assertEqual(other_area["action"], "submit")
+        other_cause = self.store.record_audit_feedback(
+            self.aid, "guide", "model limitation", "docs", ""
+        )
+        self.assertEqual(other_cause["action"], "submit")
+        self.assertEqual(len(self.store.feedback()), 3)
+        self.assertEqual(len(self.store.feedback_occurrences(item["id"])), 2)
+
+    def test_feedback_validates_cause_criterion_and_area(self):
+        with self.assertRaisesRegex(audit.AuditError, "feedback cause must be one of"):
+            self.store.record_audit_feedback(self.aid, "guide", "bad luck", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.record_audit_feedback(self.aid, "other", "missing guidance", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "feedback area"):
+            self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "  ")
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit feedback"):
+            self.store.link_feedback("fb-nope", 1)
+        created = self.store.record_audit_feedback(self.aid, "guide", "unclear intent", "docs")
+        with self.assertRaisesRegex(audit.AuditError, "positive tracker entry"):
+            self.store.link_feedback(created["feedback"]["id"], 0)
+        self.assertEqual(self.store.feedback_item(created["feedback"]["id"])["status"], "open")
+
+    def test_accuracy_tracks_user_overrides_and_bugs_after_pass(self):
+        self.store.record_verdict(
+            self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")]
+        )
+        event = self.store.record_accuracy(
+            self.aid, "user_override", "user accepted a partly criterion", "guide"
+        )
+        self.assertEqual(event["kind"], "user_override")
+        self.store.record_accuracy(self.aid, "bug_after_pass", "regression found in production")
+        with self.assertRaisesRegex(audit.AuditError, "accuracy kind must be"):
+            self.store.record_accuracy(self.aid, "something", "note")
+        with self.assertRaisesRegex(audit.AuditError, "1-2000 characters"):
+            self.store.record_accuracy(self.aid, "bug_after_pass", " ")
+        with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
+            self.store.record_accuracy(self.aid, "user_override", "note", "other")
+        stats = self.store.accuracy_stats()
+        self.assertEqual((stats["verdicts"], stats["passes"]), (1, 1))
+        self.assertEqual((stats["user_overrides"], stats["bugs_after_pass"]), (1, 1))
+        self.assertEqual(stats["pass_accuracy"], 0.0)
+        self.assertEqual(len(self.store.accuracy(self.aid)), 2)
+
+
+class TierLogTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_tier_decisions_log_starting_tier_and_auditor_raise(self):
+        created = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/guide.md", "web/app.css"], "docs"
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "low")
+        log = self.store.tier_log(aid)
+        self.assertEqual(len(log), 1)
+        self.assertEqual(log[0]["tier"], "low")
+        self.assertEqual(log[0]["files"], ["docs/guide.md", "web/app.css"])
+        self.assertIn("documentation path", log[0]["reasons"])
+        raised = self.store.raise_tier(aid, "high", "touches audit policy")
+        self.assertEqual(raised["tier"], "high")
+        log = self.store.tier_log(aid)
+        self.assertEqual([row["tier"] for row in log], ["low", "high"])
+        self.assertIn("touches audit policy", log[1]["reasons"][0])
+        self.assertEqual(len(raised["tier_decisions"]), 2)
+        with self.assertRaisesRegex(audit.AuditError, "not lower"):
+            self.store.raise_tier(aid, "normal", "try lowering")
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit"):
+            self.store.tier_log("aud-nope")
+
+
+class SecondAuditorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def high_audit(self, task):
+        created = self.store.create_audit(
+            task, "session-1", None, ["config/access/policy.json"], task
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "high")
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Gate the change"}],
+                                   {"sections": [{"title": "Access"}]})
+        self.store.freeze_intent(aid, [{"id": "gate", "text": "Gate the change"}],
+                                 "prebuild-auditor", "raw request")
+        return aid
+
+    def test_second_role_uses_postbuild_ability_with_a_read_only_black_box_spec(self):
+        aid = self.high_audit("task-1")
+        with self.assertRaisesRegex(
+            audit.AuditError, "second auditor must use the postbuild_audit ability"
+        ):
+            self.store.register_auditor(
+                aid, "second", "agent-2", "prebuild_audit", "model-b"
+            )
+        spec = audit.auditor_spec("second", "model-b", "family-b")
+        self.assertEqual(spec["name"], "Second Auditor")
+        self.assertEqual(spec["ability"], "postbuild_audit")
+        self.assertEqual(spec["tools"], ["postbuild_audit_verdict"])
+        self.assertEqual(spec["write_tools"], [])
+        self.assertTrue(spec["read_only"])
+        self.assertIn("black-box", spec["instructions"])
+        self.assertEqual((spec["model"], spec["family"]), ("model-b", "family-b"))
+
+    def test_plan_prefers_another_model_family(self):
+        aid = self.high_audit("task-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        plan = self.store.plan_second_auditor(aid, [
+            {"model": "model-a2", "family": "family-a"},
+            {"model": "model-b", "family": "family-b"},
+        ])
+        self.assertEqual((plan["model"], plan["family"]), ("model-b", "family-b"))
+        self.assertFalse(plan["same_family"])
+        self.assertIsNone(plan["warning"])
+        self.assertEqual(self.store.snapshot(aid)["second_auditor_plan"]["id"], plan["id"])
+
+    def test_single_family_falls_back_with_a_warning(self):
+        aid = self.high_audit("task-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        plan = self.store.plan_second_auditor(aid, [
+            {"model": "model-a", "family": "family-a"},
+            {"model": "model-a2", "family": "family-a"},
+        ])
+        self.assertTrue(plan["same_family"])
+        self.assertEqual(plan["model"], "model-a2")
+        self.assertIn("only one frontier model family is connected (family-a)", plan["warning"])
+        self.assertIn("falls back to model-a2", plan["warning"])
+        self.assertEqual(self.store.second_auditor_plan(aid)["warning"], plan["warning"])
+
+    def test_plan_is_only_for_the_high_tier_and_validates_candidates(self):
+        low = self.store.create_audit("task-low", "session-1", None, ["docs/a.md"], "docs")
+        with self.assertRaisesRegex(audit.AuditError, "required only for the high tier"):
+            self.store.plan_second_auditor(low["id"], [{"model": "m", "family": "f"}])
+        aid = self.high_audit("task-1")
+        with self.assertRaisesRegex(audit.AuditError, "needs frontier model candidates"):
+            self.store.plan_second_auditor(aid, [])
+        with self.assertRaisesRegex(audit.AuditError, "needs a model family"):
+            self.store.plan_second_auditor(aid, [{"model": "m"}])
+
+    def test_high_tier_postbuild_waits_for_the_second_auditor_and_review(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        with self.assertRaisesRegex(audit.AuditError, "register the second auditor for the high tier"):
+            self.store.start_postbuild(aid)
+        self.assertEqual(self.store.snapshot(aid)["state"], "deployed")
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        passed = self.store.record_verdict(
+            aid, "post", "postbuild-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(passed["audit"]["state"], "second_review")
+        self.assertEqual(passed["audit"]["postbuild_verdict"], "pass")
+        self.assertIsNone(passed["audit"]["second_verdict"])
+        done = self.store.record_verdict(
+            aid, "second", "second-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(done["audit"]["state"], "complete")
+        self.assertEqual(done["audit"]["second_verdict"], "pass")
+
+    def test_second_verdict_needs_second_review_and_revise_returns_to_revising(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        with self.assertRaisesRegex(audit.AuditError, "second auditor verdict is valid only after"):
+            self.store.record_verdict(
+                aid, "second", "second-auditor", "pass", [finding("gate")]
+            )
+        self.store.record_verdict(aid, "post", "postbuild-auditor", "pass", [finding("gate")])
+        revised = self.store.record_verdict(
+            aid, "second", "second-auditor", "revise", [finding("gate", "not met", "Fix the gate")]
+        )
+        self.assertEqual(revised["audit"]["state"], "revising")
+        self.assertEqual(revised["audit"]["second_verdict"], "revise")
+        with self.assertRaisesRegex(audit.AuditError, "stage must be pre, post or second"):
+            self.store.record_verdict(
+                aid, "third", "second-auditor", "pass", [finding("gate")]
+            )
+
+    def test_second_timeout_holds_the_high_tier(self):
+        aid = self.high_audit("task-1")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
+        self.store.register_auditor(
+            aid, "second", "agent-2", "postbuild_audit", "model-b", "family-b"
+        )
+        self.store.start_postbuild(aid)
+        self.store.record_verdict(aid, "post", "postbuild-auditor", "pass", [finding("gate")])
+        result = self.store.record_timeout(aid, "second", "second-auditor")
+        self.assertEqual(result["audit"]["state"], "awaiting_user")
+        self.assertEqual(result["audit"]["second_verdict"], "ask")
+
+    def test_normal_tier_postbuild_pass_completes_without_a_second_auditor(self):
+        created = self.store.create_audit(
+            "task-normal", "session-1", None, ["build-service/audit.py"], "code"
+        )
+        aid = created["id"]
+        self.assertEqual(created["tier"], "normal")
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Gate the change"}],
+                                   {"sections": []})
+        self.store.freeze_intent(aid, [{"id": "gate", "text": "Gate the change"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(aid)
+        self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
+        self.store.mark_deployed(aid, "job-1")
+        self.store.register_auditor(
+            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+        )
+        self.store.submit_evidence(aid, "gate", "Verified", None)
+        self.store.start_postbuild(aid)
+        result = self.store.record_verdict(
+            aid, "post", "postbuild-auditor", "pass", [finding("gate")]
+        )
+        self.assertEqual(result["audit"]["state"], "complete")
+
+
+class ShadowControlTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit(
+            "task-1", "session-1", None, ["docs/a.md"], "docs change"
+        )["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_path_rules_flag_high_tier_paths_and_agree_with_a_flagged_auditor(self):
+        result = self.store.record_shadow(
+            self.aid,
+            {"paths": ["config/access/policy.json"], "diff_text": "", "diff_lines": 10,
+             "coverage": 0.9},
+            "revise",
+        )
+        by_control = {item["control"]: item for item in result["controls"]}
+        self.assertEqual(set(by_control), set(audit.SHADOW_CONTROLS))
+        self.assertTrue(by_control["path_rules"]["triggered"])
+        self.assertTrue(by_control["path_rules"]["agreed"])
+        self.assertFalse(by_control["coverage_gate"]["triggered"])
+        self.assertEqual(result["total"], 4)
+        self.assertEqual(result["agreed"], 1)
+
+    def test_permission_detectors_flag_permission_code_in_the_diff(self):
+        result = self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "+ if user.is_admin and can_manage(x):",
+             "diff_lines": 20, "coverage": 0.8},
+            "pass",
+        )
+        by_control = {item["control"]: item for item in result["controls"]}
+        self.assertTrue(by_control["permission_detectors"]["triggered"])
+        self.assertIn("is_admin", by_control["permission_detectors"]["detail"])
+        self.assertFalse(by_control["permission_detectors"]["agreed"])
+        self.assertFalse(by_control["path_rules"]["triggered"])
+        self.assertTrue(by_control["path_rules"]["agreed"])
+
+    def test_coverage_and_diff_size_limits_flag_low_or_missing_values(self):
+        low = self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "", "diff_lines": 401, "coverage": 0.2},
+            "revise",
+        )
+        by_control = {item["control"]: item for item in low["controls"]}
+        self.assertTrue(by_control["coverage_gate"]["triggered"])
+        self.assertIn("0.2", by_control["coverage_gate"]["detail"])
+        self.assertTrue(by_control["diff_size_limit"]["triggered"])
+        self.assertIn("401", by_control["diff_size_limit"]["detail"])
+        self.assertTrue(by_control["coverage_gate"]["agreed"])
+        self.assertTrue(by_control["diff_size_limit"]["agreed"])
+        missing = self.store.record_shadow(self.aid, {"paths": ["docs/a.md"]}, "pass")
+        by_control = {item["control"]: item for item in missing["controls"]}
+        self.assertTrue(by_control["coverage_gate"]["triggered"])
+        self.assertEqual(by_control["coverage_gate"]["detail"], "no coverage reported")
+        self.assertTrue(by_control["diff_size_limit"]["triggered"])
+        self.assertEqual(by_control["diff_size_limit"]["detail"], "no diff size reported")
+        self.assertFalse(by_control["coverage_gate"]["agreed"])
+
+    def test_shadow_records_do_not_change_the_audit_state_or_gate(self):
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],
+                                   {"sections": [{"title": "Guide"}]})
+        self.store.freeze_intent(self.aid, [{"id": "guide", "text": "Write the guide"}],
+                                 "prebuild-auditor", "raw request")
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass", [finding("guide")])
+        before = self.store.snapshot(self.aid)
+        self.store.record_shadow(
+            self.aid,
+            {"paths": ["docs/a.md"], "diff_text": "", "diff_lines": 900, "coverage": 0.1},
+            "pass",
+        )
+        after = self.store.snapshot(self.aid)
+        self.assertEqual(after["state"], before["state"])
+        self.assertTrue(self.store.deployment_allowed(self.aid))
+        self.store.before_deploy(self.aid)
+        self.assertEqual(len(after["shadow_controls"]), 4)
+        self.assertFalse(all(item["agreed"] for item in after["shadow_controls"]))
+
+    def test_shadow_validates_verdict_change_and_inputs(self):
+        with self.assertRaisesRegex(audit.AuditError, "unknown audit"):
+            self.store.record_shadow("aud-nope", {"paths": ["docs/a.md"]}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "auditor verdict must be pass"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"]}, "maybe")
+        with self.assertRaisesRegex(audit.AuditError, "shadow change must be an object"):
+            self.store.record_shadow(self.aid, "text", "pass")
+        with self.assertRaisesRegex(audit.AuditError, "diff_lines must be a non-negative integer"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"], "diff_lines": -1}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "coverage must be between 0 and 1"):
+            self.store.record_shadow(self.aid, {"paths": ["docs/a.md"], "coverage": 1.2}, "pass")
+        with self.assertRaisesRegex(audit.AuditError, "change paths must be a list"):
+            self.store.record_shadow(self.aid, {"paths": "docs/a.md"}, "pass")
+        self.assertEqual(self.store.shadow_controls(self.aid), [])
+
+
+class RequestSelectionTests(unittest.TestCase):
+    """The audit judges the requests the task list cites, not just the newest message."""
+
+    RAW = [{"role": "user", "text": "Hide subagent sessions?", "label": "u4"},
+           {"role": "user", "text": "it should be hidden", "label": "u5"},
+           {"role": "user", "text": "why is it still showing?", "label": "u6"}]
+    TASKS = {"sections": [
+        {"id": "s0", "title": "Old", "status": "done", "requests": ["u4"], "steps": []},
+        {"id": "s1", "title": "Hide child sessions", "status": "open", "requests": [],
+         "steps": [{"id": "s1.5", "status": "in_progress", "requests": ["u5"]},
+                   {"id": "s1.6", "status": "cancelled", "requests": ["u6"]}]}]}
+
+    def test_requests_cited_by_the_open_sections_steps_are_judged(self):
+        cited, labels, others, source = audit.select_requests(self.RAW, [], self.TASKS, None)
+        self.assertEqual([m["text"] for m in cited], ["it should be hidden"])
+        self.assertEqual((labels, source), (["u5"], "task_list"))
+        self.assertEqual([m["label"] for m in others], ["u4", "u6"])
+
+    def test_finish_citations_win_and_nothing_cited_falls_back_to_the_newest_only(self):
+        self.assertEqual(audit.select_requests(self.RAW, ["u4"], self.TASKS, None)[3], "finish")
+        cited, labels, _, source = audit.select_requests(self.RAW, [], {"sections": []}, None)
+        self.assertEqual(([m["label"] for m in cited], labels, source), (["u6"], [], "newest"))
+
+    def test_the_source_is_recorded_and_named_to_the_auditor(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = audit.AuditStore(Path(root) / "audit.db")
+            aid = store.create_audit("t", "chat", None, ["docs/a.md"], "t")["id"]
+            store.snapshot_intent(aid, self.RAW[-1:], {}, [], "", [], "newest")
+            self.assertEqual(store.intent_record(aid)["request_source"], "newest")
+            message = audit.auditor_message("prebuild", store.snapshot(aid), self.RAW[-1:],
+                                            [{"id": "request-u6", "text": "x"}], request_source="newest")
+            self.assertIn("only the user's newest message was used", message)
+            store.close()
+
+
+class AskCardTests(unittest.TestCase):
+    """Ask cards carry the auditor's own question, and later user messages re-judge them."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "chat-1", None, ["src/a.rs"], "code")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Hide child sessions", "at": 1}], {})
+        self.store.freeze_intent(self.aid, [{"id": "hide", "text": "Hide child sessions"}], "broker", "raw")
+        self.store.start_build(self.aid)
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def ask(self, **extra):
+        item = {"criterion": "hide", "verdict": "unclear", "evidence": "word " * 80,
+                "required_change": "", "user_input_needed": True, **extra}
+        return self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "ask", [item])
+
+    def cards(self):
+        return self.store.open_cards()
+
+    def test_the_auditors_question_and_choices_make_the_card(self):
+        self.ask(question="Your messages asked to hide child sessions. The change also renames them. Did you want that?",
+                 choices=["Yes, keep the rename", "No, remove the rename"])
+        card = self.cards()[0]
+        self.assertTrue(card["question"].startswith("Your messages asked"))
+        self.assertEqual(card["choices"], ["Yes, keep the rename", "No, remove the rename", "Something else…"])
+
+    def test_without_a_question_the_generic_card_never_ends_mid_word(self):
+        self.ask()
+        question = self.cards()[0]["question"]
+        self.assertLessEqual(len(question), 200)
+        self.assertTrue(question.endswith("word…"), question)
+
+    def test_a_question_needs_two_or_three_short_choices(self):
+        with self.assertRaisesRegex(audit.AuditError, "2-3 choices"):
+            self.ask(question="Keep it?", choices=["Yes"])
+
+    def test_a_later_message_is_kept_apart_and_re_runs_the_auditor_whose_new_verdict_closes_the_card(self):
+        self.ask(question="Keep the rename?", choices=["Yes", "No"])
+        later = time.time() + 5
+        result = self.store.add_later_messages(self.aid, [
+            {"role": "user", "text": "Hide child sessions", "at": 1},
+            {"role": "user", "text": "ok proceed building it as hiding children sessions", "at": later}])
+        self.assertEqual([m["text"] for m in result["added"]], ["ok proceed building it as hiding children sessions"])
+        self.assertEqual(result["rejudge"], "prebuild")
+        # A repeat send adds nothing; the frozen intent is unchanged.
+        self.assertEqual(self.store.add_later_messages(self.aid, [{"text": "ok proceed building it as hiding "
+                                                                  "children sessions", "at": later}])["added"], [])
+        record = self.store.intent_record(self.aid)
+        self.assertEqual([m["text"] for m in record["raw_messages"]], ["Hide child sessions"])
+        message = audit.auditor_message("prebuild", self.store.snapshot(self.aid), record["raw_messages"],
+                                        [{"id": "hide", "text": "Hide child sessions"}],
+                                        later_messages=record["later_messages"])
+        self.assertIn("## Later user messages", message)
+        self.assertIn("ok proceed building it as hiding children sessions", message)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass",
+                                  [{"criterion": "hide", "verdict": "met", "evidence": "user confirmed",
+                                    "required_change": "", "user_input_needed": False}])
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_a_later_message_without_an_open_ask_is_kept_but_runs_nothing(self):
+        result = self.store.add_later_messages(self.aid, [{"text": "also add a toggle", "at": time.time() + 5}])
+        self.assertEqual((len(result["added"]), result["rejudge"]), (1, None))
+
+    def test_a_card_answer_goes_back_to_the_auditor_as_a_later_message(self):
+        self.ask(question="Keep the rename?", choices=["Yes, keep it", "No, remove it"])
+        answered = self.store.answer_card(self.cards()[0]["id"], {"choice": "No, remove it", "text": "only hide"}, "u")
+        self.assertEqual(answered["rejudge"], "prebuild")
+        later = self.store.intent_record(self.aid)["later_messages"]
+        self.assertIn("No, remove it. only hide", later[-1]["text"])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "awaiting_user")
+
+    def test_proceed_on_a_generic_ask_card_still_proceeds(self):
+        self.ask()
+        self.store.answer_card(self.cards()[0]["id"], {"choice": "Proceed on best guess"}, "u")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_round_limit_card_asks_plainly(self):
+        item = {"criterion": "hide", "verdict": "not met", "evidence": "still shown",
+                "required_change": "hide them", "user_input_needed": False}
+        for _ in range(audit.MAX_FIX_ROUNDS + 1):
+            self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", [item])
+        question = self.cards()[0]["question"]
+        self.assertIn("still finds it unmet. Continue anyway, or stop this change?", question)
+
+
+if __name__ == "__main__":
+    unittest.main()

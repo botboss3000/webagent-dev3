@@ -1,5 +1,6 @@
 """Frozen task contexts and versioned development release mounts."""
 import concurrent.futures
+import difflib
 import fnmatch
 import io
 import hashlib
@@ -555,7 +556,29 @@ def conflict_row(name, base, task, live):
         kind = "modified"
     return {"path": name.removeprefix("v3/"), "kind": kind,
             "base_sha256": digest(base), "task_sha256": digest(task),
-            "live_sha256": digest(live)}
+            "live_sha256": digest(live), "base_lines": conflict_lines(base, task, live)}
+
+
+def conflict_lines(base, task, live):
+    """Name the base line ranges both the task and live source changed, so the agent can fix only those."""
+    if base is None or task is None or live is None:
+        return []
+    try:
+        old, mine, theirs = (value[1].decode("utf-8").splitlines() for value in (base, task, live))
+    except UnicodeDecodeError:
+        return []
+    def edits(other):
+        matcher = difflib.SequenceMatcher(None, old, other, autojunk=False)
+        return [(i1, i2) for tag, i1, i2, _, _ in matcher.get_opcodes() if tag != "equal"]
+    found = []
+    for a1, a2 in edits(mine):
+        for b1, b2 in edits(theirs):
+            if a1 <= b2 and b1 <= a2:
+                start = min(a1, b1) + 1
+                label = f"{start}-{max(a2, b2, start)}"
+                if label not in found:
+                    found.append(label)
+    return found[:10]
 
 
 MAX_MERGE_BYTES = 4 * 1024 * 1024
@@ -584,8 +607,14 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
-def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True):
+def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True, checkout=None):
+    """Merge a task onto live source; `checkout` (the checkout's bytes) is the live side of live files.
+
+    The release snapshot keeps stale bytes for live files the app saves in place, so without
+    `checkout` a live file takes the task's bytes; with it, a live file is three-way merged like
+    any other file and overlapping lines are a SourceConflict."""
     (base,base_inspection),(task,task_inspection),(live,_) = (_parsed_once(value,validate)for value in (base_blob,task_blob,live_blob))
+    current = _parsed_once(checkout,validate)[0] if checkout is not None else None
     # Same attested identity without holding private inspection bodies in memory.
     if base_inspection!=task_inspection:raise ValueError("read-only inspection snapshot changed")
     changed = [name for name in sorted(set(base) | set(task))
@@ -604,14 +633,18 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
     merged = {name: value for name, value in live.items() if not retired(name)}
     conflicts = []
     for name in changed:
-        if name not in held and live.get(name) not in (base.get(name), task.get(name)):
+        if name == "v3/docs/index.md" and live.get(name) not in (base.get(name), task.get(name)):
+            # The docs index is never merged: keep live and let the broker regenerate it.
+            continue
+        other = live.get(name) if name not in held else current.get(name) if current is not None else task.get(name)
+        if other not in (base.get(name), task.get(name)):
             # Both sides changed the file: keep both when their lines do not overlap.
-            joined = merge_lines(base.get(name), task.get(name), live.get(name)) if merge else None
+            joined = merge_lines(base.get(name), task.get(name), other) if merge else None
             if joined is not None:
                 merged[name] = joined
                 continue
             # Report every conflict in one reply so one decision can name the whole set.
-            conflicts.append(conflict_row(name, base.get(name), task.get(name), live.get(name)))
+            conflicts.append(conflict_row(name, base.get(name), task.get(name), other))
             continue
         if name in task:
             merged[name] = task[name]
@@ -742,6 +775,35 @@ def make_source_parents(root, path):
         parent.chmod(0o2775)
 
 
+# The release-generated docs index: never drift, never a promotion conflict.
+DOCS_INDEX = "v3/docs/index.md"
+
+
+# Merge two line-based edits of the same base text; None when they touch the same lines differently.
+def merge3(base, ours, theirs):
+    if ours == theirs or theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    if base is None or ours is None or theirs is None:
+        return None
+    import difflib
+    lines = base.splitlines(keepends=True)
+    def hunks(other):
+        other = other.splitlines(keepends=True)
+        return [(i1, i2, b"".join(other[j1:j2])) for tag, i1, i2, j1, j2 in
+                difflib.SequenceMatcher(None, lines, other, autojunk=False).get_opcodes() if tag != "equal"]
+    first = hunks(ours)
+    merged, pos, last_start = [], 0, None
+    for i1, i2, text in sorted(first + [h for h in hunks(theirs) if h not in first]):
+        if i1 < pos or (i1 == pos and last_start == pos):
+            return None
+        merged.append(b"".join(lines[pos:i1]) + text)
+        pos, last_start = i2, i1
+    merged.append(b"".join(lines[pos:]))
+    return b"".join(merged)
+
+
 def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None):
     """Copy a healthy release's changed files into the shared source checkout.
 
@@ -778,7 +840,17 @@ def promote_checkout(root, before_blob, after_blob, changed, validate, standalon
         source = base if base is not None and is_live(name, patterns) else before
         before_body = source[name][1] if name in source else None
         after_body = after[name][1] if name in after else None
-        if current_body not in (before_body, after_body):
+        if name == DOCS_INDEX:
+            # The broker regenerates the index for every release; a checkout copy is never kept.
+            pass
+        elif current_body not in (before_body, after_body):
+            merged = merge3(before_body, current_body, after_body)
+            if merged is not None and target is not None:
+                # The release already holds (or cleanly merges with) the checkout's own change.
+                target = (target[0], merged)
+                if current != target:
+                    actions.append((path, target))
+                continue
             if skipped is None:
                 raise ValueError("checkout changed during release: " + name)
             skipped.append(name)
@@ -1002,7 +1074,7 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         # edited in place by design, so they are never drift.
         return {name: (mode & 0o100, body)
                 for name, (mode, body) in files.items()
-                if name.startswith("v3/") and not name.startswith("v3/data/")
+                if name.startswith("v3/") and not name.startswith("v3/data/") and name != DOCS_INDEX
                 and (not is_live(name, patterns) or name in held)}
     live, checkout, candidate = (source(live_entries), source(entries(checkout_blob, validate)),
                                  source(entries(candidate_blob, validate)))
@@ -1022,15 +1094,26 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         previous, current, target = live.get(name), checkout.get(name), candidate.get(name)
         if current == previous:
             continue
+        # Judged on content: the draft already holding the checkout's text, or merging
+        # cleanly with it (base, checkout, draft), needs no decision.
+        body = lambda value: value[1] if value is not None else None
+        clean = current == target or (current is not None and target is not None
+            and merge3(body(previous), body(current), body(target)) is not None)
         rows.append({"path": name.removeprefix("v3/"),
             "kind": "missing" if current is None else "checkout_only" if previous is None else "modified",
             "affected_by_build": name in changed,
-            "promotion_conflict": name in changed and current not in (previous, target),
+            "promotion_conflict": name in changed and not clean,
+            "merges_cleanly": clean,
             "matches_candidate": current == target})
-    digest = hashlib.sha256(json.dumps([fingerprint(live), fingerprint(checkout),
-        fingerprint(candidate), sorted(changed)], separators=(",", ":")).encode()).hexdigest()
+    # The digest covers only the files that need a decision and their bytes, so a proceed
+    # with it stays valid while unrelated files (or the regenerated index) change.
+    deciding = [row for row in rows if row["promotion_conflict"]]
+    digest = hashlib.sha256(json.dumps([[row["path"],
+        hashlib.sha256(body(checkout.get("v3/" + row["path"])) or b"").hexdigest(),
+        hashlib.sha256(body(candidate.get("v3/" + row["path"])) or b"").hexdigest()] for row in deciding],
+        separators=(",", ":")).encode()).hexdigest()
     return {"status": "drift" if rows else "synchronized", "digest": digest,
-        "total": len(rows), "affected": sum(row["affected_by_build"] for row in rows),
+        "total": len(rows), "affected": len(deciding),
         "promotion_conflicts": sum(row["promotion_conflict"] for row in rows),
         "files": rows[offset:offset+40], "offset": offset,
         "next_offset": offset+40 if len(rows)>offset+40 else None,

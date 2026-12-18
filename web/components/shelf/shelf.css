@@ -1,0 +1,80 @@
+/* Shared slide-in shelf and its dimmed backdrop. The panel hides past its edge with a
+   transform and slides to rest when .is-open is added; the backdrop fades with it. Left and
+   right are implemented now: a top or bottom side adds its own inset and translate variable
+   here, leaving callers unchanged. */
+.shelf {
+  position: fixed;
+  z-index: var(--z-drawer, 41);
+  --shelf-x: 0;
+  --shelf-y: 0;
+  transform: translate(var(--shelf-x), var(--shelf-y));
+  transition: transform 0.2s ease-out;
+}
+
+.shelf[data-shelf-side="left"] {
+  inset: 0 auto 0 0;
+  --shelf-x: -100%;
+}
+
+.shelf[data-shelf-side="right"] {
+  inset: 0 0 0 auto;
+  --shelf-x: 100%;
+}
+
+.shelf.is-open {
+  --shelf-x: 0;
+  --shelf-y: 0;
+  transform: none;
+}
+
+/* A closing shelf slides out while its backdrop fades; neither takes taps meanwhile. */
+.shelf.is-closing {
+  pointer-events: none;
+}
+
+.shelf-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer-backdrop, 40);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-out;
+}
+
+.shelf-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.shelf-backdrop.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Inside a container (the card on stage): it covers only that box, and the box clips it, so
+   the slide and the box's rounded corners frame it. */
+.shelf.is-contained,
+.shelf-backdrop.is-contained {
+  position: absolute;
+}
+
+:has(> .shelf.is-contained) {
+  overflow: clip;
+}
+
+/* Kept on its own layer for its whole life: inside a rounded, clipped card a layer dropped as
+   the slide ends is redrawn against the card's corners, which jolts the shelf on phones. */
+.shelf.is-contained {
+  will-change: transform;
+}
+
+.shelf-backdrop.is-contained {
+  will-change: opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf,
+  .shelf-backdrop {
+    transition: none;
+  }
+}

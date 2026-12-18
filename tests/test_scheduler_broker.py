@@ -254,6 +254,15 @@ class SchedulerBrokerTests(unittest.TestCase):
         item=self.begin(label);self.write(item,"README.md","edited\n");self.publish(item)
         self.broker.jobs[item["job_id"]]["finished_at"]=self.broker.scheduler.store.clock()
         return item
+    def test_a_promoted_release_with_a_complete_closeout_frees_its_claims_at_once(self):
+        """No action could free a completed promoted task's claims, so settle releases them and records why."""
+        item=self.begin("promoted-complete-closeout-task");self.write(item,"README.md","edited\n");self.publish(item)
+        self.broker.jobs[item["job_id"]]["rebuild_closeout"]={"status":"complete"}
+        self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.broker.scheduler.settle()
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+        self.assertEqual(item["claims_freed"]["by"],"broker")
+        self.assertIn("closeout is complete",item["claims_freed"]["reason"])
     def test_a_promoted_release_with_no_closeout_frees_its_claims_once_orphaned(self):
         """Nothing can retry a closeout that never ran, so an orphaned promoted task's claims are freed by the broker."""
         item=self.promoted_without_closeout("promoted-no-closeout-task");scheduler=self.broker.scheduler;store=scheduler.store
@@ -546,24 +555,33 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.broker.scheduler.failed_release=lambda work:False
         with self.assertRaisesRegex(ValueError,"start with action=begin"):self.call("file_write",dict(args,request_id="after-closed-write"))
 
+    def test_a_write_with_no_current_binding_names_a_failed_release_and_its_reopen(self):
+        """The no-current-work refusal points at the caller's latest failed release instead of begin/sandbox."""
+        item=self.begin("failed-unbound-task");item["status"]="closed"
+        self.broker.scheduler.failed_release=lambda work:work["task_id"]=="failed-unbound-task"
+        try:
+            with self.assertRaisesRegex(ValueError,"No current broker work, but task failed-unbound-task's last release failed: .*action=reopen.*broker_id=failed-unbound-task"):
+                self.call("file_write",{"path":"README.md","content":"after\n","request_id":"unbound-failed-write"})
+        finally:
+            self.broker.scheduler.failed_release=lambda work:False
     def test_current_state_allows_owned_scope_expansion(self):
         """Creation receipts must not reset ownership to revision zero."""
         item=self.begin("current-state-task");self.write(item,"README.md","first\n")
-        self.write(item,"docs/scheduler.md","second\n")
+        self.write(item,"tools/scheduler.txt","second\n")
         current=self.broker.scheduler.ensure(item,self.trusted,self.workspace)
-        self.assertEqual(current["generation"],2);self.assertIn("path:docs/scheduler.md",current["scopes"])
+        self.assertEqual(current["generation"],2);self.assertIn("path:tools/scheduler.txt",current["scopes"])
     def test_conflicting_write_has_no_source_effect(self):
         """An unrelated task cannot edit a held module before explicit completion."""
         first=self.begin("owner-first-task");second=self.begin("owner-second-task")
-        self.write(first,"README.md","first\n")
-        with self.assertRaises(fixtures.host.scheduler_module.Conflict)as rejected:self.write(second,"README.md","second\n")
+        self.write(first,"Cargo.toml","first\n")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict)as rejected:self.write(second,"Cargo.toml","second\n")
         self.assertEqual(rejected.exception.details["kind"],"ownership_conflict")
-        self.assertEqual(Path(second["workspace_path"],"README.md").read_text(),"original\n")
+        drafted=Path(second["workspace_path"],"Cargo.toml");self.assertFalse(drafted.exists()and drafted.read_text()=="second\n")
     def test_completed_build_retains_claims_until_verified_completion(self):
         """Terminal jobs do not free code; exact release acceptance and explicit completion do."""
         item=self.begin("completion-task");other=self.begin("waiting-task")
-        self.write(item,"README.md","published\n");job,commit=self.publish(item)
-        blocked,_=self.action(other["task_id"],"reserve",paths=["README.md"]);self.assertFalse(blocked["acquired"])
+        self.write(item,"Cargo.toml","held\n");self.write(item,"README.md","published\n");job,commit=self.publish(item)
+        blocked,_=self.action(other["task_id"],"reserve",paths=["Cargo.toml"]);self.assertFalse(blocked["acquired"])
         result,accept=self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=commit,acceptance=[{"check":"fixture acceptance","passed":True}])
         self.assertEqual(result["state"],"validating");self.assertEqual(self.call("build_work",accept),result)
         self.action(item["task_id"],"heartbeat")
@@ -826,18 +844,73 @@ class SchedulerBrokerTests(unittest.TestCase):
     def test_queued_task_tells_its_blocker_once_and_counts_as_waiting(self):
         """A refused edit posts one automatic note on the holder's board and shows in its waiting count."""
         _,board=self.board()
-        holder=self.begin("wait-holder");self.write(holder,"README.md","held\n")
+        holder=self.begin("wait-holder");self.write(holder,"Cargo.toml","held\n")
         waiter=self.begin("wait-waiter")
         for _ in range(2):
-            with self.assertRaises(fixtures.host.scheduler_module.Conflict)as refused:self.write(waiter,"README.md","mine\n")
+            with self.assertRaises(fixtures.host.scheduler_module.Conflict)as refused:self.write(waiter,"Cargo.toml","mine\n")
         blocker=refused.exception.details["blockers"][0]
         self.assertEqual(blocker["note_with"]["target_task_id"],holder["task_id"])
         notes=board.list({"task":holder["task_id"]})["notes"]
         self.assertEqual(len(notes),1);self.assertEqual(notes[0]["from_task"],waiter["task_id"])
-        self.assertIn("path:README.md",notes[0]["text"])
+        self.assertIn("Cargo.toml",notes[0]["text"])
         rows=self.call("build_work",{"action":"reservations","task_id":holder["task_id"]})["tasks"]
         self.assertEqual(rows[0]["waiting_behind"],1)
 
+    def test_resolved_automatic_wait_note_is_not_reposted_for_the_same_claim_set(self):
+        """Resolving the automatic queued note suppresses it until the blocker or claim set changes."""
+        _,board=self.board()
+        holder=self.begin("note-holder");self.write(holder,"Cargo.toml","held\n")
+        waiter=self.begin("note-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"Cargo.toml","mine\n")
+        notes=board.list({"task":holder["task_id"]})["notes"]
+        self.assertEqual(len(notes),1)
+        self.call("build_work",{"action":"note_remove","task_id":waiter["task_id"],"note_id":notes[0]["id"],
+                                "kind":"resolve","reason":"will wait"})
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"Cargo.toml","mine\n")
+        self.assertEqual(board.list({"task":holder["task_id"]})["notes"],[])
+        archived=board.list({"task":holder["task_id"],"archived":True})["notes"]
+        self.assertEqual(len([n for n in archived if n.get("from_task")==waiter["task_id"]]),1)
+
+    def test_releasing_claims_notifies_a_task_queued_on_them(self):
+        _,board=self.board()
+        holder=self.begin("release-holder");self.write(holder,"Cargo.toml","held\n")
+        waiter=self.begin("release-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"Cargo.toml","mine\n")
+        self.call("build_work",{"action":"suspend","task_id":holder["task_id"]})
+        notes=board.list({"task":waiter["task_id"]})["notes"]
+        self.assertTrue(any("released claims" in n["text"] for n in notes),notes)
+
+    def test_path_awareness_and_reservations_show_holders_and_hide_claimless_rows(self):
+        """Reads and begin paths name holders; reservations filter by path and hide claimless waiters."""
+        holder=self.begin("aware-holder");self.write(holder,"README.md","held\n")
+        reader=self.begin("aware-reader");self.write(reader,"docs/own.md","mine\n")
+        read=self.call("file_read",{"task_id":reader["task_id"],"path":"README.md"})
+        self.assertTrue(any(row["task"]==holder["task_id"] for row in read.get("held_by",[])),read)
+        begun=self.call("build_work",{"action":"begin","task_id":"intent-task","summary":"Intended paths",
+            "paths":["README.md"]})
+        self.assertTrue(any(row["task"]==holder["task_id"] for row in begun["holders"]["held_by"]))
+        rows=self.call("build_work",{"action":"reservations","paths":["README.md"]})["tasks"]
+        self.assertEqual([row["label"]for row in rows],["aware-holder"])
+        self.assertIn("idle_seconds",rows[0])
+        claimless=self.begin("claimless-waiting")
+        labels=[row["label"]for row in self.call("build_work",{"action":"reservations"})["tasks"]]
+        self.assertNotIn(claimless["task_id"],labels)
+    def test_unreachable_orphan_owner_releases_contested_claims(self):
+        """A delivered orphan notice with a gone chat releases contested claims and notifies the waiter."""
+        module,board=self.board()
+        holder=self.begin("orphan-holder");self.write(holder,"Cargo.toml","held\n")
+        holder["user_id"]="app-user"
+        waiter=self.begin("orphan-waiter")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.write(waiter,"Cargo.toml","mine\n")
+        store=self.broker.scheduler.store
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(holder["key"],))
+        self.broker.scheduler.housekeeping()
+        post=next(n for n in board.list({"task":holder["task_id"]})["notes"] if "lost its heartbeat" in n["text"])
+        module.handle(board,"app",{"action":"delivered","user":"admin","notes":[{"id":post["id"],"outcome":"gone"}]})
+        self.broker.scheduler.housekeeping()
+        self.assertNotIn("path:Cargo.toml",store.get(holder["key"])["scopes"])
+        self.assertEqual(holder["orphan_release"]["delivery"],"gone")
+        self.assertTrue(any("released claims" in n["text"]for n in board.list({"task":waiter["task_id"]})["notes"]))
     def test_blocker_board_notes_cross_tasks_and_archive_when_the_task_ends(self):
         """Any operator posts on any open task from their own task; the broker vouches for it, and the
         note is archived when that task ends."""
@@ -856,8 +929,9 @@ class SchedulerBrokerTests(unittest.TestCase):
         # Another task's board is read on purpose with target_task_id (the in-app tool names its own task).
         other=self.call("build_work",{"action":"notes","task_id":"board-author","target_task_id":"board-target"})
         self.assertEqual((other["task_id"],len(other["notes"])),("board-target",3))
+        target["provenance"]={"origin":"operator","session_name":"Finished chat"}
         target["status"]="abandoned";self.broker.scheduler.housekeeping()
-        with self.assertRaisesRegex(ValueError,"has finished"):
+        with self.assertRaisesRegex(ValueError,"has finished.*Finished chat"):
             self.call("build_work",{"action":"note","task_id":"board-author","target_task_id":"board-target","reason":"late"})
         self.assertEqual(self.broker.scheduler.board.notes("board-target")["notes"],[])
         archived=self.call("build_work",{"action":"notes","task_id":"board-target","archived":True})["notes"]
@@ -937,8 +1011,8 @@ class SchedulerBrokerTests(unittest.TestCase):
         for item in (holder,fix):item["summary"]="Folder move [origin=claude-code; session=UI shared]"
         store=self.broker.scheduler.store
         with store.transaction()as db:
-            db.execute("UPDATE tasks SET state='owned',scopes=? WHERE id=?",(json.dumps(["module:broker"]),mine["key"]))
-            db.execute("UPDATE tasks SET state='waiting',requested=? WHERE id=?",(json.dumps(["module:broker","path:build-service/host.py"]),fix["key"]))
+            db.execute("UPDATE tasks SET state='owned',scopes=? WHERE id=?",(json.dumps(["module:workspace"]),mine["key"]))
+            db.execute("UPDATE tasks SET state='waiting',requested=? WHERE id=?",(json.dumps(["module:workspace","path:Cargo.toml"]),fix["key"]))
         now=time.time()
         self.broker.jobs["held-job"]={"job_id":"held-job","task_id":"cycle-holder","status":"uncertain","phase":"checking_ui","effects_started":True,
             "created_at":now-60,"finished_at":now-30,"ownership_id":holder["key"],"operation":"build_deploy","isolated":True}
@@ -946,7 +1020,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         mine["job_id"]="mine-job"
         cycles=self.broker.wait_cycles(mine["key"])
         self.assertEqual(len(cycles),1)
-        self.assertEqual((cycles[0]["task_id"],cycles[0]["waiting_task_id"],cycles[0]["held"]),("cycle-holder","cycle-fix",["module:broker"]))
+        self.assertEqual((cycles[0]["task_id"],cycles[0]["waiting_task_id"],cycles[0]["held"]),("cycle-holder","cycle-fix",["module:workspace"]))
         self.assertIn('queued behind cycle-holder (session "UI shared"), its uncertain release',cycles[0]["text"])
         self.assertEqual(self.broker.wait_cycles(holder["key"]),[])  # only a queued job can be in this cycle
         self.board()
@@ -1026,6 +1100,7 @@ class QueueHoldTests(unittest.TestCase):
     def setUp(self):SchedulerBrokerTests.setUp(self)
     def tearDown(self):SchedulerBrokerTests.tearDown(self)
     def call(self,*args):return SchedulerBrokerTests.call(self,*args)
+    begin=SchedulerBrokerTests.begin
     def hold(self,workspace=None):
         """A build_deploy that went live and ended uncertain, plus a non-isolated queued job behind it."""
         now=time.time();uncertain={"job_id":"held-release","status":"uncertain","isolated":True,"effects_started":True,
@@ -1038,6 +1113,19 @@ class QueueHoldTests(unittest.TestCase):
         self.workspace=workspace or self.workspace
         self.trusted={"user_id":"admin-user"if administrator else"member-user","session_id":self.workspace,
             "administrator":administrator,**({"lease_until":time.time()+120,"access_fingerprint":"f"*64}if lease else{})}
+    def test_reconcile_busy_refusal_names_the_owning_task_and_session(self):
+        item=self.begin("busy-reconcile-task")
+        item["provenance"]={"origin":"operator","session_name":"Broker roadmap build"}
+        self.broker.jobs["busy-release"]={"job_id":"busy-release","ownership_id":item["key"],
+            "task_id":item["task_id"],"status":"running","operation":"build_deploy"}
+        self.broker.active="busy-release"
+        try:
+            text=str(self.broker._queue_busy_error())
+            self.assertRegex(text,"busy-reconcile-task.*Broker roadmap build")
+            self.assertIn("action=wait with that job_id",text)
+        finally:
+            self.broker.active=None
+            self.broker.jobs.pop("busy-release",None)
     def test_queued_jobs_name_the_holding_release_until_it_is_adopted(self):
         uncertain,queued=self.hold()
         self.broker._start_next()

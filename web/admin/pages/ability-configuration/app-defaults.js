@@ -627,8 +627,21 @@ export function buildAbilityDefaultsPanels(app, ability) {
       onChange: next => { if (next.trim()) value.skill_summary = next.trim(); else delete value.skill_summary; changed(); },
     });
     form.append(field('Skill summary', summary.element, 'Shown when the skill is offered on request.'));
+    const defaults = node('div', 'adf-limits');
+    for (const role of LEVELS) {
+      const current = value.default_policy && typeof value.default_policy === 'object' ? value.default_policy[role] : undefined;
+      const choice = select([['off', 'Off'], ['loaded', 'Loaded']], current === 'loaded' ? 'loaded' : 'off', ability.name + ' default availability for ' + role);
+      choice.onchange = () => {
+        if (!value.default_policy || typeof value.default_policy !== 'object' || Array.isArray(value.default_policy)) value.default_policy = {};
+        if (choice.value === 'loaded') value.default_policy[role] = 'loaded';
+        else delete value.default_policy[role];
+        changed();
+      };
+      defaults.append(field(role[0].toUpperCase() + role.slice(1) + ' default', choice));
+    }
+    form.append(field('Default availability by role', defaults, 'Used when a capability level saves no choice for this ability; Off keeps it unavailable until an owner enables it on that level.'));
     return form;
-  }, [svgPath], 'Name, description, icon, color and skill summary'));
+  }, [svgPath], 'Name, description, icon, color, default availability by role and skill summary'));
   // general_skills carries titles; selectable_skills may list the same skills by ID only.
   const skills = new Map();
   for (const entry of [...(ability.general_skills || (ability.has_skill ? [{ skill_id: 'core', title: 'Skill' }] : [])),

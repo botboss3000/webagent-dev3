@@ -151,19 +151,18 @@ fn edits_replace_several_blocks_at_once_or_none() {
         (
             json!([{"old_text":"first","new_text":"x"},{"old_text":"missing","new_text":"y"}]),
             "edits[2].old_text must match exactly once but matched 0 times; no edit was applied. \
-             Reread the file and copy old_text exactly, including whitespace",
+             Reread the file and copy old_text exactly, including whitespace. Or replace by \
+             line number instead: start_line and end_line with new_text, plus expected_sha256 \
+             from your file_read.",
         ),
         (
             json!([{"old_text":"first\nbeta","new_text":"x"},{"old_text":"beta","new_text":"y"}]),
             "edits[1].old_text and edits[2].old_text overlap; merge them into one edit",
         ),
-        (
-            json!([]),
-            "edits must list 1 to 20 {old_text,new_text} pairs",
-        ),
+        (json!([]), "edits must list 1 to 20 edits"),
         (
             json!([{"old_text":"first","new_text":"x","path":"other"}]),
-            "each edit takes only old_text and new_text",
+            "each edit takes old_text and new_text, or start_line, end_line and new_text",
         ),
     ] {
         let refused = fixture.call("file_edit", json!({"path":path,"edits":edits}));
@@ -176,7 +175,7 @@ fn edits_replace_several_blocks_at_once_or_none() {
     );
     assert_eq!(
         both["output"],
-        "file_edit takes edits or old_text/new_text, not both"
+        "file_edit takes edits or old_text/new_text (or start_line/end_line), not both"
     );
     assert_eq!(
         std::fs::read_to_string(&path).expect("file"),
@@ -856,7 +855,12 @@ fn search_treats_null_options_as_absent_and_names_a_wrong_one() {
         "file_search",
         json!({"path":path,"query":"needle","regex":"yes"}),
     );
-    assert!(refused.to_string().contains("invalid search options: regex"), "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("invalid search options: regex"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -876,14 +880,19 @@ fn cut_short_search_names_the_rest_and_the_next_call() {
     assert_eq!(found["truncated"], true, "{found}");
     // The byte cap (inside the context preview) stops it before the 200-match cap.
     assert!(
-        text.contains("Search incomplete: stopped at its output budget (200 matches or the byte cap) in "),
+        text.contains(
+            "Search incomplete: stopped at its output budget (200 matches or the byte cap) in "
+        ),
         "{found}"
     );
     assert!(
         text.contains("Not searched or only partly: ") && text.contains(&format!("{root}/c")),
         "{found}"
     );
-    assert!(text.ends_with(" next.") || text.ends_with("file_glob."), "{found}");
+    assert!(
+        text.ends_with(" next.") || text.ends_with("file_glob."),
+        "{found}"
+    );
     // A clipped long line is marked on that line and is not a cut-short search.
     let long = format!("needle {}\n", "z".repeat(5000));
     std::fs::write(fixture.workspace.join("long.txt"), long).expect("long");
@@ -894,4 +903,117 @@ fn cut_short_search_names_the_rest_and_the_next_call() {
     let text = clipped["output"].as_str().expect("text");
     assert!(text.contains("[line clipped]"), "{clipped}");
     assert!(!text.contains("Search incomplete"), "{clipped}");
+}
+
+#[test]
+fn line_range_edits_need_the_hash_that_file_read_returns() {
+    let fixture = fixture();
+    let path = fixture.path("lines.txt");
+    fixture.call(
+        "file_write",
+        json!({"path":path,"content":"alpha\nbeta\ngamma\n"}),
+    );
+    let read = fixture.call("file_read", json!({"path":path}));
+    let digest = read["sha256"].as_str().expect("read digest").to_owned();
+    assert_eq!(digest, hex::encode(Sha256::digest(b"alpha\nbeta\ngamma\n")));
+    let unhashed = fixture.call(
+        "file_edit",
+        json!({"path":path,"start_line":2,"end_line":2,"new_text":"second"}),
+    );
+    assert_eq!(
+        unhashed["output"],
+        "line edit: a line-range edit needs expected_sha256 from the file_read the line numbers \
+         came from"
+    );
+    let outside = fixture.call(
+        "file_edit",
+        json!({"path":path,"start_line":2,"end_line":4,"new_text":"x","expected_sha256":digest}),
+    );
+    assert!(outside["output"]
+        .as_str()
+        .expect("refusal")
+        .ends_with("end_line <= 3 (the file's line count)"));
+    let edited = fixture.call(
+        "file_edit",
+        json!({"path":path,"start_line":2,"end_line":2,"new_text":"second","expected_sha256":digest}),
+    );
+    assert_eq!(edited["status"], "success", "{edited}");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("file"),
+        "alpha\nsecond\ngamma\n"
+    );
+    let digest = hex::encode(Sha256::digest(b"alpha\nsecond\ngamma\n"));
+    let mixed = fixture.call(
+        "file_edit",
+        json!({"path":path,"expected_sha256":digest,"edits":[
+            {"start_line":1,"end_line":1,"new_text":""},{"old_text":"gamma","new_text":"third"}]}),
+    );
+    assert_eq!(mixed["status"], "success", "{mixed}");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("file"),
+        "second\nthird\n"
+    );
+}
+
+#[test]
+fn over_escaped_or_reindented_old_text_matches_once_with_a_note() {
+    let fixture = fixture();
+    let path = fixture.path("escaped.rs");
+    let line = r#"    "arguments":"{\"id\":\"web\"}"}]),"#;
+    fixture.call(
+        "file_write",
+        json!({"path":path,"content":format!("fn a() {{\n{line}\n}}\n")}),
+    );
+    let over = line.trim().replace(r#"\""#, r#"\\\""#);
+    let edited = fixture.call(
+        "file_edit",
+        json!({"path":path,"old_text":over,"new_text":over.replace("web","app")}),
+    );
+    assert_eq!(edited["status"], "success", "{edited}");
+    assert!(edited["edit_notes"][0]
+        .as_str()
+        .expect("note")
+        .contains("one level of backslash escaping"));
+    assert!(std::fs::read_to_string(&path)
+        .expect("file")
+        .contains(r#"{\"id\":\"app\"}"#));
+    let loose = fixture.call(
+        "file_edit",
+        json!({"path":path,"old_text":"   fn a() {  \n","new_text":"fn b() {"}),
+    );
+    assert_eq!(loose["status"], "success", "{loose}");
+    assert!(loose["edit_notes"][0]
+        .as_str()
+        .expect("note")
+        .contains("leading and trailing spaces"));
+    assert!(std::fs::read_to_string(&path)
+        .expect("file")
+        .starts_with("fn b() {\n"));
+}
+
+#[test]
+fn a_zero_match_names_the_closest_line_and_its_backslashes() {
+    let fixture = fixture();
+    let path = fixture.path("closest.rs");
+    fixture.call(
+        "file_write",
+        json!({"path":path,"content":"let a = \"x\\\\y\";\nlet b = 2;\n"}),
+    );
+    let refused = fixture.call(
+        "file_edit",
+        json!({"path":path,"old_text":"let a = \"x\\\\\\\\yz\";","new_text":"q"}),
+    );
+    let output = refused["output"].as_str().expect("refusal");
+    assert!(
+        output.contains("Closest is line 1: let a = \"x\\\\y\";."),
+        "{output}"
+    );
+    assert!(
+        output.contains("That line has 2 backslashes where your old_text has 4"),
+        "{output}"
+    );
+    assert!(
+        output.ends_with("plus expected_sha256 from your file_read."),
+        "{output}"
+    );
 }

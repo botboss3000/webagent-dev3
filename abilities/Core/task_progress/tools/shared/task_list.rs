@@ -155,26 +155,19 @@ async fn request_fold(
         )
         .await
 }
-/// Rewrite the session plan's checklist from its section's steps.
+/// Rewrite the checklist of the plan that seeded `section` from its steps.
 async fn update_plan(
     host: &dyn NativeHost,
     call: Call<'_>,
     section: &rules::Section,
 ) -> Result<()> {
-    let Some(plan) = host
-        .session_artifact(call.sid, crate::task::PLAN_ARTIFACT)
-        .await?
-    else {
-        bail!("The session has no plan");
+    let id = rules::plan_artifact_id(section);
+    let Some(plan) = host.session_artifact(call.sid, id).await? else {
+        bail!("The session has no plan {id}");
     };
     let body = rules::plan_with_checklist(&plan, section)?;
-    host.write_session_artifact(
-        call,
-        crate::task::PLAN_ARTIFACT,
-        crate::task::PLAN_ARTIFACT,
-        &body,
-    )
-    .await?;
+    host.write_session_artifact(call, crate::task::PLAN_ARTIFACT, id, &body)
+        .await?;
     Ok(())
 }
 /// Seed a user-requested section from an approved plan, built on the current list.

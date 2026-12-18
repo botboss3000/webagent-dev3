@@ -58,21 +58,30 @@ impl Plan {
     ///
     /// # Errors
     /// When the title holds control characters or exceeds its limit.
-    pub fn task_section(&self) -> Result<webagent_chat::task_list::Write> {
+    pub fn task_section(&self, plan_id: &str) -> Result<webagent_chat::task_list::Write> {
         let labels: Vec<String> = self
             .checklist
             .iter()
             .map(|step| step.label.clone())
             .collect();
         Ok(webagent_chat::task_list::plan_section(
+            plan_id,
             &short_title(&self.title, "Plan")?,
             &self.notes,
             &labels,
         ))
     }
 }
-/// Session artifact id (and kind) of a session's agreed plan.
+/// Session artifact kind of an agreed plan; each plan's id is `plan-N`.
 pub const PLAN_ARTIFACT: &str = "plan";
+/// Most numbered plans one session keeps (each is one of its 200 artifacts).
+pub const MAX_PLANS: usize = 100;
+
+/// The artifact id of the session's `n`th plan.
+#[must_use]
+pub fn plan_id(n: usize) -> String {
+    format!("{PLAN_ARTIFACT}-{n}")
+}
 pub(super) fn text(value: &str, limit: usize) -> Result<String> {
     let value = value.trim();
     if value.len() > limit

@@ -97,6 +97,12 @@ class EngineTests(unittest.TestCase):
             else:
                 self.assertIn("progress",result.exception.log);self.assertNotIn("fixture-sensitive-marker",result.exception.log)
                 self.assertIn("last test reported: runtime::slow",str(result.exception))
+    def test_command_timeout_names_the_last_unittest_test(self):
+        import test_admin_build as fixtures
+        runner=fixtures.host.Runner();runner.secrets=[]
+        argv=["python3","-u","-c","import sys,time;sys.stderr.write('test_slow (test_x.Case.test_slow) ... ');sys.stderr.flush();time.sleep(2)"]
+        with self.assertRaisesRegex(TimeoutError,"last test reported: test_x.Case.test_slow"):
+            runner.command(argv,timeout=.05)
     def test_filtered_diagnosis_passes_only_a_bounded_name_to_runtime(self):
         import uuid
         import test_admin_build as fixtures

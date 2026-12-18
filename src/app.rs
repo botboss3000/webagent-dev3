@@ -915,7 +915,7 @@ pub(crate) async fn run_process() -> Result<()> {
             .map_err(|_| anyhow!("Effective prompt validation failed"))?;
         // This reader uses mounted state/current fallback, independently of the candidate source above.
         // Validation containers have no checkout: validate the candidate's own live file.
-        let mounted_retention = crate::tool_output::Policy::read_in(&[path.clone()])
+        let mounted_retention = crate::tool_output::Policy::read_in(std::slice::from_ref(&path))
             .map_err(|_| anyhow!("Candidate retention validation failed"))?;
         println!(
             "{}",
@@ -1335,6 +1335,9 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     // The production watch reaches the root host helper over a Unix socket.
     #[cfg(unix)]
     tokio::spawn(api::host_admin::production_watch(app.clone()));
+    // The build audit watch starts the auditor chats the build broker asks for.
+    #[cfg(all(unix, feature = "administrator"))]
+    tokio::spawn(api::audit_watch::watch(app.clone()));
     tokio::spawn(api::supply_chain::watch(app.clone()));
     tokio::spawn(api::watch_memory(app.clone()));
     tokio::spawn(api::release_memory_automatically(app.stop.clone()));

@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Outbound notifications contract, including per-session callbacks
+---
+
 # Dev 3 outbound notifications — Phase 1
 
 Owner-reviewed Phase 0 contract, revised 2026-10-09. Development only.
@@ -184,3 +189,5 @@ Known limits (`crates/modules/notifications/host/callbacks.rs`):
   policy rather than parallelism.
 - A stale `sending` claim is requeued after 60 seconds, so an attempt that is merely slow
   past its timeout can be sent twice; receivers should dedupe on `X-WebAgent-Event-ID`.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

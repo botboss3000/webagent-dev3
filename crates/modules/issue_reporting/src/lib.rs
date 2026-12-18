@@ -28,6 +28,7 @@ pub const STATUSES: &[&str] = &[
     "open",
     "in_progress",
     "deferred",
+    "unverified",
     "resolved",
     "wontfix",
     "duplicate",
@@ -39,6 +40,7 @@ pub const STATUS_FILTERS: &[&str] = &[
     "open",
     "in_progress",
     "deferred",
+    "unverified",
     "resolved",
     "wontfix",
     "duplicate",
@@ -252,7 +254,7 @@ pub struct ReadArgs {
 pub struct ManageArgs {
     /// One of [`MANAGE_ACTIONS`].
     pub action: String,
-    /// `claim`, `resolve`, `set_priority`: the entry numbers to change.
+    /// `claim`, `resolve`, `set_priority`, `set_status`: the entry numbers to change.
     #[serde(default)]
     pub entries: Option<Vec<i64>>,
     /// `merge`: the duplicate entry number.
@@ -274,13 +276,15 @@ pub struct ManageArgs {
     /// `set_priority`: one of [`PRIORITIES`].
     #[serde(default)]
     pub priority: Option<String>,
-    /// `resolve`: `resolved` (default) or `wontfix`.
+    /// `resolve`: `resolved` (default), `wontfix` or `unverified`; `set_status`: one of
+    /// `open`, `in_progress`, `deferred` or `unverified`.
     #[serde(default)]
     pub status: Option<String>,
-    /// `resolve`: the resolution note stored on each entry.
+    /// `resolve` or `set_status` `unverified`: the note stored on each entry.
     #[serde(default)]
     pub note: Option<String>,
-    /// `resolve`: the commit hash or broker release id that delivered the fix.
+    /// `resolve` or `set_status` `unverified`: the commit hash or broker release id that
+    /// delivered the fix; `verify`: the commit the premise was checked against.
     #[serde(default)]
     pub commit: Option<String>,
     /// `revise`: the entry's new one-line title.
@@ -429,11 +433,13 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
         }),
         "resolve" => required_entries(entries).or_else(|| {
             match args.status.as_deref().unwrap_or("resolved").trim() {
-                "resolved" | "wontfix" => {
+                "resolved" | "wontfix" | "unverified" => {
                     bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")
                         .or_else(|| bounded(args.note.as_deref().unwrap_or(""), NOTE_LIMIT, "note"))
                 }
-                other => Some(format!("status must be resolved or wontfix, not {other}")),
+                other => Some(format!(
+                    "status must be resolved, unverified or wontfix, not {other}"
+                )),
             }
         }),
         "merge" => {
@@ -499,11 +505,17 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
         "set_status" => {
             required_entries(entries).or_else(|| match args.status.as_deref().map(str::trim) {
                 Some(status) if ["open", "in_progress", "deferred"].contains(&status) => None,
+                Some("unverified") => {
+                    bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")
+                        .or_else(|| optional_bounded(args.note.as_deref(), NOTE_LIMIT, "note"))
+                }
                 Some(other) => Some(format!(
-                    "set_status takes open, in_progress or deferred, not {other}; \
-                     resolve and merge own closed rows"
+                    "set_status takes open, in_progress, deferred or unverified, not {other}; \
+                     resolve and merge own resolved and wontfix rows"
                 )),
-                None => Some("status is required: open, in_progress or deferred".to_owned()),
+                None => {
+                    Some("status is required: open, in_progress, deferred or unverified".to_owned())
+                }
             })
         }
         "feature_rename" | "feature_merge" => bounded(
@@ -733,8 +745,8 @@ impl Issues {
         text: &str,
         signature: &str,
     ) -> Result<Vec<Value>> {
-        // Every status is searched: open rows can take an occurrence, closed rows can only
-        // be pointed at, and a report that resembles a fixed row is the most useful intake
+        // Every status is searched: open rows can take an occurrence, fixed or closed rows can
+        // only be pointed at, and a report that resembles a fixed row is the most useful intake
         // hint there is. The caller decides by the match's `status` and `matched_on`.
         let rows = sqlx::query(
             "SELECT id,title,body,detail,error_signature,kind,status FROM entries
@@ -866,7 +878,7 @@ impl Issues {
                 continue;
             }
             let status = hit["status"].as_str().unwrap_or("");
-            let kind = if matches!(status, "resolved" | "wontfix" | "duplicate") {
+            let kind = if matches!(status, "resolved" | "wontfix" | "duplicate" | "unverified") {
                 "regards"
             } else {
                 "suggested"
@@ -1219,7 +1231,9 @@ impl Issues {
         Ok(json!({"action": "claim", "claimed": claimed, "skipped": skipped}))
     }
 
-    /// Resolve the open or in-progress entries in `entries` with `status`, `commit` and `note`.
+    /// Move the open, in-progress or unverified entries in `entries` to `status`
+    /// (`resolved`, `wontfix` or `unverified`) with `commit` and `note`. An unverified fix
+    /// stays unresolved (`resolved_at` 0) until it is later resolved.
     pub async fn resolve(
         &self,
         entries: &[i64],
@@ -1228,17 +1242,18 @@ impl Issues {
         note: &str,
     ) -> Result<Value> {
         let now = unix_now();
+        let resolved_at = if status == "unverified" { 0 } else { now };
         let mut resolved = Vec::new();
         let mut skipped = Vec::new();
         for entry in entries {
             let changed = sqlx::query(
                 "UPDATE entries SET status=?,resolution_commit=?,resolution_note=?,
-                 resolved_at=?,updated_at=? WHERE id=? AND status IN ('open','in_progress')",
+                 resolved_at=?,updated_at=? WHERE id=? AND status IN ('open','in_progress','unverified')",
             )
             .bind(status)
             .bind(commit.trim())
             .bind(note.trim())
-            .bind(now)
+            .bind(resolved_at)
             .bind(now)
             .bind(entry)
             .execute(&self.pool)
@@ -1489,19 +1504,45 @@ impl Issues {
         Ok(json!({"action":"verify","commit":commit,"verified":verified,"skipped":skipped}))
     }
 
-    /// Move each entry in `entries` to a workflow `status` an administrator parks and
-    /// unparks; resolve and merge own the closed states and their fields.
+    /// Move each entry in `entries` to a workflow `status` an administrator parks,
+    /// unparks or marks as an unverified fix; resolve and merge own the closed states and
+    /// their fields. Moving to `unverified` requires `commit` and stores it with `note`
+    /// while leaving `resolved_at` unset until a later resolve confirms the fix.
     pub async fn set_status(&self, entries: &[i64], status: &str) -> Result<Value> {
+        self.set_status_with(entries, status, "", "").await
+    }
+
+    /// `set_status` carrying the commit and note needed by the `unverified` state.
+    pub async fn set_status_with(
+        &self,
+        entries: &[i64],
+        status: &str,
+        commit: &str,
+        note: &str,
+    ) -> Result<Value> {
         let now = unix_now();
         let mut moved: Vec<i64> = Vec::new();
         let mut skipped: Vec<i64> = Vec::new();
         for entry in entries {
-            let result = sqlx::query("UPDATE entries SET status=?, updated_at=? WHERE id=?")
-                .bind(status)
+            let result = if status == "unverified" {
+                sqlx::query(
+                    "UPDATE entries SET status='unverified',resolution_commit=?,resolution_note=?,
+                     resolved_at=0,updated_at=? WHERE id=? AND status IN ('open','in_progress')",
+                )
+                .bind(commit.trim())
+                .bind(note.trim())
                 .bind(now)
                 .bind(entry)
                 .execute(&self.pool)
-                .await?;
+                .await?
+            } else {
+                sqlx::query("UPDATE entries SET status=?, updated_at=? WHERE id=?")
+                    .bind(status)
+                    .bind(now)
+                    .bind(entry)
+                    .execute(&self.pool)
+                    .await?
+            };
             if result.rows_affected() > 0 {
                 moved.push(*entry);
             } else {
@@ -1649,8 +1690,13 @@ impl Issues {
                 .await
             }
             "set_status" => {
-                self.set_status(entries, args.status.as_deref().unwrap_or("open").trim())
-                    .await
+                self.set_status_with(
+                    entries,
+                    args.status.as_deref().unwrap_or("open").trim(),
+                    args.commit.as_deref().unwrap_or(""),
+                    args.note.as_deref().unwrap_or(""),
+                )
+                .await
             }
             "feature_rename" => {
                 self.feature_rename(
@@ -2787,5 +2833,179 @@ mod tests {
         .is_some());
         assert!(similarity("chat scroll jumps", "chat scroll jumps again") > MATCH_SCORE);
         assert!(similarity("chat", "settings") < MATCH_SCORE);
+    }
+
+    #[tokio::test]
+    async fn resolve_unverified_records_the_fix_without_claiming_resolution() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let missing = ManageArgs {
+            action: "resolve".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("unverified".to_owned()),
+            note: Some("Released".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&missing).is_some());
+        let args = ManageArgs {
+            action: "resolve".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("unverified".to_owned()),
+            commit: Some("10ef8fa0".to_owned()),
+            note: Some("Released, awaiting device check".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&args).is_none());
+        let moved = issues.manage(&args, "admin").await.unwrap();
+        assert_eq!(moved["status"], "unverified");
+        assert_eq!(moved["resolved"], json!([entry]));
+        let stored = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(stored["entry"]["status"], "unverified");
+        assert_eq!(stored["entry"]["resolution_commit"], "10ef8fa0");
+        assert_eq!(
+            stored["entry"]["resolution_note"],
+            "Released, awaiting device check"
+        );
+        assert_eq!(stored["entry"]["resolved_at"], 0);
+        let listed = issues
+            .search(&ReadArgs {
+                action: "search".to_owned(),
+                status: Some("unverified".to_owned()),
+                ..ReadArgs::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["entries"][0]["entry"], entry);
+        assert_eq!(
+            issues
+                .search(&ReadArgs {
+                    action: "search".to_owned(),
+                    status: Some("resolved".to_owned()),
+                    ..ReadArgs::default()
+                })
+                .await
+                .unwrap()["count"],
+            0
+        );
+        // Premise verification skips the fixed-but-unverified row.
+        let verified = issues
+            .manage(
+                &ManageArgs {
+                    action: "verify".to_owned(),
+                    entries: Some(vec![entry]),
+                    commit: Some("10ef8fa0".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified["verified"], json!([]));
+        assert_eq!(verified["skipped"], json!([entry]));
+        // Only a later resolve after confirmation sets resolved_at.
+        let confirmed = ManageArgs {
+            action: "resolve".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("resolved".to_owned()),
+            commit: Some("10ef8fa0".to_owned()),
+            note: Some("Confirmed on device".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&confirmed).is_none());
+        let done = issues.manage(&confirmed, "admin").await.unwrap();
+        assert_eq!(done["resolved"], json!([entry]));
+        let stored = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(stored["entry"]["status"], "resolved");
+        assert_eq!(stored["entry"]["resolution_note"], "Confirmed on device");
+        assert!(stored["entry"]["resolved_at"].as_i64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn set_status_unverified_records_commit_and_new_reports_link_regards() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        assert!(check_manage(&ManageArgs {
+            action: "set_status".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("unverified".to_owned()),
+            ..ManageArgs::default()
+        })
+        .is_some());
+        let args = ManageArgs {
+            action: "set_status".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("unverified".to_owned()),
+            commit: Some("abc123".to_owned()),
+            note: Some("Shipped without reproduction".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&args).is_none());
+        let moved = issues.manage(&args, "admin").await.unwrap();
+        assert_eq!(moved["moved"], json!([entry]));
+        let stored = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(stored["entry"]["status"], "unverified");
+        assert_eq!(stored["entry"]["resolution_commit"], "abc123");
+        assert_eq!(
+            stored["entry"]["resolution_note"],
+            "Shipped without reproduction"
+        );
+        assert_eq!(stored["entry"]["resolved_at"], 0);
+        // A new similar report points regards at the unverified fix, not suggested.
+        let later = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load again", "Chat scrolling"),
+                "s2",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(later["created"], true);
+        assert_eq!(later["related"][0]["entry"], entry);
+        assert_eq!(later["related"][0]["kind"], "regards");
+        // Reopening is still possible with set_status, and resolved stays with resolve.
+        let reopened = issues
+            .manage(
+                &ManageArgs {
+                    action: "set_status".to_owned(),
+                    entries: Some(vec![entry]),
+                    status: Some("open".to_owned()),
+                    ..ManageArgs::default()
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        assert_eq!(reopened["moved"], json!([entry]));
+        assert_eq!(
+            issues.get(entry).await.unwrap().unwrap()["entry"]["status"],
+            "open"
+        );
+        assert!(check_manage(&ManageArgs {
+            action: "set_status".to_owned(),
+            entries: Some(vec![entry]),
+            status: Some("resolved".to_owned()),
+            ..ManageArgs::default()
+        })
+        .is_some());
     }
 }

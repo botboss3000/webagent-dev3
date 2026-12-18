@@ -18,6 +18,10 @@ pub struct CapabilityLevel {
     pub tool_permissions: BTreeMap<String, Permission>,
     #[serde(default)]
     pub ability_exposure: BTreeMap<String, Exposure>,
+    /// Set by `CapabilityLevels::effective`: saved ability availability caps from the
+    /// levels above this one, kept apart from this level's own saved choices.
+    #[serde(skip)]
+    pub ability_ceilings: BTreeMap<String, Exposure>,
     #[serde(default)]
     pub tool_exposure: BTreeMap<String, Exposure>,
     #[serde(default)]
@@ -51,6 +55,17 @@ pub type ToolDefaults = fn(&str, &[String]) -> Option<Permission>;
 static TOOL_DEFAULTS: std::sync::OnceLock<ToolDefaults> = std::sync::OnceLock::new();
 pub fn install_tool_defaults(defaults: ToolDefaults) {
     let _ = TOOL_DEFAULTS.set(defaults);
+}
+/// Default ability availability for one ability and a level's rungs; `None` means off.
+/// The app installs it from ability manifests.
+pub type AbilityDefaults = fn(&str, &[String]) -> Option<Exposure>;
+/// Every manifest ability's default availability for a level's rungs.
+pub type AbilityDefaultMap = fn(&[String]) -> BTreeMap<String, Exposure>;
+static ABILITY_DEFAULTS: std::sync::OnceLock<AbilityDefaults> = std::sync::OnceLock::new();
+static ABILITY_DEFAULT_MAP: std::sync::OnceLock<AbilityDefaultMap> = std::sync::OnceLock::new();
+pub fn install_ability_defaults(defaults: AbilityDefaults, all: AbilityDefaultMap) {
+    let _ = ABILITY_DEFAULTS.set(defaults);
+    let _ = ABILITY_DEFAULT_MAP.set(all);
 }
 /// A level's saved permission, else the tool's default for its rungs. Tools without a
 /// definition keep the earlier Auto until they move to a tool folder.
@@ -101,11 +116,61 @@ impl CapabilityLevel {
         }
         Ok(())
     }
+    /// The rungs this level resolves its built-in role from.
+    fn rungs(&self) -> Vec<String> {
+        self.chain
+            .first()
+            .map(|(rungs, _)| rungs.clone())
+            .unwrap_or_else(|| vec![self.id.clone()])
+    }
+    /// Whether ability `id` is available at this level: its saved choice or the manifest
+    /// default for this level's role, capped by saved choices above it.
+    pub fn ability_availability(&self, id: &str) -> Exposure {
+        if id == access::BUILT_IN_ABILITY {
+            return Exposure::Loaded;
+        }
+        let rungs = self.rungs();
+        let chosen = self
+            .ability_exposure
+            .get(id)
+            .or_else(|| self.ability_exposure.get("*"))
+            .copied()
+            .or_else(|| {
+                ABILITY_DEFAULTS
+                    .get()
+                    .and_then(|defaults| defaults(id, &rungs))
+            })
+            .unwrap_or(Exposure::Off);
+        let ceiling = self
+            .ability_ceilings
+            .get(id)
+            .or_else(|| self.ability_ceilings.get("*"))
+            .copied()
+            .unwrap_or(Exposure::Loaded);
+        chosen.meet(ceiling)
+    }
     pub fn decorate_visibility(&self, visibility: &mut Value) {
+        let rungs = self.rungs();
+        let mut resolved = ABILITY_DEFAULT_MAP
+            .get()
+            .map(|defaults| defaults(&rungs))
+            .unwrap_or_default();
+        let keys: std::collections::BTreeSet<String> = resolved
+            .keys()
+            .chain(self.ability_exposure.keys())
+            .chain(self.ability_ceilings.keys())
+            .filter(|key| key.as_str() != "*")
+            .cloned()
+            .chain(std::iter::once(access::BUILT_IN_ABILITY.to_owned()))
+            .collect();
+        for id in keys {
+            resolved.insert(id.clone(), self.ability_availability(&id));
+        }
+        visibility["visibility"] = json!(resolved);
         visibility["_capability_exposure"] = json!({"visibility":self.ability_exposure,"tool_modes":self.tool_exposure,"skill_visibility":self.skill_exposure});
     }
     pub fn ability_enabled(&self, id: &str) -> bool {
-        exposure(&self.ability_exposure, id) != Exposure::Off
+        self.ability_availability(id) != Exposure::Off
     }
     pub fn tool_enabled(&self, id: &str) -> bool {
         exposure(&self.tool_exposure, id) != Exposure::Off
@@ -226,6 +291,7 @@ impl Default for CapabilityLevels {
                         ability_permissions: BTreeMap::new(),
                         tool_permissions: BTreeMap::new(),
                         ability_exposure: BTreeMap::new(),
+                        ability_ceilings: BTreeMap::new(),
                         tool_exposure: BTreeMap::new(),
                         skill_exposure: BTreeMap::new(),
                         daily_turns: None,
@@ -385,7 +451,6 @@ impl CapabilityLevels {
                 }
             }
             for (low_map, high_map) in [
-                (&lower.ability_exposure, &upper.ability_exposure),
                 (&lower.tool_exposure, &upper.tool_exposure),
                 (&lower.skill_exposure, &upper.skill_exposure),
             ] {
@@ -393,6 +458,29 @@ impl CapabilityLevels {
                     if exposure(low_map, key) > exposure(high_map, key) {
                         above("visibility of", key);
                     }
+                }
+            }
+            // Saved ability choices are explicit overrides over manifest defaults: a level
+            // with no saved choice is not out of order with a cap above it.
+            for key in lower
+                .ability_exposure
+                .keys()
+                .chain(upper.ability_exposure.keys())
+            {
+                let low = lower
+                    .ability_exposure
+                    .get(key)
+                    .or_else(|| lower.ability_exposure.get("*"))
+                    .copied()
+                    .unwrap_or(Exposure::Off);
+                let high = upper
+                    .ability_exposure
+                    .get(key)
+                    .or_else(|| upper.ability_exposure.get("*"))
+                    .copied()
+                    .unwrap_or(Exposure::Loaded);
+                if low > high {
+                    above("visibility of", key);
                 }
             }
         }
@@ -459,11 +547,6 @@ impl CapabilityLevels {
             }
             for (low_map, high_map, high_before) in [
                 (
-                    &mut lower.ability_exposure,
-                    &upper.ability_exposure,
-                    upper_before.map(|l| &l.ability_exposure),
-                ),
-                (
                     &mut lower.tool_exposure,
                     &upper.tool_exposure,
                     upper_before.map(|l| &l.tool_exposure),
@@ -482,11 +565,10 @@ impl CapabilityLevels {
                     .collect();
                 for key in keys {
                     let (high, low) = (exposure(high_map, &key), exposure(low_map, &key));
-                    let target = if low > high {
-                        high
-                    } else if high_before.map(|map| exposure(map, &key)) == Some(Exposure::Off)
-                        && high != Exposure::Off
-                        && low == Exposure::Off
+                    let target = if low > high
+                        || (high_before.map(|map| exposure(map, &key)) == Some(Exposure::Off)
+                            && high != Exposure::Off
+                            && low == Exposure::Off)
                     {
                         high
                     } else {
@@ -504,6 +586,57 @@ impl CapabilityLevels {
                     }
                     changed = true;
                 }
+            }
+            // Only explicit saved ability choices follow an upper level; an unset level
+            // keeps following the manifest default and is capped when resolved.
+            let keys: std::collections::BTreeSet<String> = upper
+                .ability_exposure
+                .keys()
+                .chain(
+                    upper_before
+                        .into_iter()
+                        .flat_map(|l| l.ability_exposure.keys()),
+                )
+                .chain(lower.ability_exposure.keys())
+                .cloned()
+                .collect();
+            for key in keys {
+                let Some(low) = lower
+                    .ability_exposure
+                    .get(&key)
+                    .or_else(|| lower.ability_exposure.get("*"))
+                    .copied()
+                else {
+                    continue;
+                };
+                let high = exposure(&upper.ability_exposure, &key);
+                let high_was = upper_before.map(|l| exposure(&l.ability_exposure, &key));
+                let target = if low > high
+                    || (high_was == Some(Exposure::Off)
+                        && high != Exposure::Off
+                        && low == Exposure::Off)
+                {
+                    high
+                } else {
+                    continue;
+                };
+                let fallback = if key == "*" {
+                    None
+                } else {
+                    lower.ability_exposure.get("*").copied()
+                }
+                .or_else(|| {
+                    ABILITY_DEFAULTS
+                        .get()
+                        .and_then(|defaults| defaults(&key, &lower_rungs))
+                })
+                .unwrap_or(Exposure::Off);
+                if target == fallback {
+                    lower.ability_exposure.remove(&key);
+                } else {
+                    lower.ability_exposure.insert(key, target);
+                }
+                changed = true;
             }
             if changed {
                 lower.revision = lower.revision.saturating_add(1);
@@ -532,6 +665,7 @@ impl CapabilityLevels {
             .position(|item| item == id)
             .ok_or_else(|| anyhow!("Capability level not found"))?;
         let mut result = self.levels[id].clone();
+        result.ability_ceilings.clear();
         result.chain = self.order[..=position]
             .iter()
             .rev()
@@ -574,7 +708,7 @@ impl CapabilityLevels {
                 &upper.tool_permissions,
                 Permission::Auto,
             );
-            meet_exposure(&mut result.ability_exposure, &upper.ability_exposure);
+            meet_exposure(&mut result.ability_ceilings, &upper.ability_exposure);
             meet_exposure(&mut result.tool_exposure, &upper.tool_exposure);
             meet_exposure(&mut result.skill_exposure, &upper.skill_exposure);
         }

@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Session-creation contract and status codes, including the optional callback
+---
+
 # Session creation and retry recovery
 
 POST /api/v3/sessions uses agent_id or shared_default when omitted. Reuse the
@@ -77,3 +82,5 @@ fixture and other conversations remain. A cleanup helper initially selected an
 Identity GET record as a session ID and stopped before modifying that record.
 cleanup-correction.json records filtering by operation; accepted-before-cleanup.json
 separates acceptance from cleanup. That correction changed no application source.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

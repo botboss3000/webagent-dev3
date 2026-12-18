@@ -172,13 +172,15 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(p.entry_id&&list.length)aliases[p.entry_id]=list;
     }
     if(Object.keys(aliases).length)cfg.aliases=aliases;else delete cfg.aliases;
-    // The table sets only the Default; the Compaction and System pickers below it keep their
-    // own slots, dropped with their model. Mode models are pruned by the server.
-    const roles=Object.fromEntries(Object.entries(cfg.roles||{}).filter(([role,a])=>role!=='standard'&&rowIds.includes(a.entry_id)));
-    const standard=role_assignments.standard;
-    if(standard){
-      if(!cfg.entry_ids.includes(standard))throw Error('Role is outside this agent roster');
-      roles.standard=cfg.roles?.standard?.entry_id===standard?cfg.roles.standard:{entry_id:standard};
+    // The table sets only the Modes and System defaults; the Compaction and System pickers below
+    // it keep their own slots, dropped with their model. Mode models are pruned by the server.
+    const DEFAULTS=['standard','system_default'];
+    const roles=Object.fromEntries(Object.entries(cfg.roles||{}).filter(([role,a])=>!DEFAULTS.includes(role)&&rowIds.includes(a.entry_id)));
+    for(const role of DEFAULTS){
+      const id=role_assignments[role];
+      if(!id)continue;
+      if(!cfg.entry_ids.includes(id))throw Error('Role is outside this agent roster');
+      roles[role]=cfg.roles?.[role]?.entry_id===id?cfg.roles[role]:{entry_id:id};
     }
     cfg.roles=roles;
     // Each model's own compaction limits (blank fields use the defaults the page shows).

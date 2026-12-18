@@ -1,45 +1,23 @@
 {
   "name": "load_skill",
-  "description": "Load a skill by ability_id, kind and skill_id from list_skills, or by tool_name for any tool in your tool list; returns the skill text.",
+  "description": "Load one skill by its plain id in `skill`, from list_skills or a tool name in your tool list; returns the skill text.",
   "parameters": {
     "type": "object",
     "properties": {
-      "ability_id": {
-        "maxLength": 64,
-        "minLength": 1,
-        "pattern": "^[a-z0-9_]+$",
-        "type": "string"
-      },
-      "expected_catalog_version": {
-        "maxLength": 64,
-        "minLength": 64,
-        "pattern": "^[a-f0-9]{64}$",
-        "type": "string"
-      },
-      "kind": {
-        "enum": [
-          "ability",
-          "tool",
-          "selectable",
-          "own"
-        ],
-        "type": "string"
-      },
-      "skill_id": {
-        "maxLength": 64,
-        "minLength": 1,
-        "pattern": "^[a-z0-9_]+$",
-        "type": "string"
-      },
-      "tool_name": {
+      "skill": {
         "maxLength": 64,
         "minLength": 1,
         "pattern": "^[a-z0-9_]+$",
         "type": "string"
       }
     },
-    "required": [],
+    "required": ["skill"],
     "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "skill": "The one id to load: a tool name from your tool list, or a skill id from list_skills. No ability, kind or version argument exists; an id that matches two skills is refused."
+    }
   },
   "core": true,
   "effect": "read",

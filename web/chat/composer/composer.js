@@ -185,8 +185,17 @@ async function applySurface(surface, profile) {
   // The radius follows one row of controls, not the stacked height: a two-row composer keeps
   // the same pill ends as a one-row one, so the shape does not change between stages.
   // Half the tallest button, not the field: the field grows with its text and must not reshape the bar.
-  const buttons = [...surface.querySelectorAll('.composer-btn')].reduce((max, el) => Math.max(max, boxHeight(el)), 0);
-  surface.style.setProperty('--composer-radius', `${spec.radius_px ?? buttons / 2}px`);
+  const buttons = [...surface.querySelectorAll('.composer-btn')].reduce((max, el) => {
+    const height = boxHeight(el);
+    return Number.isFinite(height) && height > max ? height : max;
+  }, 0);
+  // A zero or unreadable button height (hidden composer, not-yet-laid-out controls) must not
+  // collapse the pill to square corners: keep an explicit radius, or leave the CSS fallback.
+  const radiusPx = typeof spec.radius_px === 'number'
+    ? spec.radius_px
+    : (buttons > 0 ? buttons / 2 : null);
+  if (radiusPx === null) surface.style.removeProperty('--composer-radius');
+  else surface.style.setProperty('--composer-radius', `${radiusPx}px`);
   surface.style.padding = pxBox(spec.padding_px);
   // The gap between the bar and the panel's edges.
   surface.style.margin = pxBox(spec.margin_px);

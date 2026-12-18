@@ -7,6 +7,8 @@ pub mod controls;
 pub mod drift;
 pub mod icons;
 pub mod live;
+#[cfg(test)]
+mod own_skill_names_tests;
 pub mod package;
 mod ports;
 pub mod scripts;

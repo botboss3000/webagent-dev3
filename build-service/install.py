@@ -156,11 +156,14 @@ def publish(parent, name, body, mode=0o600):
             pass
 
 
-def install(tree=None):
+def install(tree=None, merged=None):
+    """Install the broker from a task tree, or from merged: lifecycle's copy of that tree with another task's uncommitted install merged in."""
     root_only()
     if tree is not None and not re.fullmatch(r"[a-f0-9]{64}",tree):
         raise ValueError("Exact isolated task tree hash required")
-    source_path = (JOBS/"coordination/trees"/tree/"v3/build-service"
+    if merged is not None and (tree is None or Path(merged).name != tree):
+        raise ValueError("A merged copy must name its task tree")
+    source_path = (Path(merged) if merged is not None else JOBS/"coordination/trees"/tree/"v3/build-service"
                    if tree is not None else SOURCE)
     source = directory(source_path)
     parent = directory(SERVICE.parent)
@@ -182,7 +185,7 @@ def install(tree=None):
         publish(service, "release.py", release, 0o644)
         publish(service, "performance.py", performance, 0o644)
         extra={}
-        for name in ("config.py","workspace.py","workspace_support.py","workspace_executor.py","executor_worker.py","lifecycle.py","reconfigure.py","deploy.py","buildctl.py","ownership.py","scheduler.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","ui_policy.py","ui_publication.py","ui-test.Dockerfile","compiler.Dockerfile","resources.py","resource_control.py","docker_retention.py","docker_guard_dispatch.py","executor.py","engine_components.py","monitoring_component.py","source_status.py","boot_host.py","board_host.py","artifact_prune.py","supply_chain_scan.py","operator_shell.py","host_helper.py","host_files.py","sidekick.py","production.py","docs_index.py","scheduler-defaults.json"):
+        for name in ("config.py","workspace.py","workspace_support.py","workspace_executor.py","executor_worker.py","lifecycle.py","reconfigure.py","deploy.py","buildctl.py","ownership.py","scheduler.py","audit.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","ui_policy.py","ui_publication.py","ui-test.Dockerfile","compiler.Dockerfile","resources.py","resource_control.py","docker_retention.py","docker_guard_dispatch.py","executor.py","engine_components.py","monitoring_component.py","source_status.py","boot_host.py","board_host.py","artifact_prune.py","supply_chain_scan.py","operator_shell.py","host_helper.py","host_files.py","sidekick.py","production.py","docs_index.py","scheduler-defaults.json"):
             body=read_regular(source,name,2*1024*1024,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
             if name.endswith(".py"):compile(body,name,"exec")
             elif name.endswith(".json"):json.loads(body)
@@ -556,6 +559,11 @@ def remove_stale_socket(directory_fd,name,owner):
     if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid!=owner:raise PermissionError("Snapshot socket replaced")
     os.unlink(name,dir_fd=directory_fd)
 
+def startup_ready_seconds(config):
+    """Seconds the supervisor waits for a starting broker to accept its probe."""
+    return config.get("scheduler", {}).get("startup_ready_seconds", 90)
+
+
 def _supervisor(service, ready):
     _COPY_STOP.clear()
     stopping = False
@@ -648,7 +656,9 @@ def _supervisor(service, ready):
         threading.Thread(target=resource_namespace["serve"],args=(resource_listener,snapshot_stopping,CONFIG),daemon=True).start()
         publish(runtime, "supervisor.pid", str(os.getpid()).encode())
         publish(runtime, "broker.pid", str(child).encode())
-        deadline = time.monotonic() + 10
+        # Wait for the starting broker to answer its socket; scheduler startup_ready_seconds (default 90).
+        ready_seconds = startup_ready_seconds(CONFIG)
+        deadline = time.monotonic() + ready_seconds
         while time.monotonic() < deadline:
             pid, _ = os.waitpid(child, os.WNOHANG)
             if pid:
@@ -667,7 +677,7 @@ def _supervisor(service, ready):
             except (OSError, TimeoutError):
                 time.sleep(.1)
         else:
-            raise RuntimeError("broker did not become ready")
+            raise RuntimeError("broker did not become ready within " + str(ready_seconds) + " seconds (scheduler startup_ready_seconds)")
         publish(runtime, "ready.json", json.dumps({"ready": True, "supervisor_pid": os.getpid(), "broker_pid": child}).encode())
         os.write(ready, b"ready\n")
         os.close(ready)

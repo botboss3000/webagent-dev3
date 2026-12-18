@@ -39,8 +39,6 @@ DEFAULTS = {"host_id": socket.gethostname(), "socket": "/home/ar/webagent-dev3/r
             "build_config": "/etc/webagent/development/build-service.json",
             "helper_unit": "webagent-host-helper.service", "helper_dir": "/usr/local/lib/webagent-host",
             "unit_dir": "/etc/systemd/system", "health_seconds": 120,
-            # broker_install drains after approval, then waits this long for running jobs to end.
-            "drain_seconds": 3600,
             # files_grant / terminal_grant: how long an administrator may use the host file service
             # (host_files.py); the approver picks the time, up to the maximum.
             "grant_default_seconds": 3600, "grant_max_seconds": 86400, "files_unit": "webagent-host-files.service",
@@ -396,17 +394,25 @@ class Helper:
                 continue
         return found
 
-    def require_idle(self):
+    def busy(self):
+        """Running jobs and production releases a broker restart would cut off; queued jobs are not busy."""
         busy = [name for name, status in self.jobs().items() if status in ("running", "needs_decision")]
-        busy += [name for name, status in self.production_releases().items() if status in ("approved", "running")]
+        return busy + [name for name, status in self.production_releases().items() if status in ("approved", "running")]
+
+    def require_idle(self):
+        busy = self.busy()
         if busy:
             raise RuntimeError("broker is busy (" + ", ".join(busy[:3]) + "); drain it and wait until idle")
 
     def broker_unit(self):
         return "webagent-build-" + self.build_config()["instance"] + ".service"
 
+    # Receipt states a job never leaves; a queued or running receipt may move on while the install runs.
+    FINISHED_RECEIPTS = ("completed", "failed", "cancelled", "stale")
+
     def broker_health(self, before):
-        """The unit is active, status answers through the installed CLI and no job receipt was lost or changed."""
+        """The unit is active, status answers through the installed CLI, no job receipt was lost and no
+        finished receipt changed. Receipts of jobs queued or running during the install may change."""
         config = self.profile["build_config"]
         deadline, problem = self.clock() + self.profile["health_seconds"], "no answer"
         while self.clock() < deadline:
@@ -416,7 +422,8 @@ class Helper:
                                  capture_output=True, text=True, timeout=60)
             if active == "active" and answer.returncode == 0:
                 after = self.jobs()
-                changed = [name for name, status in before.items() if after.get(name) != status]
+                changed = [name for name, status in before.items()
+                           if name not in after or (status in self.FINISHED_RECEIPTS and after[name] != status)]
                 if changed:
                     return {"healthy": False, "problem": "job receipts changed: " + ", ".join(changed[:5])}
                 return {"healthy": True, "unit": active, "jobs": len(after)}
@@ -447,16 +454,10 @@ class Helper:
         self.maintenance("drain", args["task_id"])
         failure = None
         try:
-            deadline = self.clock() + self.profile["drain_seconds"]
-            while True:
-                try:
-                    self.require_idle()
-                    break
-                except RuntimeError:
-                    if self.clock() >= deadline:
-                        raise
-                    time.sleep(5)
-            return self.install_drained(args, request_id, run)
+            drain = self.wait_for_running_jobs(request_id)
+            result = self.install_drained(args, request_id, run)
+            result["drain"] = drain
+            return result
         except BaseException as error:
             failure = error
             raise
@@ -471,6 +472,26 @@ class Helper:
                 # was reported as "maintenance resume failed: Connection refused").
                 raise RuntimeError(str(failure)[-600:] + "; then the resume failed too, so the broker may still be drained"
                                    " (buildctl maintenance resume --task-id " + args["task_id"] + "): " + str(error)[-200:]) from failure
+
+    def wait_for_running_jobs(self, request_id):
+        """Wait, never kill, until no job is running. Past scheduler.install_drain_seconds (default 600) it
+        keeps waiting and logs what it waits on once; returns how long it waited and for which jobs."""
+        cap = int((self.build_config().get("scheduler") or {}).get("install_drain_seconds", 600))
+        started, waited_on, past_cap = self.clock(), [], False
+        while True:
+            busy = self.busy()
+            if not busy:
+                break
+            waited_on += [name for name in busy if name not in waited_on]
+            if not past_cap and self.clock() - started >= cap:
+                past_cap = True
+                self.log({"event": "broker_install_waiting", "id": request_id, "waiting_on": busy,
+                          "waited_seconds": int(self.clock() - started), "cap_seconds": cap})
+            time.sleep(5)
+        drain = {"waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap,
+                 "past_cap": past_cap}
+        self.log({"event": "broker_install_drained", "id": request_id, **drain})
+        return drain
 
     def resume_when_answering(self, task_id):
         """A broker that was just (re)started refuses its socket for a few seconds; retry the resume until it

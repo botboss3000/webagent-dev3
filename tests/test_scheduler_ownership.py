@@ -73,9 +73,9 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(self.store.keep_alive(owner["owner"],10**9),0)
     def test_session_lease_keeps_its_queued_task_alive(self):
         """A task queued for claims behind another task does not lapse while its session is live."""
-        self.acquire(self.begin("queue-holder"),["module:broker"])
-        queued=self.acquire(self.begin("queue-waiter"),["module:broker"])["task"]
-        self.assertEqual((queued["state"],queued["requested"]),("waiting",["module:broker"]))
+        self.acquire(self.begin("queue-holder"),["module:workspace"])
+        queued=self.acquire(self.begin("queue-waiter"),["module:workspace"])["task"]
+        self.assertEqual((queued["state"],queued["requested"]),("waiting",["module:workspace"]))
         self.time+=250;self.store.keep_alive(queued["owner"],7200)
         self.time+=100;self.store.orphan(300,1800)
         self.assertEqual(self.current(queued)["state"],"waiting")
@@ -87,8 +87,8 @@ class OwnershipTests(unittest.TestCase):
             self.store.reclaim(owner["id"],"admin-owner",self.request(),reason="nope",administrator=True)
     def test_scope_holders_use_longer_orphan_threshold(self):
         """P10: a scope holder survives a no-call local check window; a scope-less waiter does not."""
-        owner=self.acquire(self.begin("scoped-owner"),["module:broker"])["task"]
-        waiter=self.begin("scoped-waiter");self.assertFalse(self.acquire(waiter,["module:broker"])["acquired"])
+        owner=self.acquire(self.begin("scoped-owner"),["module:workspace"])["task"]
+        waiter=self.begin("scoped-waiter");self.assertFalse(self.acquire(waiter,["module:workspace"])["acquired"])
         self.time+=301;self.store.orphan(300,1800)
         self.assertEqual(self.current(owner)["state"],"owned");self.assertEqual(self.current(waiter)["state"],"orphaned")
         self.time+=1500;self.store.orphan(300,1800);self.assertEqual(self.current(owner)["state"],"orphaned")
@@ -129,12 +129,18 @@ class OwnershipTests(unittest.TestCase):
         self.assertFalse(self.acquire(b,["module:c"])["acquired"])
         with self.assertRaisesRegex(ValueError,"cycle"):self.acquire(c,["module:a"])
         self.assertEqual(self.current(c)["requested"],[])
-    def test_directory_overlap_cycle_is_rejected(self):
-        """Wait edges follow directory ancestry rather than exact path equality."""
+    def test_overlapping_path_claims_are_advisory_and_form_no_cycle(self):
+        """Path claims never wait, so two tasks crossing into each other's directories both acquire."""
         a=self.acquire(self.begin("path-a"),["path:src/a"])["task"]
         b=self.acquire(self.begin("path-b"),["path:src/b"])["task"]
-        self.assertFalse(self.acquire(a,["path:src/b/child"])["acquired"])
-        with self.assertRaisesRegex(ValueError,"cycle"):self.acquire(b,["path:src/a/child"])
+        self.assertTrue(self.acquire(a,["path:src/b/child"])["acquired"])
+        self.assertTrue(self.acquire(b,["path:src/a/child"])["acquired"])
+        self.assertTrue(m.scope_overlap("path:src/a","path:src/a/child"));self.assertFalse(m.blocking_overlap("path:src/a","path:src/a/child"))
+    def test_module_workspace_still_serializes(self):
+        self.assertTrue(self.acquire(self.begin("ws-one"),["module:workspace","path:Cargo.toml"])["acquired"])
+        result=self.acquire(self.begin("ws-two"),["module:workspace","path:Cargo.lock"])
+        self.assertFalse(result["acquired"]);self.assertEqual(result["blockers"][0]["label"],"ws-one")
+        for scope in ("execution:rust-build","module:workspace"):self.assertTrue(m.blocking_overlap(scope,scope))
     def test_waiter_does_not_block_current_owner_corrections(self):
         waiting=self.begin("older");active=self.acquire(self.begin("active"),["module:one","path:module/a"])["task"]
         self.assertFalse(self.acquire(waiting,["module:one","path:module"])["acquired"])
@@ -158,8 +164,16 @@ class OwnershipTests(unittest.TestCase):
     def test_root_abilities_folder_reserves_the_same_ability_scope(self):
         root=Path(self.root.name);folder=root/"abilities/Developer/test";folder.mkdir(parents=True)
         (folder/"plugin.json").write_text(json.dumps({"dispatch":"isolated"}))
-        for p in ["abilities/Developer/test/src/main.rs","abilities/Developer/test/skills/test.skill.md"]:
-            self.assertEqual(m.Components(root).scopes([p]),["module:ability:Developer/test","path:"+p])
+        p="abilities/Developer/test/src/main.rs"
+        self.assertEqual(m.Components(root).scopes([p]),["module:ability:Developer/test","path:"+p])
+    def test_docs_and_ability_markdown_hold_only_the_advisory_claim(self):
+        root=Path(self.root.name);c=m.Components(root)
+        for p in ["docs/build-audit.md","docs/roadmap/x.md","abilities/Developer/test/skills/test.skill.md"]:
+            self.assertEqual(c.scopes([p]),[m.ADVISORY_DOCS])
+        self.assertEqual(c.scopes(["docs/index.md"]),["module:asset:docs/index.md","path:docs/index.md"])
+        self.assertEqual(c.scopes(["docs/a.md","src/app.rs"]),sorted(c.scopes(["src/app.rs"])+[m.ADVISORY_DOCS]))
+        for other in [m.ADVISORY_DOCS,"module:general","module:asset:docs/a.md","path:docs/a.md","path:docs"]:
+            self.assertFalse(m.scope_overlap(m.ADVISORY_DOCS,other));self.assertFalse(m.scope_overlap(other,m.ADVISORY_DOCS))
     def test_deleted_isolated_manifest_retains_plugin_scope_without_hiding_core_inputs(self):
         """Ability files reserve their ability whether native, isolated, deleted or compiler-attested."""
         import io,tarfile
@@ -210,9 +224,28 @@ class BrokerTestClassificationTests(unittest.TestCase):
    for p in ("tests/test_ui_policy.py","tests/test_admin_build_install.py","tests/test_buildctl_wait.py"):
     self.assertEqual(m.Components(root).scopes([p]),["module:broker","path:"+p])
     self.assertEqual(m.Components(root,[p]).scopes([p]),["module:broker","path:"+p])
- def test_unrelated_tests_reserve_only_the_shared_workspace_scope(self):
+ def test_unrelated_tests_hold_only_advisory_claims(self):
   with tempfile.TemporaryDirectory()as root:
-   self.assertEqual(m.Components(root).scopes(["tests/test_sandbox.py"]),["module:workspace","path:tests/test_sandbox.py"])
+   for p in ("tests/test_sandbox.py","tests/test_new_feature.py","tests/fixtures/data.json","tests/helpers.mjs"):
+    scopes=m.Components(root).scopes([p])
+    self.assertEqual(scopes,["module:asset:"+p,"path:"+p])
+    self.assertTrue(all(m.advisory(s)for s in scopes),p)
+    self.assertFalse(any(m.blocking_overlap(a,b)for a in scopes for b in scopes),p)
+ def test_two_new_test_files_never_block_each_other(self):
+  with tempfile.TemporaryDirectory()as root:
+   a=m.Components(root).scopes(["tests/test_one.py"]);b=m.Components(root).scopes(["tests/test_two.py"])
+   self.assertFalse(any(m.blocking_overlap(x,y)for x in a for y in b))
+ def test_ordinary_text_paths_are_advisory_everywhere(self):
+  with tempfile.TemporaryDirectory()as root:
+   for p in ("README.md","AGENTS.md",".gitignore",".github/workflows/ci.yml","live-files.json","rustfmt.toml","sandbox.py","config/app.toml","plugins/x/manifest.json","plugins/engine/readme.txt","services/other/run.sh","abilities/loose.json"):
+    scopes=m.Components(root).scopes([p])
+    self.assertTrue(all(m.advisory(s)for s in scopes),(p,scopes))
+ def test_shared_build_files_and_binaries_stay_exclusive(self):
+  with tempfile.TemporaryDirectory()as root:
+   for p in ("Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh","tests/fixtures/image.png","assets/font.woff2"):
+    scopes=m.Components(root).scopes([p])
+    self.assertIn("module:workspace",scopes,p)
+    self.assertTrue(m.blocking_overlap("module:workspace","module:workspace"))
 
 class UIPathTests(unittest.TestCase):
  def test_ui_files_are_independent_but_legacy_remains_broad(self):
@@ -280,14 +313,23 @@ class CargoModuleReservationTests(unittest.TestCase):
     def write(self,path,text):
         p=self.root/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
     def scopes(self,path,patch=None):return m.Components(self.root).scopes([path],patch)
-    def test_private_modules_acquire_independently_but_same_module_blocks(self):
+    def test_private_modules_and_same_module_writers_all_acquire(self):
         db=m.Ownership(Path(self.temp.name)/"claims.sqlite")
         def acquire(name,path):
             v=db.begin(identity(name),name,name,"begin-"+name)
             return db.acquire(v['id'],name,v['revision'],v['epoch'],self.scopes(path),"acquire-"+name)
         self.assertTrue(acquire('models','crates/modules/models/src/private.rs')['acquired'])
         self.assertTrue(acquire('diagnostics','crates/modules/diagnostics/src/private.rs')['acquired'])
-        self.assertFalse(acquire('models-again','crates/modules/models/src/other.rs')['acquired'])
+        self.assertTrue(acquire('models-again','crates/modules/models/src/other.rs')['acquired'])
+    def test_two_code_tasks_on_one_file_never_wait_so_no_wait_cycle_forms(self):
+        self.write('src/app.rs','fn a() {}\nfn b() {}\n')
+        db=m.Ownership(Path(self.temp.name)/'claims.sqlite');held={}
+        for name in ('first','second'):
+            v=db.begin(identity(name),name,name,'begin-'+name)
+            r=db.acquire(v['id'],name,v['revision'],v['epoch'],self.scopes('src/app.rs'),'acquire-'+name)
+            self.assertTrue(r['acquired'],name);self.assertEqual(r['task']['requested'],[]);held[name]=r['task']
+        with db.connect()as c:
+            for name,task in held.items():self.assertEqual(db.blockers(task,task['scopes'],c),[],name)
     def test_public_module_and_general_writer_can_acquire_concurrently(self):
         self.write('crates/modules/models/src/public.rs','pub fn value() -> u8 { 1 }\n')
         self.write('src/app.rs','fn app() {}\n')
@@ -298,6 +340,18 @@ class CargoModuleReservationTests(unittest.TestCase):
             self.assertTrue(result['acquired'])
         self.assertEqual(m.Components(self.root).scopes(['crates/modules/models/src/public.rs','src/app.rs']),
             ['module:backend:models','module:general','path:crates/modules/models/src/public.rs','path:src/app.rs'])
+    def test_docs_tasks_never_block_each_other_or_code_tasks(self):
+        self.write('src/app.rs','fn app() {}\n')
+        db=m.Ownership(Path(self.temp.name)/'claims.sqlite')
+        held={}
+        for name,paths in [('doc-one',['docs/build-audit.md']),('doc-two',['docs/build-audit.md','abilities/A/b/skill.md']),
+                           ('code',['src/app.rs','docs/build-audit.md'])]:
+            value=db.begin(identity(name),name,name,'begin-'+name)
+            result=db.acquire(value['id'],name,value['revision'],value['epoch'],m.Components(self.root).scopes(paths),'claim-'+name)
+            self.assertTrue(result['acquired'],name);held[name]=result['task']
+        again=db.acquire(held['doc-one']['id'],'doc-one',held['doc-one']['revision'],held['doc-one']['epoch'],
+                         m.Components(self.root).scopes(['docs/other.md']),'claim-doc-one-again')
+        self.assertTrue(again['acquired'])
     def test_tools_files_reserve_only_their_own_asset(self):
         self.assertEqual(self.scopes('tools/harness-bridge/harness-bridge.py'),
             ['module:asset:tools/harness-bridge/harness-bridge.py','path:tools/harness-bridge/harness-bridge.py'])
@@ -333,7 +387,7 @@ class CargoModuleReservationTests(unittest.TestCase):
     def test_broker_tests_reserve_module_broker_not_workspace(self):
         for path in ['tests/test_engine_components.py','tests/test_admin_build.py','tests/test_build_service.py']:
             self.assertEqual(self.scopes(path),['module:broker','path:'+path])
-        self.assertIn('module:workspace',self.scopes('tests/test_python_build.py'))
+        self.assertEqual(self.scopes('tests/test_python_build.py'),['module:asset:tests/test_python_build.py','path:tests/test_python_build.py'])
     def test_legacy_engine_is_an_ordinary_token(self):
         for scope in ['module:backend:models','module:general','module:crate:crates/helper','module:engine-component:loop','path:src/main.rs']:
             self.assertFalse(m.scope_overlap('module:engine',scope));self.assertFalse(m.scope_overlap(scope,'module:engine'))

@@ -173,7 +173,11 @@ pub fn note_task(record: &mut Value, task_id: &str, summary: Option<&str>, now: 
 pub fn note_draft(run: &mut Value, tool: &str, args: &Value, result: &Value) {
     let mut drafts: Vec<String> = run["broker_drafts"]
         .as_array()
-        .map(|list| list.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+        .map(|list| {
+            list.iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default();
     match tool {
         "file_edit" | "file_write" => {
@@ -228,6 +232,79 @@ pub fn draft_nudge(run: &mut Value) -> Option<String> {
          finish (after the check it needs) instead of asking; ask only if they said draft \
          only. If it waits on claims or a running build, say so in your reply.",
         drafts.join(", ")
+    ))
+}
+
+/// The most recent tool calls the run keeps for the turn-end issue reminder.
+const TOOL_TRAIL_CAP: usize = 200;
+
+/// Records a finished tool call for the turn-end issue reminder: its name, a hash of its
+/// arguments and whether it failed or was refused. Keeps only the last `TOOL_TRAIL_CAP` calls.
+pub fn note_tool_call(run: &mut Value, tool: &str, args: &Value, result: &Value) {
+    let failed = matches!(
+        result["status"].as_str(),
+        Some("failed" | "error" | "denied" | "rejected" | "refused" | "held")
+    );
+    let mut trail = run["tool_trail"].as_array().cloned().unwrap_or_default();
+    trail.push(json!({"tool":tool,"args":args_key(args),"failed":failed}));
+    if trail.len() > TOOL_TRAIL_CAP {
+        trail.drain(..trail.len() - TOOL_TRAIL_CAP);
+    }
+    run["tool_trail"] = json!(trail);
+    if tool == "issue_write" {
+        run["issue_written"] = json!(true);
+    }
+}
+
+/// A hash of a call's arguments, so identical calls match without keeping their text.
+fn args_key(args: &Value) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    args.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The tool name of each error or retry in the run's trail, one per event: a failed or
+/// refused call, a call of a tool right after that tool failed, and a call repeated with the
+/// same arguments from its third time on.
+fn issue_events(trail: &[Value]) -> Vec<String> {
+    let mut events = Vec::new();
+    for (index, call) in trail.iter().enumerate() {
+        let repeated = trail[..index]
+            .iter()
+            .filter(|earlier| earlier["tool"] == call["tool"] && earlier["args"] == call["args"])
+            .count()
+            + 1;
+        let retried = index > 0
+            && trail[index - 1]["failed"] == true
+            && trail[index - 1]["tool"] == call["tool"];
+        if call["failed"] == true || retried || repeated >= 3 {
+            events.push(call["tool"].as_str().unwrap_or("").to_owned());
+        }
+    }
+    events
+}
+
+/// The turn-end issue reminder, once per run, when the run had a tool error or retry and made
+/// no issue_write call; never for guests or with Issue Reporting off (`issue_nudge_off`).
+pub fn issue_nudge(run: &mut Value) -> Option<String> {
+    if run["issue_nudged"] == true || run["issue_written"] == true || run["issue_nudge_off"] == true
+    {
+        return None;
+    }
+    let events = issue_events(run["tool_trail"].as_array()?);
+    if events.is_empty() {
+        return None;
+    }
+    run["issue_nudged"] = json!(true);
+    let mut names = events.clone();
+    names.sort();
+    names.dedup();
+    Some(format!(
+        "This turn had {} tool errors or retries ({}). If one had a cause worth fixing, file it \
+         with issue_write (or add an occurrence); otherwise reply 'none worth filing'.",
+        events.len(),
+        names.join(", ")
     ))
 }
 
@@ -371,9 +448,17 @@ pub fn ended_line(output: &Value) -> Option<String> {
         return None;
     }
     let short = short_id(output["job_id"].as_str().unwrap_or(""));
+    // A pre-build revise reason carries the auditor's findings, which the builder needs whole.
     let reason = output["reason"]
         .as_str()
-        .map(|reason| format!(": {}", reason.chars().take(300).collect::<String>()))
+        .map(|reason| {
+            let limit = if reason.starts_with("pre-build audit asked for changes") {
+                8000
+            } else {
+                300
+            };
+            format!(": {}", reason.chars().take(limit).collect::<String>())
+        })
         .unwrap_or_default();
     Some(format!(
         "Build {short} {}{reason}.",
@@ -517,25 +602,150 @@ mod tests {
     #[test]
     fn an_accepted_finish_or_abandon_clears_the_reminder() {
         let mut run = json!({});
-        let edit = |id: &str| json!({"status":"success","output":{"status":"success","broker_id":id}});
+        let edit =
+            |id: &str| json!({"status":"success","output":{"status":"success","broker_id":id}});
         note_draft(&mut run, "file_edit", &json!({}), &edit("a"));
         note_draft(&mut run, "file_edit", &json!({}), &edit("b"));
         let finish = json!({"action":"finish","broker_id":"a"});
-        note_draft(&mut run, "build_work", &finish, &json!({"status":"rejected"}));
+        note_draft(
+            &mut run,
+            "build_work",
+            &finish,
+            &json!({"status":"rejected"}),
+        );
         assert_eq!(run["broker_drafts"], json!(["a", "b"]));
-        note_draft(&mut run, "build_work", &finish, &json!({"status":"running"}));
+        note_draft(
+            &mut run,
+            "build_work",
+            &finish,
+            &json!({"status":"running"}),
+        );
         let abandon = json!({"action":"abandon","task_id":"b"});
-        note_draft(&mut run, "build_work", &abandon, &json!({"status":"success"}));
+        note_draft(
+            &mut run,
+            "build_work",
+            &abandon,
+            &json!({"status":"success"}),
+        );
         assert!(draft_nudge(&mut run).is_none());
         note_draft(&mut run, "file_edit", &json!({}), &edit("c"));
         let current = json!({"action":"finish"});
-        note_draft(&mut run, "v3_build_work", &current, &json!({"status":"success"}));
+        note_draft(
+            &mut run,
+            "v3_build_work",
+            &current,
+            &json!({"status":"success"}),
+        );
         assert!(draft_nudge(&mut run).is_none());
+    }
+
+    fn call(run: &mut Value, tool: &str, args: Value, status: &str) {
+        note_tool_call(run, tool, &args, &json!({"status":status}));
+    }
+
+    #[test]
+    fn a_failed_call_triggers_the_issue_reminder_once() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        let nudge = issue_nudge(&mut run).unwrap();
+        assert!(nudge.starts_with("This turn had 1 tool errors or retries (file_edit)."));
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn every_refusal_status_triggers_the_issue_reminder() {
+        for status in ["failed", "error", "denied", "rejected", "refused", "held"] {
+            let mut run = json!({});
+            call(&mut run, "file_edit", json!({}), status);
+            assert!(issue_nudge(&mut run).is_some(), "{status}");
+        }
+    }
+
+    #[test]
+    fn three_identical_calls_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for _ in 0..3 {
+            call(&mut run, "file_read", json!({"path":"a"}), "success");
+        }
+        assert!(issue_nudge(&mut run).unwrap().contains("(file_read)"));
+    }
+
+    #[test]
+    fn three_different_calls_do_not_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for path in ["a", "b", "c"] {
+            call(&mut run, "file_read", json!({"path":path}), "success");
+        }
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn two_identical_calls_do_not_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for _ in 0..2 {
+            call(&mut run, "file_read", json!({"path":"a"}), "success");
+        }
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn an_issue_write_call_suppresses_the_issue_reminder() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        call(
+            &mut run,
+            "issue_write",
+            json!({"action":"submit"}),
+            "success",
+        );
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn guests_and_issue_reporting_off_get_no_issue_reminder() {
+        let mut run = json!({"issue_nudge_off":true});
+        call(&mut run, "file_edit", json!({"path":"a"}), "failed");
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn the_issue_reminder_counts_events_and_names_the_tools() {
+        let mut run = json!({});
+        call(&mut run, "file_edit", json!({"path":"a"}), "rejected");
+        call(&mut run, "file_edit", json!({"path":"a"}), "success");
+        call(&mut run, "file_read", json!({"path":"b"}), "success");
+        assert_eq!(
+            issue_nudge(&mut run).unwrap(),
+            "This turn had 2 tool errors or retries (file_edit). If one had a cause worth fixing, \
+             file it with issue_write (or add an occurrence); otherwise reply 'none worth filing'."
+        );
+    }
+
+    #[test]
+    fn the_issue_reminder_tool_trail_keeps_the_last_200_calls() {
+        let mut run = json!({});
+        for index in 0..250 {
+            call(&mut run, "file_read", json!({"n":index}), "success");
+        }
+        let trail = run["tool_trail"].as_array().unwrap();
+        assert_eq!(trail.len(), 200);
+        assert_eq!(trail[0]["args"], json!(args_key(&json!({"n":50}))));
     }
 
     #[test]
     fn only_jobs_that_did_not_complete_post_an_ending_line() {
         assert!(ended_line(&json!({"status":"completed","job_id":"abc"})).is_none());
+        let findings = "x".repeat(1200);
+        let revise = format!("pre-build audit asked for changes; let the compile finish and reuse it. Findings:\n{findings}");
+        let line = ended_line(&json!({"status":"failed","job_id":"abc","reason":revise})).unwrap();
+        assert!(
+            line.contains(&findings),
+            "a revise notice keeps every finding"
+        );
+        let other =
+            ended_line(&json!({"status":"failed","job_id":"abc","reason":"y".repeat(1200)}))
+                .unwrap();
+        assert!(other.len() < 400, "other reasons stay short");
         assert_eq!(
             ended_line(&json!({"status":"failed","job_id":"0420b7ab-6855",
                 "reason":"tests failed"}))

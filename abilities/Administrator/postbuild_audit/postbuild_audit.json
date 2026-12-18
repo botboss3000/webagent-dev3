@@ -1,0 +1,18 @@
+{
+  "display_name": "Post-build Audit",
+  "kind": "ability",
+  "description": "Judge a deployed change against the frozen build intent with read-only checks only. Validates a per-criterion post-build verdict and findings for the broker's separate post-build auditor agent.",
+  "icon": "shield-check",
+  "color": "#e0af68",
+  "order": 18,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "skill_summary": "Judge each frozen intent criterion for a deployed change and return a structured post-build verdict.",
+  "owner_tier": [
+    "administrator"
+  ],
+  "tools": [
+    "postbuild_audit_verdict"
+  ]
+}

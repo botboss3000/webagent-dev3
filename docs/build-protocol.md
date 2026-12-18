@@ -1,3 +1,8 @@
+---
+status: living gate
+summary: Unified plan gates every new build is checked against
+---
+
 # Build protocol: what any new work must agree to (2026-12-01)
 
 This is the one page a new build (by a session, an in-app
@@ -106,3 +111,5 @@ replaces nothing in them. Sections A and B state the access and background-work 
 
 Under 80 statements and 30 decrypts per model call; over 100 test runs a minute; idle loop and API
 each under 1 % of a core and under 50 statements a second.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

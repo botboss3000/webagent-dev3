@@ -2,6 +2,11 @@
    app's option-row look (.ac-list / .ac-ability-row in legacy shared/option-list/option-list.css); the
    controls inside are in web/components/config-controls/config-controls.css. This file holds only what the
    rows add: stacked rows, the error line, button rows and a form's Save bar. */
+/* A plain stage holds rows directly on the caller's surface, with no list frame or dividers. */
+.cfr-stage { display: flex; flex-direction: column; gap: 0; }
+/* A row with hover turned off keeps its background unchanged in either theme. */
+.cfr-row.cfr-no-hover:hover,
+body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
 .cfr-stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .cfr-stacked > .cfr-label { display: block; }
 .cfr-stacked > .cfr-field { width: 100%; min-width: 0; }

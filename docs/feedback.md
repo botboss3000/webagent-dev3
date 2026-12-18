@@ -1,3 +1,8 @@
+---
+status: spec
+summary: In-app feedback relay
+---
+
 # Send feedback: specification
 
 Status: built by broker task `feedback-relay` (release `580d95c`, 2026-11-23) and hardened by
@@ -261,3 +266,5 @@ Not covered by automated tests:
 - The menu item is also shown to app guests, who get the 403 message when they send.
   Hiding it for them would need the role in the UI configuration; the server check is
   what enforces the rule.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

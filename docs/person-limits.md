@@ -1,3 +1,8 @@
+---
+status: spec
+summary: Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings
+---
+
 # Per-person message limits with an agent
 
 Who may send how many messages to one agent, and who pays for a visitor's use.
@@ -117,3 +122,5 @@ never used up by it):
 replace the former widget-only `widget_guests_per_address_per_day` (merged into
 `guests_per_address_per_day`) and `widget_guests_per_agent_per_day` (now
 `default_guests_per_agent_per_day`). Guests no longer count toward `new_accounts_per_day`.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

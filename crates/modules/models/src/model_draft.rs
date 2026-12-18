@@ -89,23 +89,24 @@ pub fn with_details(catalog: &Catalog, draft: &ModelDraft) -> Catalog {
     catalog
 }
 
-/// Makes the roster's first text model its Default when none is appointed. The draft save
-/// calls it only for an agent that has never had a Default, so the first model added to an
-/// empty list becomes Default while a later deliberate clear stays cleared.
+/// Makes the roster's first text model its Modes default and its System default, each when
+/// none is appointed. The draft save calls it only for an agent that has never had a
+/// default, so the first model added to an empty list holds both.
 pub fn default_first_model(roster: &mut AgentModels, catalog: &Catalog) {
-    if roster.roles.contains_key(&ModelRole::Standard) {
-        return;
-    }
     let first = roster.entry_ids.iter().find(|id| {
         catalog
             .entries
             .get(*id)
             .is_some_and(|entry| ModelRole::Standard.supported_by(entry))
     });
-    if let Some(id) = first {
+    let Some(id) = first.cloned() else {
+        return;
+    };
+    for role in [ModelRole::Standard, ModelRole::SystemDefault] {
         roster
             .roles
-            .insert(ModelRole::Standard, RoleAssignment::new(id.clone()));
+            .entry(role)
+            .or_insert_with(|| RoleAssignment::new(id.clone()));
     }
 }
 
@@ -428,7 +429,11 @@ mod tests {
             roster.roles[&ModelRole::Standard],
             RoleAssignment::new("text")
         );
-        // An appointed Default is kept.
+        assert_eq!(
+            roster.roles[&ModelRole::SystemDefault],
+            RoleAssignment::new("text")
+        );
+        // Appointed defaults are kept.
         roster.entry_ids.insert(0, "other".into());
         catalog
             .entries

@@ -1,3 +1,8 @@
+---
+status: living
+summary: Failure classes, retries, bridge/approval timers, and a build finish that got no broker reply
+---
+
 # Recovery policy
 
 What WebAgent v3 does when a model call fails, when a bridge model's client is offline, when a
@@ -253,6 +258,19 @@ administrator setting `boot_orphan_resume`, on by default, stored in the databas
 startup resume is disabled; explicit resume required"), the shutoff is on, the model is no longer
 authorized, or the chat's participation changed.
 
+**A build finish with no broker reply.** When `build_work` `finish` fails in transport (the
+broker socket closed, or the broker was stopped or restarting, for example during a broker
+install), the run cannot know whether the broker received it. It never sends `finish` again:
+it records the call as `waiting_external` with `no_reply: true` and follows the task by ID. If
+the broker then shows the task still open with no job for that finish, the call's result is
+`not_submitted` with: "The broker was unreachable or restarting and never answered this finish;
+no job was created and nothing was built. Wait a minute, then finish again with the same
+expected_inputs_sha256." That result carries no list of earlier release attempts (they are
+unrelated to this finish). There is no automatic retry. A finish that did get a broker reply
+and still created no job keeps the older text, "Nothing new was built", with those attempts
+listed. Code: `crates/modules/engine/src/runtime/run.rs` (the transport-error branch) and
+`not_submitted_reason` in `crates/modules/engine/src/runtime/recovery.rs`.
+
 While running, the loop repeats this check every `scheduler.recovery_interval_ms` = 10000 for runs
 marked running that no process is executing: a running run is taken back only when its lease has
 lapsed (the owning loop renews it every 5 s for 30 s) or its lease owner is not a live loop member.
@@ -342,7 +360,10 @@ model's context or the chat transcript; the run simply runs again. The endpoint 
 uncertain run, another active run of the conversation, or a reply that had already started.
 
 **A consumed stop leaves the transcript.** While a stopped run's notice is the newest thing in
-the chat it shows as the card above. Once a later run exists (the user resumed, or sent a new
-message), the card leaves the transcript and the run's activity group carries the stop instead:
-a system row "Stopped — <the notice's public text>" inside the group, and no card between the
-messages. Model context never included notice rows; this only changes what the page draws.
+the chat it shows as the card above. Resuming the run deletes its notice row (the run is no
+longer stopped, so the notice no longer qualifies); sending a new message instead keeps the
+row but folds it into the run's activity group as a system row "Stopped — <the notice's
+public text>", with no card between the messages. Model context never included notice rows;
+this only changes what the page draws.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

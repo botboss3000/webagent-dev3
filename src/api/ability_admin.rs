@@ -1,5 +1,6 @@
 //! Tenant authority and the same live access calculation used by dispatch.
 use super::*;
+use crate::access::capabilities::Exposure;
 use crate::access::Permission;
 use crate::capabilities::CapabilityLevel;
 use axum::Extension;
@@ -217,7 +218,7 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
             &ability_id,
             &rungs
         )
-        .unwrap_or(Permission::Off));
+        .unwrap_or(Exposure::Off));
         let ready = ability["available"] == true;
         let permission = access.ability_permission(&ability_id);
         let reason = if !ready {
@@ -394,6 +395,9 @@ pub(crate) async fn level_set(
         return Err(bad("Capability level identity mismatch"));
     }
     let levels = app.store.capability_levels(&id).await?;
+    let main_notes_before = levels
+        .effective("operator")
+        .is_ok_and(|level| level.ability_availability(crate::main_chat::ABILITY) != Exposure::Off);
     let previous = levels
         .levels
         .get(&level)
@@ -419,9 +423,17 @@ pub(crate) async fn level_set(
         .save_capability_level(&id, body.level, body.expected_revision)
         .await
         .map_err(update_error)?;
+    let main_notes_after = saved
+        .effective("operator")
+        .is_ok_and(|level| level.ability_availability(crate::main_chat::ABILITY) != Exposure::Off);
     // Configuration applies at the next step: policy and tool decisions are re-read per
     // model call and before every tool, so running work is not stopped; a waiting approval
     // stays open and is checked against them when approved.
+    if main_notes_before != main_notes_after {
+        // Main Chat follows the Main Notes ability; its save takes the gate itself.
+        drop(_guard);
+        crate::main_chat::follow_ability(&app, &id, main_notes_after).await?;
+    }
     Ok(Json(json!({"capability_levels":saved})))
 }
 #[derive(Deserialize)]
@@ -563,13 +575,11 @@ async fn visibility(
         return Err(conflict("Agent ability revision changed"));
     }
     let core_skill = skill.as_deref() == Some("core");
-    let (key, name) = match tool {
-        Some(t) => ("tool_modes", t),
-        None => match skill {
-            Some(t) if t != "core" => ("skill_visibility", format!("{ability}:{t}")),
-            Some(_) => ("skill_visibility", ability),
-            None => ("visibility", ability),
-        },
+    let (key, name) = match (tool, skill) {
+        (Some(t), _) => ("tool_modes", t),
+        (None, Some(t)) if t != "core" => ("skill_visibility", format!("{ability}:{t}")),
+        (None, Some(_)) => ("skill_visibility", ability),
+        (None, None) => return Err(bad("Ability availability is set on the capability level")),
     };
     // Match the server defaults so an unchanged write stays a no-op; a selectable
     // skill's default lives in its front matter, so only a saved value counts there.
@@ -583,7 +593,6 @@ async fn visibility(
     if value[key][&name].as_str().or(fallback.as_deref()) == Some(body.visibility.as_str()) {
         return Ok(Json(value));
     }
-    let main_notes = key == "visibility" && name == crate::main_chat::ABILITY;
     value[key][name] = json!(body.visibility);
     value["revision"] = json!(body.expected_revision + 1);
     scoped
@@ -593,23 +602,7 @@ async fn visibility(
     // Configuration applies at the next step: policy and tool decisions are re-read per
     // model call and before every tool, so running work is not stopped; a waiting approval
     // stays open and is checked against them when approved.
-    if main_notes {
-        // Main Chat follows the Main Notes ability; its save takes the gate itself.
-        drop(_guard);
-        crate::main_chat::follow_ability(&app, &id, body.visibility != "off").await?;
-    }
     Ok(Json(value))
-}
-pub(crate) async fn visibility_set(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path((id, ability)): Path<(String, String)>,
-    Json(body): Json<AbilityVisibilityBody>,
-) -> Api {
-    if ability == webagent_abilities::base::ID && body.visibility == "off" {
-        return Err(bad("Base is always on"));
-    }
-    visibility(app, identity, id, ability, None, None, body).await
 }
 pub(crate) async fn skill_set(
     State(app): State<App>,
@@ -1238,13 +1231,17 @@ mod tests {
         )
         .await
         .is_err());
-        let next = visibility_set(
+        let next = tool_set(
             State(app.clone()),
             Extension(identity.clone()),
-            Path(("shared_default".into(), "codebase_admin".into())),
+            Path((
+                "shared_default".into(),
+                "codebase_admin".into(),
+                "file_read".into(),
+            )),
             Json(AbilityVisibilityBody {
                 expected_revision: revision + 1,
-                visibility: "off".into(),
+                visibility: "loaded".into(),
             }),
         )
         .await

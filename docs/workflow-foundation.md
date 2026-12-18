@@ -1,3 +1,8 @@
+---
+status: living
+summary: Record ownership, workflow checks, storage
+---
+
 # V3 workflow and storage decision (Phase 0)
 
 Status: accepted for the in-process v3 foundation. Scope: the current administrator
@@ -46,9 +51,11 @@ Agent metadata owns `capability_levels` (aggregate revision and keyed records)
 and the base `ability_permissions` / `tool_permissions`. A membership in the
 application plane references `capability_level_id`. Legacy memberships project
 owner/delegated administrator to administrator, member to member, caller to
-visitor. Built-in levels initially grant only the two legacy ready abilities;
-missing tool settings inherit the existing ceilings. New custom levels have no
-ability grants. Level names never confer administrative authority.
+visitor. Built-in and custom levels start with no saved grants: an ability's
+availability comes from its manifest `default_policy` for the level's built-in
+role unless the level saves an `ability_exposure` choice (capped by the levels
+above it), and missing tool settings inherit tool defaults and existing ceilings.
+Level names never confer administrative authority.
 
 One live Rust access snapshot meets installation tool policy, account tier,
 agent base policy and membership capability level before discovery, guidance,
@@ -502,3 +509,5 @@ never authorizes duplicate admission. Consuming transactions recheck access, mod
 lifecycle and route. Agent-origin input does not supply fresh human intent. See
 [Native session messaging](session-messaging.md) for contracts, function boundaries,
 retention/deletion behavior and the exact verified release.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

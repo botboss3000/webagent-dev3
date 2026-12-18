@@ -807,99 +807,326 @@ fn hex_digest(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Most `edits` pairs one `file_edit` call applies.
+/// Most `edits` one `file_edit` call applies.
 const MAX_EDITS: usize = 20;
 
-/// The replacements a call asks for: one `old_text`/`new_text` pair, or `edits` (1 to
-/// [`MAX_EDITS`] `{old_text, new_text}` pairs), never both. Null counts as absent, since
-/// some providers send every declared field.
-fn edit_pairs(args: &Map<String, Value>) -> Outcome<Vec<(&str, &str)>> {
+/// The fields one edit may use: `old_text`/`new_text`, or `start_line`/`end_line`/`new_text`.
+const EDIT_KEYS: [&str; 4] = ["old_text", "new_text", "start_line", "end_line"];
+
+/// One requested change: exact text to replace, or whole lines `first..=last` (from 1).
+enum Edit<'a> {
+    Text(&'a str, &'a str),
+    Lines(u64, u64, &'a str),
+}
+
+/// The edits a call asks for: one given at the top level, or `edits` (1 to [`MAX_EDITS`]),
+/// never both. Null counts as absent, since some providers send every declared field.
+fn edit_list(args: &Map<String, Value>) -> Outcome<Vec<Edit<'_>>> {
     let present = |key: &str| args.get(key).filter(|value| !value.is_null());
     let Some(edits) = present("edits") else {
-        return Ok(vec![edit_pair(present("old_text"), present("new_text"))?]);
+        return Ok(vec![one_edit(args)?]);
     };
-    if present("old_text").is_some() || present("new_text").is_some() {
+    if EDIT_KEYS.iter().any(|key| present(key).is_some()) {
         return Err(rejected(
-            "file_edit takes edits or old_text/new_text, not both",
+            "file_edit takes edits or old_text/new_text (or start_line/end_line), not both",
         ));
     }
     let edits = edits
         .as_array()
         .filter(|edits| (1..=MAX_EDITS).contains(&edits.len()))
-        .ok_or_else(|| rejected("edits must list 1 to 20 {old_text,new_text} pairs"))?;
+        .ok_or_else(|| rejected("edits must list 1 to 20 edits"))?;
     edits
         .iter()
         .map(|edit| {
             let edit = edit
                 .as_object()
-                .filter(|edit| {
-                    edit.keys()
-                        .all(|key| key == "old_text" || key == "new_text")
-                })
-                .ok_or_else(|| rejected("each edit takes only old_text and new_text"))?;
-            edit_pair(edit.get("old_text"), edit.get("new_text"))
+                .filter(|edit| edit.keys().all(|key| EDIT_KEYS.contains(&key.as_str())))
+                .ok_or_else(|| {
+                    rejected(
+                        "each edit takes old_text and new_text, or start_line, end_line and new_text",
+                    )
+                })?;
+            one_edit(edit)
         })
         .collect()
 }
 
-/// One `{old_text, new_text}` replacement: nonempty old text and any new text.
-fn edit_pair<'a>(old: Option<&'a Value>, new: Option<&'a Value>) -> Outcome<(&'a str, &'a str)> {
-    let old = old.ok_or_else(|| rejected("'old_text'"))?;
-    let new = new.ok_or_else(|| rejected("'new_text'"))?;
-    let old = old
+/// One edit from its fields: a line range when start_line or end_line is given, otherwise
+/// nonempty old text; new text is required either way.
+fn one_edit(fields: &Map<String, Value>) -> Outcome<Edit<'_>> {
+    let present = |key: &str| fields.get(key).filter(|value| !value.is_null());
+    let new = present("new_text")
+        .ok_or_else(|| rejected("'new_text'"))?
+        .as_str()
+        .ok_or_else(|| rejected("new_text must be text"))?;
+    if present("start_line").is_some() || present("end_line").is_some() {
+        if present("old_text").is_some() {
+            return Err(rejected(
+                "an edit takes old_text or start_line/end_line, not both",
+            ));
+        }
+        let line = |key: &str| {
+            present(key)
+                .and_then(Value::as_u64)
+                .filter(|line| *line >= 1)
+        };
+        let (Some(first), Some(last)) = (line("start_line"), line("end_line")) else {
+            return Err(rejected(
+                "start_line and end_line must both be line numbers from 1",
+            ));
+        };
+        return Ok(Edit::Lines(first, last, new));
+    }
+    let old = present("old_text")
+        .ok_or_else(|| rejected("'old_text'"))?
         .as_str()
         .filter(|text| !text.is_empty())
         .ok_or_else(|| rejected("old_text must be nonempty text"))?;
-    let new = new
-        .as_str()
-        .ok_or_else(|| rejected("new_text must be text"))?;
-    Ok((old, new))
+    Ok(Edit::Text(old, new))
 }
 
-/// `original` with every pair's `old_text` replaced. Each `old_text` must match the
-/// original exactly once and matched spans may not overlap; any failure rejects the whole
-/// call, so the file gets every replacement or none.
-fn replaced(original: &[u8], pairs: &[(&str, &str)]) -> Outcome<Vec<u8>> {
-    let label = |index: usize| {
-        if pairs.len() == 1 {
-            "old_text".to_owned()
-        } else {
-            format!("edits[{}].old_text", index + 1)
+/// Start positions of every non-overlapping match of `needle` in `haystack`.
+fn matches_of(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(next) = find(&haystack[from..], needle) {
+        found.push(from + next);
+        from += next + needle.len();
+    }
+    found
+}
+
+/// `text` with one level of backslash escaping removed (`\\` to `\`, `\"` to `"`, `\'` to
+/// `'`): the usual mistake when a model copies a line that already holds escapes.
+fn unescaped_once(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if matches!(next, '\\' | '"' | '\'') {
+                    out.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
         }
+        out.push(c);
+    }
+    out
+}
+
+/// The span of the one run of whole lines in `text` that equals `old` line by line once
+/// leading and trailing spaces are ignored, from the first line's first non-space character
+/// to the last line's last one; `None` when there is no such run or several.
+fn loose_span(text: &str, old: &str) -> Option<(usize, usize)> {
+    let mut want: Vec<&str> = old.split('\n').map(str::trim).collect();
+    while want.first() == Some(&"") {
+        want.remove(0);
+    }
+    while want.last() == Some(&"") {
+        want.pop();
+    }
+    if want.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    for line in &lines {
+        starts.push(at);
+        at += line.len() + 1;
+    }
+    let mut found = (0..(lines.len() + 1).saturating_sub(want.len())).filter(|&i| {
+        want.iter()
+            .enumerate()
+            .all(|(k, w)| lines[i + k].trim() == *w)
+    });
+    let first = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    let last = first + want.len() - 1;
+    Some((
+        starts[first] + lines[first].len() - lines[first].trim_start().len(),
+        starts[last] + lines[last].trim_end().len(),
+    ))
+}
+
+fn bigrams(text: &str) -> std::collections::HashSet<(char, char)> {
+    text.chars().zip(text.chars().skip(1)).collect()
+}
+
+/// For a zero match: the file line most like old_text's first non-blank line, and how their
+/// backslashes differ, so the retry fixes the actual difference.
+fn closest_line_hint(text: &str, old: &str) -> String {
+    let probe = old
+        .split('\n')
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let want = bigrams(probe);
+    if want.len() < 3 {
+        return String::new();
+    }
+    let mut best: Option<(usize, &str)> = None;
+    let mut best_score = 0.0;
+    for (index, line) in text.split('\n').enumerate() {
+        let have = bigrams(line.trim());
+        if have.is_empty() {
+            continue;
+        }
+        let score =
+            2.0 * want.intersection(&have).count() as f64 / (want.len() + have.len()) as f64;
+        if score > best_score {
+            best = Some((index + 1, line));
+            best_score = score;
+        }
+    }
+    let Some((number, line)) = best.filter(|_| best_score >= 0.5) else {
+        return String::new();
     };
-    let mut spans = Vec::with_capacity(pairs.len());
-    for (index, (old, new)) in pairs.iter().enumerate() {
-        let before = old.as_bytes();
-        let first = find(original, before);
-        let matches = std::iter::successors(first, |at| {
-            let from = at + before.len();
-            find(&original[from..], before).map(|next| from + next)
-        })
-        .count();
-        let Some(at) = first.filter(|_| matches == 1) else {
-            let next = if matches == 0 {
-                "Reread the file and copy old_text exactly, including whitespace"
-            } else {
-                "Add surrounding lines to old_text until it matches only once"
-            };
-            return Err(rejected_kind(
-                "ambiguous_match",
-                &format!(
-                    "{} must match exactly once but matched {matches} times; no edit was \
-                     applied. {next}",
-                    label(index)
-                ),
+    let shown: String = line.trim().chars().take(200).collect();
+    let mut hint = format!(" Closest is line {number}: {shown}.");
+    let (sent, held) = (probe.matches('\\').count(), line.matches('\\').count());
+    if sent != held {
+        hint += &format!(
+            " That line has {held} backslashes where your old_text has {sent}: copy backslashes \
+             exactly as file_read shows them, without escaping them again."
+        );
+    }
+    hint
+}
+
+const LINE_EDIT_HINT: &str = " Or replace by line number instead: start_line and end_line \
+                              with new_text, plus expected_sha256 from your file_read.";
+
+/// Where one old_text edit applies: an exact single match, else the same text with one
+/// level of escaping removed (new_text unescaped too), else a match that ignores leading
+/// and trailing spaces. Zero or several matches refuse with what to do next.
+fn text_span(
+    original: &[u8],
+    label: &str,
+    old: &str,
+    new: &str,
+    notes: &mut Vec<String>,
+) -> Outcome<(usize, usize, Vec<u8>)> {
+    let exact = matches_of(original, old.as_bytes());
+    if exact.len() == 1 {
+        return Ok((exact[0], exact[0] + old.len(), new.as_bytes().to_vec()));
+    }
+    if exact.len() > 1 {
+        return Err(rejected_kind(
+            "ambiguous_match",
+            &format!(
+                "{label} must match exactly once but matched {} times; no edit was applied. \
+                 Add surrounding lines to old_text until it matches only once",
+                exact.len()
+            ),
+        ));
+    }
+    let text = std::str::from_utf8(original).ok();
+    let plain = unescaped_once(old);
+    if plain != old {
+        if let [at] = matches_of(original, plain.as_bytes())[..] {
+            notes.push(format!(
+                "{label} matched after removing one level of backslash escaping; new_text was \
+                 unescaped the same way"
             ));
+            return Ok((at, at + plain.len(), unescaped_once(new).into_bytes()));
+        }
+    }
+    if let Some((start, end)) = text.and_then(|text| loose_span(text, old)) {
+        notes.push(format!(
+            "{label} matched only when leading and trailing spaces were ignored"
+        ));
+        return Ok((start, end, new.as_bytes().to_vec()));
+    }
+    let hint = text
+        .map(|text| closest_line_hint(text, old))
+        .unwrap_or_default();
+    Err(rejected_kind(
+        "ambiguous_match",
+        &format!(
+            "{label} must match exactly once but matched 0 times; no edit was applied. Reread \
+             the file and copy old_text exactly, including whitespace.{hint}{LINE_EDIT_HINT}"
+        ),
+    ))
+}
+
+/// Where one line-range edit applies: whole lines `first..=last`. new_text replaces them,
+/// keeping a final newline when the replaced lines had one. Needs expected_sha256 so the
+/// numbers match the file the model read.
+fn line_span(
+    original: &[u8],
+    label: &str,
+    (first, last, new): (u64, u64, &str),
+    hashed: bool,
+) -> Outcome<(usize, usize, Vec<u8>)> {
+    if !hashed {
+        return Err(rejected(&format!(
+            "{label}: a line-range edit needs expected_sha256 from the file_read the line \
+             numbers came from"
+        )));
+    }
+    let lines: Vec<&[u8]> = original.split_inclusive(|b| *b == b'\n').collect();
+    let count = lines.len() as u64;
+    if first > last || last > count {
+        return Err(rejected(&format!(
+            "{label}: start_line and end_line must be line numbers with 1 <= start_line <= \
+             end_line <= {count} (the file's line count)"
+        )));
+    }
+    let (first, last) = (first as usize, last as usize);
+    let start: usize = lines[..first - 1].iter().map(|line| line.len()).sum();
+    let end = start
+        + lines[first - 1..last]
+            .iter()
+            .map(|line| line.len())
+            .sum::<usize>();
+    let mut new = new.as_bytes().to_vec();
+    if !new.is_empty() && !new.ends_with(b"\n") && lines[last - 1].ends_with(b"\n") {
+        new.push(b'\n');
+    }
+    Ok((start, end, new))
+}
+
+/// `original` with every edit applied, plus notes on any fallback match used. Each edit is
+/// located in the original and matched spans may not overlap; any failure rejects the whole
+/// call, so the file gets every replacement or none.
+fn replaced(original: &[u8], edits: &[Edit<'_>], hashed: bool) -> Outcome<(Vec<u8>, Vec<String>)> {
+    let single = edits.len() == 1;
+    let mut notes = Vec::new();
+    let mut spans = Vec::with_capacity(edits.len());
+    for (index, edit) in edits.iter().enumerate() {
+        let (label, span) = match *edit {
+            Edit::Text(old, new) => {
+                let label = if single {
+                    "old_text".to_owned()
+                } else {
+                    format!("edits[{}].old_text", index + 1)
+                };
+                let span = text_span(original, &label, old, new, &mut notes)?;
+                (label, span)
+            }
+            Edit::Lines(first, last, new) => {
+                let label = if single {
+                    "line edit".to_owned()
+                } else {
+                    format!("edits[{}]", index + 1)
+                };
+                let span = line_span(original, &label, (first, last, new), hashed)?;
+                (label, span)
+            }
         };
-        spans.push((at, at + before.len(), new.as_bytes(), index));
+        spans.push((span.0, span.1, span.2, label));
     }
     spans.sort_unstable_by_key(|span| span.0);
     for pair in spans.windows(2) {
         if pair[1].0 < pair[0].1 {
             return Err(rejected(&format!(
                 "{} and {} overlap; merge them into one edit",
-                label(pair[0].3),
-                label(pair[1].3)
+                pair[0].3, pair[1].3
             )));
         }
     }
@@ -907,11 +1134,11 @@ fn replaced(original: &[u8], pairs: &[(&str, &str)]) -> Outcome<Vec<u8>> {
     let mut cursor = 0;
     for (start, end, new, _) in spans {
         updated.extend_from_slice(&original[cursor..start]);
-        updated.extend_from_slice(new);
+        updated.extend_from_slice(&new);
         cursor = end;
     }
     updated.extend_from_slice(&original[cursor..]);
-    Ok(updated)
+    Ok((updated, notes))
 }
 
 /// The file `leaf`'s current bytes, their status and digest, and the bytes after the
@@ -920,11 +1147,11 @@ fn edited(
     directory: &OwnedFd,
     leaf: &OsStr,
     args: &Map<String, Value>,
-) -> Outcome<(Vec<u8>, Stat, String)> {
+) -> Outcome<(Vec<u8>, Stat, String, Vec<String>)> {
     if leaf == "." {
         return Err(rejected("path must name a file"));
     }
-    let pairs = edit_pairs(args)?;
+    let edits = edit_list(args)?;
     let expected = match args.get("expected_sha256") {
         None | Some(Value::Null) => None,
         Some(Value::String(hash)) if hex_digest(hash) => Some(hash.as_str()),
@@ -958,15 +1185,15 @@ fn edited(
             ),
         ));
     }
-    let updated = replaced(&original, &pairs)?;
+    let (updated, notes) = replaced(&original, &edits, expected.is_some())?;
     if updated.len() > LIMIT {
         return Err(rejected_kind("too_large", "file content exceeds limit"));
     }
-    Ok((updated, original_stat, digest))
+    Ok((updated, original_stat, digest, notes))
 }
 
 fn edit(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome<Value> {
-    let (updated, original_stat, digest) = edited(directory, leaf, args)?;
+    let (updated, original_stat, digest, notes) = edited(directory, leaf, args)?;
     let mode = permission_bits(&original_stat);
     let temporary = Temporary {
         directory,
@@ -991,10 +1218,12 @@ fn edit(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     }
     renameat(directory, temporary.name.as_str(), directory, leaf)?;
     fsync(directory)?;
-    Ok(
-        json!({"status":"success","output":"edited","previous_sha256":digest,
-        "sha256":hex::encode(Sha256::digest(&updated))}),
-    )
+    let mut result = json!({"status":"success","output":"edited","previous_sha256":digest,
+        "sha256":hex::encode(Sha256::digest(&updated))});
+    if !notes.is_empty() {
+        result["edit_notes"] = json!(notes);
+    }
+    Ok(result)
 }
 
 /// The first position of `needle` in `haystack`; matches never overlap a previous one.
@@ -1029,8 +1258,12 @@ fn prepare_edit(
     args: &Map<String, Value>,
     relative: &str,
 ) -> Outcome<Value> {
-    let (updated, _, digest) = edited(directory, leaf, args)?;
-    Ok(prepared(relative, &updated, &digest, "edited"))
+    let (updated, _, digest, notes) = edited(directory, leaf, args)?;
+    let mut result = prepared(relative, &updated, &digest, "edited");
+    if !notes.is_empty() {
+        result["edit_notes"] = json!(notes);
+    }
+    Ok(result)
 }
 
 /// `checkout_edit` with `content`: the current digest of the file in `existing` (its folder
@@ -1204,6 +1437,8 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     let mut reader = BufReader::new(file);
     let (mut output, mut output_size, mut total, mut size) = (Vec::new(), 0, 0_i64, 0);
     let (mut next_offset, mut truncated, mut cut_line) = (None, false, None);
+    // The whole file's digest, which file_edit takes as expected_sha256 (needed for line ranges).
+    let mut hasher = Sha256::new();
     loop {
         let mut line = Vec::new();
         (&mut reader)
@@ -1212,6 +1447,7 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         if line.is_empty() {
             break;
         }
+        hasher.update(&line);
         size += line.len();
         if size > 32 * LIMIT || line.len() > LIMIT {
             return Err(rejected("file exceeds inspection limit"));
@@ -1239,7 +1475,8 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     }
     let mut result = json!({"status":"success","output":String::from_utf8_lossy(&output),
         "offset":offset,"limit":limit,"total_lines":total,"next_offset":next_offset,
-        "truncated":truncated,"returned_bytes":output_size,"full_bytes":size});
+        "truncated":truncated,"returned_bytes":output_size,"full_bytes":size,
+        "sha256":hex::encode(hasher.finalize())});
     if let Some(line) = cut_line {
         result["hint"] = json!(format!(
             "Line {line} was cut at {READ_LIMIT} bytes; for single-line files use file_search or python to extract fields."

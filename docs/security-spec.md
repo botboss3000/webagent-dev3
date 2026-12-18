@@ -1,3 +1,8 @@
+---
+status: living (cite requirement IDs)
+summary: Security requirements with IDs, threat model, accepted risks
+---
+
 # WebAgent v3 security specification
 
 Status: living document, started 2026-11-20 from the app security audit.
@@ -64,7 +69,6 @@ users.**
 Internet ─ Cloudflare ─ tunnel (host unit) ─ 127.0.0.1/100.87.9.65:8081
   └─ webagent-dev-v3 (API, uid 1100)  ── tool worker (uid 1103, Landlock + seccomp)
   └─ webagent-dev-v3-loop (uid 1100, /code read-only)
-  └─ webagent-dev-v3-gate (uid 1102, network none)
   ── Unix sockets in runtime/ ──> build broker (root), host helper (root), board
 Host: ar-server, Tailscale, ufw, sshd, systemd units
 ```
@@ -362,3 +366,5 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   sign-ins refused by `embed::administrators_refused`; the Auto risk stays accepted). ANON-6's
   browser-login gap closed with that route's retirement. BUILD-8 scans `web/vendor`. ABUSE-3
   stays Partial: the notifications stream still takes no `stream_slot`.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

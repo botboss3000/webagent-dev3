@@ -29,7 +29,30 @@ def live_effect(job):
     complete, unless an operator confirmed it never went live (not-installed checks the served files) or
     adopted the served release as the queue base (adopt; a checkout promotion conflict may remain)."""
     return(bool(job.get("effects_started"))and job.get("status")!="completed"and not job.get("operator_not_installed_at")
-           and not job.get("operator_adopted_at"))
+           and not job.get("operator_adopted_at")and not never_installed(job))
+# The phases recorded with (or just before) effects_started: the first live install step of each lane.
+EFFECT_PHASES=frozenset({"installing_prepared_assets","switching_ui","stopping_loop"})
+def never_installed(job):
+    """A failed job whose recorded phases never reached a live install step changed nothing live, even if
+    its effects flag was set (a deploy-gate hold, such as the build audit, fails the job before installing).
+    Such a task's claims follow the failed-release rules, so it can be abandoned or reopened at once."""
+    history=job.get("phase_history")or[]
+    return(job.get("status")=="failed"and bool(history)
+           and not any(isinstance(row,dict)and row.get("phase")in EFFECT_PHASES for row in history))
+# Release dependencies whose live bytes moved since a release, ignoring embedded docs a later broker-only release changed.
+def dependency_moves(closure,files,active,later_jobs):
+    """Closure paths that differ between the release and live source and so block its closeout.
+
+    A later completed broker release (host_service_deploy) changes broker files plus updated docs; a
+    docs path it changed is excused, also when this release changed the same doc, since the released
+    bytes are already built and a doc cannot alter what this release compiled. Any other moved path
+    still blocks."""
+    excused=set()
+    for later in later_jobs:
+        if later.get("operation")=="host_service_deploy":
+            excused.update(p for p in later.get("changed_paths")or[]if p.startswith("v3/docs/"))
+    return sorted(n for n in closure if files.get(n)!=active.get(n)and n not in excused)
+
 def unstarted_interruption(job):
     """An interrupted job that changed nothing live: a restart marks a job uncertain once its deployment
     effects begin, so an interrupted non-deploy job without effects stopped before deployment (or before
@@ -51,6 +74,8 @@ class BoardClient:
     def __init__(self,socket_path,call=None):
         self.socket_path=socket_path;self.last_push=0.
         self._call=call or self._socket_call
+        # Called with (request, result) after each successful board call; the scheduler logs steward events with it.
+        self.on_event=None
     def _socket_call(self,request):
         # Loaded on first use: the release that introduces board_host.py is installed by the previous
         # installer, which does not copy it yet, and the broker must still start without it.
@@ -58,11 +83,15 @@ class BoardClient:
         if not hasattr(self,"_board_host"):self._board_host=sibling("board_host")
         return self._board_host.call(self.socket_path,request)
     def call(self,request):
-        try:return self._call(request)
+        try:result=self._call(request)
         except OSError as error:raise ValueError("Board service unavailable: "+str(error)[:120])
-    def notes(self,label,limit=10):
-        """Open notes on one task for a progress read; never consumes notices. None when the board is away."""
-        try:return self._call({"action":"list","task":label,"limit":limit})
+        if self.on_event:
+            try:self.on_event(request,result)
+            except Exception:pass  # noqa: BLE001 - the event log is evidence only
+        return result
+    def notes(self,label,limit=10,archived=False):
+        """Open (or archived) notes on one task; never consumes notices. None when the board is away."""
+        try:return self._call({"action":"list","task":label,"limit":limit,"archived":archived})
         except (OSError,ValueError):return None
     def push(self,live,every=60):
         """Report open tasks at most once a minute; a board outage only delays clean-up."""
@@ -91,7 +120,8 @@ class Scheduler:
         policy=config.get("scheduler",{})
         self.mode=policy.get("mode","observe")
         self.orphan_after=policy.get("orphan_after_seconds",300)
-        self.failure_grace=policy.get("failure_grace_seconds",1800)
+        # park_after_minutes is the broker's one waiting limit: a failed release keeps its claims that long too.
+        self.failure_grace=policy.get("park_after_minutes",15)*60
         self.closeout_grace=policy.get("closeout_grace_seconds",604800)
         self.registry_retention=policy.get("registry_retention_seconds",604800)
         self.registry_keep=policy.get("registry_keep_finished",200)
@@ -100,6 +130,57 @@ class Scheduler:
         self.store=ownership.Ownership(broker.work_dir/"ownership.sqlite")
         # The board's socket sits beside the broker's runtime folder (board_host.paths).
         self.board=BoardClient(Path(config.get("runtime_root","/tmp/webagent-runtime/build")).parent/"board"/"board.sock")
+        # Steward event log writers (docs/broker-steward.md): board notes, claims and wait cycles.
+        self.board.on_event=self.board_event
+        self.log_claims()
+        self.cycles_seen={}
+    def steward_log(self,kind,item=None,detail=None):
+        """Log one steward event through the broker, when it keeps an event log."""
+        log=getattr(self.broker,"log_event",None)
+        if callable(log):log(kind,item=item,detail=detail)
+    def board_event(self,request,result):
+        """Log each board note the broker posts or clears, naming the task it is on."""
+        action=request.get("action")
+        if action=="post":
+            target=next((i for i in self.broker.work.values()if i.get("task_id")==request.get("to_task")),None)
+            note=result if isinstance(result,dict)else{}
+            self.steward_log("note_posted",target,{"to_task":request.get("to_task"),"note_id":note.get("id"),"from_task":request.get("from_task"),
+                "from_session":request.get("session"),"author":request.get("author"),"text":str(request.get("text")or"")[:300]})
+        elif action=="remove":
+            self.steward_log("note_cleared",None,{"note_id":request.get("id"),"kind":request.get("kind"),"author":request.get("author"),"reason":str(request.get("reason")or"")[:300]})
+    CLAIM_CALLS=("acquire","release_scopes","release_frozen_scopes","release_deployed_scopes","retire")
+    def log_claims(self):
+        """Wrap the claim store's acquire and release calls so each logs a steward event; the store itself is unchanged."""
+        def scopes(values):
+            values=list(values or [])
+            return {"scopes":values[:50],"count":len(values)}
+        for name in self.CLAIM_CALLS:
+            original=getattr(self.store,name)
+            def logged(*args,_name=name,_original=original,**kwargs):
+                item=self.broker.work.get(args[0]if args else kwargs.get("task"))
+                if _name=="acquire":self.steward_log("claim_requested",item,scopes(args[4]if len(args)>4 else kwargs.get("scopes")))
+                result=_original(*args,**kwargs)
+                if _name=="acquire"and result.get("acquired"):self.steward_log("claim_granted",item,scopes(result["task"]["scopes"]))
+                elif _name=="acquire":
+                    self.steward_log("claim_waited",item,{**scopes(result["task"]["requested"]),"holders":[{"task_id":b.get("label"),"session":self.session(b.get("task_id")),
+                        "state":b.get("state"),"scopes":list(b.get("scopes")or[])[:50]}for b in result.get("blockers",[])]})
+                elif _name=="retire":self.steward_log("claim_released",item,{"via":_name,"scopes":"all","reason":str(args[1]if len(args)>1 else kwargs.get("reason")or"")[:300]})
+                else:self.steward_log("claim_released",item,{"via":_name,**scopes(args[4]if len(args)>4 else kwargs.get("scopes"))})
+                return result
+            setattr(self.store,name,logged)
+    def log_wait_cycles(self):
+        """Log each wait cycle (tasks queued behind each other) once when it appears or changes."""
+        seen={}
+        for key,item in list(self.broker.work.items()):
+            if item.get("mode")!="isolated":continue
+            try:
+                if not self.store.get(key)["requested"]:continue
+                cycles=self.broker.wait_cycles(key)
+            except Exception:continue  # noqa: BLE001 - evidence only
+            if not cycles:continue
+            seen[key]=ownership.canonical(cycles)
+            if self.cycles_seen.get(key)!=seen[key]:self.steward_log("wait_cycle",item,{"cycles":cycles})
+        self.cycles_seen=seen
     @staticmethod
     def owner(trusted,workspace):
         """Caller identity is sealed by Unix-peer or Rust transport, not model arguments."""
@@ -143,7 +224,7 @@ class Scheduler:
         return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")=="completed"
                and job.get("operation")not in{"check","deploy"}and job.get("checkout_promotion")!="conflicted"
                and not job.get("operator_not_installed_at")
-               and(job.get("synchronization")or{}).get("status")=="synchronized"and self.settled(item))
+               and self.release_synchronized(job)and self.settled(item))
     def closeout_unfinished(self,item):
         """A promoted release whose commit-and-release closeout never finished, so it holds claims no action can retry."""
         job=self.broker.jobs.get(item.get("job_id"))or{}
@@ -168,7 +249,10 @@ class Scheduler:
                 self.store.retire(item["key"],"Closed task keeps no queued requests")
             elif self.failed_release(item):
                 job=self.broker.jobs[item["job_id"]]
-                if value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
+                # A parked release that expired frees its claims at once (host._resume_parked sets park_expired).
+                if job.get("park_expired"):
+                    self.store.retire(item["key"],"Parked release "+job["job_id"][:8]+" expired before its build audit decided")
+                elif value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
                     self.store.retire(item["key"],"Failed release "+job["job_id"][:8]+" was not reopened within the grace window")
             elif self.closeout_failed(item):
                 # A failed closeout may be retried (abandon) for closeout_grace; after that its claims expire
@@ -189,6 +273,14 @@ class Scheduler:
                     item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
                     self.broker._save_work()
                     self.store.retire(item["key"],reason)
+            elif self.promoted_release(item):
+                # A completed promoted release with a complete closeout has nothing left to reconcile:
+                # no action could free these claims, so the broker retires them and records why.
+                job=self.broker.jobs[item["job_id"]]
+                reason=("Promoted release "+job["job_id"][:8]+" completed and its closeout is complete; claims freed automatically")
+                item["claims_freed"]={"by":"broker","reason":reason}
+                self.broker._save_work()
+                self.store.retire(item["key"],reason)
         # An orphan with no work record can never resume, so its claims go at once.
         items={i.get("key")for i in self.broker.work.values()}
         for key,value in rows.items():
@@ -417,16 +509,40 @@ class Scheduler:
         return result["task"]
     WAIT_NOTE="Automatic: task {waiter} (session \"{session}\") is queued behind this task for {scopes}. Finish normally if you are close; otherwise release or hand over what it needs."
     def announce_wait(self,item,blockers,wanted):
-        """Tell each blocking task once, on its board, that this task queues behind it; a board outage never fails the request."""
-        prefix="Automatic: task "+item["task_id"]+" "
+        """Tell each blocking task once per claim set, including after a resolve, until that set changes."""
         for b in blockers:
             try:
-                current=self.board.notes(b["label"],200)
-                if current is None or any(n.get("from_task")==item["task_id"]and n.get("text","").startswith(prefix)for n in current.get("notes",[])):continue
                 scopes=", ".join(([x for x in wanted if x in b.get("scopes",[])]or wanted)[:6])or"its claims"
+                text=self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]
+                seen=False
+                for archived in (False,True):
+                    history=self.board.notes(b["label"],200,archived=archived)
+                    if history is None:continue
+                    if any(n.get("from_task")==item["task_id"]and n.get("text")==text for n in history.get("notes",[])):
+                        seen=True;break
+                if seen:continue
                 self.board.call({"action":"post","author":self.author(item),"verified":True,"to_task":b["label"],"from_task":item["task_id"],
-                                 "session":self.session(item["key"]),"text":self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]})
+                                 "session":self.session(item["key"]),"text":text})
             except Exception:pass  # noqa: BLE001 - advice only; the queued request stands
+    def notify_waiters(self,label,scopes,reason):
+        """Tell tasks queued on released paths that the claims are free and they can retry."""
+        released=set(scopes or ())
+        if not released:return
+        for waiter in list(self.broker.work.values()):
+            if waiter.get("task_id")==label or waiter.get("status")=="abandoned":continue
+            try:value=self.store.get(waiter["key"])
+            except ValueError:continue
+            if value["state"]!="waiting"or not value["requested"]:continue
+            overlap=sorted({r for r in value["requested"]for s in released if ownership.scope_overlap(r,s)})
+            if not overlap:continue
+            text=("Automatic: task "+label+" released claims ("+", ".join(sorted(released)[:6])+"); your queued request for "
+                  +", ".join(overlap[:6])+" can be retried with build_work wait or by sending it again. "
+                  +("Reason: "+str(reason))[:200])[:1000]
+            try:
+                history=self.board.notes(waiter["task_id"],200)
+                if history and any(n.get("text")==text for n in history.get("notes",[])):continue
+                self.board.call({"action":"post","author":"broker","verified":True,"to_task":waiter["task_id"],"text":text})
+            except Exception:pass  # noqa: BLE001 - notification only; the release stands
     def guard(self,item,trusted,workspace,paths,request,patch=None):
         """Enforced writes require ownership; observe mode records no implicit conflicting claims."""
         if self.mode!="enforce":return
@@ -458,19 +574,32 @@ class Scheduler:
                                          item["ownership_epoch"],inputs,token)
         item["source_generation"]=current["generation"];item["ownership_revision"]=current["revision"]
         item["ownership_inputs_sha256"]=inputs;self.broker._save_work()
-    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None):
+    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None,paths=None):
         """Expose reservation metadata only; private source, evidence bodies and chat text stay private.
 
-        A task_id selects that task's rows with complete scope lists; the unfiltered
-        inventory caps each list at 32 and says how to read the rest."""
+        A task_id selects that task's rows with complete scope lists; paths narrows to holders
+        or waiters for those paths; the unfiltered inventory hides claimless waiting rows."""
         if type(offset)is not int or type(limit)is not int or not 0<=offset<=1000 or not 1<=limit<=50:raise ValueError("Bounded reservation page required")
         if task_id is not None and(not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)):raise ValueError("Bounded task ID required")
+        filtered=None
+        if paths is not None:
+            if not isinstance(paths,list)or not 1<=len(paths)<=128 or any(not isinstance(p,str)or not p or len(p)>240 for p in paths):raise ValueError("paths takes 1 to 128 source paths")
+            filtered=set()
+            for path in paths:
+                source=ownership.source_path(path)
+                filtered.add("path:"+source)
         self.housekeeping();rows=self.store.list()
         result=[]
+        now=self.store.clock()
         for r in rows:
             if r["state"]in {"complete","abandoned"}:continue
-            result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace)})
+            if task_id is None and filtered is None and r["state"]=="waiting"and not r["scopes"]and not r["requested"]:continue
+            result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace),"idle_seconds":int(now-r["heartbeat"])})
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
+        if filtered is not None:
+            def touches(row):
+                return any(ownership.scope_overlap(scope,target)for target in filtered for scope in row["scopes"]+row["requested"])
+            result=[r for r in result if touches(r)]
         # A queued task names what holds it up and how to clear it; nothing is ever released automatically.
         full={r["id"]:r for r in rows};now=self.store.clock()
         behind={}
@@ -489,6 +618,17 @@ class Scheduler:
             r["blocked_by"]=[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"],
                 "idle_seconds":int(now-full[b["task_id"]]["heartbeat"])if b["task_id"]in full else None,
                 "clear_with":"build_work take_over or abandon with task_id "+b["label"]}for b in blocking]
+            if r["owned_by_caller"]:
+                # A claim-wait notice names exactly which requested paths it holds and which are
+                # still blocked, so a partial grant is never reported as the whole request.
+                with self.store.transaction()as db:
+                    status=[]
+                    for scope in r["requested"]:
+                        held=scope in full[r["id"]]["scopes"]
+                        blockers=[]if held else self.store.blockers(full[r["id"]],[scope],db)
+                        status.append({"scope":scope,"granted":held,
+                            "blocked_by":[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"]}for b in blockers]})
+                r["requested_status"]=status
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:
@@ -609,8 +749,13 @@ class Scheduler:
                 if scope.startswith("module:ability:"):
                     name=scope.removeprefix("module:ability:")+"/"
                     closure.update(p for p in files if p.startswith("v3/abilities/"+name))
-        for name in closure:
-            if not historical and files.get(name)!=active.get(name):raise ValueError("Release dependency changed; revalidate a current generation")
+        if not historical:
+            later=[j for j in self.broker.jobs.values()if j.get("status")=="completed"and j.get("job_id")!=job["job_id"]and(j.get("finished_at")or 0)>=(job.get("created_at")or 0)]
+            moved=dependency_moves(closure,files,active,later)
+            if moved:
+                raise ValueError("Release dependency changed; revalidate a current generation: "+", ".join(p.removeprefix("v3/")for p in moved[:6])
+                                 +" changed after release "+job["job_id"]+". Next: build_work action=abandon broker_id "+item["task_id"]
+                                 +" retries this closeout; if it refuses again and the released bytes are committed, an administrator runs build_work action=abandon task_id "+str(job.get("task_id"))+" with a reason naming that commit, which frees the claims (job "+job["job_id"]+").")
         self.broker.scheduler_verify_health()
         checks=job.get("rust_tests",{"status":"not_required"})
         if checks.get("status")not in {"passed","not_required"}:raise ValueError("Release checks incomplete")
@@ -620,7 +765,10 @@ class Scheduler:
         if not isinstance(label,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",label):raise ValueError("Bounded task ID required")
         named=[i for i in self.broker.work.values()if i.get("task_id")==label]
         found=[i for i in named if self.live(i.get("key"))]
-        if not found and named:raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes")
+        if not found and named:
+            finished=max(named,key=lambda i:i.get("created_at",0));session=self.session(finished["key"])
+            where=(" its session is \""+session+"\"; message that session instead")if session else""
+            raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes."+where)
         if not found:raise ValueError("No open task "+label)
         return max(found,key=lambda i:i.get("created_at",0))
     def live(self,key):
@@ -633,6 +781,30 @@ class Scheduler:
         """How the board names a task's owner: t480/<harness> for local operators, app/<user> for app users."""
         origin=self.origin(item["key"])
         return origin if origin.startswith("t480")else "app/"+str(item.get("user_id"))[:60]
+    def path_awareness(self,paths,trusted,workspace,exclude_key=None):
+        """Non-blocking holder and waiter labels for the paths a reader is about to work on."""
+        result={"held_by":[],"queued":[]}
+        normalized=[]
+        for path in paths or ():
+            try:normalized.append("path:"+ownership.source_path(path))
+            except ValueError:continue
+        if not normalized:return result
+        now=self.store.clock();owner=self.owner(trusted,workspace)
+        for item in self.broker.work.values():
+            if item.get("key")==exclude_key or item.get("status")!="open":continue
+            if not self.broker._owned(item,trusted,workspace)and item.get("workspace")!=workspace:continue
+            try:value=self.store.get(item["key"])
+            except ValueError:continue
+            if value["state"]in {"complete","abandoned"}:continue
+            matched=[p for p in normalized if any(ownership.scope_overlap(p,scope)for scope in value["scopes"])]
+            if matched:
+                result["held_by"].append({"task":item["task_id"],"session":self.session(item["key"]),"state":value["state"],
+                    "idle_seconds":int(now-value["heartbeat"]),"paths":sorted({p[5:]for p in matched})})
+            waiting=[p for p in normalized if any(ownership.scope_overlap(p,scope)for scope in value["requested"])]
+            if waiting:
+                result["queued"].append({"task":item["task_id"],"session":self.session(item["key"]),"state":value["state"],
+                    "idle_seconds":int(now-value["heartbeat"]),"paths":sorted({p[5:]for p in waiting})})
+        return result
     def board_action(self,args,trusted,workspace):
         """note: post reason from the caller's own task_id onto target_task_id (default: itself).
         notes: read a task's open notes (any operator's) with its one-time notices and wait cycles;
@@ -668,11 +840,76 @@ class Scheduler:
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry()
+        self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())if self.live(i.get("key"))])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
+    ORPHAN_GRACE=300
+    def release_orphan_claims(self):
+        """Free contested claims of an unreachable orphaned owner after the delivered notice's window."""
+        now=self.store.clock()
+        for item in list(self.broker.work.values()):
+            if item.get("mode")!="isolated":continue
+            try:value=self.store.get(item["key"])
+            except ValueError:continue
+            if value["state"]!="orphaned"or not value["scopes"]:
+                if value["state"]in {"owned","validating","complete","abandoned","waiting"}and(item.get("orphan_notice")or item.get("orphan_release")):
+                    item.pop("orphan_notice",None);item.pop("orphan_release",None);item.pop("builder_state",None);self.broker._save_work()
+                continue
+            if item.get("orphan_release"):continue
+            if self.board_owner(item).get("owner_kind")!="app":continue
+            jobs=self.task_jobs(item)
+            # A parked release keeps its claims until its own park deadline decides it.
+            if any(j.get("status")in {"queued","running","parked","needs_decision","uncertain","interrupted"}and not unstarted_interruption(j)for j in jobs):continue
+            last_end=max([j.get("finished_at")or j.get("created_at")or 0 for j in jobs]or[0])
+            scopes=sorted(value["scopes"])
+            notice=item.get("orphan_notice")
+            if not notice or notice.get("scopes")!=scopes:
+                listed=", ".join(scopes[:6])
+                text=("Automatic: task "+item["task_id"]+" lost its heartbeat and still holds claims ("+listed+
+                      "). The broker will free contested claims 5 minutes after this notice is delivered (or at once if this chat is stopped, inactive or gone). Reply with build_work action=note or recover the task.")
+                try:self.board.call({"action":"post","author":"broker","verified":True,"to_task":item["task_id"],"text":text[:1000]})
+                except Exception:continue
+                item["orphan_notice"]={"posted_at":now,"scopes":scopes,"text":text[:1000]}
+                self.broker._save_work();continue
+            history=self.board.notes(item["task_id"],200)
+            if history is None:continue
+            row=next((n for n in history.get("notes",[])if n.get("text")==notice["text"]and not n.get("archived_at")),None)
+            if row is None:continue
+            outcome=row.get("outcome");delivered=row.get("delivered_at")
+            # A deleted or archived builder chat parks the task for good at once; a stopped or inactive one leaves it
+            # unattended after park_after_minutes. Both free every claim and keep the task's files and build.
+            state=None
+            if outcome in {"gone","archived","deleted"}:ready=True;why="builder chat "+outcome;state="permanently_parked"
+            elif outcome in {"stopped","inactive"}:
+                ready=now-max(delivered or now,last_end)>=self.failure_grace;why="builder chat "+outcome+" for park_after_minutes";state="unattended"
+            elif outcome=="delivered"and delivered:
+                ready=now-max(delivered,last_end)>=self.ORPHAN_GRACE;why="no answer within 5 minutes of delivery"
+            else:continue
+            if not ready:continue
+            contested=set()
+            for other in self.broker.work.values():
+                if other is item or other.get("status")=="abandoned":continue
+                try:ov=self.store.get(other["key"])
+                except ValueError:continue
+                if ov["state"]!="waiting"or not ov["requested"]:continue
+                for requested in ov["requested"]:
+                    for scope in scopes:
+                        if ownership.scope_overlap(requested,scope):contested.add(scope)
+            released=scopes if state else sorted(contested)
+            if not released:continue
+            reason=("Orphaned owner unreachable ("+why+"): released contested claims "+", ".join(released[:6]))[:500]
+            token="orphan-"+hashlib.sha256(ownership.canonical([item["key"],value["revision"],released,why]).encode()).hexdigest()[:48]
+            try:self.store.release_scopes(value["id"],value["owner"],value["revision"],value["epoch"],released,reason,token)
+            except ValueError:continue
+            item["orphan_release"]={"by":"broker","reason":reason,"scopes":released,"at":now,"delivery":outcome,"delivered_at":delivered}
+            if state:item["builder_state"]={"state":state,"why":why,"at":now}
+            self.broker._save_work()
+            try:self.board.call({"action":"post","author":"broker","verified":True,"to_task":item["task_id"],
+                "text":("Automatic: claims freed from "+item["task_id"]+" because "+why+": "+", ".join(released[:6]))[:1000]})
+            except Exception:pass
+            self.notify_waiters(item["task_id"],released,reason)
     def waiting(self,item):
         """The task waits in the queue: it requested claims it does not hold."""
         try:value=self.store.get(item["key"])
@@ -757,9 +994,15 @@ class Scheduler:
         except (ValueError,PermissionError):
             job["waiting_reason"]="ownership recovery required";return False
 
+    # Grant exclusive resources in one queue order: a refused job keeps its scopes reserved, so no later job takes them first and no wait cycle can form.
+    def queue_eligible(self,job,active,reserved):
+        try:scopes=self.job_scopes(job)
+        except (ValueError,PermissionError):scopes=set()
+        if reserved.isdisjoint(scopes)and self.execution_eligible(job,active):return True
+        reserved|=scopes;return False
     def resource_action(self,args,trusted,workspace):
         """Owners control their own jobs; the existing Builds administrator may inspect/control all."""
-        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes"}:raise ValueError("Unsupported resource arguments")
+        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}:raise ValueError("Unsupported resource arguments")
         admin=self.broker.administrator(trusted)
         job=self.broker.jobs.get(args.get("job_id"))
         if args["action"]=="resources":
@@ -767,8 +1010,32 @@ class Scheduler:
             if not args.get("job_id")and not admin:
                 result=self.broker.resources.snapshot()
                 result["phases"]={n:r for n,r in result["phases"].items()if (j:=self.broker.jobs.get(r["job_id"]))and self.broker._owned(j,trusted,workspace)}
-                result["profiles"]={};return result
-            return self.broker.resources.snapshot(args.get("job_id"))
+                result["profiles"]={}
+            else:
+                result=self.broker.resources.snapshot(args.get("job_id"))
+            if args.get("job_id"):return result
+            detail=args.get("detail")
+            if detail not in (None,"phases"):raise ValueError("detail must be phases")
+            limit=args.get("limit",20);offset=args.get("offset",0)
+            if type(limit)is not int or not 1<=limit<=100 or type(offset)is not int or not 0<=offset<=100000:
+                raise ValueError("Bounded resource page required")
+            all_phases=result.pop("phases",{})
+            active={"admitted","running","parked","waiting_intervention","recovery_required","memory_recovery_required"}
+            if detail=="phases":
+                rows=sorted(all_phases.values(),key=lambda r:(r.get("started") or 0,str(r.get("phase_id"))))
+                page=rows[offset:offset+limit]
+                result["phases"]={"entries":page,"total":len(rows),"offset":offset,
+                    "next_offset":offset+len(page)if offset+len(page)<len(rows)else None}
+            else:
+                result["phases"]={n:r for n,r in all_phases.items()if r.get("state")in active}
+                result["finished_phases_hidden"]=len(all_phases)-len(result["phases"])
+                result["detail_note"]="Running and waiting phases only; pass detail=phases with offset and limit for history."
+            result["queued_jobs"]=[{"job_id":j["job_id"],"operation":j.get("operation"),"phase":j.get("phase"),
+                "task_id":j.get("task_id")if self.broker._owned(j,trusted,workspace)else None,
+                "progress_note":j.get("progress_note")or("Queued")}
+                for j in sorted(self.broker.jobs.values(),key=lambda j:j.get("created_at")or 0)
+                if j.get("status")=="queued"][:20]
+            return result
         if not job or not(admin or self.broker._owned(job,trusted,workspace)):raise PermissionError("Resource job denied")
         if args["action"]=="increase_memory":
             if not trusted.get("local_caller"):raise PermissionError("Memory controls require operator channel")
@@ -981,7 +1248,7 @@ class Scheduler:
         allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
         if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         admin=self.broker.administrator(trusted)
-        if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"))
+        if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"),args.get("paths"))
         takeover=action in {"takeover","takeover_preview"}
         if takeover and not admin:raise PermissionError("Administrator takeover required")
         item=self.item(args,trusted,workspace,takeover)
@@ -1027,7 +1294,9 @@ class Scheduler:
                 # reuses verified compiler artifacts when the Rust inputs are unchanged.
                 failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed)
                 item.update(status="open",ownership_epoch=current["epoch"]);self.broker._save_work()
-            return {"task_id":item["task_id"],"status":"open","failed_job_id":failed,"state":current["state"],"scopes":current["scopes"],"revision":current["revision"],"epoch":current["epoch"]}
+                # Move the reopened draft onto current source so its fix never reverts later releases.
+                rebase=self.broker.rebase_draft(item)if item.get("workspace_path")else None
+            return {"task_id":item["task_id"],"status":"open","failed_job_id":failed,"state":current["state"],"scopes":current["scopes"],"revision":current["revision"],"epoch":current["epoch"],"rebase":rebase}
         if action=="reserve":
             paths=args.get("paths")
             if not isinstance(paths,list)or not 1<=len(paths)<=128:raise ValueError("Bounded source paths required")

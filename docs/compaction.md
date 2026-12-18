@@ -1,3 +1,8 @@
+---
+status: living
+summary: Model limits (ceiling), folds, merges, block compaction, major reorders, summarizer, task folds, keep-alive
+---
+
 # Compaction and model limits
 
 Sister spec: [context-assembly.md](context-assembly.md) covers what goes into each model
@@ -406,3 +411,5 @@ the cache is warm it earns the next ping even past the limit or in a switched-of
 dismissed flag stops pings for good. Nothing pings once the cache is gone; stopping marks
 the record stopped and empties the saved request. Each ping logs `keep-alive ping` with
 its input and cached tokens.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

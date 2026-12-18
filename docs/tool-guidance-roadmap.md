@@ -1,10 +1,15 @@
+---
+status: roadmap
+summary: Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally
+---
+
 # Tool guidance conversion roadmap
 
 Working document tracking the conversion of every tool to the four-layer guidance
 scheme. The **intended design** (the four layers, placement order, split rules, and
 the bare-schema requirement) lives in [tool-policy.md](tool-policy.md) section 9.
 This document tracks **progress**: what has been converted, what has not, and the
-per-tool index.
+per-tool index. Its entry in [docs/index.md](index.md) is generated at release from this file's front matter.
 
 ## Conversion status (tally)
 
@@ -133,8 +138,8 @@ that full rebuild has run.
 
 ## How to update this document
 
-When converting a tool, move it between the lists above and recompute the tally
-(the broker regenerates [docs/index.md](index.md) at release). A conversion is
+When converting a tool, move it between the lists above, recompute the tally, and
+update this file's front matter status. A conversion is
 not complete until the tool has a bare schema, hints, and a consolidated skill, has
 been checked with a deliberately bad call reading the real rejection text, and has
 been rebuilt so the Abilities page serves the new guidance.

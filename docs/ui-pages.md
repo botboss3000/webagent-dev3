@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Page/descriptor authoring contract, incl. pages moved to web/
+---
+
 # Main-panel pages — authoring conventions
 
 A main-panel page is a folder `ui/main-panel/<id>/` containing a `page.json`. Nothing else registers it: the catalog is derived from these folders by `crates/modules/webapp/src/pages.rs` (route in `crates/modules/webapp/host/ui_pages.rs`) and served at `GET /api/v3/pages/catalog`; `ui/shell/app.js` builds the tab, loads the page CSS, and mounts the page from the catalog. Read this file before authoring a page — exemplar pages do not need to be read to learn these conventions.
@@ -61,3 +66,5 @@ List each stylesheet in `css`. Scope selectors under a page-specific prefix (for
 ## Releasing
 
 Add or edit the page folder inside an isolated v3_build task; changes under `ui/` release as a UI release. Afterwards verify the page appears in `GET /api/v3/pages/catalog`.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

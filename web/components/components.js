@@ -116,6 +116,13 @@ export const components = [
     js: 'drawer-swipe/drawer-swipe.js',
   },
   {
+    id: 'shelf',
+    title: 'Slide-in shelf',
+    summary: 'Shared slide-in panel and fading backdrop for the phone sidebar drawer and session shelf: slides in from a left or right edge inside the active card, then returns home or is removed after closing.',
+    css: 'shelf/shelf.css',
+    js: 'shelf/shelf.js',
+  },
+  {
     id: 'elevation',
     title: 'Elevation',
     summary: 'Shadow levels for surfaces above the backdrop: ambient plus contact.',

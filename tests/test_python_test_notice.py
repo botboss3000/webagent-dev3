@@ -69,6 +69,30 @@ class BaseBehindTests(unittest.TestCase):
         result = self.report(task, {"v3/web/chat/chat.css": ("f", b"new")})
         self.assertIsNone(result)
 
+    def test_a_markdown_mention_does_not_count(self):
+        task = {"v3/docs/notes.md": ("f", b"see src/chat/panel.js and panel.js")}
+        self.assertIsNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
+    def test_a_bare_name_stem_does_not_count(self):
+        task = {"v3/web/a.js": ("f", b"open the panel here")}
+        self.assertIsNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
+    def test_a_full_filename_in_code_counts(self):
+        task = {"v3/web/a.js": ("f", b"import './panel.js'")}
+        self.assertIsNotNone(self.report(task, {"v3/src/chat/panel.js": ("f", b"new")}))
+
+
+class BrokerModuleFileTests(unittest.TestCase):
+    def test_a_broker_run_from_a_file_descriptor_reads_siblings_from_the_module_root(self):
+        with patch.object(host, "__file__", "/proc/self/fd/7"):
+            path = host._broker_module_file("lifecycle.py")
+        self.assertEqual(path, host._module_root / "lifecycle.py")
+        self.assertTrue(path.is_file())
+
+    def test_a_broker_run_from_its_file_reads_siblings_beside_it(self):
+        self.assertEqual(host._broker_module_file("lifecycle.py").name, "lifecycle.py")
+        self.assertTrue(host._broker_module_file("lifecycle.py").is_file())
+
 
 class QueueBusyTests(unittest.TestCase):
     def test_busy_refusal_names_the_running_job_and_the_wait_call(self):

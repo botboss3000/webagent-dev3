@@ -50,6 +50,7 @@
     "config/notifications/mail.json",
     "config/storage/storage-settings.json",
     "config/system/*.settings.json",
+    "config/system/build-audit.json",
     "config/system/capacity.json",
     "config/system/logging.json",
     "config/ui/*.json",

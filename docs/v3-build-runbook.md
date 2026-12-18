@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Host-side build/prune/opt-in procedures
+---
+
 # V3 Build runbook (operator material)
 
 Host- and broker-side material for operators and for tasks that explicitly call for host or broker work. In-app agents use Codebase Admin's `build_work` guidance instead.
@@ -24,7 +29,7 @@ protected rollback material need a separate reviewed cleanup decision.
 
 Compatible queued full-build tasks from one caller may be merged before compilation, up to eight tasks per image build. Each retains its own durable job ID and receives the shared tested-build result. A started image build stays frozen. If a UI release finishes during it, the broker checks that non-UI inputs are identical, then rebases its candidate onto the new UI snapshot before deployment. A same-file conflict fails the conflicting task; use a new task from the current release to revise it. A task ID is single use.
 
-The API serves UI assets and seeds new coding workspaces from a broker-owned, versioned source snapshot behind a stable read-only mount. The broker atomically selects the complete snapshot and verifies the served UI. Runtime code, config and abilities stay pinned to their tested container release. Edits in another task workspace or the writable File Manager checkout cannot change mounted release assets. Only the broker chooses development targets; production is never a target. An uncertain external effect blocks subsequent releases until reconciliation.
+The API serves UI assets and seeds new coding workspaces from a broker-owned, versioned source snapshot behind a stable read-only mount. The broker atomically selects the complete snapshot and verifies the served UI; a release whose changed paths are all `docs/*.md` skips that served-UI check (the container health check still runs), since docs pages have nothing for it to verify. Runtime code, config and abilities stay pinned to their tested container release. Edits in another task workspace or the writable File Manager checkout cannot change mounted release assets. Only the broker chooses development targets; production is never a target. An uncertain external effect blocks subsequent releases until reconciliation.
 
 After both replacements are healthy, the broker promotes changed release files
 into the shared checkout if those paths still match the prior or new release.
@@ -148,3 +153,5 @@ invalidates eligibility. The pinned `4f605f3b-4444-4447-a511-3a9d4b9677df` job i
 excluded. Job JSON receipts and task metadata remain, including original uncertain
 status; clearance is not a build replay or outcome rewrite. Reminder review alone
 does not authorize deletion. No live database or session workspace is eligible.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

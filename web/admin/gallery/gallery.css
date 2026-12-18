@@ -97,6 +97,16 @@
   flex-wrap: wrap;
 }
 
+.g-config-options {
+  margin: 8px 0 10px;
+}
+
+.g-config-option {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
 .g-icons {
   gap: 14px;
   color: var(--fg-2);

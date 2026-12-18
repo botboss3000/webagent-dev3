@@ -1,8 +1,9 @@
 //! A model can change only the authenticated run's own session mode, or save the session
 //! plan into the mode it already has.
 //! Entering Auto always needs a fresh human approval. Leaving Plan carries the agreed plan,
-//! which is saved as the session's plan artifact once the user lets the work start.
-use crate::task::{plan_artifact, Plan, PLAN_ARTIFACT};
+//! which is saved as the session's next numbered plan artifact (`plan-N`) once the user lets
+//! the work start; earlier plans are kept.
+use crate::task::{plan_artifact, plan_id, Plan, MAX_PLANS, PLAN_ARTIFACT};
 use crate::{Call, NativeHost};
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -75,7 +76,14 @@ pub async fn execute(
         let action = action(&query)?;
         // A bad plan is refused before the mode changes.
         let artifact = query.plan.as_ref().map(plan_artifact).transpose()?;
-        let section = query.plan.as_ref().map(Plan::task_section).transpose()?;
+        let id = match &artifact {
+            Some(artifact) => Some(next_plan_id(host, call.sid, artifact).await?),
+            None => None,
+        };
+        let section = match (&query.plan, &id) {
+            (Some(plan), Some(id)) => Some(plan.task_section(id)?),
+            _ => None,
+        };
         let mut to_ask = false;
         let mut response = Value::Null;
         if let Action::Change(mode) = action {
@@ -114,8 +122,8 @@ pub async fn execute(
                     }
                 })?;
         }
-        if let Some(artifact) = artifact {
-            host.write_session_artifact(call, PLAN_ARTIFACT, PLAN_ARTIFACT, &artifact)
+        if let (Some(artifact), Some(id)) = (artifact, &id) {
+            host.write_session_artifact(call, PLAN_ARTIFACT, id, &artifact)
                 .await?;
         }
         // The plan's checklist becomes a section of the session task list. The plan is saved
@@ -161,6 +169,24 @@ pub async fn execute(
         Err(error) => json!({"status":"error","error_kind":"mode_change_rejected",
             "output":error.to_string()}),
     })
+}
+/// The id a new plan `artifact` is saved under: the first free `plan-N`, or the plan already
+/// saved with the same content, so a retried call reuses the id its receipt holds.
+async fn next_plan_id(host: &dyn NativeHost, sid: &str, artifact: &Value) -> Result<String> {
+    for n in 1..=MAX_PLANS {
+        let id = plan_id(n);
+        match host.session_artifact(sid, &id).await? {
+            None => return Ok(id),
+            Some(saved)
+                if saved["title"] == artifact["title"]
+                    && saved["sections"] == artifact["sections"] =>
+            {
+                return Ok(id)
+            }
+            Some(_) => {}
+        }
+    }
+    bail!("This session already keeps {MAX_PLANS} plans")
 }
 /// The guidance text for `mode`: its label and prompt.
 #[must_use]

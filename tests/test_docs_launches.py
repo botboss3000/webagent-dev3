@@ -1,0 +1,111 @@
+"""Tests for the docs reviewer launch queue and its daily timer."""
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SERVICE = Path(__file__).resolve().parents[1] / "build-service"
+
+
+def _load(name):
+    sys.path.insert(0, str(SERVICE))
+    try:
+        spec = importlib.util.spec_from_file_location("docs_launch_" + name, SERVICE / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(str(SERVICE))
+
+
+AUDIT = _load("audit")
+
+
+class CoveringDocsTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        (self.root / "nested").mkdir()
+        (self.root / "audit.md").write_text("---\nstatus: current\ncovers: build-service/audit.py, abilities/X/**\n---\n\n# A\n")
+        (self.root / "nested" / "other.md").write_text("---\ncovers: web/**\n---\n\n# B\n")
+        (self.root / "plain.md").write_text("# No front matter\n")
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_pages_whose_covers_match_a_changed_path_are_returned(self):
+        found = AUDIT.docs_covering(["v3/build-service/audit.py", "v3/abilities/X/y/z.py"], self.root)
+        self.assertEqual(found, ["docs/audit.md"])
+
+    def test_nested_pages_use_their_docs_relative_path(self):
+        self.assertEqual(AUDIT.docs_covering(["web/a/b.js"], self.root), ["docs/nested/other.md"])
+
+    def test_docs_paths_and_unmatched_paths_cover_nothing(self):
+        self.assertEqual(AUDIT.docs_covering(["docs/audit.md", "crates/x.rs"], self.root), [])
+
+
+class DocsLaunchStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.store = AUDIT.DocsLaunchStore(Path(self.folder.name) / "docs.sqlite")
+
+    def tearDown(self):
+        self.store.db.close()
+        self.folder.cleanup()
+
+    def _queue(self, key="job-1", kind="release"):
+        return self.store.enqueue(kind, key, "agent-docs", ["docs/audit.md"], ["a.py"], "Review the docs.")
+
+    def test_a_release_is_queued_once_and_listed_as_pending(self):
+        first = self._queue()
+        self.assertEqual(self._queue()["id"], first["id"])
+        self.assertEqual([item["id"] for item in self.store.pending()], [first["id"]])
+
+    def test_acknowledging_a_launch_removes_it_from_pending(self):
+        launch = self._queue()
+        done = self.store.acknowledge(launch["id"], "session-1", "haiku")
+        self.assertEqual((done["status"], done["session_id"]), ("launched", "session-1"))
+        self.assertEqual(self.store.pending(), [])
+        self.assertEqual(self.store.acknowledge(launch["id"], "session-1", "haiku")["status"], "launched")
+
+    def test_bad_requests_are_refused(self):
+        with self.assertRaises(AUDIT.AuditError):
+            self.store.enqueue("weekly", "k", "agent", [], [], "m")
+        with self.assertRaises(AUDIT.AuditError):
+            self.store.enqueue("daily", "k", " ", [], [], "m")
+        with self.assertRaises(AUDIT.AuditError):
+            self.store.acknowledge("missing", "s", "m")
+
+    def test_daily_and_release_launches_are_separate_rows(self):
+        self.assertNotEqual(self._queue("same", "release")["id"], self._queue("same", "daily")["id"])
+
+
+class DocsMessageTests(unittest.TestCase):
+    def test_release_message_names_the_docs_and_forbids_blocking(self):
+        text = AUDIT.docs_review_message("release", ["docs/audit.md"], ["a.py"], "job-1")
+        self.assertIn("docs/audit.md", text)
+        self.assertIn("never hold or block a build", text)
+
+    def test_daily_message_scopes_the_fix_to_docs_only(self):
+        self.assertIn("docs-only", AUDIT.docs_review_message("daily", [], [], "docs-daily-20260101"))
+
+
+class DocsTimerTests(unittest.TestCase):
+    def test_install_writes_and_enables_the_daily_docs_timer(self):
+        lifecycle = _load("lifecycle")
+        calls = []
+        with tempfile.TemporaryDirectory() as units:
+            result = lifecycle.install_nightly_tests(
+                {"instance": "development"}, "/srv/build", "owner", units, lambda *a, **k: calls.append(a[0]))
+            service = (Path(units) / "webagent-dev-docs-review.service").read_text()
+            self.assertTrue(service.rstrip().endswith("TimeoutStartSec=10min"))
+            self.assertIn(" docs-daily\n", service)
+            self.assertTrue((Path(units) / "webagent-dev-docs-review.timer").is_file())
+        self.assertEqual(result["timer"], "webagent-dev-opt-in-tests.timer")
+        enabled = [call[-1] for call in calls if call[:3] == ["systemctl", "enable", "--now"]]
+        self.assertEqual(enabled, ["webagent-dev-opt-in-tests.timer", "webagent-dev-docs-review.timer"])
+
+
+if __name__ == "__main__":
+    unittest.main()

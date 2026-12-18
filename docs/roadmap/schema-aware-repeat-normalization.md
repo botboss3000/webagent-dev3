@@ -114,4 +114,4 @@ Step 1 is already in that lane. Docs under `docs/` travel with the same release.
 - Changing the identity algorithm changes stored `run["retry_guard"]` keys within a run;
   apply a new algorithm only at a release boundary, never mid-run.
 
-Back to the [documentation index](../../index.md).
+Back to the [documentation index](../index.md).

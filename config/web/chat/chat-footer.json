@@ -45,6 +45,7 @@
         "scroll_top_fade_px": 4,
         "scroll_bottom_fade_px": 4,
         "idle": { "min_lines": 0, "max_lines": 0 },
+        "compact": { "min_lines": 0, "max_lines": 0 },
         "primary": { "min_lines": 0, "max_lines": 3 }
       }
     },
@@ -57,7 +58,15 @@
         "3": { "left": [], "center": [], "right": [] }
       }
     },
-    "compact": null,
+    "compact": {
+      "rows_may_drop": true,
+      "above": { "rows": { "1": { "controls": ["progress"], "align": "center" } } },
+      "rows": {
+        "1": { "left": [], "center": [], "right": [] },
+        "2": { "left": ["chat-options"], "center": ["input"], "right": ["stop", "mic", "send"] },
+        "3": { "left": [], "center": [], "right": [] }
+      }
+    },
     "idle": {
       "rows_may_drop": true,
       "above": { "rows": { "1": { "controls": ["progress"], "align": "center" } } },
@@ -73,6 +82,7 @@
   "widget": {
     "controls": { "chat-options": { "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] } },
     "primary": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
+    "compact": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "idle": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } }
   }
 }

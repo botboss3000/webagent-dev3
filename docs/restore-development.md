@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Recreate the dev installation from Git
+---
+
 # Recreate the development installation from Git
 
 This profile is a reviewed snapshot, not a continuously synchronized copy of
@@ -151,3 +156,5 @@ against the current configuration contracts, and publish/commit the reviewed
 profile. Publishing this profile does not overwrite existing runtime settings.
 Preserve secrets in a separate secure backup and report when the Git remote
 does not yet contain the restore commit.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

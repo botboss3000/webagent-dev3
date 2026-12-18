@@ -1,3 +1,8 @@
+---
+status: API reference
+summary: Admin/orchestration API routes and auth
+---
+
 # V3 orchestration API
 
 Status: implemented in the v3 development release. The run-log and
@@ -100,3 +105,5 @@ The v3 source lives in `/home/ar/webagent-dev3/code` on the development server.
 A source change is not active until an authorized, tested release updates the
 API and protected broker. This document does not enable the optional bearer
 API.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

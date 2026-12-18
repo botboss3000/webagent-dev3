@@ -122,15 +122,17 @@ class Board:
 
     REPLIES = {"stopped": "was stopped by its user; the note is shown there but no agent is running",
                "inactive": "is not active, so nobody is reading it",
+               "archived": "was archived, so nobody is reading it",
+               "deleted": "was deleted",
                "gone": "no longer exists"}
 
     def delivered(self, request):
-        """Mark notes delivered: [{id, outcome}], outcome delivered, stopped, inactive or gone. Every outcome
+        """Mark notes delivered: [{id, outcome}], outcome delivered, stopped, inactive, archived, deleted or gone. Every outcome
         but delivered posts one automatic reply to the sender's task (never for an automatic note)."""
         items = request.get("notes")
         if not isinstance(items, list) or len(items) > 200 or not all(isinstance(i, dict) and isinstance(i.get("id"), str)
                                                                     and i.get("outcome") in {"delivered", *self.REPLIES} for i in items):
-            raise ValueError("delivered takes notes: [{id, outcome: delivered|stopped|inactive|gone}]")
+            raise ValueError("delivered takes notes: [{id, outcome: delivered|stopped|inactive|archived|deleted|gone}]")
         marked, replies = [], []
         with self.lock:
             for item in items:

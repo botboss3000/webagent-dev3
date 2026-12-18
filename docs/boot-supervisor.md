@@ -1,3 +1,8 @@
+---
+status: design
+summary: Boot supervisor contract and sandbox
+---
+
 # Event-driven boot supervision
 The console sleeps on a black screen until keyboard input. Container lifecycle and
 Docker health events remain independent of presentation. Docker restart policies
@@ -74,3 +79,5 @@ recorded zero CPU ticks across daemon, launcher, planner and console. The real
 tty was entirely blank with black backgrounds. Ordinary user wake and recovery
 permissions remain in the host; no process/resource claim implies whole-server
 CPU reduction. Full receipts and sampling limits are in engine-modularization.md.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

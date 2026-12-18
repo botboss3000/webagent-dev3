@@ -1,11 +1,20 @@
+---
+status: living
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes
+---
+
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-14
+Status: living · Last updated: 2026-12-15
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
 outlive the session that filed them, so what one session notices is visible to whoever
 fixes it and to later sessions.
+
+## Turn-end reminder
+
+At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each finished call: the tool name, a hash of its arguments and whether it failed. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. It never fires for guests or with Issue Reporting off for the agent: `run.rs` sets `issue_nudge_off` on each step from `ability_on` and the caller's role. The auditor loop fix has shipped, but auditor chats are not excluded from the reminder yet; that exclusion is planned with nested auditor chats.
 
 ## Storage
 
@@ -37,12 +46,14 @@ status) was applied to the existing live database once by rebuilding `entries` a
   verified_at, verified_by, verified_commit, created_by, created_at, updated_at,
   resolved_at)` —
   one reported problem. `kind` is `bug`, `improvement` or `friction`. `status` is `open`,
-  `in_progress`, `deferred`, `resolved`, `wontfix` or `duplicate`, validated by the module
-  rather than a table constraint (the status set is workflow state that grows by design),
-  and a `duplicate` row carries `merged_into` pointing at its canonical entry. `priority`
-  is `high`, `normal` or `low`. `verified_*` record the latest premise verification
-  (`verify`): who checked it, when, and against which commit; zero and empty mean never
-  verified.
+  `in_progress`, `deferred`, `unverified`, `resolved`, `wontfix` or `duplicate`, validated
+  by the module rather than a table constraint (the status set is workflow state that grows
+  by design), and a `duplicate` row carries `merged_into` pointing at its canonical entry.
+  `unverified` means a fix was released in `resolution_commit` but its behaviour has not
+  been confirmed; `resolved_at` remains zero until a later `resolve` marks it `resolved`.
+  `priority` is `high`, `normal` or `low`. `verified_*` record the latest premise
+  verification (`verify`): who checked it, when, and against which commit; zero and empty
+  mean never verified.
 - `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at)` —
   one more time an existing entry happened, with the session that saw it and the exact error
   text when there was one, so a later duplicate search can match on it.
@@ -97,9 +108,9 @@ case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_S
   row is then filed with a `suggested` link to the row it duplicated, at score 1.0.
 - A word-overlap match never blocks the filing. The new row is created with `related`
   links: `suggested` to rows still being worked (`open`, `in_progress`, `deferred`) and
-  `regards` to closed ones (`resolved`, `wontfix`, `duplicate`), each carrying the score
-  and the matched field. A report that resembles a fix is therefore told which one, and
-  the fixed row is never reopened.
+  `regards` to fixed or closed ones (`unverified`, `resolved`, `wontfix`, `duplicate`),
+  each carrying the score and the matched field. A report that resembles a fix is therefore
+  told which one, and the fixed row is never reopened.
 - A new feature name also returns up to three `similar_features`, so a near-duplicate area
   can be reused instead of created.
 
@@ -115,16 +126,22 @@ classifies it as a regression, a detection flaw or an unrelated report.
 
 `issue_read search` finds the related entries for a report and `issue_read get` shows the
 entry with its occurrences, comments and relations (both directions, with the kind and
-score). `issue_manage verify` (`entries`, the `commit` the premise was checked against, an
-optional `note`) stamps `verified_at`, `verified_by` and `verified_commit` on each live
-entry and keeps the note as a comment; it is evidence about a premise, so the status never
-moves, and a closed row is skipped. `issue_manage set_status` (`entries`, `status` `open`,
-`in_progress` or `deferred`) parks and unparks work; the closed states stay with `resolve`
-and `merge`. `issue_manage resolve` takes `entries` (one or
-many), `status` `resolved` or `wontfix`, the `commit` (commit hash or broker release id that
-delivered the fix) and a `note`; the commit and note are stored on every entry it changes
-(`resolution_commit`, `resolution_note`), so related entries are resolved together with the
-reason and the release that fixed them. `issue_manage claim` takes `entries` and the
+score); its `status` filter accepts `open`, `in_progress`, `deferred`, `unverified`,
+`resolved`, `wontfix`, `duplicate` and `all`. `issue_manage verify` (`entries`, the `commit`
+the premise was checked against, an optional `note`) stamps `verified_at`, `verified_by`
+and `verified_commit` on each live entry and keeps the note as a comment; it is evidence
+about a premise, so the status never moves, and a closed or unverified row is skipped.
+`issue_manage set_status` (`entries`, `status` `open`, `in_progress`, `deferred` or
+`unverified`) parks, unparks or records an unverified fix; moving to `unverified` requires
+`commit` and stores an optional `note`, leaves `resolved_at` zero, and applies only to
+open or in-progress rows. The closed states stay with `resolve` and `merge`. `issue_manage
+resolve` takes `entries` (one or many), `status` `resolved`, `wontfix` or `unverified`, the
+`commit` (commit hash or broker release id that delivered the fix) and a `note`; the commit
+and note are stored on every entry it changes (`resolution_commit`, `resolution_note`), so
+related entries are resolved together with the reason and the release that fixed them.
+Resolving as `unverified` records the fix without setting `resolved_at`; a later `resolve`
+with status `resolved` confirms the behaviour and sets `resolved_at`. `issue_manage claim`
+takes `entries` and the
 `broker_id` of the task doing the work, and records it in `claimed_task` beside
 `claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
 feature, and the duplicate keeps `merged_into` pointing at the canonical entry. `revise`
@@ -175,10 +192,11 @@ columns (per-viewer browser storage) still take precedence. Choosing a row shows
 entry's fields and text, its verification once one was stamped, its occurrences, comments
 and relations (kind, other entry and score, in both directions), and the actions: set
 priority, revise (open entries only; the form is prefilled with the entry's words and the
-replaced text is kept as a comment), and resolve or won't fix (with a note and an optional
-commit). A deferred row shows Reopen (`set_status` back to `open`), because resolve only
-covers open and in-progress rows: a parked row is taken out of the drawer before it is
-worked or closed.
+replaced text is kept as a comment), and resolve, mark as an unverified fix, or won't fix
+(with a note and a commit). An unverified row stays visible and offers Mark resolved (with
+the stored note and commit prefilled) or Reopen; a deferred row shows Reopen (`set_status`
+back to `open`), because resolve only covers open, in-progress and unverified rows: a
+parked row is taken out of the drawer before it is worked or closed.
 The table code (`data-table.js`) is generic so other admin pages can reuse it.
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):

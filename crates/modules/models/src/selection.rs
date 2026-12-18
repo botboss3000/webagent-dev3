@@ -123,8 +123,8 @@ impl Catalog {
         Ok(())
     }
 
-    /// A slot's own appointment, else the Default (Standard) appointment when that model has
-    /// the slot's capability. A missing Default is an error.
+    /// A slot's own appointment, else the first of its defaults ([`ModelRole::defaults`])
+    /// whose model has the slot's capability. No usable appointment is an error.
     pub fn resolve_role(&self, agent_id: &str, role: ModelRole) -> Result<SelectionPlan> {
         let roster = self
             .agent_models
@@ -134,10 +134,12 @@ impl Catalog {
             .roles
             .get(&role)
             .or_else(|| {
-                roster.roles.get(&ModelRole::Standard).filter(|default| {
-                    self.entries
-                        .get(&default.entry_id)
-                        .is_some_and(|entry| role.supported_by(entry))
+                role.defaults().iter().find_map(|default| {
+                    roster.roles.get(default).filter(|default| {
+                        self.entries
+                            .get(&default.entry_id)
+                            .is_some_and(|entry| role.supported_by(entry))
+                    })
                 })
             })
             .ok_or_else(|| anyhow::anyhow!("{} model required", role.label()))?;
@@ -146,8 +148,9 @@ impl Catalog {
 
     /// The critical tool guard's models in the order it tries them, each as a one-model plan:
     /// the agent's Decision model and that model's aliases (an alias may be a decision or a
-    /// text model), or with no Decision model assigned its Default model and that model's
-    /// aliases. A model this agent cannot use is skipped; no usable model is an error.
+    /// text model), or with no Decision model assigned its System default (else, for an agent
+    /// that has none yet, its Modes default) and that model's aliases. A model this agent
+    /// cannot use is skipped; no usable model is an error.
     pub fn resolve_guard(&self, agent_id: &str) -> Result<Vec<SelectionPlan>> {
         let roster = self
             .agent_models
@@ -159,7 +162,8 @@ impl Catalog {
                 ModelRole::Standard,
                 roster
                     .roles
-                    .get(&ModelRole::Standard)
+                    .get(&ModelRole::SystemDefault)
+                    .or_else(|| roster.roles.get(&ModelRole::Standard))
                     .ok_or_else(|| anyhow::anyhow!("Guard model required"))?,
             ),
         };
@@ -566,9 +570,12 @@ pub struct ModelEntry {
 #[serde(rename_all = "snake_case")]
 // Capabilities describe support; explicit semantic appointments select workflows.
 pub enum ModelRole {
-    /// The agent's default text model, shown as "Text"; an execution mode may name its own.
+    /// The Modes default: the text model every execution mode without its own model runs on.
     #[default]
     Standard,
+    /// The System default: the text model system slots (compaction, guard, naming, admission,
+    /// manager) use when they name none.
+    SystemDefault,
     Image,
     Voice,
     Decision,
@@ -588,7 +595,8 @@ pub enum ModelRole {
 impl ModelRole {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Standard => "Default",
+            Self::Standard => "Modes default",
+            Self::SystemDefault => "System default",
             Self::Image => "Image generation",
             Self::Voice => "Voice",
             Self::Decision => "Critical guard",
@@ -602,6 +610,7 @@ impl ModelRole {
     pub fn supported_by(self, entry: &ModelEntry) -> bool {
         entry.capabilities.contains(match self {
             Self::Standard
+            | Self::SystemDefault
             | Self::Compaction
             | Self::SessionNaming
             | Self::Admission
@@ -611,6 +620,18 @@ impl ModelRole {
             Self::Decision => "decision",
             Self::Dictation => "transcription",
         })
+    }
+    /// The defaults an empty slot falls back to, in order. System slots use the System
+    /// default, then (for an agent that has none yet) the Modes default; the defaults
+    /// themselves never fall back to each other.
+    pub fn defaults(self) -> &'static [ModelRole] {
+        match self {
+            Self::Standard | Self::SystemDefault => &[],
+            Self::Compaction | Self::SessionNaming | Self::Admission | Self::Manager => {
+                &[Self::SystemDefault, Self::Standard]
+            }
+            Self::Image | Self::Voice | Self::Decision | Self::Dictation => &[Self::Standard],
+        }
     }
 }
 
@@ -1262,7 +1283,43 @@ mod tests {
         saved["agent_models"]["agent-a"]["roles"]["premium"] = json!({"entry_id":"b"});
         let loaded: Catalog = serde_json::from_value(saved).unwrap();
         assert_eq!(loaded, c);
-        assert_eq!(ModelRole::Standard.label(), "Default");
+        assert_eq!(ModelRole::Standard.label(), "Modes default");
+    }
+    #[test]
+    fn system_slots_use_the_system_default_and_modes_never_do() {
+        let mut c = catalog_fixture();
+        // No System default yet: system slots and the guard use the Modes default.
+        assert_eq!(
+            ids(&c.resolve_role("agent-a", ModelRole::SessionNaming).unwrap()),
+            vec!["a", "c", "b"]
+        );
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.insert(ModelRole::SystemDefault, role("b"));
+        c.validate().unwrap();
+        for slot in [
+            ModelRole::Compaction,
+            ModelRole::SessionNaming,
+            ModelRole::Admission,
+            ModelRole::Manager,
+        ] {
+            assert_eq!(ids(&c.resolve_role("agent-a", slot).unwrap()), vec!["b"]);
+        }
+        assert_eq!(
+            c.resolve_guard("agent-a").unwrap()[0].candidates[0].entry_id,
+            "b"
+        );
+        assert_eq!(
+            ids(&c.resolve_mode("agent-a", Some("ask")).unwrap()),
+            vec!["a", "c", "b"]
+        );
+        // Without a Modes default a mode with no model of its own refuses to start.
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.remove(&ModelRole::Standard);
+        assert!(c.resolve_mode("agent-a", Some("ask")).is_err());
+        assert_eq!(
+            ids(&c.resolve_role("agent-a", ModelRole::Manager).unwrap()),
+            vec!["b"]
+        );
     }
     #[test]
     fn saved_system_and_vision_roles_map_on_load() {

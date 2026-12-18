@@ -1,3 +1,8 @@
+---
+status: ledger
+summary: Engine interfaces, boot/background-service extraction ledger
+---
+
 # Engine modularization plan and ledger
 
 Status: the catalog foundation and first context extraction pilot are implemented, deployed and verified in development v3. Production and v2 are excluded. Later extractions remain gradual, assessed work.
@@ -571,3 +576,5 @@ Implementation tasks stay closed with no claims. This separately user-authorized
 context-session-maintenance-20261019 work owns documentation/feature-map/index and
 scoped reviews; its completion requires its own receipts. Earlier immutable
 handoffs preserve their then-pending status and are not retroactively rewritten.
+
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

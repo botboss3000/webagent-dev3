@@ -265,14 +265,18 @@ pub fn declined(pending: &Value) -> Option<Value> {
     if pending["repeat_of"].is_null() && pending["expired"] != true {
         return None;
     }
-    let output = if pending["expired"] == true {
-        "The approval request expired without a decision; treat it as declined. Do not \
-         retry this action; continue without it or ask the user."
+    let expired = pending["expired"] == true;
+    let output = if expired {
+        "The approval request expired without a decision; treat it as declined. This action needs \
+         the user's own approval, and Auto mode does not convert it. Do not retry it; continue \
+         without it or ask the user."
     } else {
         "The user declined repeating this action. Do not retry it; continue without it or \
          ask the user."
     };
-    Some(json!({"status":"denied","error_kind":"repeat_declined","output":output}))
+    Some(json!({"status":"denied",
+        "error_kind":if expired {"approval_expired"} else {"repeat_declined"},
+        "output":output}))
 }
 
 /// Record a dispatched call's outcome so a later identical call is recognised.
@@ -318,7 +322,8 @@ pub fn record(
     let task = broker_task(name, args);
     // A completed reopen starts a new attempt: that task's earlier build_work calls are no longer repeats.
     if state == "completed" && args["action"] == "reopen" {
-        if let (Some(task), Some(actions)) = (&task, run["retry_guard"]["actions"].as_object_mut()) {
+        if let (Some(task), Some(actions)) = (&task, run["retry_guard"]["actions"].as_object_mut())
+        {
             actions.retain(|_, entry| entry["broker_task"].as_str() != Some(task.as_str()));
         }
         return;
@@ -330,7 +335,11 @@ pub fn record(
 /// The broker task a build_work call names, if any.
 fn broker_task(name: &str, args: &Value) -> Option<String> {
     (name == "build_work")
-        .then(|| args["broker_id"].as_str().or_else(|| args["task_id"].as_str()))
+        .then(|| {
+            args["broker_id"]
+                .as_str()
+                .or_else(|| args["task_id"].as_str())
+        })
         .flatten()
         .map(str::to_owned)
 }
@@ -492,14 +501,30 @@ mod tests {
         let ok = json!({"status":"success"});
         let finish = json!({"action":"finish","broker_id":"t","expected_inputs_sha256":"a"});
         let other = json!({"action":"finish","broker_id":"u"});
-        record(&mut run, "build_work", &finish, "c1", Some(&json!({"status":"failed"})), &high());
+        record(
+            &mut run,
+            "build_work",
+            &finish,
+            "c1",
+            Some(&json!({"status":"failed"})),
+            &high(),
+        );
         record(&mut run, "build_work", &other, "c2", Some(&ok), &high());
-        assert!(matches!(admit(&mut run, "build_work", &finish, "c3", &high(), None), Admission::Held(_)));
+        assert!(matches!(
+            admit(&mut run, "build_work", &finish, "c3", &high(), None),
+            Admission::Held(_)
+        ));
         let reopen = json!({"action":"reopen","broker_id":"t","request_id":"r1"});
         record(&mut run, "build_work", &reopen, "c4", Some(&ok), &high());
-        assert_eq!(admit(&mut run, "build_work", &finish, "c5", &high(), None), Admission::Run);
+        assert_eq!(
+            admit(&mut run, "build_work", &finish, "c5", &high(), None),
+            Admission::Run
+        );
         // Another task's finish stays guarded.
-        assert!(matches!(admit(&mut run, "build_work", &other, "c6", &high(), None), Admission::Held(_)));
+        assert!(matches!(
+            admit(&mut run, "build_work", &other, "c6", &high(), None),
+            Admission::Held(_)
+        ));
     }
 
     #[test]
@@ -788,11 +813,14 @@ mod tests {
     fn declined_and_expired_repeats_steer_the_agent_off() {
         assert!(declined(&json!({})).is_none());
         let declined_repeat = declined(&json!({"repeat_of":"c1"})).unwrap();
+        assert_eq!(declined_repeat["error_kind"], "repeat_declined");
         assert!(declined_repeat["output"]
             .as_str()
             .unwrap()
             .contains("declined"));
         let expired = declined(&json!({"expired":true})).unwrap();
+        assert_eq!(expired["error_kind"], "approval_expired");
         assert!(expired["output"].as_str().unwrap().contains("expired"));
+        assert!(expired["output"].as_str().unwrap().contains("Auto mode"));
     }
 }

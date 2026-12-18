@@ -1,6 +1,6 @@
 'use strict';
-// The agent Model page's Modes, Compaction and System pickers. Each slot is "Default model" (the
-// model marked Default in the list) or one roster model, saved in the shared model draft:
+// The agent Model page's Modes, Compaction and System pickers. Each slot is its default (the
+// model marked Modes default or System default in the list) or one roster model, saved in the shared model draft:
 // a mode in `roster.mode_models[mode]`, every other slot in `roster.roles[slot]`.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
 
@@ -14,6 +14,9 @@ export const SYSTEM_SLOTS = [
   ['dictation', 'Dictation', 'Transcribes voice dictation. Speech-to-text models only; with none the local recognizer transcribes.', 'transcription'],
   ['image', 'Image generation', 'Generates images. Image models only.', 'image'],
 ];
+
+// Slots that use the System default when empty; every other slot uses the Modes default.
+const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'decision', 'admission', 'manager'];
 
 /** A titled page section: heading, hint, then its content (returned). */
 export function modelSection(host, title, hint) {
@@ -34,7 +37,7 @@ export function renderPickers(host, draft, slots, {canEdit}) {
   const list = createConfigList(host, {label: 'Model choices'});
   for (const [kind, key, title, hint, cap] of slots) {
     const value = (kind === 'mode' ? roster.mode_models?.[key] : roster.roles?.[key]?.entry_id) || '';
-    const options = [['', 'Default model'], ...ids.filter((id) => draft.capabilities(id).includes(cap)).map((id) => [id, draft.modelName(id)])];
+    const options = [['', SYSTEM_DEFAULT_SLOTS.includes(key) ? 'System default' : 'Modes default'], ...ids.filter((id) => draft.capabilities(id).includes(cap)).map((id) => [id, draft.modelName(id)])];
     if (value && !options.some(([id]) => id === value)) options.push([value, draft.modelName(value)]);
     const row = createSelectRow(list, {title, hint, options, value, disabled: !canEdit, draft: true, onSave: (next) => {
       const draftNow = structuredClone(draft.view().draft), r = draftNow.roster;

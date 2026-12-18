@@ -41,7 +41,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [shell-edge-swipe-test](shell-edge-swipe-test.md) | Phone edge-swipe browser test fails though feature works | failing test | open |
 | [context-panel-follow-ups](context-panel-follow-ups.md) | Context panel totals, fades and test gaps | bug, accessibility, test coverage | partly done |
 | [session-context-rings](session-context-rings.md) | Per-session context usage in session rows | feature, performance | design |
-| [roadmap/advanced-widget](roadmap/advanced-widget.md) | Widget acting on the host site via named actions | feature, security | roadmap |
+| [advanced-widget](../roadmap/advanced-widget.md) | Widget acting on the host site via named actions | feature, security | roadmap |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Friction review for non-admins and related gaps | feature, bug | partly done |
 | [loop-gate-stall](loop-gate-stall.md) | Loop hangs on its process-wide gate until the watchdog restarts it | bug, availability | partly done |
 | [notice-delivery-stall](notice-delivery-stall.md) | Background notice stalled the loop dispatcher | bug, availability | open |
@@ -57,6 +57,6 @@ Keep each row short: a phrase per topic and a one-word status.
 | [ui-test-cjs-coverage](ui-test-cjs-coverage.md) | Targeted `ui_test` checks miss a changed module's `.test.cjs` and dependent tests | test coverage | proposed |
 | [ui-test-redacted-assertion](ui-test-redacted-assertion.md) | `ui_test` failure notice redacts assertion values | diagnosability | open |
 | [unfiltered-check-timeout](unfiltered-check-timeout.md) | An unfiltered check test times out before any test runs | workflow friction | proposed |
-| [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
+| [schema-aware-repeat-normalization](../roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
 Back to the [documentation index](../index.md).
