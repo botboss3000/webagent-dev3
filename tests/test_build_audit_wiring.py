@@ -345,6 +345,9 @@ class FakeBroker:
     def _audit_advance(self, audit_id):
         self.advanced.append(audit_id)
 
+    def _audit_stages(self):
+        return {stage: True for stage in audit.AUDIT_STAGES}
+
     def _owned(self, item, trusted, workspace):
         return item.get("user_id") == trusted.get("user_id")
 

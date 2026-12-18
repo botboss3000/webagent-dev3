@@ -1,7 +1,7 @@
 ---
 status: current
 covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; per-stage on/off switches record a switched-off stage as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
 ---
 
 # Build audit pipeline
@@ -68,6 +68,12 @@ When an app-owned task loses its heartbeat, the broker posts a note on its board
 Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page is Planned (not in a release yet). Tests: `tests/test_builder_state.py`.
 
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
+
+## Stage on/off switches
+
+Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `build-service/audit.py`) has a switch in `enabled` of the live config `config/system/build-audit.json`, validated by `crates/modules/configuration/src/build_audit.rs` (one boolean per stage, no unknown keys). The broker reads them with `stage_switches` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart; a missing or unreadable file counts as on, so auditing never switches off by accident.
+
+A switched-off stage launches no auditor and is recorded as skipped, never passed: `AuditStore.skip_stage` writes a verdict row with verdict `skipped` (auditor `switched off`) and sets `prebuild_verdict`/`postbuild_verdict` to `skipped`, and `_audit_note_skipped` adds the stage to the job's `audit_skipped` list. Pre-build launches no auditor (`_audit_enqueue_launch` returns before queueing, on every path that would start one) and is recorded as skipped in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second are skipped in `_audit_advance`, docs in `_docs_release_launch`. The administrator sets the switches on the Builds page's Auditors section (`web/admin/pages/builds/builds.js`, one switch row per stage) through the existing admin route `GET/PUT /api/v3/admin/configuration/build_audit` (administrator sign-in, CSRF token, digest-fenced); each release's task card shows "Audit skipped (switched off): …" from `audit_skipped`. Tests: `tests/test_build_audit_switches.py`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
 ## Roles
 

@@ -28,7 +28,8 @@ const models={
  'aud-d':{provider:'openai_api',model:'gpt-6.3-mini'},
  'aud-e':{provider:'anthropic_api',model:'claude-opus-5-5'}
 };
-let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
+const allOn={prebuild:true,postbuild:true,second:true,docs:false};
+let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:'',enabled:{...allOn}};
 let digest='digest-1';
 // The Steward card's data: one open incident, one waiting on the user, one closed, and repeats.
 const steward={summary:{open:2,longest_wait_seconds:3900,runs_active:1,waiting_on_user:1},
@@ -41,7 +42,8 @@ const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
- if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
+ if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[{job_id:'job-skip-1',task_id:'task-skip',operation:'deploy',status:'completed',phase:'finished',created_at:1,started_at:1,finished_at:2,
+  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs']}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
@@ -121,13 +123,13 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mobile of[false,true]){
   for(const light of[false,true]){
-   config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
+   config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:'',enabled:{...allOn}};
    digest='digest-1';puts.length=0;
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile,
     colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===8);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
    // The three dropdowns start at the saved roles; every one lists None and the user's agents.
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),
@@ -173,8 +175,18 @@ try{
    assert.match(card.text,/Queued but idle ×3/);
    assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5,true,'the steward card stays inside the viewport');
    assert.equal(card.display,mobile?'block':'table-cell','phone stacks rows; desktop keeps a table');
+   // Each stage has an on/off switch showing the saved state, inside the viewport.
+   const switches=()=>page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors input[type=checkbox]')].map(input=>{
+    const r=input.closest('.cfr-row').getBoundingClientRect();return {checked:input.checked,inside:r.left>=-0.5&&r.right<=innerWidth+0.5};}));
+   assert.deepEqual((await switches()).map(s=>s.checked),[true,true,true,false]);
+   assert.equal((await switches()).every(s=>s.inside),true,'every audit switch row stays inside the viewport');
+   // A release whose audits were switched off says so on its task card.
+   await page.waitForFunction(()=>document.querySelector('#tab-builds .tp-audit-skipped'));
+   assert.equal(await page.locator('#tab-builds .tp-audit-skipped').innerText(),'Audit skipped (switched off): Pre-build, Docs');
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
+   // Switching the post-build audit off is saved with the rest of the setting.
+   await page.evaluate(()=>document.querySelectorAll('#tab-builds .build-auditors input[type=checkbox]')[1].click());
    // Choosing an agent without the matching ability warns beside that choice.
    await choose(page,0,'aud-d');
    await page.waitForFunction(()=>{const w=document.querySelectorAll('#tab-builds .build-auditor-warning')[0];return !w.hidden&&w.textContent.includes('pre-build audit ability');});
@@ -192,7 +204,7 @@ try{
    if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
-   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e',docs:''}},csrf:'fixture-csrf'}]);
+   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e',docs:'',enabled:{prebuild:true,postbuild:false,second:true,docs:false}}},csrf:'fixture-csrf'}]);
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // The next save uses the digest the first save returned.
    await choose(page,0,'');
@@ -201,12 +213,12 @@ try{
    await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
-   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e',docs:''}});
+   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e',docs:'',enabled:{prebuild:true,postbuild:false,second:true,docs:false}}});
    assert.equal(errors.length,0);
    await context.close();
   }
  }
- console.log('builds auditors: three role dropdowns, ability and model-family warnings, digest-fenced save, desktop and phone, dark and light pass');
+ console.log('builds auditors: four role dropdowns and stage on/off switches, skipped-audit line, ability and model-family warnings, digest-fenced save, desktop and phone, dark and light pass');
 }finally{
  await browser?.close();server.close();
 }

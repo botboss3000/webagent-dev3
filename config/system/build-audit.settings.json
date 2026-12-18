@@ -76,6 +76,42 @@
         "audit",
         "docs"
       ]
+    },
+    {
+      "id": "build_audit.enabled.prebuild",
+      "description": "Whether the pre-build audit runs; off skips it on the next release and records it as skipped on the job.",
+      "type": "boolean",
+      "pointer": "/enabled/prebuild",
+      "layers": ["app"],
+      "examples": ["turn off the pre-build audit", "skip pre-build audits"],
+      "areas": ["builds", "audit"]
+    },
+    {
+      "id": "build_audit.enabled.postbuild",
+      "description": "Whether the post-build audit runs; off skips it on the next release and records it as skipped on the job.",
+      "type": "boolean",
+      "pointer": "/enabled/postbuild",
+      "layers": ["app"],
+      "examples": ["turn off the post-build audit", "skip post-build audits"],
+      "areas": ["builds", "audit"]
+    },
+    {
+      "id": "build_audit.enabled.second",
+      "description": "Whether the second auditor reviews high-tier builds; off skips it and records it as skipped on the job.",
+      "type": "boolean",
+      "pointer": "/enabled/second",
+      "layers": ["app"],
+      "examples": ["turn off the second auditor", "skip the second review"],
+      "areas": ["builds", "audit"]
+    },
+    {
+      "id": "build_audit.enabled.docs",
+      "description": "Whether the docs auditor reviews released builds; off skips it and records it as skipped on the job.",
+      "type": "boolean",
+      "pointer": "/enabled/docs",
+      "layers": ["app"],
+      "examples": ["turn off the docs audit", "stop docs reviews after builds"],
+      "areas": ["builds", "audit", "docs"]
     }
   ],
   "excluded": {}

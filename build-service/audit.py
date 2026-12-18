@@ -1203,6 +1203,42 @@ class AuditStore:
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
                 "findings": checked}
 
+    # Record an audit stage the administrator switched off as skipped (never as a pass) and move on.
+    def skip_stage(self, audit_id, stage):
+        """Skip a switched-off pre, post or second stage: store a skipped verdict and advance the state."""
+        row = self._audit(audit_id)
+        allowed = {"pre": ("intent_frozen", "building", "revising"),
+                   "post": ("deployed", "postbuilding"), "second": ("second_review",)}
+        if stage not in allowed:
+            raise AuditError("stage must be pre, post or second")
+        if row["state"] not in allowed[stage]:
+            raise AuditError(stage + " stage cannot be skipped in state " + row["state"])
+        if stage == "pre":
+            state = "prebuild_passed"
+        elif stage == "post" and row["tier"] == "high":
+            state = "second_review"
+        else:
+            state = "complete"
+        now = _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                ("ver-" + uuid.uuid4().hex[:12], audit_id, stage, "switched off", "skipped", "[]", 0, now),
+            )
+            self.db.execute(
+                "UPDATE audits SET state=?,updated_at=?,prebuild_verdict=CASE WHEN ?='pre' THEN 'skipped' "
+                "ELSE prebuild_verdict END,postbuild_verdict=CASE WHEN ?='post' THEN 'skipped' ELSE "
+                "postbuild_verdict END WHERE id=?",
+                (state, now, stage, stage, audit_id),
+            )
+            self.db.execute(
+                "UPDATE auditor_launches SET status='finished' WHERE audit_id=? AND role=? "
+                "AND status IN ('pending','launched')",
+                (audit_id, {"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]),
+            )
+        return self.snapshot(audit_id)
+
     def record_timeout(self, audit_id, stage, auditor):
         """Apply the auditor timeout policy: low tier passes, normal and high hold for the user."""
         row = self._audit(audit_id)
@@ -2160,6 +2196,23 @@ def assignments(path):
     if not picked["prebuild"]:
         return None
     return {role: (agent or None) for role, agent in picked.items()}
+
+
+# The audit stages an administrator can switch off, in pipeline order.
+AUDIT_STAGES = ("prebuild", "postbuild", "second", "docs")
+
+
+def stage_switches(path):
+    """Read the live per-stage on/off switches (`enabled` in the audit config) at each audit start.
+
+    A missing or unreadable switch reads as on, so a broken file never silently stops auditing."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            enabled = json.load(stream).get("enabled")
+    except (OSError, ValueError, AttributeError):
+        enabled = None
+    enabled = enabled if isinstance(enabled, dict) else {}
+    return {stage: enabled.get(stage) is not False for stage in AUDIT_STAGES}
 
 
 NO_CRITERIA = ("No user request to freeze as build audit criteria, so the audit was not started. "

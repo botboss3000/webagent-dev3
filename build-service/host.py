@@ -8806,6 +8806,25 @@ class Broker:
             return None
         return module.assignments(SOURCE / "config/system/build-audit.json")
 
+    def _audit_stages(self):
+        """The live per-stage on/off switches, reread at each audit start so a change applies to the next release."""
+        return audit_sibling().stage_switches(SOURCE / "config/system/build-audit.json")
+
+    # Note a switched-off audit stage on its job so the Builds page shows it as skipped.
+    def _audit_note_skipped(self, job, stage):
+        if job is None:
+            return
+        with self.lock:
+            skipped = job.setdefault("audit_skipped", [])
+            if stage not in skipped:
+                skipped.append(stage)
+                self._save(job)
+
+    def _audit_job(self, audit_id):
+        """The newest job carrying this audit, or None."""
+        rows = [job for job in self.jobs.values() if job.get("audit_id") == audit_id]
+        return max(rows, key=lambda job: job.get("created_at") or 0) if rows else None
+
     def _audit_applies(self, item):
         """Audit in-app builders' tasks while auditors are assigned; local operator tasks are
         reviewed by their operator and have no app chat to carry audit cards."""
@@ -8819,6 +8838,9 @@ class Broker:
         return self.audit.enqueue_launch(audit_id, role, agent, "", kind="register")
 
     def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
+        # A switched-off pre-build stage launches no auditor; the deploy gate records the skip.
+        if role == "prebuild" and not self._audit_stages()["prebuild"]:
+            return None
         config = self._audit_config() or {}
         agent = config.get(role)
         if not agent:
@@ -8870,9 +8892,14 @@ class Broker:
             return
         state, tier = snap["state"], snap["tier"]
         config = self._audit_config() or {}
+        stages = self._audit_stages()
         roles = {row["role"] for row in snap.get("auditors") or []}
         evidence = {row["criterion"] for row in snap.get("evidence") or []}
         criteria = [row["id"] for row in snap.get("criteria") or []]
+        for stage, role, at in (("post", "postbuild", ("deployed", "postbuilding")), ("second", "second", ("second_review",))):
+            if state in at and not stages[role]:
+                state = self.audit.skip_stage(audit_id, stage)["state"]
+                self._audit_note_skipped(self._audit_job(audit_id), role)
         if state == "deployed":
             if "postbuild" not in roles:
                 self._audit_enqueue_register(audit_id, "postbuild", config)
@@ -8903,6 +8930,9 @@ class Broker:
         try:
             agent = (self._audit_config() or {}).get("docs")
             if not agent:
+                return
+            if not self._audit_stages()["docs"]:
+                self._audit_note_skipped(job, "docs")
                 return
             module = audit_sibling()
             paths = [p for p in job.get("changed_paths") or [] if isinstance(p, str)]
@@ -8972,6 +9002,9 @@ class Broker:
         audit_id = job.get("audit_id")
         if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
             return True
+        if not self._audit_stages()["prebuild"] and self.audit.snapshot(audit_id)["state"] in ("intent_frozen", "building", "revising"):
+            self.audit.skip_stage(audit_id, "pre")
+            self._audit_note_skipped(job, "prebuild")
         gate = self.audit.deploy_gate(audit_id)
         # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
         # release; the auditor runs alongside the build and usually answers after it compiles.
@@ -9528,7 +9561,7 @@ class Broker:
                             if index < DASHBOARD_JOBS or job["status"] in ("queued", "running", "needs_decision")]:
                     view = self._view(job, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
-                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
+                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated", "audit_skipped"}}
                     view["log"] = view["log"][-2048:]
                     view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
                     summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
