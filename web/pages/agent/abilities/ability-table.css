@@ -1,7 +1,7 @@
 /* Moved from the app-wide stylesheets (legacy shared/css/app1-3.css, index.css) in their
    original order; linked from index.html where that sheet loaded. */
 /* ── Agent component panel (CHAT-COMPONENT-PANEL / CHAT-COMPONENT-FULL-VIEW) ──
-   The single surface for declarative chat components (present_chat_component).
+   The single surface for declarative chat components (ask_user_form).
    FULL VIEW is its only open state: the panel itself becomes a fixed,
    panel-relative overlay anchored to the chat panel's bottom edge. It uses 75%
    of the chat panel's measured height, as wide as the transcript content width.

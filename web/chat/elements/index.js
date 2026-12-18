@@ -26,7 +26,7 @@ const SAMPLE_EVENTS=[
   ['tool_call',{tool:'shell_exec',tool_call_id:'c9'}],['tool_result',{tool:'shell_exec',tool_call_id:'c9',output:ok('exit 0')}],
   ['saved_approval',{tool:'shell_exec',match:'these values',reach:'this chat'}],
   ['mode_change',{from:'ask',to:'auto'}],
-  ['tool_call',{tool:'present_chat_component',tool_call_id:'c10'}],['tool_result',{tool:'present_chat_component',tool_call_id:'c10',output:ok('shown')}],
+  ['tool_call',{tool:'ask_user_form',tool_call_id:'c10'}],['tool_result',{tool:'ask_user_form',tool_call_id:'c10',output:ok('shown')}],
   ['tool_call',{tool:'message_session',tool_call_id:'c11'}],['tool_result',{tool:'message_session',tool_call_id:'c11',output:ok('queued')}],
   ['tool_call',{tool:'build_work',tool_call_id:'c12'}],['tool_result',{tool:'build_work',tool_call_id:'c12',output:ok('release queued')}],
   ['tool_call',{tool:'host_admin',tool_call_id:'c13'}],['tool_result',{tool:'host_admin',tool_call_id:'c13',output:ok({state:'pending'})}],

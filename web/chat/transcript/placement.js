@@ -2,7 +2,8 @@
 // after the run's row at or before its stored position (`after_seq`), else the run's last row.
 // A run with no drawn row (its user message was itself a panel's answer and it wrote no reply)
 // places the panel after the last row of any run at or before `after_seq`. A panel with no place
-// yet waits hidden while older rows are still undrawn.
+// yet waits hidden while older rows are still undrawn. An answered panel stands in for its answer
+// message (left out of the transcript), so it sits just before the first row of the answer's run.
 
 // Whether the field with focus sits inside this card (false where there is no document).
 const holdsFocus = (card) => {
@@ -26,6 +27,15 @@ export function placeCards(list, hasEarlier = () => false) {
   const cards = [...list.children].filter((node) => node.dataset.componentRun)
     .sort((a, b) => Number(a.dataset.componentCreated || 0) - Number(b.dataset.componentCreated || 0));
   for (const card of cards) {
+    const answerRun = card.dataset.componentAnswerRun;
+    const answerRow = answerRun && [...list.children].find((node) => (node.dataset.runId === answerRun || node.dataset.turnId === answerRun) && !node.dataset.componentId);
+    if (answerRow) {
+      card.hidden = false;
+      const nodes = [...list.children];
+      const before = nodes.slice(0, nodes.indexOf(answerRow)).reverse().find((node) => node !== card);
+      if (before && !placedAfter(before, card) && !holdsFocus(card)) before.after(card);
+      continue;
+    }
     const run = card.dataset.componentRun;
     const rows = [...list.children].filter((node) => (node.dataset.runId === run || node.dataset.turnId === run) && !node.dataset.componentId);
     const afterSeq = Number(card.dataset.componentAfter);

@@ -86,7 +86,8 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     if (reply || replyForm) {
       const state = spec.lifecycle?.user_state;
       const answer = spec.lifecycle?.answer || {};
-      if (typeof data.prompt === 'string' && data.prompt) {
+      // A form shows only its questions and hints; a choice's prompt is its one question.
+      if (reply && typeof data.prompt === 'string' && data.prompt) {
         const prompt = Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: data.prompt });
         body.append(prompt);
       }
@@ -141,6 +142,12 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     card.dataset.componentId = spec.id;
     card.dataset.componentRevision = String(row.revision);
     if (typeof row.run_id === 'string') card.dataset.componentRun = row.run_id;
+    // An answered panel stands in for the user's answer message: user side, at the answer.
+    const answerRun = spec.lifecycle?.message_run_id;
+    if ((reply || replyForm) && typeof answerRun === 'string' && answerRun) {
+      card.dataset.componentAnswerRun = answerRun;
+      card.classList.add('is-user');
+    }
     const panel = createChatAction({ title: spec.title || (reply ? 'Choice' : replyForm ? 'Form' : 'Session display'), body });
     if (reply || replyForm) panel.classList.add('v3-reply-panel');
     if (spec.lifecycle?.user_state) panel.classList.add('is-' + spec.lifecycle.user_state);

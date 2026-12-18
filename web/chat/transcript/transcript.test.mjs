@@ -87,6 +87,19 @@ test('a placed panel is not moved again when an activity group sits between it a
   assert.equal(list.children[2], card);
 });
 
+test('an answered panel sits where its answer message was, before the answer run, and stays', () => {
+  const list = fakeList([
+    { runId: 'a', seq: '1' }, { runId: 'a', seq: '2' },
+    // Run b's user message was the answer (left out); its reply is seq 5.
+    { runId: 'b', seq: '5' }, { runId: 'c', seq: '9' },
+    { componentId: 'p', componentRun: 'a', componentAnswerRun: 'b', componentAfter: '1', componentCreated: '1' },
+  ]);
+  placeCards(list);
+  assert.deepEqual(order(list), ['1', '2', 'p', '5', '9']);
+  placeCards(list);
+  assert.deepEqual(order(list), ['1', '2', 'p', '5', '9']);
+});
+
 test('a panel holding the focused field stays put; without focus it is placed once', () => {
   const specs = [
     { runId: 'a', seq: '1' }, { runId: 'c', seq: '9' },

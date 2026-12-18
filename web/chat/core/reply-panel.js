@@ -1,4 +1,4 @@
-// Builds an agent's reply panel (present_chat_component choice or form) as a card form: round
+// Builds an agent's reply panel (ask_user_form choice or form) as a card form: round
 // single-choice rows (tap a chosen row again to clear it), checkbox rows, an optional "Something
 // else…" row, an optional comment box under each pick list (on unless the field sets comment:false),
 // text and free-text fields with + inside the box to stage files on the answer, and an

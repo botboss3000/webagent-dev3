@@ -537,7 +537,7 @@ async function press(slot, label) {
   await button?.onclick?.();
 }
 
-// The panels an agent presents with present_chat_component (choice, form, status, to-do list), in
+// The panels an agent presents with ask_user_form (choice, form, status, to-do list), in
 // each state, drawn on the same card the chat uses.
 async function presentedPanels(module, reply) {
   const card = (title, body) => module.createChatAction({ title, body });

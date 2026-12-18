@@ -69,10 +69,13 @@ for(const mobile of [false,true])for(const light of [false,true])test(`reply pan
  const box=await live.locator('.v3-reply-input:has(.v3-reply-attach)').boundingBox(),area=await live.getByRole('textbox',{name:'Notes'}).boundingBox(),plus=await live.locator('.v3-reply-attach').boundingBox();
  assert.ok(plus.y>=area.y+area.height-1,'+ is below the text');assert.ok(plus.x>=box.x&&plus.x+plus.width<=box.x+box.width&&plus.y+plus.height<=box.y+box.height+1,'+ is inside the box');
  assert.ok(area.width>=box.width-4,'text spans the box');
- // A focused panel field hides the composer so the keyboard serves the panel; it returns on blur.
+ // A focused panel field hides the composer only while the phone keyboard is open (body.kb-open);
+ // without it (desktop) the composer stays.
  const composer=()=>p.evaluate(()=>getComputedStyle(document.getElementById('composer')).display);
  assert.notEqual(await composer(),'none');
- await live.getByRole('textbox',{name:'Notes'}).fill('Keep it short');assert.equal(await composer(),'none');
+ await live.getByRole('textbox',{name:'Notes'}).fill('Keep it short');assert.notEqual(await composer(),'none');
+ await p.evaluate(()=>document.body.classList.add('kb-open'));assert.equal(await composer(),'none');
+ await p.evaluate(()=>document.body.classList.remove('kb-open'));
  await live.locator('input[type=file]').setInputFiles([{name:'a.txt',mimeType:'text/plain',buffer:Buffer.from('a')},{name:'b.txt',mimeType:'text/plain',buffer:Buffer.from('b')}]);
  await p.waitForFunction(()=>staged.length===2);assert.equal(await live.locator('.v3-reply-files').innerText(),'2 files will be sent with your answer');
  await p.evaluate(()=>document.activeElement.blur());assert.notEqual(await composer(),'none');
