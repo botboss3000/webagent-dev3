@@ -477,7 +477,9 @@ queue naming alongside the first successful terminal publication.
 `crates/modules/chat/host/storage/naming.rs` owns encrypted state, leases and conditional commits.
 Settings and defaults come from `config/configuration/prompts/session_naming.json`
 (model role `session_naming`): `request_timeout_seconds` 45 per call, `attempts_per_job` 3
-calls per job with `retry_delay_ms` 400 between them, `max_job_attempts` 3 jobs per session,
+blank-title answers per job with `retry_delay_ms` 400 between them (a failed call instead
+follows the pinned plan's backup policy: same-model retries, then Models-page backups),
+`max_job_attempts` 3 jobs per session,
 `recovery_retry_delay_seconds` 60 before a failed job is retried. A job snapshots these
 settings when claimed. The service runs at most 2 naming workers; lease recovery runs every
 60 s and picks up at most 10 expired claims per pass.

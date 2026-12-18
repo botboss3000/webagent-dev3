@@ -10,8 +10,10 @@ use anyhow::anyhow;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use webagent_models::model_selection::{FailoverState, ModelRole};
-use webagent_models::provider::ProviderSelection;
+use webagent_models::model_selection::{
+    FailoverState, FailureKind, ModelRole, NextAction, SelectionPlan,
+};
+use webagent_models::provider::{ProviderFailure, ProviderSelection};
 
 /// HTTP-facing class of a lane rejection; the API layer maps it to a status code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,8 +151,56 @@ impl<
     }
 
     /// [`Self::lane_answer`] for a caller that already holds the dispatch gate (a tool step,
-    /// such as the critical tool guard): the gate is not taken again.
+    /// such as the critical tool guard): the gate is not taken again. A failed model call
+    /// follows the pinned plan's backup policy like a chat run: same-model retries after the
+    /// standard waits, then the role's Models-page backups, on a cursor local to this call.
     pub fn lane_answer_gated<'a>(
+        &'a self,
+        run: &'a Value,
+        input: Vec<Value>,
+        instructions: &'a str,
+        gate_held: bool,
+    ) -> impl std::future::Future<Output = Result<String, LaneError>> + Send + 'a {
+        Box::pin(async move {
+            let plan: SelectionPlan = serde_json::from_value(run["selection_plan"].clone())
+                .map_err(|error| LaneError::Internal(error.into()))?;
+            let policy = plan.policy();
+            let mut state: FailoverState =
+                serde_json::from_value(run["failover_state"].clone()).unwrap_or_default();
+            let mut attempt = run.clone();
+            loop {
+                attempt["failover_state"] = json!(state);
+                let error = match self
+                    .lane_attempt(&attempt, input.clone(), instructions, gate_held)
+                    .await
+                {
+                    Err(LaneError::Dispatch(error)) => error,
+                    other => return other,
+                };
+                let typed = error.downcast_ref::<ProviderFailure>();
+                let kind = typed.map_or(FailureKind::Protocol, |typed| typed.kind);
+                // The answer is private text with no effects, so a cut-off call may be retried.
+                match state.failed(&plan, kind, &policy) {
+                    NextAction::Retry => {
+                        let wait = super::failure::retry_delay(
+                            &policy,
+                            &state,
+                            typed.and_then(|typed| typed.retry_after),
+                        );
+                        tokio::select! {
+                            _ = self.stop.cancelled() => return Err(LaneError::Dispatch(error)),
+                            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+                        }
+                    }
+                    NextAction::Backup => {}
+                    NextAction::Terminal => return Err(LaneError::Dispatch(error)),
+                }
+            }
+        })
+    }
+
+    /// One media model call on the run's current candidate.
+    fn lane_attempt<'a>(
         &'a self,
         run: &'a Value,
         input: Vec<Value>,

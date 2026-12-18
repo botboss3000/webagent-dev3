@@ -98,8 +98,13 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
     let input = vec![json!({"role":"user","content":format!(
         "Here is the first user message of a chat session:\n\n{}\n\nGive a short title for this session.",
         session["auto_naming"]["source"].as_str().unwrap_or("Attachments"))})];
+    let plan: model_selection::SelectionPlan =
+        serde_json::from_value(session["auto_naming"]["system_plan"].clone())?;
+    let policy = plan.policy();
     let mut state = model_selection::FailoverState::default();
-    for attempt in 0..settings.attempts_per_job {
+    // Blank titles are asked again up to attempts_per_job; failed calls follow the backup policy.
+    let mut blank = 0;
+    loop {
         let run = dispatch(session, &state)?;
         if !permitted(app, session, &run).await {
             return Err(anyhow!("Naming authority unavailable"));
@@ -214,25 +219,40 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
                 if !title.is_empty() && permitted(app, session, &run).await {
                     return Ok(title);
                 }
+                blank += 1;
+                if blank >= settings.attempts_per_job {
+                    return Err(anyhow!("Title generation unavailable"));
+                }
+                tokio::select! {_=app.stop.cancelled()=>return Err(anyhow!("Naming stopped")),
+                _=tokio::time::sleep(Duration::from_millis(settings.retry_delay_ms))=>{}}
             }
             Err(error) => {
-                let mut failed = run.clone();
-                // Same safe backup policy, independent of the chat run's cursor.
-                if model_failure(&mut failed, &error).is_ok() {
-                    let next: model_selection::FailoverState =
-                        serde_json::from_value(failed["failover_state"].clone())?;
-                    if next.candidate_index > state.candidate_index {
-                        state = next;
+                // Same backup policy as a chat run (same-model retries, then Models-page
+                // backups), on a cursor independent of the chat run's.
+                let typed = error.downcast_ref::<webagent_models::provider::ProviderFailure>();
+                let kind = typed.map_or(model_selection::FailureKind::Protocol, |typed| typed.kind);
+                match state.failed(&plan, kind, &policy) {
+                    model_selection::NextAction::Retry => {
+                        let entropy = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| u64::from(d.subsec_nanos()))
+                            .unwrap_or(0);
+                        let wait = policy.delay(
+                            state.retries,
+                            typed.and_then(|typed| typed.retry_after),
+                            entropy,
+                        );
+                        tokio::select! {_=app.stop.cancelled()=>return Err(anyhow!("Naming stopped")),
+                        _=tokio::time::sleep(Duration::from_secs(wait))=>{}}
+                    }
+                    model_selection::NextAction::Backup => {}
+                    model_selection::NextAction::Terminal => {
+                        return Err(error.context("Title generation unavailable"))
                     }
                 }
             }
         }
-        if attempt + 1 < settings.attempts_per_job {
-            tokio::select! {_=app.stop.cancelled()=>return Err(anyhow!("Naming stopped")),
-            _=tokio::time::sleep(Duration::from_millis(settings.retry_delay_ms))=>{}}
-        }
     }
-    Err(anyhow!("Title generation unavailable"))
 }
 /// Run a leased operation and renew its lease alongside it, so a renewal waiting on a lock the
 /// operation holds never stops the operation from finishing and releasing it (2026-12-17: renewing

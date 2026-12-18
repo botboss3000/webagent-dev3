@@ -255,4 +255,77 @@ mod tests {
         assert!(app.store.active_runs().await.unwrap().is_empty());
         server.abort();
     }
+
+    /// A voice call whose model fails once is retried by the backup policy and still answers.
+    #[tokio::test]
+    async fn a_failed_media_call_is_retried_by_the_backup_policy() {
+        let (_root, mut app) = crate::runtime_tests::fixture().await;
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+        let assignment = roster.roles[&model_selection::ModelRole::Standard].clone();
+        roster
+            .roles
+            .insert(model_selection::ModelRole::Voice, assignment.clone());
+        catalog
+            .entries
+            .get_mut(&assignment.entry_id)
+            .unwrap()
+            .capabilities
+            .insert("voice".into());
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let sid = crate::create_session(
+            State(app.clone()),
+            Json(json!({"client_request_id":uuid(),"agent_id":"shared_default"})),
+        )
+        .await
+        .unwrap()
+        .0["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let calls = Arc::new(Mutex::new(0usize));
+        let counted = calls.clone();
+        let mock = Router::new().route(
+            "/responses",
+            post(move |Json(_body): Json<Value>| {
+                let counted = counted.clone();
+                async move {
+                    let mut count = counted.lock().await;
+                    *count += 1;
+                    if *count == 1 {
+                        return axum::response::IntoResponse::into_response((
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            "busy",
+                        ));
+                    }
+                    let event = json!({"type":"response.completed","response":{
+                    "status":"completed","output":[{"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"Answered after a retry."}]}]}});
+                    axum::response::IntoResponse::into_response((
+                        [("content-type", "text/event-stream")],
+                        format!("data: {event}\n\n"),
+                    ))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+        let run = lane_run(&app, &sid, model_selection::ModelRole::Voice)
+            .await
+            .unwrap();
+        let input = vec![json!({"role":"user","content":"Say hello."})];
+        let answer = lane_answer(&app, &run, input, "Answer briefly.")
+            .await
+            .unwrap();
+        assert_eq!(answer, "Answered after a retry.");
+        assert_eq!(*calls.lock().await, 2);
+        server.abort();
+    }
 }

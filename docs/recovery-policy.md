@@ -319,7 +319,7 @@ containers is described in `docs/boot-supervisor.md`.
 | --- | --- |
 | Context summary in progress | Marked failed ("Background summary interrupted by a restart"); the next trigger plans a new one. A summary that fails on the chat's model is retried on the Compaction model |
 | Keep-alive pings | Their records survive; pings resume within 30 seconds and are sent about 2 minutes before a cache would expire, never after it has expired |
-| Session naming | Retried with its own limits (`config/configuration/prompts/session_naming.json`: `attempts_per_job` = 3, `recovery_retry_delay_seconds` = 60, `max_job_attempts` = 3); after that the "New:" title stays |
+| Session naming | A failed call follows its pinned plan's backup policy (same-model retries, then Models-page backups); blank titles and failed jobs are retried with its own limits (`config/configuration/prompts/session_naming.json`: `attempts_per_job` = 3, `recovery_retry_delay_seconds` = 60, `max_job_attempts` = 3); after that the "New:" title stays |
 | Queued follow-up messages | Re-checked on every pass. After a failed or cancelled run the queue holds ("Previous run stopped or failed; resume the queue when ready") |
 | Bridge calls waiting in the queue | Dropped; the waiting run fails over as in sections 1 and 2 |
 | Broker builds and claim waits | Followed again |

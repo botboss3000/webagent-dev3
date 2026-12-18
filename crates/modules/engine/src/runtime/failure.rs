@@ -647,7 +647,7 @@ fn retry_activity(run: &mut Value, item: Value) {
 
 /// Seconds before the next attempt, from the run's backup policy. An alias starts after the
 /// first delay.
-fn retry_delay(
+pub(crate) fn retry_delay(
     policy: &BackupPolicy,
     state: &model_selection::FailoverState,
     retry_after: Option<u64>,

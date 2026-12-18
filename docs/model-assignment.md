@@ -122,7 +122,11 @@ skipped; each plan holds one model (no failover inside a plan). Each model gets
 
 **Image generation and Voice (media lane).** `lane_run(session, role)`
 (`engine/src/runtime/lane.rs`) resolves the role and pins the plan to the session's
-execution epoch; each call rechecks the epoch.
+execution epoch; each call rechecks the epoch. A failed call follows that plan's backup
+policy like a chat run (same-model retries after the standard delays, then the role's
+Models-page backups) on a cursor local to the call (`lane_answer_gated`); a timeout is not
+retried. Session naming does the same on its own pinned plan; only blank titles use its
+`attempts_per_job` and `retry_delay_ms`.
 
 ## Sources, access and pinning
 
