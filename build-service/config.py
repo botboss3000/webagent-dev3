@@ -88,7 +88,7 @@ def resource_policy_digest(policy):
 STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400),"revoked_not_terminal_seconds":(0,86400),
  "needs_input_seconds":(60,86400),"approval_waiting_seconds":(60,86400),"install_refused_seconds":(0,86400),
  "timer_missed_periods":(1,10),"timer_default_period_seconds":(60,7*86400),"provider_error_seconds":(0,86400),
- "reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
+ "check_dropped_seconds":(0,86400),"reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
 def scheduler_defaults():
  """Load reviewed source defaults; protected installation overrides remain the operator authority."""
  path=Path(__file__).with_name("scheduler-defaults.json")

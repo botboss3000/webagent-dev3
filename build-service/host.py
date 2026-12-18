@@ -4577,7 +4577,8 @@ class Broker:
                 "session_id":owner.get("session_id")or job.get("workspace"),"status":job.get("status"),"phase":job.get("phase"),
                 "waiting_reason":job.get("waiting_reason"),"queued_since":job.get("queued_at")or job.get("created_at"),
                 "revoked":bool(job.get("revoked")),"revoked_at":job.get("revoked_at")or job.get("status_updated_at"),
-                "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now)}
+                "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now),"operation":job.get("operation"),
+                "finished_at":job.get("finished_at")or job.get("status_updated_at"),"inputs_sha256":job.get("inputs_sha256")}
 
     _detect_lock=threading.Lock()
     # Checks the steward detector rules against open jobs and recent events and updates incidents.
@@ -4593,7 +4594,8 @@ class Broker:
                     busy=(self.active is not None or getattr(self,"active_ui",None)is not None
                           or any(j.get("status")=="running"for j in self.jobs.values()))
                     jobs=[self.steward_job(j,now)for j in self.jobs.values()
-                          if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)]
+                          if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)
+                          or self.steward_dropped(j)]
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
                                  self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
@@ -4601,14 +4603,67 @@ class Broker:
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             return []
 
-    STEWARD_ACTIONS={"note_owner","record"}
+    STEWARD_ACTIONS={"note_owner","record","resubmit_check","kick_queue"}
+    # Actions that change broker state, each allowed only on an open incident of its own rule.
+    STEWARD_ACTION_RULES={"resubmit_check":"check_dropped","kick_queue":"queued_idle"}
+    # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
+    RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","check_signature","inputs_sha256",
+        "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","changed_paths",
+        "ui_test_selection","python_test_selection","check_source","ownership_id","test_group","test_repeat","test_run_timeout")
+
+    def check_key(self,job):
+        """The work key of the task a job belongs to."""
+        return job.get("ownership_id")or hashlib.sha256(canonical([job.get("user_id"),job.get("workspace"),job.get("task_id")])).hexdigest()
+
+    # Whether a broker restart cut off this check and it is still its open task's latest check (the check_dropped rule).
+    def steward_dropped(self,job):
+        if job.get("operation")!="check"or not scheduler_module.unstarted_interruption(job):return False
+        key=self.check_key(job);item=self.work.get(key)
+        return bool(item and item.get("status")=="open"and item.get("mode")=="isolated"
+                    and item.get("last_check_job_id")==job["job_id"]and self.scheduler.live(key))
+
+    def steward_inputs(self,key):
+        """The current input digest of a task's draft."""
+        return context_digest(release.snapshot(self.work_dir/"trees"/key,TASK_CONTEXT,context_digest))[0]
+
+    # Queues a fresh copy of a check a broker restart cut off, only on the task's unchanged inputs (steward resubmit_check).
+    def steward_resubmit_check(self,job_id):
+        with self.lock:
+            old=self.jobs.get(job_id)
+            if not old or not self.steward_dropped(old):raise ValueError("The incident's check is no longer its task's latest dropped check")
+            key=self.check_key(old);item=self.work[key]
+            if any(j.get("status")in{"queued","running"}and self.check_key(j)==key for j in self.jobs.values()):
+                raise ValueError("The task already has pending execution")
+            if self.steward_inputs(key)!=old.get("inputs_sha256"):
+                raise ValueError("The task changed since the check; use note_owner so its owner runs the check again")
+            new=str(uuid.uuid4());now=time.time()
+            job={k:old[k]for k in self.RESUBMIT_FIELDS if k in old}
+            job.update(job_id=new,request_key="steward-"+new,status="queued",phase="queued_check",created_at=now,started_at=None,
+                       images={},log="",phase_history=[],resubmitted_from=old["job_id"])
+            if job.get("ownership_id"):
+                value=self.scheduler.store.get(key);job.update(ownership_epoch=value["epoch"],source_generation=value["generation"])
+            self.jobs[new]=job;self._save(job)
+            item["last_check_job_id"]=new;self._save_work()
+            # The normal queue path rebuilds the check from the task draft, as it does for a check queued across a restart.
+            self._start_next()
+            return {"job_id":new,"resubmitted_from":old["job_id"],"status":job["status"]}
+
+    # Runs the scheduler once for a job queued while the broker is idle (steward kick_queue) and reports where the job stands.
+    def steward_kick_queue(self,job_id):
+        with self.lock:
+            job=self.jobs.get(job_id)
+            if not job or job.get("status")!="queued":raise ValueError("The incident's job is no longer queued")
+            self._start_next()
+            return {"job_id":job_id,"status":job.get("status"),**({"waiting_reason":job["waiting_reason"]}if job.get("waiting_reason")else{})}
+
     def steward_action(self,trusted,workspace,args):
-        """An administrator (the Steward agent) records what it did about an incident; note_owner also posts a board note on
-        the blocked task, or on target_task_id. Every call logs a steward_action event naming the incident."""
+        """An administrator (the Steward agent) records what it did about an incident. note_owner posts a board note on the
+        blocked task (or target_task_id); resubmit_check queues a restart-dropped check again and notes its owner; kick_queue
+        runs the scheduler for a job queued while idle. Every call logs a steward_action event naming the incident."""
         if not self.administrator(trusted):raise PermissionError("Administrator steward action required")
         if set(args)-{"incident_id","action","reason","target_task_id"}:
             raise ValueError("steward_action takes incident_id, action, reason and optional target_task_id")
-        if args.get("action")not in self.STEWARD_ACTIONS:raise ValueError("action is note_owner or record")
+        if args.get("action")not in self.STEWARD_ACTIONS:raise ValueError("action is note_owner, record, resubmit_check or kick_queue")
         reason=args.get("reason")
         if not isinstance(reason,str)or not 1<=len(reason.strip())<=500:raise ValueError("reason is 1 to 500 characters")
         reason=reason.strip();incident_id=args.get("incident_id")
@@ -4618,18 +4673,27 @@ class Broker:
         if getattr(self,"events",None)is None:raise ValueError("Steward event log unavailable")
         incident=self.events.incident(incident_id)
         if incident is None:raise ValueError("Unknown incident")
-        target=args.get("target_task_id",incident["task"]);note_id=None
-        if args["action"]=="note_owner":
-            if not target:raise ValueError("note_owner needs an incident with a task, or target_task_id")
+        target=args.get("target_task_id",incident["task"]);note_id=None;job=None
+        notify=args["action"]in{"note_owner","resubmit_check"}
+        if notify:
+            if not target:raise ValueError(args["action"]+" needs an incident with a task, or target_task_id")
             with self.lock:known=any(i.get("task_id")==target for i in self.work.values())
             if not known:raise ValueError("Unknown target task")
+        rule=self.STEWARD_ACTION_RULES.get(args["action"])
+        if rule:
+            if incident["rule"]!=rule:raise ValueError("%s acts only on a %s incident"%(args["action"],rule))
+            if incident["state"]!="open":raise ValueError("The incident is closed")
+            act=self.steward_resubmit_check if args["action"]=="resubmit_check"else self.steward_kick_queue
+            job=act((incident.get("detail")or{}).get("job"))
+        text=reason if job is None else "%s (job %s, now %s)"%(reason,job["job_id"],job["status"])
+        if notify:
             note=self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":target,
-                "text":("Broker steward, incident %d (%s): %s"%(incident_id,incident["rule"],reason))[:1000]})
+                "text":("Broker steward, incident %d (%s): %s"%(incident_id,incident["rule"],text))[:1000]})
             note_id=note.get("id")if isinstance(note,dict)else None
         event=self.log_event("steward_action",detail={"incident_id":incident_id,"rule":incident["rule"],"action":args["action"],
-            "reason":reason,"target_task":target,"note_id":note_id},task=incident["task"],session_name=session_name(trusted),session_id=workspace)
-        self.events.note_action(incident_id,"%s: %s"%(args["action"],reason[:300]),workspace,event)
-        return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{})}
+            "reason":reason,"target_task":target,"note_id":note_id,"job":job},task=incident["task"],session_name=session_name(trusted),session_id=workspace)
+        self.events.note_action(incident_id,"%s: %s"%(args["action"],text[:300]),workspace,event)
+        return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{}),**({"job":job}if job else{})}
 
     def steward_card(self):
         """The Builds page Steward card data, or None without an event log."""

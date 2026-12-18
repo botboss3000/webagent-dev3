@@ -80,6 +80,7 @@
     "timer_missed_periods": 2,
     "timer_default_period_seconds": 86400,
     "provider_error_seconds": 0,
+    "check_dropped_seconds": 0,
     "reopen_window_seconds": 86400,
     "max_runs": 1,
     "retry_seconds": 600

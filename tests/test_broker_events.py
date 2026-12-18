@@ -200,6 +200,12 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(found["timer_missed:docker-disk-guard"]["timer"],"docker-disk-guard")
         beats.append(ev(n-100,"timer_heartbeat",detail={"timer":"docker-disk-guard","period_seconds":900}))
         self.assertEqual(self.detect(beats=beats),{})
+    def test_a_check_cut_off_by_a_restart_is_reported_at_once(self):
+        n=self.N
+        found=self.detect([{"job_id":"j1","task":"t1","status":"interrupted","operation":"check","finished_at":n-1,"inputs_sha256":"a"*64},
+                           {"job_id":"j2","task":"t2","status":"interrupted","operation":"deploy","finished_at":n-1}])
+        self.assertEqual(sorted(found),["check_dropped:t1"])
+        self.assertEqual((found["check_dropped:t1"]["detail"]["job"],found["check_dropped:t1"]["detail"]["inputs_sha256"]),("j1","a"*64))
 
 class IncidentTests(unittest.TestCase):
     def setUp(self):
@@ -256,13 +262,17 @@ host=load("host")
 class StewardBrokerTests(unittest.TestCase):
     def setUp(self):
         self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
-        self.now=[1000.0];self.board=[]
+        self.now=[1000.0];self.board=[];self.kicks=[];self.inputs=["i"*64]
         b=types.SimpleNamespace(events=ownership.EventLog(Path(self.dir.name)/"events.sqlite",clock=lambda:self.now[0]),
             lock=threading.Lock(),_detect_lock=threading.Lock(),jobs={},active=None,active_ui=None,
-            work={"k"*64:{"task_id":"t1","key":"k"*64,"provenance":{"session_name":"Chat","session_id":"s1"}}},
+            work={"k"*64:{"task_id":"t1","key":"k"*64,"status":"open","mode":"isolated","provenance":{"session_name":"Chat","session_id":"s1"}}},
             administrator=host.Broker.administrator,event_owner=host.Broker.event_owner,STEWARD_ACTIONS=host.Broker.STEWARD_ACTIONS,
-            scheduler=types.SimpleNamespace(live=lambda key:True,board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
-        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action"):
+            STEWARD_ACTION_RULES=host.Broker.STEWARD_ACTION_RULES,RESUBMIT_FIELDS=host.Broker.RESUBMIT_FIELDS,
+            _save=lambda job:None,_save_work=lambda:None,_start_next=lambda:self.kicks.append(1),steward_inputs=lambda key:self.inputs[0],
+            scheduler=types.SimpleNamespace(live=lambda key:True,store=types.SimpleNamespace(get=lambda key:{"epoch":3,"generation":5}),
+                                            board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
+        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action","check_key","steward_dropped",
+                     "steward_resubmit_check","steward_kick_queue"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
         self.b=b
     def test_detection_opens_an_incident_for_a_job_queued_while_idle_and_closes_it_when_it_ends(self):
@@ -291,5 +301,37 @@ class StewardBrokerTests(unittest.TestCase):
         self.assertEqual((event["id"],event["task"],event["session_id"],event["session_name"],event["detail"]["incident_id"]),
                          (result["event_id"],"t1","steward-ws","Steward",1))
         self.assertEqual(self.b.events.incident(1)["steward_action"],"note_owner: Release the claim")
+    def test_resubmit_check_queues_a_restart_dropped_check_again_on_unchanged_inputs_and_notes_its_owner(self):
+        self.b.jobs["j0"]={"job_id":"j0","ownership_id":"k"*64,"task_id":"t1","user_id":"u","workspace":"w","operation":"check","check_task":"test",
+            "check_timeout":600,"inputs_sha256":"i"*64,"status":"interrupted","phase":"running_check","created_at":700.0,"finished_at":800.0,"log":"old"}
+        self.b.work["k"*64]["last_check_job_id"]="j0"
+        opened=self.b.steward_detect(now=1000.0)
+        incident=self.b.events.incident(opened[0])
+        self.assertEqual((incident["rule"],incident["task"],incident["detail"]["job"]),("check_dropped","t1","j0"))
+        admin={"administrator":True,"session_name":"Steward"}
+        with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"kick_queue","reason":"x"})
+        self.inputs[0]="c"*64
+        with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"x"})
+        self.assertEqual((len(self.b.jobs),self.board,self.kicks),(1,[],[]))
+        self.inputs[0]="i"*64
+        result=self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"Restart cut it off"})
+        new=self.b.jobs[result["job"]["job_id"]]
+        self.assertEqual((new["status"],new["resubmitted_from"],new["check_task"],new["inputs_sha256"],new["ownership_epoch"],new["log"]),
+                         ("queued","j0","test","i"*64,3,""))
+        self.assertEqual((self.b.work["k"*64]["last_check_job_id"],self.kicks),(new["job_id"],[1]))
+        self.assertEqual(self.board[0]["to_task"],"t1")
+        self.assertIn("Restart cut it off (job %s, now queued)"%new["job_id"],self.board[0]["text"])
+        self.assertEqual(self.b.events.read(kind="steward_action")["events"][0]["detail"]["job"]["resubmitted_from"],"j0")
+        with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"again"})
+    def test_kick_queue_runs_the_scheduler_for_a_job_queued_while_idle(self):
+        self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"queued","phase":"queued","created_at":700.0}
+        opened=self.b.steward_detect(now=1000.0)
+        admin={"administrator":True,"session_name":"Steward"}
+        def start():self.b.jobs["j1"]["status"]="running"
+        self.b._start_next=start
+        result=self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"kick_queue","reason":"Idle broker"})
+        self.assertEqual((result["job"],self.board),({"job_id":"j1","status":"running"},[]))
+        self.assertEqual(self.b.events.incident(opened[0])["steward_action"],"kick_queue: Idle broker (job j1, now running)")
+        with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"kick_queue","reason":"again"})
 
 if __name__=="__main__":unittest.main()

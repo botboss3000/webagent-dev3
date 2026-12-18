@@ -1826,6 +1826,7 @@ heartbeats). Thresholds are the scheduler JSON `steward` section
 | `stage_stalled` | a running job has shown no progress for `STALL_SECONDS` (900, the monitor's rule) | none |
 | `timer_missed` | a timer's last heartbeat is older than the periods times its `period_seconds` (else `timer_default_period_seconds`, 86400) | `timer_missed_periods` (2) |
 | `provider_error` | a session with a live task stopped on a provider error and has done nothing since | `provider_error_seconds` (0) |
+| `check_dropped` | a broker restart interrupted a check (no effects) that is still its open, live task's latest check | `check_dropped_seconds` (0) |
 
 Build-slot and compile-token waits are never flagged. Incidents live in the same
 `events.sqlite` (`incidents` table), keyed by rule plus task (or timer, or session for an
@@ -1838,10 +1839,23 @@ built yet); until then `runs_active` is 0.
 Requests (administrators only, both work while drained): `broker_incidents` (`state`
 open, closed or all, `since`, `limit` 1-100, `offset`) returns `incidents` and a `summary`
 (`open`, `longest_wait_seconds`, `runs_active`, `waiting_on_user`, `repeats_by_rule`);
-`steward_action` (`incident_id`, `action` `note_owner` or `record`, `reason` 1-500,
-optional `target_task_id`) records what the steward did on the incident and logs a
-`steward_action` event; `note_owner` also posts a board note on the incident's task (or the
-target task). The Builds dashboard (`v3_build_dashboard`) carries the Steward card as
+`steward_action` (`incident_id`, `action` `note_owner`, `record`, `resubmit_check` or
+`kick_queue`, `reason` 1-500, optional `target_task_id`) records what the steward did on the
+incident and logs a `steward_action` event; `note_owner` also posts a board note on the
+incident's task (or the target task). The two broker-level unblock actions each act only on
+an open incident of their own rule:
+
+- `resubmit_check` (`check_dropped`): queues a fresh copy of the dropped check (same task,
+  check kind, selection and inputs; new job id, `resubmitted_from` naming the old one) only
+  while the task's draft still has the check's inputs and nothing else is pending for it, then
+  runs the normal queue (`_start_next`, which rebuilds it from the draft as it does a check
+  queued across a restart) and posts a board note to the task's owner. A changed draft is
+  refused: use `note_owner` so the owner runs the check again.
+- `kick_queue` (`queued_idle`): runs `_start_next` once for a job still queued and returns
+  where it stands (`status`, and `waiting_reason` when a hold keeps it queued).
+
+A stopped root timer is not a broker action: the steward asks for it with Host Admin
+`unit_restart`, decided by the user's Host Admin approval window. The Builds dashboard (`v3_build_dashboard`) carries the Steward card as
 `steward`: `summary`, `open`, `recent_closed` (last 24 hours) and `repeats` per rule.
 
 

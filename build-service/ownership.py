@@ -868,13 +868,14 @@ def load_detail(text):
 # these are the same defaults, used for any key the installed configuration leaves out.
 STEWARD_DEFAULTS={"wait_other_seconds":300,"queued_idle_seconds":180,"revoked_not_terminal_seconds":0,"needs_input_seconds":300,
     "approval_waiting_seconds":600,"install_refused_seconds":0,"timer_missed_periods":2,"timer_default_period_seconds":86400,
-    "provider_error_seconds":0,"reopen_window_seconds":86400,"max_runs":1,"retry_seconds":600}
+    "provider_error_seconds":0,"check_dropped_seconds":0,"reopen_window_seconds":86400,"max_runs":1,"retry_seconds":600}
 # How far back the detector reads events; a wait older than this drops out of view.
 STEWARD_SCAN_SECONDS=2*86400
 RULE_TITLES={"wait_other":"Waiting on something other than the build slot","queued_idle":"Queued while the broker is idle",
     "revoked_not_terminal":"Revoked job not finished","needs_input":"Session waiting for an answer",
     "approval_waiting":"Approval card waiting","install_refused":"Broker install refused","stage_stalled":"Stage stalled",
-    "timer_missed":"Timer heartbeat missed","provider_error":"Run stopped on a provider error"}
+    "timer_missed":"Timer heartbeat missed","provider_error":"Run stopped on a provider error",
+    "check_dropped":"Check dropped by a broker restart"}
 # Detail fields that name one approval card, tried in order; without one, a decision clears all of that session's cards.
 APPROVAL_IDS=("approval_id","card_id","request_id","action_id","call_id","id")
 # Events that show a session acted again, ending its wait for an answer or its provider-error stop.
@@ -892,11 +893,12 @@ def incident_view(row,now):
             "waiting_on_user":bool(row["waiting_on_user"]),"detail":load_detail(row["detail"]),"steward_action":row["action"],
             "steward_action_at":row["action_at"],"steward_session_id":row["action_session_id"],"fix_task":None,"fix_commit":None}
 
-# Checks the steward's nine rules against open jobs and recent events and returns what is blocked now.
+# Checks the steward's ten rules against open jobs and recent events and returns what is blocked now.
 def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900):
     """Findings: dicts of rule, key (rule plus task, session or timer), since, summary, owner names, detail and
     waiting_on_user. jobs are the broker's queued, running or revoked jobs; events and heartbeats are EventLog.recent
-    rows; live_tasks the labels of open tasks; busy whether any build or check runs."""
+    rows (an interrupted check among the jobs is one a restart cut off that is still its open task's latest check);
+    live_tasks the labels of open tasks; busy whether any build or check runs."""
     p={**STEWARD_DEFAULTS,**(policy or {})};found={}
     def add(rule,ident,since,summary,threshold,task=None,session_name=None,session_id=None,timer=None,detail=None,user=False):
         if now-since<threshold:return
@@ -916,6 +918,9 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900):
             add("revoked_not_terminal",ident,job.get("revoked_at")or now,"Job %s was revoked (%s) but is still %s"%(
                 job["job_id"],job.get("revoke_reason")or"no reason given",status),p["revoked_not_terminal_seconds"],
                 detail={**base,"reason":job.get("revoke_reason")},**who)
+        elif status=="interrupted"and job.get("operation")=="check":
+            add("check_dropped",ident,job.get("finished_at")or now,"Check %s was cut off by a broker restart and nothing runs it again"%job["job_id"],
+                p["check_dropped_seconds"],detail={**base,"inputs_sha256":job.get("inputs_sha256")},**who)
         elif status=="queued"and job.get("waiting_reason"):
             add("wait_other",ident,job.get("queued_since")or now,"Job %s waits: %s"%(job["job_id"],str(job["waiting_reason"])[:300]),
                 p["wait_other_seconds"],detail={**base,"waiting_reason":job["waiting_reason"]},**who)
