@@ -63,6 +63,9 @@ export function draftPlan(runs) {
   return null;
 }
 
+/** Fills a plan row's lazy slot with its card when it opens; a close keeps the card, since the list loads a slot only once. */
+export const fillPlanSlot = card => (item, open, slot) => { if (open) slot.replaceChildren(card(item.row)); };
+
 /**
  * Mounts the chip into the header session-tabs row and returns its session lifecycle.
  * `session()` names the open chat, `request(path, method, body)` calls the API and
@@ -149,7 +152,7 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
   function planView(box) {
     const rows = [...(draft ? [draft] : []), ...plans];
     const list = createExpandList({label: 'Session plans', defaultOpen: task => task.id === rows[0]?.id,
-      onExpand: (item, open, slot) => slot.replaceChildren(...(open ? [artifactCard(item.row, null, {inline: true})] : []))});
+      onExpand: fillPlanSlot(row => artifactCard(row, null, {inline: true}))});
     list.update(rows.map(row => ({id: row.id, title: row.title || 'Plan', row, lazy: true, icon: 'ClipboardList',
       status: row === draft ? 'in-progress' : 'pending', pill: row === draft ? 'Draft' : false,
       badges: row.created_at ? [new Date(row.created_at * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'})] : []})));
