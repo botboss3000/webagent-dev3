@@ -41,7 +41,7 @@ pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Resul
         .ok_or_else(|| anyhow!("{} candidates exhausted", role.label()))?;
     Ok(
         json!({"id":run["id"],"session_id":run["session_id"],"requester_user_id":run["requester_user_id"],"agent_id":run["agent_id"],"selection_plan":plan,"failover_state":state,
-        "uncertain":run["uncertain"],"auto_resumes":run["auto_resumes"],"retry_rows":run["retry_rows"],
+        "uncertain":run["uncertain"],"auto_resumes":run["auto_resumes"],"usage_resets":run["usage_resets"],"retry_rows":run["retry_rows"],
         "phase":run["phase"],"_activity_items":run["_activity_items"],"provider_selection":provider::ProviderSelection {
             provider:candidate.transport.provider_id(),model:candidate.upstream_model.clone()}.value()}),
     )
@@ -160,7 +160,30 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         run["auto_resumes"] = json!(resumes + 1);
         action = NextAction::Retry;
     }
-    let wait = if offline_resume {
+    // A bridge usage limit with no backup left waits for the limit to reset when the app allows
+    // it (`auto_resume_on_usage_reset`), then resumes 60 s after the reported reset, at most
+    // twice per run (the second covers a reset that moved). Nothing was sent, so the resumed
+    // call is the same turn, never a new user message.
+    let usage_resets = run["usage_resets"].as_u64().unwrap_or(0);
+    let usage_wait = failure
+        .and_then(|e| e.resets_at)
+        .and_then(|at| usage_reset_wait(at, now()));
+    let usage_reset = kind == FailureKind::QuotaExhausted
+        && policy.auto_resume_on_usage_reset
+        && !state.response_started
+        && !state.uncertain_tool_effect
+        && action == NextAction::Terminal
+        && usage_resets < USAGE_RESET_ATTEMPTS
+        && usage_wait.is_some();
+    if usage_reset {
+        state.retries = 0;
+        run["attempt"] = json!(0);
+        run["usage_resets"] = json!(usage_resets + 1);
+        action = NextAction::Retry;
+    }
+    let wait = if let (true, Some(wait)) = (usage_reset, usage_wait) {
+        wait
+    } else if offline_resume {
         offline_wait(&policy, offline_tries + 1)
     } else if auto_resume {
         policy.auto_resume_after_seconds
@@ -177,7 +200,8 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
                 else { u64::from(policy.same_model_retries) },
             "wait_seconds":wait,"error":detail,
             "backup":action == NextAction::Backup && !offline_resume,
-            "auto_resume":auto_resume || offline_resume,"offline":offline_resume,
+            "auto_resume":auto_resume || offline_resume || usage_reset,"offline":offline_resume,
+            "usage_reset":usage_reset,
             "elapsed_seconds":elapsed,"model":failed_model,"provider":failed_provider,
             "route":failed_route,"reason":kind,"call":call});
         if let Some(switch) = switched.as_ref().and_then(Value::as_object) {
@@ -211,6 +235,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         NextAction::Retry if auto_resume => json!(format!(
             "{AUTO_RESUME}; resuming automatically in {wait} s: {error}"
         )),
+        NextAction::Retry if usage_reset => json!(format!(
+            "{USAGE_RESET}; resuming automatically 60 s after it resets, in {wait} s: {error}"
+        )),
         NextAction::Retry => json!(format!("{BOUNDED_RETRY}; bounded retry: {error}")),
         NextAction::Backup | NextAction::Terminal => Value::Null,
     };
@@ -234,6 +261,18 @@ const BOUNDED_RETRY: &str = "Transient provider failure";
 const AUTO_RESUME: &str = "Provider still failing";
 /// Start of the error a run carries while an offline-client resume of its model call is queued.
 const OFFLINE_RESUME: &str = "Bridge client offline";
+/// Start of the error a run carries while it waits for a bridge usage limit to reset.
+const USAGE_RESET: &str = "Usage limit reached";
+/// How many usage-limit waits one run gets: the first, and one more if the reset moved.
+const USAGE_RESET_ATTEMPTS: u64 = 2;
+/// The longest usage-limit wait (a weekly window plus a day); a later reset is not waited for.
+const USAGE_RESET_MAX_WAIT: u64 = 8 * 24 * 3600;
+
+/// Seconds until 60 s after a usage limit resets at `resets_at`, or None past the longest wait.
+fn usage_reset_wait(resets_at: u64, now: u64) -> Option<u64> {
+    let wait = resets_at.saturating_sub(now) + 60;
+    (wait <= USAGE_RESET_MAX_WAIT).then_some(wait)
+}
 
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
 /// to complete does not still say it is retrying; the activity's retry row keeps the record.
@@ -242,6 +281,7 @@ pub fn retry_answered(run: &mut Value) {
         error.starts_with(BOUNDED_RETRY)
             || error.starts_with(AUTO_RESUME)
             || error.starts_with(OFFLINE_RESUME)
+            || error.starts_with(USAGE_RESET)
     }) {
         run["error"] = Value::Null;
     }
@@ -327,6 +367,9 @@ pub fn public_error(error: &str) -> &str {
     }
     if error.starts_with(OFFLINE_RESUME) {
         return "No client for this model is connected; the run retries automatically";
+    }
+    if error.starts_with(USAGE_RESET) {
+        return "The model's usage limit is reached; the run resumes automatically after it resets";
     }
     if USER_ERRORS.iter().any(|known| error.starts_with(known)) {
         error
@@ -592,6 +635,7 @@ pub fn role_model_failure(
     for field in [
         "auto_resumes",
         "offline_resumes",
+        "usage_resets",
         "retry_rows",
         "_activity_items",
     ] {
@@ -956,5 +1000,75 @@ mod tests {
         run["status"] = json!("running");
         model_failure(&mut run, &error).unwrap();
         assert_eq!(run["offline_resumes"], 1);
+    }
+
+    /// A bridge usage limit with no backup left waits until 60 s after the reported reset when
+    /// the app allows it, twice at most, and otherwise stops as before.
+    #[test]
+    fn a_usage_limit_waits_for_its_reset_when_allowed() {
+        let quota_run = |enabled: bool| {
+            let mut policy = webagent_models::backup_policy::BackupPolicy::default();
+            policy.auto_resume_on_usage_reset = enabled;
+            json!({
+                "id":"r","session_id":"s","agent_id":"a","status":"running",
+                "provider_selection":{"provider":"claude_bridge","model":"claude-opus-5-5"},
+                "selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                    "backup_policy":policy,
+                    "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
+                        "connection_revision":1,"credential_ref":"cred","transport":"claude_bridge",
+                        "upstream_model":"claude-opus-5-5","bridge_route":"claude"}]},
+                "failover_state":model_selection::FailoverState::default()})
+        };
+        let reset = crate::now() + 3600;
+        let error = webagent_models::transport::quota_failure_until(
+            "Bridge provider usage limit reached: limit",
+            None,
+            Some(reset),
+        );
+        let mut run = quota_run(true);
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["status"], "queued");
+        assert_eq!(run["usage_resets"], 1);
+        let item = &run["_activity_items"][0]["item"];
+        assert_eq!(item["usage_reset"], true);
+        assert_eq!(item["auto_resume"], true);
+        let wait = item["wait_seconds"].as_u64().unwrap();
+        assert!((3655..=3660).contains(&wait), "{wait}");
+        let at = run["provider_retry_at"].as_u64().unwrap();
+        assert!((reset + 55..=reset + 61).contains(&at), "{at}");
+        let waiting = run["error"].as_str().unwrap().to_owned();
+        assert!(waiting.starts_with("Usage limit reached"), "{waiting}");
+        assert_eq!(
+            public_error(&waiting),
+            "The model's usage limit is reached; the run resumes automatically after it resets"
+        );
+        // One more wait covers a reset that moved; a third failure stops the run.
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["usage_resets"], 2);
+        assert_eq!(run["status"], "queued");
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["status"], "failed");
+        assert!(run["provider_retry_at"].is_null());
+        // Off by default: the same failure stops at once.
+        let mut off = quota_run(false);
+        model_failure(&mut off, &error).unwrap();
+        assert_eq!(off["status"], "failed");
+        // A reset further away than the longest wait, or none reported, is not waited for.
+        let far = webagent_models::transport::quota_failure_until(
+            "Bridge provider usage limit reached: limit",
+            None,
+            Some(crate::now() + 30 * 24 * 3600),
+        );
+        let mut run = quota_run(true);
+        model_failure(&mut run, &far).unwrap();
+        assert_eq!(run["status"], "failed");
+        let unknown = webagent_models::transport::quota_failure_until(
+            "Bridge provider usage limit reached: limit",
+            None,
+            None,
+        );
+        let mut run = quota_run(true);
+        model_failure(&mut run, &unknown).unwrap();
+        assert_eq!(run["status"], "failed");
     }
 }
