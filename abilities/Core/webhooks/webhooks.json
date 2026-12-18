@@ -1,0 +1,15 @@
+{
+  "display_name": "Webhooks",
+  "kind": "virtual_core",
+  "description": "Private JSON webhook inboxes tied to a conversation: register one, list them, read the events they received and revoke them. Turning it off removes the webhook tools and stops inboxes from accepting new events; stored events are kept.",
+  "tools": [],
+  "icon": "webhook",
+  "color": "#7dcfff",
+  "order": 20,
+  "placeholder": false,
+  "readiness": "ready",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

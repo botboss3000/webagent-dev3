@@ -66,7 +66,7 @@ pub mod utilities;
 pub mod vault;
 #[path = "../../../../../abilities/Web/web_access/tools/shared/web_access.rs"]
 pub mod web_access;
-#[path = "../../../../../abilities/Core/base/tools/shared/webhooks.rs"]
+#[path = "../../../../../abilities/Core/webhooks/tools/shared/webhooks.rs"]
 pub mod webhooks;
 #[path = "../../../../../abilities/Memory/wiki_context/tools/shared/wiki.rs"]
 pub mod wiki;

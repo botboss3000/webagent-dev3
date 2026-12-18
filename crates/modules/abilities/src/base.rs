@@ -6,7 +6,7 @@
 pub const ID: &str = "base";
 pub const NAME: &str = "Base";
 pub const DESCRIPTION: &str = "Core conversation tools for bounded utilities, caller-owned session search, context compaction and recall, prompt and skill edits, action ledger reads, declarative presentation and the caller-private credential vault. Remaining declarations need separate V3 contracts.";
-pub const MIGRATION_NOTE: &str = "Native V3 Base tools include utilities, discovery, skills, private profiles and ratings, task artifacts, presentations, context controls, bounded saved functions, protected account/connection setup, the caller-private credential vault and private webhook inboxes. Live policy and exact owning API authority still apply.";
+pub const MIGRATION_NOTE: &str = "Native V3 Base tools include utilities, discovery, skills, private profiles and ratings, task artifacts, presentations, context controls, bounded saved functions, protected account/connection setup and the caller-private credential vault; private webhook inboxes are the separate Webhooks ability. Live policy and exact owning API authority still apply.";
 pub const ICON: &str = "box";
 pub const COLOR: &str = "#7dcfff";
 
@@ -27,10 +27,6 @@ pub const TOOLS: &[&str] = &[
     "save_own_skill",
     "remove_own_skill",
     "register_user",
-    "register_webhook",
-    "list_webhooks",
-    "delete_webhook",
-    "get_webhook_log",
     "action_ledger_read",
     "background_calls_read",
     "background_calls_cancel",
@@ -68,5 +64,12 @@ mod tests {
     fn every_folder_tool_is_a_base_tool() {
         assert!(FOLDER_TOOLS.iter().all(|tool| owns(tool)));
         assert!(!FOLDER_TOOLS.contains(&"test_owner_purchase"));
+    }
+
+    #[test]
+    fn webhook_tools_belong_to_the_webhooks_ability() {
+        for tool in ["register_webhook", "list_webhooks", "delete_webhook", "get_webhook_log"] {
+            assert!(!owns(tool), "{tool} must not be a Base tool");
+        }
     }
 }
