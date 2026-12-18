@@ -642,7 +642,8 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
             # The docs index is never merged: keep live and let the broker regenerate it.
             continue
         other = live.get(name) if name not in held else current.get(name) if current is not None else task.get(name)
-        if other not in (base.get(name), task.get(name)):
+        # Live changed the file only when its bytes or executable bit differ from both sides; a mode rewrite is not a change.
+        if source_differs(other, base.get(name)) and source_differs(other, task.get(name)):
             if keep_deletes and name not in task:
                 merged.pop(name, None)
                 continue

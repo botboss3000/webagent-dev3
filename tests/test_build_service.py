@@ -17,6 +17,14 @@ class CandidateModeTests(unittest.TestCase):
         merged,changed=release.candidate(release.archive(base,validate),release.archive(task,validate),release.archive(base,validate),validate,allow_empty=True)
         self.assertEqual(changed,["v3/README.md"])
         self.assertEqual(release.entries(merged,validate)["v3/docs/a.md"],base["v3/docs/a.md"])
+    def test_deleting_a_file_live_only_rewrote_the_mode_of_is_not_a_conflict(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        base=release.entries(fixtures.context(extra={"v3/docs/a.md":"same"}),validate)
+        live=dict(base);live["v3/docs/a.md"]=(0o600,base["v3/docs/a.md"][1])
+        task=dict(base);del task["v3/docs/a.md"]
+        merged,changed=release.candidate(release.archive(base,validate),release.archive(task,validate),release.archive(live,validate),validate)
+        self.assertEqual(changed,["v3/docs/a.md"])
+        self.assertNotIn("v3/docs/a.md",release.entries(merged,validate))
 
 class LineMergeTests(unittest.TestCase):
     def three(self,base_text,task_text,live_text):
