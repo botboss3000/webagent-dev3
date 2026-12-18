@@ -84,10 +84,13 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
             .unwrap_or("shared_default")
             .to_owned()
     };
+    // Sub-agent sessions are left out: their parent chat's Sub-agents row opens them.
     let wanted = |row: &Value| {
-        args.agent
-            .as_deref()
-            .is_none_or(|agent| agent_of(row) == agent)
+        row["parent_session_id"].as_str().is_none_or(str::is_empty)
+            && args
+                .agent
+                .as_deref()
+                .is_none_or(|agent| agent_of(row) == agent)
     };
     let list = app.store.ordered_visible_sessions_status(archived).await?;
     let actor = crate::shared_chat::actor(&app);
@@ -1326,6 +1329,15 @@ mod session_list_page_tests {
         assert_eq!(ids_of(&filtered), all);
         let other = page(None, None, Some("agent-elsewhere")).await.unwrap().0;
         assert!(other["sessions"].as_array().unwrap().is_empty());
+        // A sub-agent session under one of them is not listed.
+        let child = crate::runtime_tests::conversation(&app).await;
+        crate::runtime_tests::queued(&app, &child).await;
+        let mut doc = app.store.get(&key("session", &child)).await.unwrap().unwrap();
+        doc["parent_session_id"] = json!(ids[1]);
+        app.store.put(&key("session", &child), &doc).await.unwrap();
+        let after = page(None, None, None).await.unwrap().0;
+        assert!(!ids_of(&after).contains(&child), "sub-agent sessions stay out of the list");
+        assert_eq!(ids_of(&after), all);
         assert_eq!(
             page(Some(0), None, None).await.unwrap_err().0,
             StatusCode::BAD_REQUEST
