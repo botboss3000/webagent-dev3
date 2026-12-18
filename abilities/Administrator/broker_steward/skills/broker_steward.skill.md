@@ -37,10 +37,18 @@ These have no approval card and no owner to ask; they are what you resolve.
 
 - Maintenance left drained with no install running: `build_work` `maintenance` with
   `mode: "resume"`.
-- A job queued while the broker is idle, a check dropped by a broker restart, a stopped
-  cleanup timer: planned `steward_action` actions (not released yet). Until they ship,
-  record the incident with `action: "record"` and open a fix task.
-- After acting, tell the task's owner what you did (board note with `note_owner`).
+- A check dropped by a broker restart (`check_dropped`): `steward_action`
+  `resubmit_check`. It queues the check again only while the task's draft is unchanged and
+  posts a board note to the owner itself; when it refuses a changed draft, use
+  `note_owner` so the owner runs the check again.
+- A job queued while the broker is idle (`queued_idle`): `steward_action` `kick_queue`. If
+  the job is still queued afterwards, the reply's `status` and `waiting_reason` say why;
+  record that and open a fix task when it repeats.
+- A stopped cleanup timer (`timer_missed`): request Host Admin `unit_restart` for its unit.
+  The Host Admin page decides it under the user's approval window; you never decide it.
+  Record the request with `action: "record"`.
+- After acting, tell the task's owner what you did (board note with `note_owner`);
+  `resubmit_check` already does this.
 
 ## Blockers a session owns: message only
 

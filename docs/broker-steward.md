@@ -81,7 +81,8 @@ will call it (in progress, not released, broker task `steward-app-tools-and-writ
 
 ## 2. Detector and incidents
 
-Current (broker task `broker-steward-detector`, commit `5a82edff`).
+Current (broker task `broker-steward-detector`, commit `5a82edff`; the `check_dropped` rule
+since broker task `broker-steward-unblock-actions`, commit `22189abd`).
 
 `Broker.steward_detect` runs the rules (`ownership.detect`) once a minute, after the spool
 ingest beside `stall_watch`, and after each recorded app `steward_event`. It holds the broker
@@ -101,6 +102,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule) | none | 900 s |
 | `timer_missed` | A timer's last heartbeat is older than this many periods of its `period_seconds` (else `timer_default_period_seconds`) | `timer_missed_periods` | 2 periods |
 | `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
+| `check_dropped` | A broker restart interrupted a check before any effect, and it is still its open, live task's latest check (nothing reruns it on its own) | `check_dropped_seconds` | 0 (immediately) |
 
 "Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
 provider-error event from that session. Other `steward` keys: `timer_default_period_seconds`
@@ -120,7 +122,7 @@ longest_wait_seconds, runs_active, waiting_on_user, repeats_by_rule`).
 
 ## 3. Steward card on the Builds page
 
-In progress (not released, broker task `steward-builds-card`).
+Current (broker task `steward-builds-card`, commit `a7f38deb`; `web/admin/pages/builds/steward.js`).
 
 The Builds page reads a `steward` key from the build dashboard: `summary` (`open`,
 `longest_wait_seconds`, `runs_active`, `waiting_on_user`), `open` and `recent_closed`
@@ -140,8 +142,9 @@ steward runs exist (section 4).
 
 ## 4. The steward agent
 
-Planned (agent and ability scaffold in broker task `broker-steward-ability-docs`; unblock
-actions not built).
+Planned (agent and ability scaffold in broker task `broker-steward-ability-docs`). The unblock
+actions `resubmit_check` and `kick_queue` and the `check_dropped` rule are current (broker
+task `broker-steward-unblock-actions`, commit `22189abd`).
 
 An in-app Administrator agent with the `broker_steward` ability (its primary skill) and the
 Host Admin tools `broker_events`, `broker_incidents`, `steward_action` and `build_work`. Its
@@ -178,9 +181,13 @@ agent to fix it.
 | Blocker | Action |
 | --- | --- |
 | Maintenance left drained with no install running | `build_work` `maintenance` `resume` |
-| A check dropped by a broker restart | Resubmit it (planned action) and tell its owner |
-| A stopped cleanup timer | Run it again (planned action) |
-| A job queued while the broker is idle | Unstick it (planned action) |
+| A check dropped by a broker restart (`check_dropped`) | `steward_action` `resubmit_check`: queues a fresh copy of the check (new job id, `resubmitted_from` naming the old one) only while the task's draft still has the check's inputs and nothing else is pending for it, then posts a board note to the task's owner. A changed draft is refused; the steward uses `note_owner` so the owner runs the check again |
+| A stopped cleanup timer (`timer_missed`) | Host Admin `unit_restart` for the timer's unit; the broker cannot restart root units |
+| A job queued while the broker is idle (`queued_idle`) | `steward_action` `kick_queue`: runs the broker's queue once and reports where the job stands (`status`, and `waiting_reason` when a hold keeps it queued) |
+
+`resubmit_check` and `kick_queue` act only on an open incident of their own rule, and each
+call is logged as a `steward_action` event with the incident id, like `note_owner` and
+`record`.
 
 **Blockers a session owns: the steward messages only.**
 
@@ -198,8 +205,10 @@ the doc to update. A working agent makes the change; the steward edits no code.
 ### Approvals
 
 The steward approves no approval cards. Broker installs are approved by the user on the Host
-Admin page, which has its own auto-approval time window. Checks, tests, maintenance resume
-and stopped timers have no approval cards.
+Admin page, which has its own auto-approval time window. Checks, tests and maintenance
+resume have no approval cards. A stopped root timer is restarted with a Host Admin
+`unit_restart` request, which the Host Admin page decides under that same window, like a
+broker install; the steward never decides it.
 
 ### Never
 
