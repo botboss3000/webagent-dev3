@@ -244,27 +244,6 @@
       "bounds": "validator"
     },
     {
-      "id": "chat.model_backup.auto_resume_on_usage_reset",
-      "description": "When a bridge model (Claude, Codex, OpenCode or other bridge provider) hits its usage limit and no backup model is left, wait for the limit to reset and resume the run automatically 60 seconds later on a fresh bridge session, resending the same context.",
-      "type": "boolean",
-      "pointer": "/auto_resume_on_usage_reset",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "resume when my Claude usage limit resets",
-        "continue automatically after the bridge limit resets",
-        "don't wait for usage limits to reset"
-      ],
-      "areas": [
-        "models",
-        "reliability",
-        "backup",
-        "bridge"
-      ],
-      "notes": "A usage limit still switches to a backup model first (switch_on.quota_exhausted); the run waits for the reset only when none is left. Stop or a new message cancels the wait."
-    },
-    {
       "id": "chat.model_backup.offline_resume_attempts",
       "description": "How many times a run whose bridge client went offline is resumed on the offline schedule (30 s, 2 min, 5 min) before the generic auto-resume takes over.",
       "type": "integer",

@@ -84,6 +84,7 @@ pub fn with_details(catalog: &Catalog, draft: &ModelDraft) -> Catalog {
             entry.capabilities = details.capabilities.clone();
             entry.bridge_clients = details.bridge_clients.clone();
             entry.bridge_route = details.bridge_route.clone();
+            entry.auto_resume_on_usage_reset = details.auto_resume_on_usage_reset;
         }
     }
     catalog

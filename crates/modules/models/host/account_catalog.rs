@@ -242,6 +242,7 @@ mod source_tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         app.store
             .mutate_platform_roster(
@@ -429,6 +430,7 @@ mod platform_pin_tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         app.store
             .mutate_platform_roster(

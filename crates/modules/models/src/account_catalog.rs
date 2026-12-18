@@ -794,6 +794,7 @@ fn adopted_records(
             allowed_agents: BTreeSet::new(),
             bridge_clients,
             bridge_route,
+            auto_resume_on_usage_reset: entry.auto_resume_on_usage_reset,
             revision: 1,
         },
         crate::model_selection::Connection {

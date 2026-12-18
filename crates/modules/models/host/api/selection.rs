@@ -599,6 +599,7 @@ mod tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         let publish = |entries: BTreeMap<String, Entry>, expected: u64| {
             let app = app.clone();

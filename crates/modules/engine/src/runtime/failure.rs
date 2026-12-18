@@ -90,6 +90,11 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .as_ref()
         .and_then(|plan| plan.candidates.get(state.candidate_index))
         .and_then(|candidate| candidate.bridge_route.clone());
+    // The failing model's own usage-limit auto-resume choice.
+    let model_resumes = plan
+        .as_ref()
+        .and_then(|plan| plan.candidates.get(state.candidate_index))
+        .is_some_and(|candidate| candidate.auto_resume_on_usage_reset);
     let elapsed = run
         .get("attempt_started_at")
         .and_then(Value::as_u64)
@@ -163,8 +168,8 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         run["auto_resumes"] = json!(resumes + 1);
         action = NextAction::Retry;
     }
-    // A bridge usage limit with no backup left waits for the limit to reset when the app allows
-    // it (`auto_resume_on_usage_reset`), then resumes 60 s after the reported reset, at most
+    // A bridge usage limit with no backup left waits for the limit to reset when the failing
+    // model allows it (its `auto_resume_on_usage_reset`), then resumes 60 s after the reported reset, at most
     // twice per run (the second covers a reset that moved). Nothing was sent, so the resumed
     // call is the same turn, never a new user message.
     let usage_resets = run["usage_resets"].as_u64().unwrap_or(0);
@@ -172,7 +177,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .and_then(|e| e.resets_at)
         .and_then(|at| usage_reset_wait(at, now()));
     let usage_reset = kind == FailureKind::QuotaExhausted
-        && policy.auto_resume_on_usage_reset
+        && model_resumes
         && !state.response_started
         && !state.uncertain_tool_effect
         && action == NextAction::Terminal
@@ -180,7 +185,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         && usage_wait.is_some();
     // Allowed but not possible: say why the run stops instead of waiting for the reset.
     if kind == FailureKind::QuotaExhausted
-        && policy.auto_resume_on_usage_reset
+        && model_resumes
         && action == NextAction::Terminal
         && !usage_reset
     {
@@ -1060,8 +1065,7 @@ mod tests {
     #[test]
     fn a_usage_limit_waits_for_its_reset_when_allowed() {
         let quota_run = |enabled: bool| {
-            let mut policy = webagent_models::backup_policy::BackupPolicy::default();
-            policy.auto_resume_on_usage_reset = enabled;
+            let policy = webagent_models::backup_policy::BackupPolicy::default();
             json!({
                 "id":"r","session_id":"s","agent_id":"a","status":"running",
                 "provider_selection":{"provider":"claude_bridge","model":"claude-opus-5-5"},
@@ -1069,7 +1073,8 @@ mod tests {
                     "backup_policy":policy,
                     "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
                         "connection_revision":1,"credential_ref":"cred","transport":"claude_bridge",
-                        "upstream_model":"claude-opus-5-5","bridge_route":"claude"}]},
+                        "upstream_model":"claude-opus-5-5","bridge_route":"claude",
+                        "auto_resume_on_usage_reset":enabled}]},
                 "failover_state":model_selection::FailoverState::default()})
         };
         let reset = crate::now() + 3600;

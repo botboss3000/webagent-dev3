@@ -34,6 +34,10 @@ pub struct Entry {
     /// agent's own aliases; an agent adding this model adds them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backups: Vec<String>,
+    /// Bridge entries only: a run whose last model hit this model's usage limit waits for the
+    /// reset and resumes 60 s after it, for every agent using it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_resume_on_usage_reset: bool,
 }
 
 impl Entry {
@@ -120,6 +124,7 @@ impl Roster {
                     || e.backups.len() >= crate::model_selection::MAX_CANDIDATES
                     || e.backups.iter().any(|b| b == id || !entries.contains_key(b))
                     || e.backups.iter().collect::<BTreeSet<_>>().len() != e.backups.len()
+                    || (e.auto_resume_on_usage_reset && !e.transport.provider_id().is_bridge())
                 {
                     bail!("Invalid platform model metadata");
                 }
@@ -232,6 +237,7 @@ mod tests {
                 compaction: Default::default(),
                 effort: None,
                 backups: Vec::new(),
+                auto_resume_on_usage_reset: false,
             },
         );
         roster.validate().unwrap();
@@ -252,6 +258,7 @@ mod tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -275,6 +282,7 @@ mod tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: true,
         };
         roster.draft.insert(
             "beam".into(),
@@ -314,6 +322,7 @@ mod tests {
             },
             effort: Some("high".into()),
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         assert_eq!(entry.limits_problem(None), None);
         let mut roster = roster();
@@ -351,6 +360,7 @@ mod tests {
             compaction: Default::default(),
             effort: None,
             backups: backups.iter().map(|b| (*b).to_owned()).collect(),
+            auto_resume_on_usage_reset: false,
         };
         roster.draft.insert("one".into(), entry("one", &["two"]));
         roster.draft.insert("two".into(), entry("two", &["one"]));
@@ -359,6 +369,11 @@ mod tests {
             roster.draft.insert("one".into(), entry("one", backups));
             assert!(roster.validate().is_err());
         }
+        // Usage-limit auto-resume is for bridge models only.
+        let mut keyed = entry("one", &[]);
+        keyed.auto_resume_on_usage_reset = true;
+        roster.draft.insert("one".into(), keyed);
+        assert!(roster.validate().is_err());
     }
 }
 

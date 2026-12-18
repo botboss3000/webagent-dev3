@@ -822,6 +822,7 @@ mod independent_runtime_io {
                     allowed_agents: shared,
                     bridge_clients: Vec::new(),
                     bridge_route: None,
+                    auto_resume_on_usage_reset: false,
                     revision: 1,
                 },
             );

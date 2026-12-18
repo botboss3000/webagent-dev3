@@ -2156,6 +2156,7 @@ mod tests {
                 allowed_agents: BTreeSet::from([id.clone()]),
                 bridge_clients: Vec::new(),
                 bridge_route: None,
+                auto_resume_on_usage_reset: false,
                 revision: 1,
             },
         );

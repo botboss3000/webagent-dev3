@@ -317,6 +317,7 @@ pub(crate) fn byo_catalog() -> crate::model_selection::Catalog {
             allowed_agents: BTreeSet::new(),
             bridge_clients: Vec::new(),
             bridge_route: None,
+            auto_resume_on_usage_reset: false,
             revision: 1,
         },
     );

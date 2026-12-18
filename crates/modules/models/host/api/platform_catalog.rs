@@ -134,6 +134,7 @@ mod tests {
             compaction: Default::default(),
             effort: None,
             backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
         };
         let entries = BTreeMap::from([("model".into(), entry.clone())]);
         let _ = mutate(&app, &admin, 0, Mutation::Draft { entries })

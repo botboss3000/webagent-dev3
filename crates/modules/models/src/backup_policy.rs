@@ -41,11 +41,10 @@ pub struct BackupPolicy {
     /// than entries. The client is gone, so a provider Retry-After never applies.
     #[serde(default = "default_offline_resume_delays")]
     pub offline_resume_delays_seconds: Vec<u64>,
-    /// When a bridge model hits its usage limit and no backup model is left, wait for the
-    /// limit to reset and resume the run 60 s after it, on a fresh bridge session. Global (app
-    /// layer only); off by default, and older configs and pinned plans parse as off.
-    #[serde(default)]
-    pub auto_resume_on_usage_reset: bool,
+    /// The retired app-wide usage-limit auto-resume switch: now each model's own
+    /// `auto_resume_on_usage_reset`. Saved settings and pinned plans that still hold it parse.
+    #[serde(default, rename = "auto_resume_on_usage_reset", skip_serializing)]
+    pub retired_usage_reset: crate::model_selection::Retired,
 }
 
 fn default_offline_resume_attempts() -> u8 {
@@ -86,7 +85,7 @@ impl Default for BackupPolicy {
             auto_resume_attempts: 1,
             offline_resume_attempts: default_offline_resume_attempts(),
             offline_resume_delays_seconds: default_offline_resume_delays(),
-            auto_resume_on_usage_reset: false,
+            retired_usage_reset: crate::model_selection::Retired,
         }
     }
 }
@@ -308,13 +307,11 @@ mod tests {
     }
 
     #[test]
-    fn usage_reset_resume_is_off_by_default_and_parses() {
-        assert!(!BackupPolicy::default().auto_resume_on_usage_reset);
-        let mut on = serde_json::to_value(BackupPolicy::default()).unwrap();
-        on["auto_resume_on_usage_reset"] = json!(true);
-        assert!(BackupPolicy::from_value(on).unwrap().auto_resume_on_usage_reset);
-        let live = BackupPolicy::parse(include_bytes!("../../../../config/chat/model-backup.json"));
-        assert!(!live.unwrap().auto_resume_on_usage_reset);
+    fn the_retired_usage_reset_switch_still_parses_and_is_never_written() {
+        let mut old = serde_json::to_value(BackupPolicy::default()).unwrap();
+        assert!(old.get("auto_resume_on_usage_reset").is_none());
+        old["auto_resume_on_usage_reset"] = json!(true);
+        assert_eq!(BackupPolicy::from_value(old).unwrap(), BackupPolicy::default());
     }
 
     #[test]

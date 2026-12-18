@@ -270,6 +270,11 @@ impl Catalog {
                 vision: entry.capabilities.contains("vision"),
                 bridge_clients: entry.bridge_clients.clone(),
                 bridge_route: entry.bridge_route.clone(),
+                // A catalog model follows the catalog's value, an own model its entry's.
+                auto_resume_on_usage_reset: self.platform_sources.get(id).map_or(
+                    entry.auto_resume_on_usage_reset,
+                    |pin| pin.entry.auto_resume_on_usage_reset,
+                ),
             });
         }
         Ok(SelectionPlan {
@@ -583,6 +588,10 @@ pub struct ModelEntry {
     /// the owner's clients (entries saved before routes existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_route: Option<String>,
+    /// Bridge models: a run whose last model hit its usage limit waits for the reset and
+    /// resumes 60 s after it. Applies to every use of this entry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_resume_on_usage_reset: bool,
     pub revision: u64,
 }
 
@@ -808,6 +817,9 @@ pub struct Candidate {
     /// The entry's `bridge_route`: which route of those clients answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_route: Option<String>,
+    /// The model's own usage-limit auto-resume choice (catalog value for catalog models).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_resume_on_usage_reset: bool,
 }
 
 impl Candidate {
@@ -1024,6 +1036,7 @@ mod tests {
                     allowed_agents: BTreeSet::from(["agent-a".into()]),
                     bridge_clients: Vec::new(),
                     bridge_route: None,
+                    auto_resume_on_usage_reset: false,
                     revision: 1,
                 },
             );
@@ -1097,6 +1110,7 @@ mod tests {
                 compaction: Default::default(),
                 effort: None,
                 backups: backups.iter().map(|b| (*b).to_owned()).collect(),
+                auto_resume_on_usage_reset: false,
             },
             credential_generation: "g".into(),
         };

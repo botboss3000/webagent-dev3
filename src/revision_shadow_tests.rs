@@ -335,6 +335,7 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         compaction: Default::default(),
         effort: None,
         backups: Vec::new(),
+        auto_resume_on_usage_reset: false,
     };
     let entries = BTreeMap::from([("model".to_owned(), entry)]);
     app.store

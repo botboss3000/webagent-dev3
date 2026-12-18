@@ -334,6 +334,7 @@ fn owned_details(
             capabilities: entry.capabilities.clone(),
             bridge_clients: entry.bridge_clients.clone(),
             bridge_route: entry.bridge_route.clone(),
+            auto_resume_on_usage_reset: entry.auto_resume_on_usage_reset,
         };
         if details != current {
             kept.insert(id, details);

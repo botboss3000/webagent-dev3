@@ -75,7 +75,7 @@ pub struct ProviderFailure {
     /// was sent, so the run may resume by itself later, like after a temporary error.
     pub offline: bool,
     /// When a usage limit is reported to reset (Unix seconds): a bridge route's governing limit
-    /// window, so a run with no backup left may wait for it (backup policy
+    /// window, so a run with no backup left may wait for it (the failing model's
     /// `auto_resume_on_usage_reset`). None for every other failure.
     pub resets_at: Option<u64>,
 }

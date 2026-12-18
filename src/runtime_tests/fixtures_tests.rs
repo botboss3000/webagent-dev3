@@ -221,6 +221,7 @@ pub(crate) async fn default_subscription_roster(
             allowed_agents: grants,
             bridge_clients: Vec::new(),
             bridge_route: None,
+            auto_resume_on_usage_reset: false,
             revision: 1,
         },
     );
@@ -701,6 +702,7 @@ pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
                 allowed_agents: BTreeSet::from(["shared_default".into(), "agent-a".into()]),
                 bridge_clients: Vec::new(),
                 bridge_route: None,
+                auto_resume_on_usage_reset: false,
                 revision: 1,
             },
         );

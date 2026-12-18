@@ -271,6 +271,8 @@ pub struct EntryDetails {
     pub bridge_clients: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_route: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_resume_on_usage_reset: bool,
 }
 
 /// What the checks need to know about one text model of the roster.
