@@ -5,19 +5,19 @@ import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
 import {stewardCard} from './steward.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
-import { createConfigForm, createConfigList, createSelectRow, createToggleRow } from '../../../components/config-rows/config-rows.js';
+import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
 // Plain names for the audit stages a job can record as skipped.
 const AUDIT_STAGE_NAMES = {prebuild: 'Pre-build', postbuild: 'Post-build', second: 'Second auditor', docs: 'Docs'};
 
-// The line on a task card naming the audit stages its release skipped because they were switched off.
+// The line on a task card naming the audit stages its release skipped because no auditor was assigned.
 export function auditSkippedLine(jobs) {
   const stages = [...new Set(jobs.flatMap(job => Array.isArray(job.audit_skipped) ? job.audit_skipped : []))]
     .filter(stage => AUDIT_STAGE_NAMES[stage]);
   if (!stages.length) return null;
   const line = document.createElement('p');
   line.className = 'tp-audit-skipped';
-  line.textContent = 'Audit skipped (switched off): ' + stages.map(stage => AUDIT_STAGE_NAMES[stage]).join(', ');
+  line.textContent = 'Audit skipped (no auditor): ' + stages.map(stage => AUDIT_STAGE_NAMES[stage]).join(', ');
   return line;
 }
 
@@ -346,18 +346,32 @@ export function mountBuilds(panel, onStatus = () => {}) {
     ['second', 'Second auditor (high tier)', 'Reviews high-tier builds after the post-build auditor.', 'postbuild_audit'],
     ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit']
   ];
-  const auditors = document.createElement('section');
+  // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
+  const auditors = document.createElement('details');
   auditors.className = 'build-auditors';
   auditors.setAttribute('aria-label', 'Build auditors');
+  const auditorsSummary = document.createElement('summary');
+  auditorsSummary.className = 'build-auditors-summary';
+  const auditorsChevron = document.createElement('span');
+  auditorsChevron.className = 'build-auditors-chevron';
+  auditorsChevron.setAttribute('aria-hidden', 'true');
+  auditorsChevron.textContent = '▸';
   const auditorsTitle = document.createElement('h3');
   auditorsTitle.className = 'build-auditors-title';
   auditorsTitle.textContent = 'Auditors';
+  const auditorsCount = document.createElement('span');
+  auditorsCount.className = 'build-auditors-count';
+  const auditorsUnsaved = document.createElement('span');
+  auditorsUnsaved.className = 'build-auditors-unsaved';
+  auditorsUnsaved.textContent = 'Unsaved changes';
+  auditorsUnsaved.hidden = true;
+  auditorsSummary.append(auditorsChevron, auditorsTitle, auditorsCount, auditorsUnsaved);
   const auditorsStatus = document.createElement('p');
   auditorsStatus.className = 'build-auditors-status';
   auditorsStatus.setAttribute('role', 'status');
   auditorsStatus.hidden = true;
   const auditorForm = createConfigForm(auditors, { saveLabel: 'Save auditors', showDirty: false, onSave: saveAuditors });
-  auditors.append(auditorsTitle, auditorsStatus);
+  auditors.append(auditorsSummary, auditorsStatus);
   const auditorsList = createConfigList(auditors, {label: 'Build auditors'});
   const auditorRows = new Map();
   const auditorWarnings = new Map();
@@ -373,13 +387,19 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const short = String(model || '').split('/').pop().split(':')[0];
     return short.split(/[._-]/)[0].toLowerCase();
   }
+  // The heading counts saved auditors only; unsaved choices show as "Unsaved changes" until Save.
+  function paintAuditorsHeading() {
+    const values = auditorForm.values();
+    const saved = auditorRoles.filter(([role]) => auditorConfig[role]).length;
+    auditorsCount.textContent = '· ' + saved + '/' + auditorRoles.length + ' enabled';
+    auditorsUnsaved.hidden = !auditorBuilt || auditorRoles.every(([role]) => (values[role] || '') === (auditorConfig[role] || ''));
+  }
   async function saveAuditors(values) {
     auditorsStatus.hidden = true;
     const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!identity.ok) throw Error('Sign in required');
     const me = await identity.json();
-    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || '',
-      enabled: Object.fromEntries(auditorRoles.map(([role]) => [role, values['on_' + role] !== false]))};
+    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || ''};
     if (typeof auditorConfig._instructions === 'string') config._instructions = auditorConfig._instructions;
     const response = await fetch('/api/v3/admin/configuration/build_audit', {
       method: 'PUT', credentials: 'same-origin', cache: 'no-store',
@@ -390,6 +410,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (!response.ok) throw Error(data.error || data.message || 'Not saved (' + response.status + ')');
     auditorDigest = data.digest || auditorDigest;
     auditorConfig = config;
+    paintAuditorsHeading();
     void refreshAuditorWarnings();
   }
   async function loadAuditors() {
@@ -430,14 +451,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
       const current = typeof auditorConfig[role] === 'string' ? auditorConfig[role] : '';
       row.setValue(current);
       auditorForm.set(role, current, true);
-      row.control.addEventListener('change', () => { void refreshAuditorWarnings(); });
-      // The stage's on/off switch: off skips that audit on the next release and records it as skipped.
-      const on = auditorConfig.enabled?.[role] !== false;
-      createToggleRow(auditorsList, {title: title.replace(/ auditor\b.*$/, '') + ' audit on',
-        hint: 'Off skips this audit on the next release; the job shows it as skipped.', value: on, key: 'on_' + role, form: auditorForm});
-      auditorForm.set('on_' + role, on, true);
+      row.control.addEventListener('change', () => { paintAuditorsHeading(); void refreshAuditorWarnings(); });
     }
     auditorForm.attach();
+    paintAuditorsHeading();
   }
   function loadAuditorAbilities(id) {
     if (!id) return Promise.resolve(null);

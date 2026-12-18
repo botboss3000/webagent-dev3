@@ -8874,10 +8874,10 @@ class Broker:
         return module.assignments(SOURCE / "config/system/build-audit.json")
 
     def _audit_stages(self):
-        """The live per-stage on/off switches, reread at each audit start so a change applies to the next release."""
+        """Which stages have an auditor assigned, reread at each audit step so a change applies to the next release."""
         return audit_sibling().stage_switches(SOURCE / "config/system/build-audit.json")
 
-    # Note a switched-off audit stage on its job so the Builds page shows it as skipped.
+    # Note an audit stage with no auditor on its job so the Builds page shows it as skipped.
     def _audit_note_skipped(self, job, stage):
         if job is None:
             return
@@ -8893,9 +8893,11 @@ class Broker:
         return max(rows, key=lambda job: job.get("created_at") or 0) if rows else None
 
     def _audit_applies(self, item):
-        """Audit in-app builders' tasks while auditors are assigned; local operator tasks are
-        reviewed by their operator and have no app chat to carry audit cards."""
-        return bool(self._audit_config()) and item.get("user_id") not in scheduler_module.LOCAL_OPERATORS
+        """Audit in-app builders' tasks while a pre-build, post-build or second auditor is assigned;
+        local operator tasks are reviewed by their operator and have no app chat to carry audit cards."""
+        config = self._audit_config() or {}
+        return (any(config.get(role) for role in ("prebuild", "postbuild", "second"))
+                and item.get("user_id") not in scheduler_module.LOCAL_OPERATORS)
 
     def _audit_enqueue_register(self, audit_id, role, config=None):
         config = config if config is not None else self._audit_config() or {}
@@ -8905,9 +8907,6 @@ class Broker:
         return self.audit.enqueue_launch(audit_id, role, agent, "", kind="register")
 
     def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
-        # A switched-off pre-build stage launches no auditor; the deploy gate records the skip.
-        if role == "prebuild" and not self._audit_stages()["prebuild"]:
-            return None
         config = self._audit_config() or {}
         agent = config.get(role)
         if not agent:
@@ -8995,10 +8994,11 @@ class Broker:
     def _docs_release_launch(self, job):
         """Queue a docs review for the docs covering a completed release's code paths; it never holds the build."""
         try:
-            agent = (self._audit_config() or {}).get("docs")
-            if not agent:
+            config = self._audit_config()
+            if not config:
                 return
-            if not self._audit_stages()["docs"]:
+            agent = config.get("docs")
+            if not agent:
                 self._audit_note_skipped(job, "docs")
                 return
             module = audit_sibling()

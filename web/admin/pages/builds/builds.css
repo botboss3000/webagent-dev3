@@ -431,7 +431,17 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
  #tab-builds .build-steward-table td::before{content:attr(data-label);display:block;color:var(--fg-3);font-size:.8em}
 }
 #tab-builds .build-auditors{max-width:750px;margin:18px auto 0}
-#tab-builds .build-auditors-title{margin:0 0 8px;font-size:.95rem}
+#tab-builds .build-auditors-title{margin:0;font-size:.95rem}
+/* The Auditors disclosure heading: chevron, title, saved count and unsaved note on one wrapping line. */
+#tab-builds .build-auditors-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .build-auditors-summary::-webkit-details-marker{display:none}
+#tab-builds .build-auditors-summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .build-auditors-chevron{display:inline-block;transition:transform .15s ease}
+#tab-builds .build-auditors[open] .build-auditors-chevron{transform:rotate(90deg)}
+#tab-builds .build-auditors-count{font-size:.85rem;color:var(--fg-3)}
+#tab-builds .build-auditors-unsaved{font-size:.82rem;color:var(--warning)}
+#tab-builds .build-auditors[open]>.build-auditors-summary{margin-bottom:8px}
+@media (prefers-reduced-motion:reduce){#tab-builds .build-auditors-chevron{transition:none}}
 #tab-builds .build-auditors .ac-list{width:100%}
 #tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
 #tab-builds .build-auditors .ac-config-control{flex:0 1 auto;max-width:100%;min-width:0}

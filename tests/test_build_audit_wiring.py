@@ -42,13 +42,13 @@ class AssignmentTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_pipeline_is_off_when_prebuild_is_empty_or_the_file_is_missing(self):
+    def test_pipeline_is_off_when_no_role_is_assigned_or_the_file_is_missing(self):
         self.assertIsNone(audit.assignments(self.path))
         self.path.write_text("not json")
         self.assertIsNone(audit.assignments(self.path))
         self.path.write_text(json.dumps([1, 2]))
         self.assertIsNone(audit.assignments(self.path))
-        self.path.write_text(json.dumps({"prebuild": "", "postbuild": "agent-post", "second": "agent-2"}))
+        self.path.write_text(json.dumps({"prebuild": "", "postbuild": "", "second": "", "docs": ""}))
         self.assertIsNone(audit.assignments(self.path))
         self.path.write_text(json.dumps({"prebuild": 7, "postbuild": "", "second": ""}))
         self.assertIsNone(audit.assignments(self.path))
@@ -57,7 +57,7 @@ class AssignmentTests(unittest.TestCase):
         self.path.write_text(json.dumps({"prebuild": " agent-pre ", "postbuild": "", "second": "agent-2"}))
         self.assertEqual(
             audit.assignments(self.path),
-            {"prebuild": "agent-pre", "postbuild": None, "second": "agent-2"},
+            {"prebuild": "agent-pre", "postbuild": None, "second": "agent-2", "docs": None},
         )
 
 

@@ -1203,9 +1203,9 @@ class AuditStore:
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
                 "findings": checked}
 
-    # Record an audit stage the administrator switched off as skipped (never as a pass) and move on.
+    # Record an audit stage with no auditor assigned as skipped (never as a pass) and move on.
     def skip_stage(self, audit_id, stage):
-        """Skip a switched-off pre, post or second stage: store a skipped verdict and advance the state."""
+        """Skip a pre, post or second stage with no auditor: store a skipped verdict and advance the state."""
         row = self._audit(audit_id)
         allowed = {"pre": ("intent_frozen", "building", "revising"),
                    "post": ("deployed", "postbuilding"), "second": ("second_review",)}
@@ -1224,7 +1224,7 @@ class AuditStore:
             self.db.execute(
                 "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
-                ("ver-" + uuid.uuid4().hex[:12], audit_id, stage, "switched off", "skipped", "[]", 0, now),
+                ("ver-" + uuid.uuid4().hex[:12], audit_id, stage, "no auditor", "skipped", "[]", 0, now),
             )
             self.db.execute(
                 "UPDATE audits SET state=?,updated_at=?,prebuild_verdict=CASE WHEN ?='pre' THEN 'skipped' "
@@ -2178,8 +2178,12 @@ def auditor_spec(role, model=None, family=None):
     }
 
 
+# The audit stages, in pipeline order; each has one auditor role in the live setting.
+AUDIT_STAGES = ("prebuild", "postbuild", "second", "docs")
+
+
 def assignments(path):
-    """Read the live auditor assignment setting as role-to-agent ids, or None when the pipeline is off."""
+    """Read the live auditor assignment setting as role-to-agent ids, or None when no role is assigned."""
     try:
         with open(path, encoding="utf-8") as stream:
             value = json.load(stream)
@@ -2188,31 +2192,20 @@ def assignments(path):
     if not isinstance(value, dict):
         return None
     picked = {}
-    for role in AUDITOR_ROLES:
+    for role in AUDIT_STAGES:
         agent = value.get(role, "")
         if not isinstance(agent, str):
             return None
         picked[role] = agent.strip()
-    if not picked["prebuild"]:
+    if not any(picked.values()):
         return None
     return {role: (agent or None) for role, agent in picked.items()}
 
 
-# The audit stages an administrator can switch off, in pipeline order.
-AUDIT_STAGES = ("prebuild", "postbuild", "second", "docs")
-
-
 def stage_switches(path):
-    """Read the live per-stage on/off switches (`enabled` in the audit config) at each audit start.
-
-    A missing or unreadable switch reads as on, so a broken file never silently stops auditing."""
-    try:
-        with open(path, encoding="utf-8") as stream:
-            enabled = json.load(stream).get("enabled")
-    except (OSError, ValueError, AttributeError):
-        enabled = None
-    enabled = enabled if isinstance(enabled, dict) else {}
-    return {stage: enabled.get(stage) is not False for stage in AUDIT_STAGES}
+    """Which audit stages run, read live at each audit step: a stage runs while an auditor is assigned to it."""
+    roles = assignments(path) or {}
+    return {stage: bool(roles.get(stage)) for stage in AUDIT_STAGES}
 
 
 NO_CRITERIA = ("No user request to freeze as build audit criteria, so the audit was not started. "

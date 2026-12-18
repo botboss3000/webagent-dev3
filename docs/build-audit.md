@@ -1,7 +1,7 @@
 ---
 status: current
 covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; per-stage on/off switches record a switched-off stage as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
 ---
 
 # Build audit pipeline
@@ -69,11 +69,11 @@ Both states free every claim the task holds and keep its files and build; the st
 
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
 
-## Stage on/off switches
+## Unassigned stages
 
-Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `build-service/audit.py`) has a switch in `enabled` of the live config `config/system/build-audit.json`, validated by `crates/modules/configuration/src/build_audit.rs` (one boolean per stage, no unknown keys). The broker reads them with `stage_switches` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart; a missing or unreadable file counts as on, so auditing never switches off by accident.
+Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `build-service/audit.py`) runs only while an auditor is assigned to it in the live config `config/system/build-audit.json`; choosing **None** for a role on the Builds page turns that stage off. There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `assignments` returns nothing only when all four roles are empty; `_audit_applies` audits a build only while at least one of pre-build, post-build or second is assigned, so a docs-only setting keeps docs reviews but audits no build.
 
-A switched-off stage launches no auditor and is recorded as skipped, never passed: `AuditStore.skip_stage` writes a verdict row with verdict `skipped` (auditor `switched off`) and sets `prebuild_verdict`/`postbuild_verdict` to `skipped`, and `_audit_note_skipped` adds the stage to the job's `audit_skipped` list. Pre-build launches no auditor (`_audit_enqueue_launch` returns before queueing, on every path that would start one) and is recorded as skipped in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second are skipped in `_audit_advance`, docs in `_docs_release_launch`. The administrator sets the switches on the Builds page's Auditors section (`web/admin/pages/builds/builds.js`, one switch row per stage) through the existing admin route `GET/PUT /api/v3/admin/configuration/build_audit` (administrator sign-in, CSRF token, digest-fenced); each release's task card shows "Audit skipped (switched off): …" from `audit_skipped`. Tests: `tests/test_build_audit_switches.py`, `web/admin/pages/builds/builds.browser.test.mjs`.
+An unassigned stage launches no auditor and is recorded as skipped, never passed: `AuditStore.skip_stage` writes a verdict row with verdict `skipped` (auditor `no auditor`) and sets `prebuild_verdict`/`postbuild_verdict` to `skipped`, and `_audit_note_skipped` adds the stage to the job's `audit_skipped` list. Pre-build is recorded as skipped in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second are skipped in `_audit_advance`, docs in `_docs_release_launch`. Each release's task card shows "Audit skipped (no auditor): …" from `audit_skipped`. Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
 ## Roles
 
@@ -428,15 +428,18 @@ Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
 
 The live setting `config/system/build-audit.json` holds the assigned agent id for each
 of the four auditor roles: `prebuild`, `postbuild`, `second` and `docs`. An empty string
-means that role is unassigned; with the pre-build role unassigned the audit pipeline is
-off and builds behave as before. The docs role only drives docs reviewer launches (see
+means that role is unassigned and its stage is skipped ("Unassigned stages"); with no
+pre-build, post-build or second auditor assigned the audit pipeline is off and builds
+behave as before. The docs role only drives docs reviewer launches (see
 "Docs reviewer launches"). Its descriptors live in `config/system/build-audit.settings.json`
 (`build_audit.prebuild`, `build_audit.postbuild`, `build_audit.second`, `build_audit.docs`,
 type `agent_id`). The file saves through the admin configuration API
 (`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
 is `crates/modules/configuration/src/build_audit.rs`.
 
-Administrator → Builds shows an **Auditors** section with four dropdowns (Pre-build
+Administrator → Builds shows a collapsible **Auditors** section, collapsed by default; its
+heading reads "Auditors · N/4 enabled" counting saved assignments only, and shows "Unsaved
+changes" while a choice differs from the saved setting. Inside are four dropdowns (Pre-build
 auditor, Post-build auditor, Second auditor (high tier), Docs auditor), each listing **None** and the
 signed-in user's current agents (`GET /api/v3/models/agents`). A warning beside a choice names a missing ability
 (`prebuild_audit` for the pre-build role, `postbuild_audit` for the post-build and
@@ -454,9 +457,9 @@ light themes).
 
 ### 8.2 Broker hooks — Current
 
-The broker reads `config/system/build-audit.json` for the three role assignments
-(`audit.assignments`); when the pre-build role is unassigned the pipeline is off and
-builds behave as before. `build_work begin` creates the audit record for the task and
+The broker reads `config/system/build-audit.json` for the four role assignments
+(`audit.assignments`); when no pre-build, post-build or second auditor is assigned the
+pipeline is off and builds behave as before. `build_work begin` creates the audit record for the task and
 sets the deterministic starting tier from the task paths, recomputed as paths change
 until the intent is frozen. `build_work finish` snapshots the raw user messages and
 task list supplied by the server (never model-typed text) and freezes intent version 1
