@@ -1984,10 +1984,14 @@ No manifest field can declare itself exempt from conflicts.
 
 This changes source editing reservations, not execution concurrency, resource
 ceilings, promotion freshness, source attestation, acceptance or deployment gates.
-Rust builds serialize through the `execution:rust-build` execution token and checks
-through `execution:rust-check` (resource component `engine-check`), so one check
-runs beside one release under normal memory and CPU admission. Neither token blocks
-source edits.
+Rust builds serialize through the `execution:rust-build` execution token. Checks
+reserve no module, path or token: each reads a captured snapshot and compiles in its
+own output folder (resource component `engine-check`). Rust checks (`check`, `test`,
+lint and crate checks, opt-in test groups) share a counted pool of
+`scheduler.max_rust_checks` slots (default 4) beside the release, and Python and UI
+checks take no slot, so a short Python check never waits behind Rust checks. All of
+them stay under `scheduler.max_phases` (default 8) and normal memory and CPU
+admission. No execution limit blocks source edits.
 For each future module separation record: actual Cargo root and scope, dependency
 contracts/consumers, independent-edit and contract-conflict tests, legacy overlap,
 and the release/commit proving the installed classifier recognizes the boundary.
@@ -2025,8 +2029,8 @@ claims and the module claims derived for ordinary code (`path:`, `module:backend
 `ADVISORY_PREFIXES`, `advisory` in `ownership.py`) are still recorded and shown on the board and
 in path awareness (`scope_overlap`), but `blockers` uses `blocking_overlap`, so they never make
 an edit or apply wait and cannot form a wait cycle (`wait_cycles` reads the same blockers).
-What stays exclusive: the build slot, the execution tokens (`execution:rust-build`,
-`execution:rust-check`), `module:workspace` and any unrecognised claim token.
+What stays exclusive: the build slot, the `execution:rust-build` token, the Rust check
+pool (`scheduler.max_rust_checks`), `module:workspace` and any unrecognised claim token.
 `module:workspace` is held only by the root build and deploy files in `WORKSPACE_FILES`
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
 `compose.yaml`, `deploy.sh`) and binary files (`BINARY_SUFFIXES`) outside the folders with

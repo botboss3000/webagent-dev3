@@ -202,9 +202,10 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(len(started), 1)
         self.assertEqual(job["status"], "running")
 
-    def test_published_group_takes_only_the_check_token(self):
-        self.assertEqual(self.broker.scheduler.job_scopes({"operation": "check", "check_task": "test_group"}),
-                         {"execution:rust-check"})
+    def test_published_group_takes_a_rust_check_slot_and_no_token(self):
+        group = {"operation": "check", "check_task": "test_group"}
+        self.assertEqual(self.broker.scheduler.job_scopes(group), set())
+        self.assertTrue(host.scheduler_module.rust_check(group))
 
 
 class SummaryReadTests(unittest.TestCase):

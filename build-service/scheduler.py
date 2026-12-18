@@ -111,6 +111,13 @@ def unsupported_arguments(action,extra):
     text="Unsupported scheduler arguments"+(": "+", ".join(sorted(extra))if extra else": action "+str(action))
     return ValueError(text+("; "+ARGUMENT_HINTS[action]if action in ARGUMENT_HINTS else""))
 # Source reservations and completion. Config: build-service/scheduler-defaults.json -> mode, orphan_after_seconds; protected installation overrides at broker restart.
+
+# Check kinds that compile no Rust: they run beside any Rust work and take no Rust check slot.
+RUST_FREE_CHECKS=frozenset({"python_test","ui_test","dependencies","runtime_readability"})
+def rust_check(job):
+    """A check that compiles the Rust workspace in its own output folder."""
+    return job.get("operation")=="check"and job.get("check_task")not in RUST_FREE_CHECKS
+
 class Scheduler:
     """Derive authority and scope from the broker; caller assertions never certify a release."""
     actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","note","notes","note_remove"}
@@ -961,13 +968,14 @@ class Scheduler:
 
     def job_scopes(self,job):
         """Compute artifact conflicts from reserved component groups, never from job labels alone."""
-        if job.get("operation")=="check"and job.get("check_task")in {"dependencies","runtime_readability"}:return set()
+        # Checks read a captured snapshot and write only their own output folder, so they reserve no
+        # source modules or tokens. Rust checks share a counted pool (scheduler.max_rust_checks), enforced in
+        # execution_eligible; Python and UI checks compile no Rust and take no slot from it.
+        if job.get("operation")=="check":return set()
         if job.get("ownership_id"):
             value=self.store.get(job["ownership_id"])
-            return {s for s in value["scopes"]if s.startswith("module:")}|({"execution:rust-check"}if job["operation"]=="check"else{"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
-        # A published-source opt-in test group has no task: it takes only the check token.
-        if job.get("operation")=="check"and job.get("check_task")=="test_group":return {"execution:rust-check"}
-        # One release compile and one check run at a time, each beside the other; these execution tokens never touch source write claims.
+            return {s for s in value["scopes"]if s.startswith("module:")}|({"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
+        # One release compile at a time, beside any checks; this execution token never touches source write claims.
         # Legacy unclassified executable work is conservative until explicit recovery.
         return {"execution:rust-build"}if job["operation"]=="build_deploy"else{"module:legacy-publication"}
     def assert_job(self,job):
@@ -981,8 +989,10 @@ class Scheduler:
         try:
             scopes=self.job_scopes(job)
             if any(scopes&self.job_scopes(other)for other in active):return False
+            if rust_check(job)and sum(map(rust_check,active))>=self.config.get("scheduler",{}).get("max_rust_checks",4):return False
             def writes(value):
-                if value.get("operation")=="check"and value.get("check_task")in {"dependencies","runtime_readability"}:return []
+                # A check writes no source, so it never waits on another job's path claims.
+                if value.get("operation")=="check":return []
                 return [s[5:]for s in self.store.get(value["ownership_id"])["scopes"]if s.startswith("path:")]if value.get("ownership_id")else []
             paths=writes(job)
             if any(ownership.overlap(a,b)for other in active for a in paths for b in writes(other)):return False
