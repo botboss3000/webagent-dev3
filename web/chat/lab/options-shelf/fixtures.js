@@ -109,6 +109,8 @@ export function labTransport({ agentId, meta, log = () => {} }) {
   const snapshot = () => {
     const data = sampleSnapshot('', agentId);
     data.session.title = 'Options shelf lab';
+    // The sample's last run is still answering; the lab's chat sits idle, so Stop and the run clock stay away.
+    data.runs = data.runs.map((run) => (run.status === 'running' ? { ...run, status: 'completed' } : run));
     data.task_list = state.tasks;
     data.artifacts = ARTIFACTS;
     return data;
