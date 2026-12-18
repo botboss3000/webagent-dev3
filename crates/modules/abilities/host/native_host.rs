@@ -599,6 +599,24 @@ impl NativeHost for Host<'_> {
                 .await
         })
     }
+    fn agent_owner_notice<'a>(
+        &'a self,
+        agent: &'a str,
+        kind: &'a str,
+        message: &'a str,
+    ) -> Pending<'a, Result<()>> {
+        Box::pin(async move {
+            let written = self
+                .0
+                .store
+                .add_agent_owner_notice(agent, kind, message)
+                .await;
+            if let Err(error) = &written {
+                tracing::warn!(%error, kind, "Agent owner notice not written");
+            }
+            written
+        })
+    }
     fn chat_components<'a>(
         &'a self,
         store: &'a StoreCore,

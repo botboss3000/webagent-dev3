@@ -840,6 +840,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(first, duplicate);
+        // The agent's owner gets one in-app notice per new request, not per ask or retry.
+        let help_notices = || async {
+            let page = app
+                .store
+                .for_user("admin")
+                .await
+                .unwrap()
+                .notices()
+                .await
+                .unwrap();
+            page["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|notice| notice["kind"] == "staff_help_request")
+                .map(|notice| notice["message"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let notices = help_notices().await;
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("asked for a person to join"));
         let cancelled = app
             .store
             .shared_help_finish("help-chat", "cancelled", "admin")
@@ -859,6 +880,7 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(next["id"], first["id"]);
+        assert_eq!(help_notices().await.len(), 2);
         app.store
             .shared_help_finish("help-chat", "resolved", "admin")
             .await

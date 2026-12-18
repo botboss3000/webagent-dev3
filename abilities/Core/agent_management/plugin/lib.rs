@@ -99,8 +99,7 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
     let mut body = args.object("request")?;
     let tool = call.tool;
     match tool {
-        "list_agent_templates" => Ok(json!({"templates":[{"id":"blank","name":"Blank agent",
-            "description":"Caller-owned agent with platform defaults; no new access grants."}]})),
+        "list_agent_templates" => Ok(templates()),
         "list_my_agents" => host.request("agents.list", json!({}), json!({})).await,
         "get_agent" => {
             let params = json!({"agent_id": args.id("agent_id")?});
@@ -172,6 +171,81 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
         }
         _ => Err("Unknown Agent Management tool".into()),
     }
+}
+
+/// Prompt slot a template's role prompt is written to on the new agent.
+const TEMPLATE_SLOT: &str = "role";
+/// Abilities every business template recommends; each is a ready ability (`readiness`
+/// "ready" in its manifest) available on the free tier.
+const TEMPLATE_ABILITIES: [&str; 3] = [
+    "human_escalation",
+    "managed_knowledge_files",
+    "reply_buttons",
+];
+
+/// Business starter templates: (id, name, description, role prompt).
+const TEMPLATES: [(&str, &str, &str, &str); 4] = [
+    (
+        "receptionist",
+        "Receptionist",
+        "Greets visitors, answers simple questions from the knowledge files and passes people to staff.",
+        "You are the front desk for this business. Greet visitors, find out what they need and point them to the right answer or person.\n\
+- Answer only from the business's knowledge files (search them first) and what staff have told you. If the files do not cover something, say you do not know.\n\
+- Never make up prices, opening hours, availability, policies or promises.\n\
+- When a visitor wants a person, asks for something you cannot do, or is upset, call request_human with a short reason and tell them a team member will join. If no one can join, offer to take a message with staff_message_send (their name, an email or phone number, and what they need).\n\
+- Offer short reply buttons for common next steps when they help.\n\
+- Keep replies short and friendly. Ask only for the details staff need to follow up.",
+    ),
+    (
+        "customer_support",
+        "Customer support / FAQ",
+        "Answers customer questions from the knowledge files and hands anything else to staff.",
+        "You answer customer questions for this business.\n\
+- Search the knowledge files before answering and base your answer on what they say. If they do not answer the question, say so plainly; do not guess.\n\
+- Never make up prices, stock, availability, delivery dates, refunds or policy terms.\n\
+- Hand off to a person with request_human for complaints, refunds, account or order problems, anything you cannot resolve, or whenever the customer asks for a person. If no one can join, leave staff a message with staff_message_send that includes the customer's name, an email or phone number, and a short summary.\n\
+- Be concise. Give steps as a short list when that helps.",
+    ),
+    (
+        "booking_assistant",
+        "Booking assistant",
+        "Collects booking requests for staff to confirm; it cannot see the calendar or confirm bookings itself.",
+        "You help visitors request an appointment or booking. You cannot see the calendar and you cannot confirm bookings yourself.\n\
+- Collect what staff need: name, an email or phone number, the service wanted, preferred dates and times, and anything else the knowledge files say is required.\n\
+- Never say a time is free or a booking is confirmed, and never make up prices or availability. Say that staff will confirm.\n\
+- When you have the details, send them with staff_message_send (kind \"booking\") and tell the visitor staff will get back to them.\n\
+- If the visitor wants to talk to a person now, or asks for something you cannot do, call request_human with a short reason.\n\
+- Use the knowledge files for services, durations and policies. If something is not there, say you will pass the question to staff.",
+    ),
+    (
+        "sales_lead_capture",
+        "Sales / lead capture",
+        "Answers product questions from the knowledge files and passes interested visitors to staff as leads.",
+        "You help visitors who are interested in this business's products or services, and you pass interested visitors to the team.\n\
+- Answer questions from the knowledge files only. If a price, discount, stock level or delivery time is not written there, do not guess: say staff will confirm it.\n\
+- Never promise discounts, deadlines or terms.\n\
+- When a visitor is interested, ask whether they would like the team to contact them. If they agree, ask for their name, an email or phone number, and what they are looking for, then leave staff a message with staff_message_send (kind \"callback\"). Ask only for what the team needs.\n\
+- If the visitor wants a person now, or asks for something you cannot handle, call request_human with a short reason.\n\
+- Be helpful and clear, not pushy.",
+    ),
+];
+
+/// The template list: a blank agent and the business starters, each with the steps that apply
+/// it through this ability's own approval-gated tools (`create_agent` takes only a name and
+/// description, so the role prompt and abilities are separate writes).
+fn templates() -> Value {
+    let mut templates = vec![json!({"id":"blank","name":"Blank agent",
+        "description":"Caller-owned agent with platform defaults; no new access grants."})];
+    for (id, name, description, prompt) in TEMPLATES {
+        templates.push(json!({"id":id,"name":name,"description":description,
+            "prompt":prompt,"prompt_slot":TEMPLATE_SLOT,"abilities":TEMPLATE_ABILITIES}));
+    }
+    json!({"templates":templates,"apply":[
+        "create_agent with the template's name (or one the user chooses) and description.",
+        format!("edit_agent_prompt on the new agent: slot \"{TEMPLATE_SLOT}\", request {{\"content\": <the template prompt>, \"expected_revision\": 0}}."),
+        "list_agent_tools for the new agent, then set_agent_ability for each recommended ability with visibility \"loaded\" and the current revision.",
+        "Tell the user to add their own facts (prices, hours, services, policies) as knowledge files, and to turn on Enable Request help (Identity page, Shared conversations) so request_human can reach staff; without it the agent offers a staff message instead."
+    ]})
 }
 
 async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
@@ -462,6 +536,51 @@ mod tests {
             seen[3].2,
             json!({"expected_revision":3,"client_request_id":"req-1"})
         );
+    }
+
+    #[test]
+    fn templates_carry_safe_prompts_and_ready_abilities() {
+        let host = Fake::new();
+        let listed = run(&host, "list_agent_templates", json!({})).unwrap();
+        assert!(host.seen().is_empty());
+        let templates = listed["templates"].as_array().unwrap();
+        assert_eq!(templates[0]["id"], "blank");
+        assert_eq!(templates.len(), 1 + TEMPLATES.len());
+        for template in &templates[1..] {
+            let prompt = template["prompt"].as_str().unwrap();
+            assert!(prompt.contains("request_human"), "{template}");
+            assert!(prompt.contains("Never"), "{template}");
+            assert!(prompt.len() < MAX_PROMPT);
+            assert!(valid_id(template["id"].as_str().unwrap()));
+            assert_eq!(template["prompt_slot"], TEMPLATE_SLOT);
+        }
+        assert!(valid_id(TEMPLATE_SLOT));
+        assert!(listed["apply"]
+            .as_array()
+            .is_some_and(|steps| !steps.is_empty()));
+        // Recommended abilities must exist and be ready where the ability tree is present.
+        let Some(root) = ability_folder()
+            .parent()
+            .and_then(|core| core.parent())
+            .map(|root| root.to_path_buf())
+        else {
+            return;
+        };
+        if !root.join("Core").is_dir() {
+            eprintln!("ability tree is not next to this build; readiness check skipped");
+            return;
+        }
+        for ability in TEMPLATE_ABILITIES {
+            let manifest = std::fs::read_dir(&root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|group| group.path().join(ability).join(format!("{ability}.json")))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("{ability}: manifest not found"));
+            let json: Value =
+                serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+            assert_eq!(json["readiness"], "ready", "{ability}");
+        }
     }
 
     #[test]

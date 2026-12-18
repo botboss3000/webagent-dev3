@@ -25,7 +25,10 @@ every new session needs exact owner approval, even in Auto mode.
 
 Agents: use list_my_agents/get_agent before updates and provide the current
 owning API revision. create_agent uses safe platform defaults; models and
-permissions remain separate. One call changes only its named ability or tool.
+permissions remain separate. To start from a template, read
+list_agent_templates and follow its apply steps: create_agent, then
+edit_agent_prompt with the template prompt, then set_agent_ability for each
+recommended ability. Each step is its own approval. One call changes only its named ability or tool.
 manage_agent_skills edits caller-managed agent skills with exact revisions.
 manage_widget_triggers reads or replaces an agent's website widget trigger rules
 (page events that become suggestions or auto-runs next to its chat widget).
