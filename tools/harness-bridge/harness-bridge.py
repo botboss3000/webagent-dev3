@@ -219,6 +219,7 @@ CLIENT = ROOT / "client.json"
 ROUTES_FILE = ROOT / "routes.json"
 DEFAULT_URL = "https://dev.webagent.live"
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MODEL_ID_RE = re.compile(r"[A-Za-z0-9._/:-]{1,128}")
 
 
 def parse_pairings(data):
@@ -427,6 +428,96 @@ def clear_failed_limit(key):
 def limits_of(keys):
     with LIMITS_LOCK:
         return {key: LIMITS[key] for key in keys if key in LIMITS}
+
+
+# Each OpenCode route home's detected model ids (from `opencode models --standalone`), keyed by
+# (provider, harness home): {"models": [...], "tried": unix seconds}. Sent with every poll so
+# WebAgent's Models page lists the models the harness offers without a hand-edited provider file.
+ROUTE_MODELS, ROUTE_MODELS_LOCK = {}, threading.Lock()
+MODELS_REFRESH_SECS = 300
+MODELS_TIMEOUT_SECS = 30
+MAX_ROUTE_MODELS = 512
+
+
+def model_home(route):
+    return Path(route["home"]).expanduser() if route.get("home") else Path.home()
+
+
+def route_model_key(route):
+    return route.get("provider", ""), str(model_home(route))
+
+
+def parse_opencode_models(text):
+    """Valid, unique model ids from `opencode models` output, in order (bounded like the server)."""
+    models = []
+    for line in text.splitlines():
+        model = line.strip()
+        if MODEL_ID_RE.fullmatch(model) and model not in models:
+            models.append(model)
+            if len(models) >= MAX_ROUTE_MODELS:
+                break
+    return models
+
+
+def opencode_models(route):
+    """Run `opencode models --standalone` in the route's sign-in home; [] when unavailable."""
+    if route.get("provider") != "opencode_bridge":
+        return []
+    env = {**os.environ, "HOME": str(model_home(route))}
+    try:
+        done = subprocess.run([OPENCODE, "models", "--standalone"], env=env, capture_output=True,
+                              text=True, timeout=MODELS_TIMEOUT_SECS)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return parse_opencode_models(done.stdout) if done.returncode == 0 else []
+
+
+def refresh_route_models(routes=None):
+    """Refresh each OpenCode route home's cached model list (at most every MODELS_REFRESH_SECS).
+    A failed run keeps the last good list, so a transient CLI error does not empty the picker."""
+    routes = load_routes() if routes is None else routes
+    seen = set()
+    for route in routes:
+        if route.get("provider") != "opencode_bridge":
+            continue
+        key = route_model_key(route)
+        if key in seen:
+            continue
+        seen.add(key)
+        with ROUTE_MODELS_LOCK:
+            entry = ROUTE_MODELS.get(key)
+        if entry and time.time() - entry.get("tried", 0) < MODELS_REFRESH_SECS:
+            continue
+        models = opencode_models(route)
+        with ROUTE_MODELS_LOCK:
+            previous = ROUTE_MODELS.get(key, {}).get("models", [])
+            ROUTE_MODELS[key] = {"models": models if models else previous, "tried": time.time()}
+
+
+def models_for_route(route):
+    if route.get("provider") != "opencode_bridge":
+        return []
+    with ROUTE_MODELS_LOCK:
+        entry = ROUTE_MODELS.get(route_model_key(route))
+        return list(entry.get("models", [])) if entry else []
+
+
+def route_report(route):
+    row = {"id": route["id"], "provider": route["provider"], "sandbox": route["sandbox"],
+           "agents": route["agents"]}
+    models = models_for_route(route)
+    if models:
+        row["models"] = models
+    return row
+
+
+def models_scheduler():
+    while True:
+        try:
+            refresh_route_models()
+        except Exception as error:  # model detection never stops the client
+            print(f"model detection failed ({type(error).__name__})", file=sys.stderr)
+        time.sleep(60)
 
 
 def route_root():
@@ -1362,8 +1453,7 @@ def fetch(session=None, forks=(), pairing=None, routes=None):
     attached = None
     if routes:
         attached = routes_of(pairing or {}, routes)
-        request["routes"] = [{"id": r["id"], "provider": r["provider"], "sandbox": r["sandbox"],
-                              "agents": r["agents"]} for r in attached]
+        request["routes"] = [route_report(r) for r in attached]
     request["confined"] = confined(attached)
     while True:
         try:
@@ -3255,6 +3345,7 @@ def cmd_auto(session):
         sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
     routes = load_routes()
     maybe_import_opencode_auth(routes)
+    threading.Thread(target=models_scheduler, daemon=True).start()
     if routes and not LINUX and any(r["sandbox"] == "on" for r in routes) and not PERSONAL:
         sys.exit("refusing to start: a sandboxed route cannot run without bubblewrap")
 
@@ -3644,6 +3735,20 @@ def selftest():
     except ValueError:
         pass
     assert [r["id"] for r in routes_of({"client_id": "c2"}, good)] == ["grok"]
+    # Detected OpenCode models: valid, unique, bounded, and reported only on OpenCode routes.
+    assert parse_opencode_models("opencode/a-free\n\nbad model\nopencode/a-free\nopencode/b:v1\r\n") == [
+        "opencode/a-free", "opencode/b:v1"]
+    assert len(parse_opencode_models("\n".join(f"p/m{i}" for i in range(MAX_ROUTE_MODELS + 20)))) == MAX_ROUTE_MODELS
+    assert not parse_opencode_models(f"p/{'m' * 128}") and not parse_opencode_models("p/a b")
+    saved_models = dict(ROUTE_MODELS)
+    try:
+        ROUTE_MODELS.clear()
+        ROUTE_MODELS[route_model_key(good[0])] = {"models": ["opencode/a-free"], "tried": time.time()}
+        assert route_report(good[0])["models"] == ["opencode/a-free"]
+        assert "models" not in route_report(good[1])
+    finally:
+        ROUTE_MODELS.clear()
+        ROUTE_MODELS.update(saved_models)
     # A call names a route this pairing has, for its provider and (when listed) its agent; else refused.
     call = {"provider": "opencode_bridge", "route": "oc-1", "agent_id": "a_1"}
     assert route_for(call, good) == (good[0], None)

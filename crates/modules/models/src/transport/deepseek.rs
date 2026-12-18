@@ -188,17 +188,14 @@ impl Provider {
                 json!({"models":[{"id":"jev-latest","name":"Jev","display_name":"Jev","text_capable":false,"decision_capable":true,"vision_capable":false,"image_capable":false,"voice_capable":false,"video_capable":false}],"provider_acceptance_verified":false}),
             );
         }
-        // The bridge has no listing endpoint: its models are the provider file's.
+        // The bridge has no listing endpoint: its models are the provider file's. WebAgent's
+        // host discovery replaces them with the ids paired clients report when any exist.
         if provider.is_bridge() {
             required(tokens, "api_key")?;
-            let file = crate::providers::load(provider)?
-                .ok_or_else(|| anyhow!("Bridge provider file missing"))?;
-            let models: Vec<Value> = file.models.iter().map(|m| {
-                let name = m.name.clone().unwrap_or_else(|| m.id.clone());
-                json!({"id":m.id,"name":name,"display_name":name,"text_capable":true,"decision_capable":false,
-                    "vision_capable":m.input.iter().any(|i| i == "image"),"image_capable":false,"voice_capable":false,"video_capable":false,"free":m.free})
-            }).collect();
-            return Ok(json!({"models":models,"provider_acceptance_verified":false}));
+            return Ok(
+                json!({"models":crate::providers::bridge_models(provider, &[])?,
+                "provider_acceptance_verified":false}),
+            );
         }
         let base = provider
             .chat_endpoint()

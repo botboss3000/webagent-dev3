@@ -282,19 +282,52 @@ async fn providers() -> Api {
     ))
 }
 
+/// Put the model ids paired clients reported in place of the provider file's listing when the
+/// caller's bridge link has any. An empty report keeps the provider file's fallback listing.
+fn merge_bridge_models(
+    result: &mut Value,
+    provider: webagent_models::provider::ProviderId,
+    reported: &[String],
+) -> Result<(), ApiError> {
+    if reported.is_empty() {
+        return Ok(());
+    }
+    let models = webagent_models::providers::bridge_models(provider, reported).map_err(|_| {
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "Provider discovery unavailable; check provider and credential".into(),
+        )
+    })?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("models".into(), json!(models));
+    }
+    Ok(())
+}
+
 async fn discover(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Json(input): Json<Discovery>,
 ) -> Api {
-    webagent_models::api::selection::discover(
+    let bridge_provider = input
+        .connection_id
+        .is_none()
+        .then_some(input.provider)
+        .flatten()
+        .filter(|provider| provider.is_bridge());
+    let Json(mut result) = webagent_models::api::selection::discover(
         &app.models_runtime(),
-        identity,
+        identity.clone(),
         input,
         &crate::model_discovery::Service,
     )
     .await
-    .map_err(Into::into)
+    .map_err(ApiError::from)?;
+    if let Some(provider) = bridge_provider {
+        let reported = crate::harness_bridge::detected_models(&app, &identity, provider).await?;
+        merge_bridge_models(&mut result, provider, &reported)?;
+    }
+    Ok(Json(result))
 }
 
 /// Nest only under the authenticated browser API (including its CSRF middleware).
@@ -1017,6 +1050,48 @@ mod tests {
         )
         .await
         .is_err());
+    }
+    #[tokio::test]
+    async fn bridge_discovery_uses_client_reported_models_and_falls_back_to_the_provider_file() {
+        let (_root, app) = fixture().await;
+        let identity = json!({"_user_id":"admin"});
+        let Json(fallback) = discover(
+            State(app.clone()),
+            Extension(identity),
+            Json(Discovery {
+                provider: Some(crate::provider::ProviderId::OpencodeBridge),
+                api_key: Some("test-key-no-network".into()),
+                connection_id: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(fallback["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["id"] == "opencode/big-pickle"));
+        let mut merged = fallback.clone();
+        merge_bridge_models(
+            &mut merged,
+            crate::provider::ProviderId::OpencodeBridge,
+            &["opencode/big-pickle".into(), "vendor/unlisted-model".into()],
+        )
+        .unwrap();
+        let rows = merged["models"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "opencode/big-pickle");
+        assert_eq!(rows[0]["free"], true);
+        assert_eq!(rows[1]["id"], "vendor/unlisted-model");
+        assert_eq!(rows[1]["name"], "vendor/unlisted-model");
+        let mut unchanged = fallback.clone();
+        merge_bridge_models(
+            &mut unchanged,
+            crate::provider::ProviderId::OpencodeBridge,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(unchanged, fallback);
     }
     #[tokio::test]
     async fn typesafe_discovery_accepts_decision_model_without_chat_endpoint() {

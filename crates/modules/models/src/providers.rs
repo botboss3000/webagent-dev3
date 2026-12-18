@@ -5,6 +5,7 @@
 use crate::provider::ProviderId;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 /// The full reasoning-effort scale, lowest first. Files may use any subset.
 pub const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -60,6 +61,43 @@ pub struct Provider {
     pub cache_timeout_minutes: Option<u64>,
     #[serde(default)]
     pub models: Vec<Model>,
+}
+
+impl Model {
+    /// One row of the provider discovery listing for this model.
+    fn discovery_row(&self) -> Value {
+        let name = self.name.clone().unwrap_or_else(|| self.id.clone());
+        json!({"id":self.id,"name":name,"display_name":name,"text_capable":true,
+            "decision_capable":false,"vision_capable":self.input.iter().any(|i| i == "image"),
+            "image_capable":false,"voice_capable":false,"video_capable":false,"free":self.free})
+    }
+}
+
+/// Discovery rows for a bridge provider: the ids its paired clients report, with the provider
+/// file's metadata where the model is listed, or the provider file's models when none are
+/// reported (an older client or no client yet). Unknown reported ids still get a basic row.
+pub fn bridge_models(provider: ProviderId, reported: &[String]) -> Result<Vec<Value>> {
+    if !provider.is_bridge() {
+        bail!("Not a bridge provider");
+    }
+    let file = load(provider)?.ok_or_else(|| anyhow!("Bridge provider file missing"))?;
+    if reported.is_empty() {
+        return Ok(file.models.iter().map(Model::discovery_row).collect());
+    }
+    Ok(reported
+        .iter()
+        .map(|id| {
+            file.models
+                .iter()
+                .find(|model| &model.id == id)
+                .map(Model::discovery_row)
+                .unwrap_or_else(|| {
+                    json!({"id":id,"name":id,"display_name":id,"text_capable":true,
+                        "decision_capable":false,"vision_capable":false,"image_capable":false,
+                        "voice_capable":false,"video_capable":false,"free":false})
+                })
+        })
+        .collect())
 }
 
 /// Supported effort levels for one model, lowest first, and the provider's own default.
@@ -385,6 +423,38 @@ mod tests {
         assert!(validate_folder(folder.path()).is_err());
         std::fs::write(folder.path().join("openrouter.json"), "{").unwrap();
         assert!(validate_folder(folder.path()).is_err());
+    }
+    #[test]
+    fn bridge_discovery_uses_reported_models_with_file_metadata() {
+        let curated = load(ProviderId::OpencodeBridge).unwrap().unwrap();
+        let fallback = bridge_models(ProviderId::OpencodeBridge, &[]).unwrap();
+        assert_eq!(fallback.len(), curated.models.len());
+        let reported = vec![
+            "opencode/big-pickle".to_owned(),
+            "vendor/unlisted-model".to_owned(),
+        ];
+        let rows = bridge_models(ProviderId::OpencodeBridge, &reported).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "opencode/big-pickle");
+        assert_eq!(
+            rows[0]["name"],
+            curated
+                .models
+                .iter()
+                .find(|model| model.id == "opencode/big-pickle")
+                .unwrap()
+                .name
+                .as_deref()
+                .unwrap()
+        );
+        assert_eq!(rows[0]["vision_capable"], true);
+        assert_eq!(rows[0]["free"], true);
+        assert_eq!(rows[1]["id"], "vendor/unlisted-model");
+        assert_eq!(rows[1]["display_name"], "vendor/unlisted-model");
+        assert_eq!(rows[1]["text_capable"], true);
+        assert_eq!(rows[1]["vision_capable"], false);
+        assert_eq!(rows[1]["free"], false);
+        assert!(bridge_models(ProviderId::Deepseek, &reported).is_err());
     }
     #[test]
     fn invalid_files_are_rejected() {

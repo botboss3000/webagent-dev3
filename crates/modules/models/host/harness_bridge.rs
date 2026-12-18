@@ -41,6 +41,8 @@ const SECRETS: &str = "secret:";
 const MAX_ROUTES: usize = 32;
 /// Most agents one route may list.
 const MAX_ROUTE_AGENTS: usize = 64;
+/// Most models one route may report.
+const MAX_ROUTE_MODELS: usize = 512;
 /// A waiting side re-reads documents at least this often even when the revision did not move:
 /// leases and timeouts lapse without a write.
 const REREAD_MS: u128 = 1000;
@@ -258,11 +260,14 @@ struct Route {
     sandbox: String,
     /// Agents the route answers; empty = every agent.
     agents: Vec<String>,
+    /// Model ids the route's harness offers; empty when it reported none (older client).
+    models: Vec<String>,
 }
 
 impl Route {
     fn json(&self) -> Value {
-        json!({"id":self.id,"provider":self.provider,"sandbox":self.sandbox,"agents":self.agents})
+        json!({"id":self.id,"provider":self.provider,"sandbox":self.sandbox,"agents":self.agents,
+            "models":self.models})
     }
 }
 
@@ -763,7 +768,7 @@ fn bridge_provider(name: &str) -> bool {
         .is_ok_and(|p| p.is_bridge())
 }
 
-/// The routes a poll reports, validated and bounded: `[{id, provider, sandbox, agents}]`.
+/// The routes a poll reports, validated and bounded: `[{id, provider, sandbox, agents, models}]`.
 fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
     let bad = |message: &str| ApiError(StatusCode::BAD_REQUEST, message.into());
     let Some(rows) = input.get("routes").filter(|v| !v.is_null()) else {
@@ -802,6 +807,23 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
                 .ok_or_else(|| bad("Route agents must be agent ids"))?,
             _ => return Err(bad("Route agents must be a list of at most 64 agent ids")),
         };
+        let models = match &row["models"] {
+            Value::Null => Vec::new(),
+            Value::Array(list) if list.len() <= MAX_ROUTE_MODELS => {
+                let mut models: Vec<String> = Vec::new();
+                for item in list {
+                    let model = item
+                        .as_str()
+                        .filter(|model| webagent_models::valid_model(model))
+                        .ok_or_else(|| bad("Route models must be model ids"))?;
+                    if !models.iter().any(|known| known == model) {
+                        models.push(model.to_owned());
+                    }
+                }
+                models
+            }
+            _ => return Err(bad("Route models must be a list of at most 512 model ids")),
+        };
         if routes.iter().any(|r| r.id == id) {
             return Err(bad("Duplicate route id"));
         }
@@ -810,6 +832,7 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
             provider: provider.to_owned(),
             sandbox: sandbox.to_owned(),
             agents,
+            models,
         });
     }
     Ok(routes)
@@ -1294,6 +1317,76 @@ pub(crate) async fn owned_client_ids(
         .iter()
         .filter_map(|c| c["id"].as_str().map(str::to_owned))
         .collect())
+}
+
+/// Model ids paired clients report for `provider` on the caller's own link (and, for an
+/// administrator, the Model Catalog's link). Only links and clients that already exist are
+/// read; a discovery request never creates a link. The caller's link comes first.
+pub(crate) async fn detected_models(
+    app: &App,
+    identity: &Value,
+    provider: webagent_models::provider::ProviderId,
+) -> Result<Vec<String>, ApiError> {
+    let runtime = app.models_runtime();
+    let caller = webagent_models::api::selection::principal(&runtime, identity)
+        .await
+        .map_err(ApiError::from)?;
+    let mut links = Vec::new();
+    let own_key = format!("harness_bridge_provider:{}", caller.user_id);
+    if let Some(secret) = app
+        .store
+        .model_credential(&caller.user_id, &own_key)
+        .await
+        .map_err(ApiError::from)?
+        .and_then(|value| value["secret"].as_str().map(str::to_owned))
+    {
+        links.push(link_id(&secret));
+    }
+    if caller.administrator() {
+        if let Some(secret) = app
+            .store
+            .models_repository()
+            .platform_bridge_secret(false)
+            .await
+            .map_err(ApiError::from)?
+            .filter(|secret| !secret.is_empty())
+        {
+            let link = link_id(&secret);
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+    }
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    let name = serde_json::to_value(provider)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let db = Db::open(&app.store).await?;
+    let mut models: Vec<String> = Vec::new();
+    for link in links {
+        for client in db.list(&format!("{CLIENTS}{link}:")).await? {
+            for route in client["routes"].as_array().into_iter().flatten() {
+                if route["provider"].as_str() != Some(name.as_str()) {
+                    continue;
+                }
+                for model in route["models"].as_array().into_iter().flatten() {
+                    let Some(model) = model.as_str() else {
+                        continue;
+                    };
+                    if !models.iter().any(|known| known == model) {
+                        if models.len() >= MAX_ROUTE_MODELS {
+                            return Ok(models);
+                        }
+                        models.push(model.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    Ok(models)
 }
 
 /// Issue a one-time code that pairs a new client with the caller's link (or the catalog's).
@@ -1785,7 +1878,8 @@ mod tests {
             {"name":"week","used_percent":100.0,"resets_at":900},
             {"name":"opus","used_percent":40.0,"resets_at":2000}]});
         assert_eq!(super::limit_reset(Some(&limits)), Some(900));
-        let unclear = json!({"status":"over","windows":[{"name":"5h","used_percent":80.0,"resets_at":300}]});
+        let unclear =
+            json!({"status":"over","windows":[{"name":"5h","used_percent":80.0,"resets_at":300}]});
         assert_eq!(super::limit_reset(Some(&unclear)), Some(300));
         assert_eq!(super::limit_reset(Some(&json!({"status":"over"}))), None);
         assert_eq!(super::limit_reset(None), None);
@@ -1928,6 +2022,7 @@ mod route_tests {
             provider: provider.into(),
             sandbox: sandbox.into(),
             agents: agents.iter().map(|a| (*a).to_owned()).collect(),
+            models: Vec::new(),
         }
     }
 
@@ -2006,10 +2101,20 @@ mod route_tests {
 
     #[test]
     fn reported_routes_are_validated_and_bounded() {
-        let ok = json!({"routes":[{"id":"work","provider":"claude_bridge","sandbox":"off-acknowledged","agents":["a1"]}]});
+        let ok = json!({"routes":[{"id":"work","provider":"claude_bridge","sandbox":"off-acknowledged","agents":["a1"],
+            "models":["opencode/big-pickle","opencode/big-pickle","deepseek/deepseek-flash"]}]});
+        let parsed = super::parse_routes(&ok).unwrap();
+        assert_eq!(parsed[0].agents, vec!["a1".to_owned()]);
         assert_eq!(
-            super::parse_routes(&ok).unwrap()[0].agents,
-            vec!["a1".to_owned()]
+            parsed[0].models,
+            vec![
+                "opencode/big-pickle".to_owned(),
+                "deepseek/deepseek-flash".to_owned()
+            ]
+        );
+        assert_eq!(
+            parsed[0].json()["models"],
+            json!(["opencode/big-pickle", "deepseek/deepseek-flash"])
         );
         assert!(super::parse_routes(&json!({})).unwrap().is_empty());
         for bad in [
@@ -2018,6 +2123,11 @@ mod route_tests {
             json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"off"}]}),
             json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on"},{"id":"w","provider":"claude_bridge","sandbox":"on"}]}),
             json!({"routes":(0..33).map(|i| json!({"id":format!("r{i}"),"provider":"claude_bridge","sandbox":"on"})).collect::<Vec<_>>()}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","models":"opencode/x"}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","models":["bad model"]}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","models":[7]}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","models":[format!("p/{}", "m".repeat(127))]}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","models":(0..513).map(|i| format!("p/m{i}")).collect::<Vec<_>>()}]}),
         ] {
             assert!(super::parse_routes(&bad).is_err(), "{bad}");
         }
@@ -2245,6 +2355,69 @@ mod route_tests {
         assert_eq!(
             (route["sandbox"].as_str(), route["sandboxed"].as_bool()),
             (Some("off-acknowledged"), Some(false))
+        );
+    }
+
+    /// Discovery model ids come only from the caller's own paired clients (plus, for an
+    /// administrator, the catalog's), and the stored routes keep the reported models.
+    #[tokio::test]
+    async fn detected_models_follow_the_callers_links() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let db = Db::open(&app.store).await.unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let bob = member(&app, "modelsbob").await;
+        let (_, admin_secret) = paired(&app, &admin, false).await;
+        let (_, catalog_secret) = paired(&app, &admin, true).await;
+        let (_, bob_secret) = paired(&app, &bob, false).await;
+        let provider = webagent_models::provider::ProviderId::OpencodeBridge;
+        assert!(detected_models(&app, &admin, provider)
+            .await
+            .unwrap()
+            .is_empty());
+        let report = |models: Value| json!([{"id":"oc","provider":"opencode_bridge","sandbox":"on","models":models}]);
+        let admin_caller = caller(
+            &db,
+            &admin_secret,
+            report(json!(["opencode/own", "opencode/shared"])),
+        )
+        .await;
+        mark_seen(&app, &db, &admin_caller).await.unwrap();
+        let catalog_caller = caller(
+            &db,
+            &catalog_secret,
+            report(json!(["opencode/shared", "opencode/catalog"])),
+        )
+        .await;
+        mark_seen(&app, &db, &catalog_caller).await.unwrap();
+        let bob_caller = caller(&db, &bob_secret, report(json!(["opencode/bob"]))).await;
+        mark_seen(&app, &db, &bob_caller).await.unwrap();
+        assert_eq!(
+            detected_models(&app, &admin, provider).await.unwrap(),
+            vec![
+                "opencode/own".to_owned(),
+                "opencode/shared".to_owned(),
+                "opencode/catalog".to_owned()
+            ]
+        );
+        assert_eq!(
+            detected_models(&app, &bob, provider).await.unwrap(),
+            vec!["opencode/bob".to_owned()]
+        );
+        assert!(detected_models(
+            &app,
+            &admin,
+            webagent_models::provider::ProviderId::ClaudeBridge
+        )
+        .await
+        .unwrap()
+        .is_empty());
+        let listed = clients_any(State(app.clone()), Extension(bob), scope(false))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(
+            listed["clients"][0]["routes"][0]["models"],
+            json!(["opencode/bob"])
         );
     }
 
