@@ -11,15 +11,18 @@ const ACCESS_HOLD: &str = "Agent access unavailable";
 const MODEL_HOLD: &str = "Model unavailable; restore access then resume queue";
 /// Retired: a waiting run is no longer recorded as a hold. Stored queues may still carry it.
 const EXISTING_WORK_HOLD: &str = "Existing work must be resolved before queue delivery";
+/// A stored queue's entries. The queue read validates them, so this is only a guard: a
+/// malformed record reads as an empty queue instead of panicking the scheduler loop.
+fn entries(q: &Value) -> &[Value] {
+    q["entries"].as_array().map_or(&[], Vec::as_slice)
+}
 /// Condition holds lift once their cause is gone; decision holds wait for the user's
 /// next message or an explicit resume. Reached only with no active run and no shutoff.
 async fn condition_cleared(app: &App, q: &Value) -> Result<bool> {
     Ok(match q["reason"].as_str().unwrap_or("") {
         EXISTING_WORK_HOLD | SHUTOFF_HOLD => true,
         ACCESS_HOLD | MODEL_HOLD => {
-            let Some(e) = q["entries"]
-                .as_array()
-                .unwrap()
+            let Some(e) = entries(&q)
                 .iter()
                 .find(|e| e["status"] == "pending" && e["review_status"] == "acceptable")
             else {
@@ -38,9 +41,7 @@ async fn condition_cleared(app: &App, q: &Value) -> Result<bool> {
 pub(crate) async fn should_queue(app: &App, s: &str) -> Result<bool> {
     let q = app.store.followup_queue(s).await?;
     Ok(q["held"] == true
-        || q["entries"]
-            .as_array()
-            .unwrap()
+        || entries(&q)
             .iter()
             .any(|e| matches!(e["status"].as_str(), Some("pending" | "reviewing" | "held")))
         || app
@@ -50,7 +51,7 @@ pub(crate) async fn should_queue(app: &App, s: &str) -> Result<bool> {
             .is_some()
         || app
             .store
-            .active_runs()
+            .active_runs_for(s)
             .await?
             .iter()
             .any(|r| r["session_id"] == s && !terminal(status(r))))
@@ -93,7 +94,7 @@ pub(crate) async fn submit(
     // A compaction-only run takes it once its summary is done, unless the user sends it now.
     if app
         .store
-        .active_runs()
+        .active_runs_for(s)
         .await?
         .iter()
         .any(|r| r["session_id"] == s && r["compaction_only"] == true && !terminal(status(r)))
@@ -173,12 +174,7 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     // Choice changes during review must survive; a fresh revision only changes the
     // gate result, and cancellation always wins over a late provider verdict.
     let current = app.store.followup_queue(&s).await?;
-    if let Some(current) = current["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["id"] == id)
-    {
+    if let Some(current) = entries(&current).iter().find(|x| x["id"] == id) {
         app.store
             .followup_review_cas(
                 &s,
@@ -237,7 +233,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
     }
     crate::session_messaging::revalidate(app, &s).await?;
     let q = app.store.followup_queue(&s).await?;
-    for e in q["entries"].as_array().unwrap() {
+    for e in entries(&q) {
         if e["review_status"] == "pending_review" {
             tokio::spawn(review_entry(app.clone(), s.clone(), e.clone()));
         } else if e["review_status"] == "reviewing"
@@ -260,7 +256,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         app.store.followup_hold(&s, SHUTOFF_HOLD).await?;
         return Ok(());
     }
-    let active = app.store.active_runs().await?;
+    let active = app.store.active_runs_for(&s).await?;
     // A run parked on an approval leaves the conversation free for the next run.
     if let Some(r) = active
         .iter()
@@ -307,7 +303,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         return Ok(());
     }
     // Steers left when a run ended start the next run together.
-    let Some(e) = q["entries"].as_array().unwrap().iter().find(|e| {
+    let Some(e) = entries(&q).iter().find(|e| {
         e["status"] == "pending" && e["review_status"] == "acceptable" && e["choice"] == "steer"
     }) else {
         return Ok(());

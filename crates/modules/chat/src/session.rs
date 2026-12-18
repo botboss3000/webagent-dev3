@@ -389,9 +389,13 @@ pub async fn ordered_sessions_among<C: RecordCodec>(
     let mut tx = pool.begin().await?;
     let rows: Vec<Vec<u8>> = match ids {
         None => {
-            sqlx::query_scalar("SELECT value FROM docs WHERE key LIKE 'session:%' ORDER BY key")
-                .fetch_all(&mut *tx)
-                .await?
+            // A primary-key range (';' follows ':'), not LIKE, which ignores case and so
+            // cannot use the key index.
+            sqlx::query_scalar(
+                "SELECT value FROM docs WHERE key>='session:' AND key<'session;' ORDER BY key",
+            )
+            .fetch_all(&mut *tx)
+            .await?
         }
         Some(ids) => {
             sqlx::query_scalar(

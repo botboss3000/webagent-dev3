@@ -382,9 +382,10 @@ impl Store {
     /// Session ownership stays with the user store; the catalog receives counts,
     /// never encrypted interaction content or another user's activity.
     pub async fn tool_call_counts(&self, agent_id: &str) -> Result<HashMap<String, u64>> {
-        let sessions = sqlx::query("SELECT value FROM docs WHERE key LIKE 'session:%'")
-            .fetch_all(&self.pool)
-            .await?;
+        let sessions =
+            sqlx::query("SELECT value FROM docs WHERE key>='session:' AND key<'session;'")
+                .fetch_all(&self.pool)
+                .await?;
         let mut ids = HashSet::new();
         for row in sessions {
             let session = self.unseal(&row.get::<Vec<u8>, _>("value"))?;

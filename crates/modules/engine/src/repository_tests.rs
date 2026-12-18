@@ -660,6 +660,48 @@ async fn changed_runs_decrypt_only_views_written_after_the_clock() {
     assert!(r.newest_run_view("t").await.unwrap().is_none());
 }
 
+/// A conversation's live run is found by the session read even when more than the global
+/// window's 200 older unfinished runs of other conversations sit ahead of it.
+#[tokio::test]
+async fn a_sessions_live_run_is_found_past_two_hundred_older_unfinished_runs() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let mut tx = f.pool.begin().await.unwrap();
+    for i in 0..205 {
+        let run = json!({"id":format!("old{i}"),"session_id":format!("other{}", i % 3),"status":"stopped","updated_at":i});
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    for run in [
+        json!({"id":"done","session_id":"s","status":"completed","updated_at":300}),
+        json!({"id":"live","session_id":"s","status":"running","updated_at":301}),
+    ] {
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    // The global window is full of older runs and does not reach this conversation's run.
+    let global = r.active_runs().await.unwrap();
+    assert_eq!(global.len(), 200);
+    assert!(global.iter().all(|run| run["session_id"] != "s"));
+    // The session read finds it, and only its unfinished runs.
+    let mine = r.active_runs_for("s").await.unwrap();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["id"], "live");
+    assert!(r.active_runs_for("nobody").await.unwrap().is_empty());
+    // Other conversations' runs come back in admission order.
+    let other: Vec<_> = r
+        .active_runs_for("other1")
+        .await
+        .unwrap()
+        .iter()
+        .map(|run| run["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(other.len(), 68);
+    assert_eq!(other[..2], ["old1", "old4"]);
+    // Admission still counts the window, and now sees the conversation as busy.
+    assert_eq!(r.active_runs_window("s").await.unwrap(), (200, true));
+    assert_eq!(r.active_runs_window("nobody").await.unwrap(), (200, false));
+}
+
 #[tokio::test]
 async fn failed_or_error_stopped_runs_keep_one_notice_row_until_they_move_on() {
     let f = Fixture::new().await;

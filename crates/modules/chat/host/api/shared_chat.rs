@@ -348,7 +348,7 @@ async fn participation(
     // Capture running handles before the durable cancellation changes their status.
     let running = if !body.active {
         store
-            .active_runs()
+            .active_runs_for(&sid)
             .await?
             .into_iter()
             .filter(|run| run["session_id"] == sid)

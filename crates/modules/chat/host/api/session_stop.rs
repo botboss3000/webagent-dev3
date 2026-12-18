@@ -28,13 +28,19 @@ async fn child_runs(app: &App, sid: &str) -> Result<Vec<Value>> {
             }
         }
     }
-    Ok(app
-        .store
-        .active_runs()
-        .await?
-        .into_iter()
-        .filter(|run| active(run) && children.iter().any(|id| run["session_id"] == id.as_str()))
-        .collect())
+    children.sort();
+    children.dedup();
+    let mut runs = Vec::new();
+    for child in &children {
+        runs.extend(
+            app.store
+                .active_runs_for(child)
+                .await?
+                .into_iter()
+                .filter(|run| active(run) && run["session_id"] == child.as_str()),
+        );
+    }
+    Ok(runs)
 }
 
 /// Open terminals and preview tunnels the worker holds for `sid`; unknown counts as none.
@@ -121,7 +127,7 @@ async fn stop_runs_and_tasks(
 ) -> Result<Vec<Value>, ApiError> {
     let mut runs: Vec<Value> = app
         .store
-        .active_runs()
+        .active_runs_for(sid)
         .await?
         .into_iter()
         .filter(|run| active(run) && run["session_id"] == sid)
@@ -171,7 +177,7 @@ pub(crate) async fn stop_for_undo(
     let quiet = stop_runs_and_tasks(app, sid, request, true).await?;
     let recovering: Vec<Value> = app
         .store
-        .active_runs()
+        .active_runs_for(sid)
         .await?
         .into_iter()
         .filter(|run| run["session_id"] == sid && status(run) == "recovery")
