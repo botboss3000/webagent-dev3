@@ -4629,7 +4629,7 @@ class Broker:
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             return []
 
-    STEWARD_ACTIONS={"note_owner","record","resubmit_check","kick_queue"}
+    STEWARD_ACTIONS={"note_owner","record","resubmit_check","kick_queue","link_fix"}
     # Actions that change broker state, each allowed only on an open incident of its own rule.
     STEWARD_ACTION_RULES={"resubmit_check":"check_dropped","kick_queue":"queued_idle"}
     # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
@@ -4685,11 +4685,12 @@ class Broker:
     def steward_action(self,trusted,workspace,args):
         """An administrator (the Steward agent) records what it did about an incident. note_owner posts a board note on the
         blocked task (or target_task_id); resubmit_check queues a restart-dropped check again and notes its owner; kick_queue
-        runs the scheduler for a job queued while idle. Every call logs a steward_action event naming the incident."""
+        runs the scheduler for a job queued while idle; link_fix ties the incident to the fix task named by target_task_id.
+        Every call logs a steward_action event naming the incident."""
         if not self.administrator(trusted):raise PermissionError("Administrator steward action required")
         if set(args)-{"incident_id","action","reason","target_task_id"}:
             raise ValueError("steward_action takes incident_id, action, reason and optional target_task_id")
-        if args.get("action")not in self.STEWARD_ACTIONS:raise ValueError("action is note_owner, record, resubmit_check or kick_queue")
+        if args.get("action")not in self.STEWARD_ACTIONS:raise ValueError("action is note_owner, record, resubmit_check, kick_queue or link_fix")
         reason=args.get("reason")
         if not isinstance(reason,str)or not 1<=len(reason.strip())<=500:raise ValueError("reason is 1 to 500 characters")
         reason=reason.strip();incident_id=args.get("incident_id")
@@ -4701,6 +4702,11 @@ class Broker:
         if incident is None:raise ValueError("Unknown incident")
         target=args.get("target_task_id",incident["task"]);note_id=None;job=None
         notify=args["action"]in{"note_owner","resubmit_check"}
+        if args["action"]=="link_fix":
+            if "target_task_id"not in args:raise ValueError("link_fix needs target_task_id: the fix task's label")
+            with self.lock:known=any(i.get("task_id")==target for i in self.work.values())
+            if not known:raise ValueError("Unknown target task")
+            self.events.link_fix(incident_id,target)
         if notify:
             if not target:raise ValueError(args["action"]+" needs an incident with a task, or target_task_id")
             with self.lock:known=any(i.get("task_id")==target for i in self.work.values())
@@ -4721,10 +4727,26 @@ class Broker:
         self.events.note_action(incident_id,"%s: %s"%(args["action"],text[:300]),workspace,event)
         return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{}),**({"job":job}if job else{})}
 
+    # Fills each incident's fix task state and the commit of that task's latest completed release.
+    def steward_fixes(self,incidents):
+        with self.lock:
+            for incident in incidents:
+                task=incident.get("fix_task")
+                if not task:continue
+                item=next((i for i in self.work.values()if i.get("task_id")==task),None)
+                done=[j for j in self.jobs.values()if j.get("task_id")==task and j.get("operation")!="check"and j.get("status")=="completed"]
+                last=max(done,key=lambda j:(j.get("finished_at")or j.get("created_at")or 0),default=None)
+                incident["fix_task_state"]=item.get("status")if item else None
+                incident["fix_commit"]=((last.get("rebuild_closeout")or{}).get("commit")or last.get("commit"))if last else None
+        return incidents
+
     def steward_card(self):
         """The Builds page Steward card data, or None without an event log."""
         if getattr(self,"events",None)is None:return None
-        try:return self.events.steward_card()
+        try:
+            card=self.events.steward_card()
+            self.steward_fixes(card["open"]+card["recent_closed"])
+            return card
         except Exception:  # noqa: BLE001 - the card is advisory
             return None
 
@@ -4741,10 +4763,13 @@ class Broker:
                                     session_id=args.get("session_id"),limit=args.get("limit",50),offset=args.get("offset",0))
         if name=="broker_incidents":
             if not self.administrator(trusted):raise PermissionError("Administrator incident read required")
-            if set(args)-{"state","since","limit","offset"}:raise ValueError("broker_incidents takes state, since, limit and offset")
+            if set(args)-{"state","since","limit","offset","rule","task_id"}:
+                raise ValueError("broker_incidents takes state, since, limit, offset, rule and task_id")
             if self.events is None:raise ValueError("Steward event log unavailable")
-            return self.events.incidents(state=args.get("state","open"),since=args.get("since"),limit=args.get("limit",50),
-                                         offset=args.get("offset",0))
+            page=self.events.incidents(state=args.get("state","open"),since=args.get("since"),limit=args.get("limit",50),
+                                       offset=args.get("offset",0),rule=args.get("rule"),task=args.get("task_id"))
+            self.steward_fixes(page["incidents"])
+            return page
         if name=="steward_action":return self.steward_action(trusted,workspace,args)
         if set(args)-{"kind","detail"}or args.get("kind")not in self.STEWARD_APP_KINDS:
             raise ValueError("steward_event takes kind ("+", ".join(sorted(self.STEWARD_APP_KINDS))+") and optional detail")

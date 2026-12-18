@@ -1847,13 +1847,22 @@ events after 30 days. `max_runs` and `retry_seconds` are read by steward runs (s
 built yet); until then `runs_active` is 0.
 
 Requests (administrators only, both work while drained): `broker_incidents` (`state`
-open, closed or all, `since`, `limit` 1-100, `offset`) returns `incidents` and a `summary`
-(`open`, `longest_wait_seconds`, `runs_active`, `waiting_on_user`, `repeats_by_rule`);
-`steward_action` (`incident_id`, `action` `note_owner`, `record`, `resubmit_check` or
-`kick_queue`, `reason` 1-500, optional `target_task_id`) records what the steward did on the
-incident and logs a `steward_action` event; `note_owner` also posts a board note on the
-incident's task (or the target task). The two broker-level unblock actions each act only on
-an open incident of their own rule:
+open, closed or all, `since`, `limit` 1-100, `offset`, optional `rule` and `task_id`
+filters) returns `incidents` and a `summary` (`open`, `longest_wait_seconds`, `runs_active`,
+`waiting_on_user`, `repeats_by_rule`); a closed or all page also returns `history`, one row
+per rule over the same filters (`incidents`, `repeats`, `time_lost_seconds`,
+`with_fix_task`), most time lost first. Each incident carries `waited_seconds` (its current
+occurrence) and `time_lost_seconds` (every occurrence, kept in the `lost_seconds` column as
+it closes), plus `fix_task`, `fix_task_state` and `fix_commit` (the commit of the fix task's
+latest completed release). `steward_action` (`incident_id`, `action` `note_owner`, `record`,
+`resubmit_check`, `kick_queue` or `link_fix`, `reason` 1-500, optional `target_task_id`)
+records what the steward did on the incident and logs a `steward_action` event; `note_owner`
+also posts a board note on the incident's task (or the target task). `link_fix` ties the
+incident to the broker task that fixes its cause (`target_task_id`, required, a known task
+label); a reopened repeat keeps the link, so a repeat after the fix released shows the fix
+did not hold. An older `events.sqlite` gains the fix and time-lost columns in place when the
+broker opens it. The two broker-level unblock actions each act only on an open incident of
+their own rule:
 
 - `resubmit_check` (`check_dropped`): queues a fresh copy of the dropped check (same task,
   check kind, selection and inputs; new job id, `resubmitted_from` naming the old one) only
@@ -1866,7 +1875,8 @@ an open incident of their own rule:
 
 A stopped root timer is not a broker action: the steward asks for it with Host Admin
 `unit_restart`, decided by the user's Host Admin approval window. The Builds dashboard (`v3_build_dashboard`) carries the Steward card as
-`steward`: `summary`, `open`, `recent_closed` (last 24 hours) and `repeats` per rule.
+`steward`: `summary`, `open`, `recent_closed` (last 24 hours) and `repeats` per rule, each
+incident with its fix task fields.
 
 
 ### Task-partitioned review storage

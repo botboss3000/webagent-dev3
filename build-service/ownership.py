@@ -709,10 +709,14 @@ class EventLog:
               session_name TEXT,session_id TEXT,timer TEXT,state TEXT NOT NULL,since REAL NOT NULL,opened_at REAL NOT NULL,
               updated_at REAL NOT NULL,closed_at REAL,repeats INTEGER NOT NULL DEFAULT 0,summary TEXT NOT NULL,
               waiting_on_user INTEGER NOT NULL DEFAULT 0,detail TEXT NOT NULL,action TEXT,action_at REAL,
-              action_session_id TEXT,action_event INTEGER);
+              action_session_id TEXT,action_event INTEGER,fix_task TEXT,fix_at REAL,lost_seconds REAL NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS incidents_key ON incidents(key,state);
             CREATE INDEX IF NOT EXISTS incidents_state ON incidents(state,updated_at);
             """)
+            # Logs created before step 4 lack the fix and time-lost columns; add them in place, keeping every row.
+            have={r[1]for r in db.execute("PRAGMA table_info(incidents)")}
+            for name,kind in (("fix_task","TEXT"),("fix_at","REAL"),("lost_seconds","REAL NOT NULL DEFAULT 0")):
+                if name not in have:db.execute("ALTER TABLE incidents ADD COLUMN "+name+" "+kind)
     def connect(self):
         """One bounded-wait connection per call; callers on several threads never share one."""
         db=sqlite3.connect(self.path,timeout=5,factory=Connection);db.row_factory=sqlite3.Row
@@ -812,7 +816,8 @@ class EventLog:
                     started.append(db.execute("INSERT INTO incidents(key,rule,task,session_name,session_id,timer,summary,waiting_on_user,"
                         "detail,state,since,opened_at,updated_at)VALUES(?,?,?,?,?,?,?,?,?,'open',?,?,?)",(f["key"],f["rule"],*values,since,now,now)).lastrowid)
             for row in current.values():
-                db.execute("UPDATE incidents SET state='closed',closed_at=?,updated_at=? WHERE id=?",(now,now,row["id"]))
+                db.execute("UPDATE incidents SET state='closed',closed_at=?,updated_at=?,lost_seconds=lost_seconds+MAX(0,?-since) WHERE id=?",
+                           (now,now,now,row["id"]))
         return started
     def incident(self,incident_id):
         """One incident's view, or None."""
@@ -825,27 +830,39 @@ class EventLog:
                 db.execute("UPDATE incidents SET action=?,action_at=?,action_session_id=?,action_event=? WHERE id=?",
                            (str(text)[:500],self.clock(),session_id,event_id,incident_id))
         except sqlite3.Error:pass
-    def incidents(self,state="open",since=None,limit=50,offset=0):
-        """A page of incidents (open ones longest-waiting first, others newest first) and the Steward card's counts."""
+    def link_fix(self,incident_id,task):
+        """Tie an incident to the broker task (by label) that fixes its cause; a reopened repeat keeps the link."""
+        with self.connect()as db:db.execute("UPDATE incidents SET fix_task=?,fix_at=? WHERE id=?",(task,self.clock(),incident_id))
+    def incidents(self,state="open",since=None,limit=50,offset=0,rule=None,task=None):
+        """A page of incidents (open ones longest-waiting first, others newest first) and the Steward card's counts; a closed or
+        all page adds `history`, per rule over the same filters: incidents, repeats, time lost and how many have a fix task."""
         if state not in {"open","closed","all"}:raise ValueError("state is open, closed or all")
         if not isinstance(limit,int)or isinstance(limit,bool)or not 1<=limit<=100:raise ValueError("limit is 1 to 100")
         if not isinstance(offset,int)or isinstance(offset,bool)or offset<0:raise ValueError("offset is 0 or more")
         if since is not None and(not isinstance(since,(int,float))or isinstance(since,bool)):raise ValueError("since is a Unix time in seconds")
+        for name,value in (("rule",rule),("task",task)):
+            if value is not None and(not isinstance(value,str)or not 1<=len(value)<=200):raise ValueError(name+" must be a string of 1 to 200 characters")
         now=self.clock();where=[];values=[]
         if state!="all":where.append("state=?");values.append(state)
         if since is not None:where.append("updated_at>=?");values.append(float(since))
+        if rule is not None:where.append("rule=?");values.append(rule)
+        if task is not None:where.append("task=?");values.append(task)
+        clause=" WHERE "+" AND ".join(where)if where else""
         order="since ASC,id"if state=="open"else"updated_at DESC,id DESC"
         with self.connect()as db:
-            rows=db.execute("SELECT * FROM incidents"+(" WHERE "+" AND ".join(where)if where else"")+" ORDER BY "+order+" LIMIT ? OFFSET ?",
-                            [*values,limit+1,offset]).fetchall()
+            rows=db.execute("SELECT * FROM incidents"+clause+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*values,limit+1,offset]).fetchall()
             waiting=db.execute("SELECT since,waiting_on_user FROM incidents WHERE state='open'").fetchall()
             repeats={r[0]:r[1]for r in db.execute("SELECT rule,SUM(repeats)FROM incidents GROUP BY rule HAVING SUM(repeats)>0")}
+            history=None if state=="open"else[{"rule":r[0],"title":RULE_TITLES.get(r[0],r[0]),"incidents":r[1],"repeats":r[2],
+                "time_lost_seconds":round(r[3]or 0),"with_fix_task":r[4]}for r in db.execute(
+                "SELECT rule,COUNT(*),SUM(repeats),SUM(lost_seconds+CASE WHEN state='open' THEN MAX(0,?-since) ELSE 0 END),"
+                "SUM(fix_task IS NOT NULL)FROM incidents"+clause+" GROUP BY rule ORDER BY 4 DESC,rule",[now,*values])]
         more=len(rows)>limit
         # Steward runs start with step 3 (docs/broker-steward.md); until then none can be active.
         summary={"open":len(waiting),"longest_wait_seconds":round(max([now-r[0]for r in waiting],default=0)),"runs_active":0,
                  "waiting_on_user":sum(1 for r in waiting if r[1]),"repeats_by_rule":repeats}
         return {"incidents":[incident_view(r,now)for r in rows[:limit]],"next_offset":offset+limit if more else None,
-                "has_more":more,"summary":summary}
+                "has_more":more,"summary":summary,**({"history":history}if history is not None else{})}
     def steward_card(self,shown=50):
         """The Builds page Steward card: counts, open incidents, incidents closed in the last 24 hours, repeats per rule."""
         opened=self.incidents("open",limit=100);closed=self.incidents("closed",since=self.clock()-86400,limit=100)
@@ -884,14 +901,17 @@ DETAIL_KINDS={"claim_waited","approval_opened","approval_decided","turn_needs_in
     "install_requested","install_refused","install_merged","install_done"}
 
 def incident_view(row,now):
-    """An incident row as the broker_incidents and Builds card shape; waited_seconds runs to now while it is open."""
+    """An incident row as the broker_incidents and Builds card shape; waited_seconds runs to now while it is open and covers the
+    current occurrence, time_lost_seconds adds every earlier one. The broker fills fix_commit from the fix task's release."""
     end=row["closed_at"]or now
     return {"id":row["id"],"key":row["key"],"rule":row["rule"],"title":RULE_TITLES.get(row["rule"],row["rule"]),"task":row["task"],
             "task_session":row["session_name"],"task_session_id":row["session_id"],"timer":row["timer"],"state":row["state"],
             "since":row["since"],"opened_at":row["opened_at"],"updated_at":row["updated_at"],"closed_at":row["closed_at"],
             "waited_seconds":round(max(0,end-row["since"])),"repeats":row["repeats"],"summary":row["summary"],"cause":row["summary"],
             "waiting_on_user":bool(row["waiting_on_user"]),"detail":load_detail(row["detail"]),"steward_action":row["action"],
-            "steward_action_at":row["action_at"],"steward_session_id":row["action_session_id"],"fix_task":None,"fix_commit":None}
+            "steward_action_at":row["action_at"],"steward_session_id":row["action_session_id"],
+            "time_lost_seconds":round(row["lost_seconds"]+(max(0,now-row["since"])if row["state"]=="open"else 0)),
+            "fix_task":row["fix_task"],"fix_commit":None}
 
 # Checks the steward's ten rules against open jobs and recent events and returns what is blocked now.
 def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900):

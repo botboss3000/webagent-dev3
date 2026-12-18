@@ -1,5 +1,5 @@
 """Broker steward event log: storage, job transitions, the root spool, and the board and claim writers."""
-import importlib.util,json,os,tempfile,threading,types,unittest,unittest.mock
+import importlib.util,json,os,sqlite3,tempfile,threading,types,unittest,unittest.mock
 from pathlib import Path
 SERVICE=Path(__file__).parents[1]/"build-service"
 def load(name):
@@ -243,6 +243,42 @@ class IncidentTests(unittest.TestCase):
         self.log.sync_incidents([])
         self.now[0]=1000+31*86400;self.log.prune()
         self.assertEqual(self.log.incidents("all")["incidents"],[])
+    def test_history_sums_time_lost_over_repeats_per_rule_and_counts_fix_tasks(self):
+        f={"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","detail":{}}
+        first=self.log.sync_incidents([f])[0]
+        self.assertEqual(self.log.incident(first)["time_lost_seconds"],100)
+        self.now[0]=1100;self.log.sync_incidents([])
+        self.now[0]=2000
+        self.log.sync_incidents([{**f,"since":1950.0},{"rule":"timer_missed","key":"timer_missed:x","since":1990.0,"summary":"late","timer":"x","detail":{}}])
+        self.now[0]=2050
+        view=self.log.incident(first)
+        self.assertEqual((view["waited_seconds"],view["time_lost_seconds"],view["repeats"],view["fix_task"]),(100,300,1,None))
+        self.log.link_fix(first,"fix-wait")
+        page=self.log.incidents("all")
+        self.assertEqual(page["history"],[
+            {"rule":"wait_other","title":ownership.RULE_TITLES["wait_other"],"incidents":1,"repeats":1,"time_lost_seconds":300,"with_fix_task":1},
+            {"rule":"timer_missed","title":ownership.RULE_TITLES["timer_missed"],"incidents":1,"repeats":0,"time_lost_seconds":60,"with_fix_task":0}])
+        self.assertNotIn("history",self.log.incidents())
+        only=self.log.incidents("all",rule="wait_other",task="t1")
+        self.assertEqual(([i["fix_task"]for i in only["incidents"]],len(only["history"])),(["fix-wait"],1))
+        self.assertEqual(self.log.incidents("all",task="other")["incidents"],[])
+        for bad in ({"rule":""},{"task":5}):
+            with self.subTest(bad),self.assertRaises(ValueError):self.log.incidents("all",**bad)
+    def test_a_log_made_before_fix_tracking_gains_its_columns_and_keeps_its_incidents(self):
+        path=Path(self.dir.name)/"old.sqlite"
+        with sqlite3.connect(path)as db:
+            db.execute("CREATE TABLE incidents(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL,rule TEXT NOT NULL,task TEXT,"
+                       "session_name TEXT,session_id TEXT,timer TEXT,state TEXT NOT NULL,since REAL NOT NULL,opened_at REAL NOT NULL,"
+                       "updated_at REAL NOT NULL,closed_at REAL,repeats INTEGER NOT NULL DEFAULT 0,summary TEXT NOT NULL,"
+                       "waiting_on_user INTEGER NOT NULL DEFAULT 0,detail TEXT NOT NULL,action TEXT,action_at REAL,"
+                       "action_session_id TEXT,action_event INTEGER)")
+            db.execute("INSERT INTO incidents(key,rule,task,state,since,opened_at,updated_at,summary,detail)"
+                       "VALUES('wait_other:t1','wait_other','t1','open',900,900,900,'waits','{}')")
+        # The broker opens only a private event log file.
+        os.chmod(path,0o600)
+        log=ownership.EventLog(path,clock=lambda:self.now[0])
+        view=log.incident(1)
+        self.assertEqual((view["task"],view["time_lost_seconds"],view["fix_task"]),("t1",100,None))
 
 config=load("config")
 class StewardConfigTests(unittest.TestCase):
@@ -320,7 +356,7 @@ class StewardBrokerTests(unittest.TestCase):
             scheduler=types.SimpleNamespace(live=lambda key:True,store=types.SimpleNamespace(get=lambda key:{"epoch":3,"generation":5}),
                                             board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
         for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action","check_key","steward_dropped",
-                     "steward_resubmit_check","steward_kick_queue"):
+                     "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
         self.b=b
     def test_detection_opens_an_incident_for_a_job_queued_while_idle_and_closes_it_when_it_ends(self):
@@ -381,5 +417,24 @@ class StewardBrokerTests(unittest.TestCase):
         self.assertEqual((result["job"],self.board),({"job_id":"j1","status":"running"},[]))
         self.assertEqual(self.b.events.incident(opened[0])["steward_action"],"kick_queue: Idle broker (job j1, now running)")
         with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"kick_queue","reason":"again"})
+    def test_link_fix_ties_an_incident_to_its_fix_task_and_shows_that_tasks_release_commit(self):
+        self.b.events.sync_incidents([{"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","detail":{}}])
+        admin={"administrator":True,"session_name":"Steward"}
+        for bad in ({"incident_id":1,"action":"link_fix","reason":"x"},{"incident_id":1,"action":"link_fix","reason":"x","target_task_id":"nobody"}):
+            with self.subTest(bad),self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",bad)
+        self.b.work["f"*64]={"task_id":"fix-wait","key":"f"*64,"status":"open","mode":"isolated"}
+        result=self.b.steward_action(admin,"steward-ws",{"incident_id":1,"action":"link_fix","reason":"Claim waits keep recurring","target_task_id":"fix-wait"})
+        self.assertEqual((result["recorded"],self.board),(True,[]))
+        page=self.b.steward_request("broker_incidents",admin,"steward-ws",{"state":"all","rule":"wait_other","task_id":"t1"})
+        self.assertEqual({k:page["incidents"][0][k]for k in ("fix_task","fix_task_state","fix_commit")},
+                         {"fix_task":"fix-wait","fix_task_state":"open","fix_commit":None})
+        self.b.jobs["r0"]={"job_id":"r0","task_id":"fix-wait","operation":"check","status":"completed","commit":"no"}
+        self.b.jobs["r1"]={"job_id":"r1","task_id":"fix-wait","operation":"release","status":"completed","finished_at":1200.0,
+                           "rebuild_closeout":{"commit":"c"*40}}
+        self.b.work["f"*64]["status"]="closed"
+        page=self.b.steward_request("broker_incidents",admin,"steward-ws",{"state":"all"})
+        self.assertEqual((page["incidents"][0]["fix_task_state"],page["incidents"][0]["fix_commit"],page["history"][0]["with_fix_task"]),
+                         ("closed","c"*40,1))
+        with self.assertRaises(ValueError):self.b.steward_request("broker_incidents",admin,"steward-ws",{"fix":1})
 
 if __name__=="__main__":unittest.main()
