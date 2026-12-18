@@ -75,6 +75,15 @@ def _findings(items, ids):
                 raise Invalid("a finding with a cause needs an area of 1-120 characters")
             row["cause"], row["area"] = cause, area.strip()
         row["tests"] = _tests(item.get("tests"))
+        question, choices = item.get("question"), item.get("choices")
+        if question is not None or choices is not None:
+            # The user-facing card question for an ask: short, plain, with its own choices.
+            if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
+                raise Invalid("question must be 1-200 characters")
+            if (not isinstance(choices, list) or not 2 <= len(choices) <= 3
+                    or not all(isinstance(c, str) and 1 <= len(c.strip()) <= 80 for c in choices)):
+                raise Invalid("question needs 2-3 choices of 1-80 characters")
+            row["question"], row["choices"] = question.strip(), [c.strip() for c in choices]
         output.append(row)
     return output
 

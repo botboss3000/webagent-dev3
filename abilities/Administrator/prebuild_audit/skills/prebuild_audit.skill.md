@@ -44,6 +44,18 @@ Call `prebuild_audit_verdict` with:
   such as docs or Builds page); the broker files one grouped audit-feedback Issue per
   cause and area and adds later ones as occurrences.
 
+## Asking the user
+
+With verdict `ask`, give the finding that needs the user a `question` (at most 200
+characters) and 2-3 `choices`. Write it for the user, not the builder: say what their
+messages asked for and what is in doubt, for example "Your messages asked for X and Y.
+The change also does Z. Did you want Z?" with "Yes, keep Z" and "No, remove Z". The
+broker adds "Something else…" and shows your words unchanged.
+
+A "Later user messages" section lists what the user said after the intent froze,
+including answers to your earlier question. When one settles the doubt, judge on it
+instead of asking again; the broker closes the open card when your new verdict arrives.
+
 ## Reviewing the tests
 
 Every finding carries `tests`: your review of the tests behind that criterion.

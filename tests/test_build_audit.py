@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 spec = importlib.util.spec_from_file_location(
@@ -1280,6 +1281,131 @@ class ShadowControlTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "change paths must be a list"):
             self.store.record_shadow(self.aid, {"paths": "docs/a.md"}, "pass")
         self.assertEqual(self.store.shadow_controls(self.aid), [])
+
+
+class RequestSelectionTests(unittest.TestCase):
+    """The audit judges the requests the task list cites, not just the newest message."""
+
+    RAW = [{"role": "user", "text": "Hide subagent sessions?", "label": "u4"},
+           {"role": "user", "text": "it should be hidden", "label": "u5"},
+           {"role": "user", "text": "why is it still showing?", "label": "u6"}]
+    TASKS = {"sections": [
+        {"id": "s0", "title": "Old", "status": "done", "requests": ["u4"], "steps": []},
+        {"id": "s1", "title": "Hide child sessions", "status": "open", "requests": [],
+         "steps": [{"id": "s1.5", "status": "in_progress", "requests": ["u5"]},
+                   {"id": "s1.6", "status": "cancelled", "requests": ["u6"]}]}]}
+
+    def test_requests_cited_by_the_open_sections_steps_are_judged(self):
+        cited, labels, others, source = audit.select_requests(self.RAW, [], self.TASKS, None)
+        self.assertEqual([m["text"] for m in cited], ["it should be hidden"])
+        self.assertEqual((labels, source), (["u5"], "task_list"))
+        self.assertEqual([m["label"] for m in others], ["u4", "u6"])
+
+    def test_finish_citations_win_and_nothing_cited_falls_back_to_the_newest_only(self):
+        self.assertEqual(audit.select_requests(self.RAW, ["u4"], self.TASKS, None)[3], "finish")
+        cited, labels, _, source = audit.select_requests(self.RAW, [], {"sections": []}, None)
+        self.assertEqual(([m["label"] for m in cited], labels, source), (["u6"], [], "newest"))
+
+    def test_the_source_is_recorded_and_named_to_the_auditor(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = audit.AuditStore(Path(root) / "audit.db")
+            aid = store.create_audit("t", "chat", None, ["docs/a.md"], "t")["id"]
+            store.snapshot_intent(aid, self.RAW[-1:], {}, [], "", [], "newest")
+            self.assertEqual(store.intent_record(aid)["request_source"], "newest")
+            message = audit.auditor_message("prebuild", store.snapshot(aid), self.RAW[-1:],
+                                            [{"id": "request-u6", "text": "x"}], request_source="newest")
+            self.assertIn("only the user's newest message was used", message)
+            store.close()
+
+
+class AskCardTests(unittest.TestCase):
+    """Ask cards carry the auditor's own question, and later user messages re-judge them."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "chat-1", None, ["src/a.rs"], "code")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Hide child sessions", "at": 1}], {})
+        self.store.freeze_intent(self.aid, [{"id": "hide", "text": "Hide child sessions"}], "broker", "raw")
+        self.store.start_build(self.aid)
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def ask(self, **extra):
+        item = {"criterion": "hide", "verdict": "unclear", "evidence": "word " * 80,
+                "required_change": "", "user_input_needed": True, **extra}
+        return self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "ask", [item])
+
+    def cards(self):
+        return self.store.open_cards()
+
+    def test_the_auditors_question_and_choices_make_the_card(self):
+        self.ask(question="Your messages asked to hide child sessions. The change also renames them. Did you want that?",
+                 choices=["Yes, keep the rename", "No, remove the rename"])
+        card = self.cards()[0]
+        self.assertTrue(card["question"].startswith("Your messages asked"))
+        self.assertEqual(card["choices"], ["Yes, keep the rename", "No, remove the rename", "Something else…"])
+
+    def test_without_a_question_the_generic_card_never_ends_mid_word(self):
+        self.ask()
+        question = self.cards()[0]["question"]
+        self.assertLessEqual(len(question), 200)
+        self.assertTrue(question.endswith("word…"), question)
+
+    def test_a_question_needs_two_or_three_short_choices(self):
+        with self.assertRaisesRegex(audit.AuditError, "2-3 choices"):
+            self.ask(question="Keep it?", choices=["Yes"])
+
+    def test_a_later_message_is_kept_apart_and_re_runs_the_auditor_whose_new_verdict_closes_the_card(self):
+        self.ask(question="Keep the rename?", choices=["Yes", "No"])
+        later = time.time() + 5
+        result = self.store.add_later_messages(self.aid, [
+            {"role": "user", "text": "Hide child sessions", "at": 1},
+            {"role": "user", "text": "ok proceed building it as hiding children sessions", "at": later}])
+        self.assertEqual([m["text"] for m in result["added"]], ["ok proceed building it as hiding children sessions"])
+        self.assertEqual(result["rejudge"], "prebuild")
+        # A repeat send adds nothing; the frozen intent is unchanged.
+        self.assertEqual(self.store.add_later_messages(self.aid, [{"text": "ok proceed building it as hiding "
+                                                                  "children sessions", "at": later}])["added"], [])
+        record = self.store.intent_record(self.aid)
+        self.assertEqual([m["text"] for m in record["raw_messages"]], ["Hide child sessions"])
+        message = audit.auditor_message("prebuild", self.store.snapshot(self.aid), record["raw_messages"],
+                                        [{"id": "hide", "text": "Hide child sessions"}],
+                                        later_messages=record["later_messages"])
+        self.assertIn("## Later user messages", message)
+        self.assertIn("ok proceed building it as hiding children sessions", message)
+        self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "pass",
+                                  [{"criterion": "hide", "verdict": "met", "evidence": "user confirmed",
+                                    "required_change": "", "user_input_needed": False}])
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_a_later_message_without_an_open_ask_is_kept_but_runs_nothing(self):
+        result = self.store.add_later_messages(self.aid, [{"text": "also add a toggle", "at": time.time() + 5}])
+        self.assertEqual((len(result["added"]), result["rejudge"]), (1, None))
+
+    def test_a_card_answer_goes_back_to_the_auditor_as_a_later_message(self):
+        self.ask(question="Keep the rename?", choices=["Yes, keep it", "No, remove it"])
+        answered = self.store.answer_card(self.cards()[0]["id"], {"choice": "No, remove it", "text": "only hide"}, "u")
+        self.assertEqual(answered["rejudge"], "prebuild")
+        later = self.store.intent_record(self.aid)["later_messages"]
+        self.assertIn("No, remove it. only hide", later[-1]["text"])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "awaiting_user")
+
+    def test_proceed_on_a_generic_ask_card_still_proceeds(self):
+        self.ask()
+        self.store.answer_card(self.cards()[0]["id"], {"choice": "Proceed on best guess"}, "u")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_round_limit_card_asks_plainly(self):
+        item = {"criterion": "hide", "verdict": "not met", "evidence": "still shown",
+                "required_change": "hide them", "user_input_needed": False}
+        for _ in range(audit.MAX_FIX_ROUNDS + 1):
+            self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", [item])
+        question = self.cards()[0]["question"]
+        self.assertIn("still finds it unmet. Continue anyway, or stop this change?", question)
 
 
 if __name__ == "__main__":

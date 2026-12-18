@@ -223,8 +223,30 @@ def _validate_findings(findings, criteria):
         tests = item.get("tests")
         if tests is not None:
             row["tests"] = _validate_tests(tests)
+        question, choices = item.get("question"), item.get("choices")
+        if question is not None or choices is not None:
+            if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
+                raise AuditError("a finding's question must be 1-200 characters")
+            if (not isinstance(choices, list) or not 2 <= len(choices) <= 3
+                    or not all(isinstance(c, str) and 1 <= len(c.strip()) <= 80 for c in choices)):
+                raise AuditError("a finding's question needs 2-3 choices of 1-80 characters")
+            row["question"], row["choices"] = question.strip(), [c.strip() for c in choices]
         output.append(row)
     return output
+
+
+OTHER_CHOICE = "Something else…"
+
+
+def _clip(text, limit):
+    """Text cut to limit characters at a word boundary with an ellipsis, never mid-word."""
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:.") + "…"
 
 
 def _validate_tests(tests):
@@ -275,7 +297,8 @@ class AuditStore:
         if "revise_inputs" not in columns:
             self.db.execute("ALTER TABLE audits ADD COLUMN revise_inputs TEXT")
         # Added for request naming: the labels a finish cited, its stage text and the uncited requests.
-        for column in ("cited_requests", "part", "other_requests"):
+        # request_source says where the request copy came from; later_messages are user messages sent after it froze.
+        for column in ("cited_requests", "part", "other_requests", "request_source", "later_messages"):
             if column not in columns:
                 self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " TEXT")
         # Added after the first release: the builder session each auditor chat nests under.
@@ -385,8 +408,9 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
-    def snapshot_intent(self, audit_id, raw_messages, task_list, cited=(), part="", others=()):
-        """Save the builder's raw messages, task list, cited labels, stage part and uncited requests as the next intent draft."""
+    def snapshot_intent(self, audit_id, raw_messages, task_list, cited=(), part="", others=(), source="finish"):
+        """Save the builder's raw messages, task list, cited labels, stage part, uncited requests and where
+        the requests came from (finish, task_list or newest) as the next intent draft."""
         row = self._audit(audit_id)
         if row["state"] != "intent_draft":
             raise AuditError("intent may be snapshotted only before it is frozen")
@@ -396,9 +420,10 @@ class AuditStore:
             raise AuditError("intent snapshot needs the builder task list")
         with self.db:
             self.db.execute(
-                "UPDATE audits SET raw_messages=?,task_list=?,cited_requests=?,part=?,other_requests=?,updated_at=? WHERE id=?",
+                "UPDATE audits SET raw_messages=?,task_list=?,cited_requests=?,part=?,other_requests=?,"
+                "request_source=?,updated_at=? WHERE id=?",
                 (_canonical(raw_messages), _canonical(task_list), _canonical(list(cited or [])),
-                 part or "", _canonical(list(others or [])), _now(), audit_id),
+                 part or "", _canonical(list(others or [])), source, _now(), audit_id),
             )
         return self.snapshot(audit_id)
 
@@ -411,7 +436,72 @@ class AuditStore:
             "cited_requests": json.loads(row["cited_requests"]) if row["cited_requests"] else [],
             "part": row["part"] or "",
             "other_requests": json.loads(row["other_requests"]) if row["other_requests"] else [],
+            "request_source": row["request_source"] or "finish",
+            "later_messages": json.loads(row["later_messages"]) if row["later_messages"] else [],
         }
+
+    def add_later_messages(self, audit_id, messages):
+        """Add user messages sent in the builder chat after the intent froze, as later messages the auditor
+        reads; the frozen intent never changes. Returns the new ones and, when an ask card is open, the
+        auditor role to run again."""
+        row = self._audit(audit_id)
+        if row["state"] in ("intent_draft", "complete", "stopped") or not isinstance(messages, list):
+            return {"added": [], "rejudge": None}
+        frozen = self.db.execute(
+            "SELECT created_at FROM intent_versions WHERE audit_id=? AND version=1", (audit_id,)
+        ).fetchone()
+        if frozen is None:
+            return {"added": [], "rejudge": None}
+        raw = json.loads(row["raw_messages"]) if row["raw_messages"] else []
+        later = json.loads(row["later_messages"]) if row["later_messages"] else []
+        seen = {(m.get("at"), str(m.get("text") or "").strip()) for m in raw + later if isinstance(m, dict)}
+        added = []
+        for message in messages[:50]:
+            if not isinstance(message, dict) or not isinstance(message.get("text"), str):
+                continue
+            text, at = message["text"].strip(), message.get("at")
+            if not text or not isinstance(at, (int, float)) or isinstance(at, bool):
+                continue
+            if (at / 1000 if at > 1e11 else at) <= frozen["created_at"] or (at, text) in seen:
+                continue
+            seen.add((at, text))
+            entry = {"role": "user", "text": text[:1500], "at": at}
+            if isinstance(message.get("label"), str):
+                entry["label"] = message["label"][:8]
+            added.append(entry)
+        if not added:
+            return {"added": [], "rejudge": None}
+        self._store_later(audit_id, later + added)
+        has_ask = self.db.execute(
+            "SELECT 1 FROM cards WHERE audit_id=? AND status='open' AND batch='ask' LIMIT 1", (audit_id,)
+        ).fetchone()
+        return {"added": added, "rejudge": self._ask_role(audit_id) if has_ask else None}
+
+    def open_audit_chats(self):
+        """Audits past intent freezing and not finished, with the builder chat whose later messages they take."""
+        rows = self.db.execute(
+            "SELECT id,session_id FROM audits WHERE state NOT IN ('intent_draft','complete','stopped') "
+            "AND session_id IS NOT NULL ORDER BY created_at LIMIT 50"
+        ).fetchall()
+        return [{"audit_id": row["id"], "session_id": row["session_id"]} for row in rows]
+
+    def _store_later(self, audit_id, later):
+        with self.db:
+            self.db.execute("UPDATE audits SET later_messages=?,updated_at=? WHERE id=?",
+                            (_canonical(later[-20:]), _now(), audit_id))
+
+    def _ask_role(self, audit_id):
+        """The auditor role whose latest ask verdict holds the audit, to run again on new user input."""
+        row = self._audit(audit_id)
+        if row["state"] != "awaiting_user":
+            return None
+        latest = self.db.execute(
+            "SELECT stage FROM verdicts WHERE audit_id=? AND verdict='ask' ORDER BY created_at DESC LIMIT 1",
+            (audit_id,),
+        ).fetchone()
+        if latest is None:
+            return None
+        return {"pre": "prebuild", "post": "postbuild", "second": "second"}[latest["stage"]]
 
     def freeze_intent(self, audit_id, criteria, approver, reason):
         """Freeze the first intent version with an explicit approver and reason."""
@@ -913,14 +1003,20 @@ class AuditStore:
 
     def _open_ask_cards(self, audit_id, stage, checked):
         """Open one card per criterion the auditor could not judge or needs the user to decide."""
-        asked = ([item for item in checked if item["verdict"] == "unclear" or item.get("user_input_needed")]
+        asked = ([item for item in checked if item.get("question")]
+                 or [item for item in checked if item["verdict"] == "unclear" or item.get("user_input_needed")]
                  or checked[:1])
         opened = []
         for item in asked:
-            question = (item.get("evidence") or item.get("required_change")
-                        or "The auditor needs your answer on this criterion.")
-            self.open_card(audit_id, item["criterion"], stage, question[:200],
-                           ["Proceed on best guess", "Revise", "Stop this change"])
+            if item.get("question"):
+                # The auditor's own short question and choices; free text always stays possible.
+                question = item["question"]
+                choices = [c for c in item["choices"] if c != OTHER_CHOICE][:3] + [OTHER_CHOICE]
+            else:
+                question = _clip(item.get("evidence") or item.get("required_change")
+                                 or "The auditor needs your answer on this request.", 200)
+                choices = ["Proceed on best guess", "Revise", "Stop this change"]
+            self.open_card(audit_id, item["criterion"], stage, question, choices, batch="ask")
             opened.append(item["criterion"])
         return opened
 
@@ -929,7 +1025,9 @@ class AuditStore:
         recovered = []
         rows = self.db.execute(
             "SELECT id FROM audits WHERE state='awaiting_user' AND NOT EXISTS "
-            "(SELECT 1 FROM cards WHERE cards.audit_id=audits.id AND cards.status='open')"
+            "(SELECT 1 FROM cards WHERE cards.audit_id=audits.id AND cards.status='open') AND NOT EXISTS "
+            "(SELECT 1 FROM auditor_launches l WHERE l.audit_id=audits.id AND l.kind='launch' "
+            "AND l.status IN ('pending','launched'))"
         ).fetchall()
         for row in rows:
             latest = self.db.execute(
@@ -985,10 +1083,11 @@ class AuditStore:
             deadline = row["created_at"] + AUDITOR_TIMEOUT_SECONDS.get(row["tier"], 1800)
             if deadline > now or row["tier"] != "low":
                 continue
-            chosen = "Proceed on best guess" if row["batch"] == "stage" else None
+            proceeds = row["batch"] in ("stage", "ask")
+            chosen = "Proceed on best guess" if proceeds else None
             note = (
                 "low tier proceeded on its best guess without a user answer"
-                if row["batch"] == "stage"
+                if proceeds
                 else "low tier kept the frozen intent without a user answer"
             )
             outcome = _canonical({"choice": chosen, "text": note, "user_id": None, "automatic": True})
@@ -1004,7 +1103,7 @@ class AuditStore:
                         ("low tier proceeded on its best guess without an answer; "
                          "the frozen intent is kept", now, row["id"]),
                     )
-            if row["batch"] == "stage":
+            if proceeds:
                 self._apply_stage_card_answer(row, chosen)
                 with self.db:
                     self.db.execute(
@@ -1033,9 +1132,9 @@ class AuditStore:
         round_counts = json.loads(row["rounds"])
         if stage == "pre" and row["state"] not in ("intent_frozen", "building", "revising", "awaiting_user", "prebuild_hold"):
             raise AuditError("pre-build verdict is not valid in state " + row["state"])
-        if stage == "post" and row["state"] not in ("deployed", "postbuilding", "revising"):
+        if stage == "post" and row["state"] not in ("deployed", "postbuilding", "revising", "awaiting_user"):
             raise AuditError("post-build verdict is not valid in state " + row["state"])
-        if stage == "second" and row["state"] != "second_review":
+        if stage == "second" and row["state"] not in ("second_review", "awaiting_user"):
             raise AuditError(
                 "second auditor verdict is valid only after the post-build auditor passes on the high tier"
             )
@@ -1072,6 +1171,13 @@ class AuditStore:
             state = "revising"
         now = _now()
         with self.db:
+            # A new verdict re-judged the open question: its ask cards close, and an ask opens fresh ones.
+            self.db.execute(
+                "UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? "
+                "AND status='open' AND batch='ask'",
+                (_canonical({"choice": None, "text": "closed: the auditor judged again with the user's later "
+                             "messages", "user_id": None, "automatic": True}), now, audit_id),
+            )
             if stage == "pre" and verdict == "revise":
                 self.db.execute("UPDATE audits SET revise_inputs=? WHERE id=?",
                                 (self._revise_key(audit_id, row["audited_inputs"]), audit_id))
@@ -1090,7 +1196,8 @@ class AuditStore:
         card_stage = "post" if stage == "second" else stage
         for cid in opened_cards:
             self.open_card(audit_id, cid, card_stage,
-                           "Maximum fix rounds reached; decide how to continue.",
+                           "The builder tried to fix this " + str(MAX_FIX_ROUNDS) + " times and the auditor "
+                           "still finds it unmet. Continue anyway, or stop this change?",
                            ["Proceed on best guess", "Stop this change"])
         ask_cards = self._open_ask_cards(audit_id, card_stage, checked) if verdict == "ask" and not timed_out else []
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
@@ -1115,7 +1222,8 @@ class AuditStore:
         if not low:
             # Normal and high tier hold for the user: give them a card to answer.
             self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
-                           "The auditor did not answer in time; decide how to continue.",
+                           "The auditor did not reply in time, so nobody has checked this change against "
+                           "your request. Continue without that check, or stop this change?",
                            ["Proceed on best guess", "Stop this change"])
             result["audit"] = self.snapshot(audit_id)
         return result
@@ -1193,8 +1301,20 @@ class AuditStore:
                     "UPDATE amendments SET status=?,approver=?,reason=?,decided_at=? WHERE id=?",
                     (status, approver, reason, _now(), pending["id"]),
                 )
-        if row["batch"] == "stage":
+        if row["batch"] == "stage" or (row["batch"] == "ask"
+                                        and choice in ("Proceed on best guess", "Stop this change")):
             self._apply_stage_card_answer(row, choice)
+        elif row["batch"] == "ask":
+            # Any other answer goes back to the auditor as a later user message, and it judges again.
+            reply = (choice + ". " if choice and choice != OTHER_CHOICE else "") + text.strip()
+            later = self.intent_record(row["audit_id"])["later_messages"]
+            self._store_later(row["audit_id"], later + [{
+                "role": "user", "at": now, "card": card_id,
+                "text": _clip("Answer to the auditor's question \"" + row["question"] + "\": " + reply, 1500),
+            }])
+            view = self.card(card_id)
+            view["rejudge"] = self._ask_role(row["audit_id"])
+            return view
         return self.card(card_id)
 
     def _apply_stage_card_answer(self, row, choice):
@@ -2076,6 +2196,37 @@ def cited_messages(raw_messages, labels):
     return [by_label[label] for label in dict.fromkeys(labels)]
 
 
+def task_list_requests(task_list):
+    """The request labels (u7) the task list's open sections and their steps cite, in order; the newest
+    section's when none is open."""
+    sections = task_list.get("sections") if isinstance(task_list, dict) else task_list
+    sections = [s for s in sections or [] if isinstance(s, dict)] if isinstance(sections, list) else []
+    chosen = [s for s in sections if s.get("status") not in ("done", "cancelled")] or sections[-1:]
+    labels = []
+    for section in chosen:
+        cited = list(section.get("requests") or [])
+        for step in section.get("steps") or []:
+            if isinstance(step, dict) and step.get("status") != "cancelled":
+                cited.extend(step.get("requests") or [])
+        labels.extend(label for label in cited if isinstance(label, str) and label not in labels)
+    return labels
+
+
+def select_requests(raw_messages, finish_labels, task_list, since):
+    """The user messages an audit judges: those the finish cites, else those the task list's steps and
+    sections cite, else only the newest. Returns (cited, labels, other recent requests, source)."""
+    recent = messages_since(raw_messages, since)
+    if finish_labels:
+        labels, source = list(finish_labels), "finish"
+    else:
+        known = {m.get("label") for m in raw_messages if isinstance(m, dict)}
+        labels = [label for label in task_list_requests(task_list) if label in known]
+        source = "task_list" if labels else "newest"
+    cited = cited_messages(raw_messages, labels) if labels else recent[-1:]
+    others = [m for m in recent if m not in cited]
+    return cited, labels, others, source
+
+
 def intent_criteria(raw_messages, part=""):
     """Frozen intent criteria: one per user message, plus the task's stage part; operator steering never becomes a criterion."""
     criteria = []
@@ -2102,6 +2253,8 @@ def _task_list_lines(task_list):
             task_list = json.loads(task_list)
         except ValueError:
             return []
+    if isinstance(task_list, dict):
+        task_list = task_list.get("sections")
     if not isinstance(task_list, list):
         return []
     rows = [item for item in task_list if isinstance(item, dict) and isinstance(item.get("title"), str)]
@@ -2109,7 +2262,7 @@ def _task_list_lines(task_list):
 
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=()):
+                    other_requests=(), request_source="finish", later_messages=()):
     """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
     if not criteria:
@@ -2124,6 +2277,19 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
     for item in criteria or []:
         lines.append("- [" + item["id"] + "] " + item["text"])
+    if request_source == "task_list":
+        lines.append("These are the user requests the builder's task list cites for this change.")
+    elif request_source == "newest":
+        lines.append("Nothing cited a request for this change, so only the user's newest message was used; "
+                     "read the other recent requests before judging intent.")
+    later = [m.get("text") if isinstance(m, dict) else m for m in later_messages or []]
+    later = [text.strip()[:1500] for text in later if isinstance(text, str) and text.strip()][-20:]
+    if later:
+        lines.append("")
+        lines.append("## Later user messages (sent after the intent froze, oldest first)")
+        lines.append("Not criteria. They may answer your open question or change what the user wants; "
+                     "when one settles a doubt, judge on it instead of asking again.")
+        lines.extend("- " + text for text in later)
     others = [m.get("text") if isinstance(m, dict) else m for m in other_requests or []]
     others = [text.strip()[:500] for text in others if isinstance(text, str) and text.strip()][:12]
     if others:
@@ -2225,6 +2391,8 @@ CREATE TABLE IF NOT EXISTS audits (
   cited_requests TEXT,
   part TEXT,
   other_requests TEXT,
+  request_source TEXT,
+  later_messages TEXT,
   postbuild_verdict TEXT,
   rounds TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL,

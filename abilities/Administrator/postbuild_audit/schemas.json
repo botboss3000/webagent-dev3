@@ -84,6 +84,23 @@
                 "type": "boolean",
                 "description": "Whether the user must decide before this criterion can be settled."
               },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "For an ask: the short plain question the user sees on the card, naming what their messages asked and what is in doubt, e.g. 'Your messages asked for X. The change also does Z. Did you want Z?'. Give with choices."
+              },
+              "choices": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 3,
+                "description": "With question: the answers the card offers, each naming the thing, e.g. 'Yes, keep Z', 'No, remove Z'. The broker adds 'Something else…'.",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
               "cause": {
                 "type": "string",
                 "enum": [

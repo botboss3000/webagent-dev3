@@ -8684,6 +8684,8 @@ class Broker:
             evidence=snap.get("evidence"),
             note=self._audit_diff(audit_id),
             other_requests=record.get("other_requests") or [],
+            request_source=record.get("request_source") or "finish",
+            later_messages=record.get("later_messages") or [],
         )
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
@@ -8991,8 +8993,10 @@ class Broker:
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
                 verdicts = self.audit.pending_verdicts()
+                listening = self.audit.open_audit_chats()
             except OSError:
-                return {"launches": [], "expired": [], "cards": [], "feedback": [], "verdicts": []}
+                return {"launches": [], "expired": [], "cards": [], "feedback": [], "verdicts": [],
+                        "open_audits": []}
             owners = {}
             for item in self.work.values():
                 if item.get("audit_id") and item.get("user_id"):
@@ -9002,8 +9006,11 @@ class Broker:
             # Post-build verdicts land after the builder's job finished, so the watcher posts them.
             for verdict in verdicts:
                 verdict["user_id"] = owners.get(verdict["audit_id"])
+            # Open audits whose builder chat the watcher reads for later user messages.
+            open_audits = [{**row, "user_id": owners[row["audit_id"]]} for row in listening
+                           if owners.get(row["audit_id"])]
             return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback,
-                    "verdicts": verdicts}
+                    "verdicts": verdicts, "open_audits": open_audits}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
                 raise ValueError("snapshot takes audit_id or task_id")
@@ -9036,6 +9043,8 @@ class Broker:
                 if not owned:
                     raise PermissionError("build audit card answer denied")
             answered = self.audit.answer_card(card_id, args.get("answer"), trusted.get("user_id"))
+            if answered.get("rejudge"):
+                self._audit_enqueue_launch(card["audit_id"], answered["rejudge"])
             self._audit_advance(card["audit_id"])
             return {"card": answered, "audit": self.audit.snapshot(card["audit_id"])}
         if not self.administrator(trusted):
@@ -9049,6 +9058,15 @@ class Broker:
             )
             self._audit_advance(launch["audit_id"])
             return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "later_messages":
+            if set(args) - {"action", "audit_id", "messages"}:
+                raise ValueError("later_messages takes audit_id and messages")
+            if not isinstance(args.get("audit_id"), str) or not isinstance(args.get("messages"), list):
+                raise ValueError("later_messages needs an audit_id and a list of messages")
+            result = self.audit.add_later_messages(args["audit_id"], args["messages"])
+            if result["rejudge"]:
+                self._audit_enqueue_launch(args["audit_id"], result["rejudge"])
+            return result
         if action == "docs_pending":
             if set(args) - {"action"}:
                 raise ValueError("docs_pending takes no arguments")
@@ -10540,19 +10558,18 @@ class Broker:
                             intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
                             raw = [m for m in (intent.get("raw_messages") or [])
                                    if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
-                            # The task's criteria are the requests it cites; without citations, those since
-                            # the session's last released task. Uncited recent requests go to the auditor as context.
-                            recent = audit_sibling().messages_since(raw, self._last_released_task(item))
-                            labels = args.get("requests") or []
+                            # The task's criteria are the requests the finish cites, else those its task list
+                            # cites, else only the newest; other recent requests go to the auditor as context.
+                            task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
                             try:
-                                cited = audit_sibling().cited_messages(raw, labels) if labels else recent
+                                cited, labels, others, source = audit_sibling().select_requests(
+                                    raw, args.get("requests") or [], task_list, self._last_released_task(item))
                             except audit_sibling().AuditError as error:
                                 raise ValueError(str(error))
-                            others = [m for m in recent if m not in cited] if labels else []
                             if not cited:
                                 raise ValueError(audit_sibling().NO_CRITERIA)
-                            task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
-                            self.audit.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "", others)
+                            self.audit.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "",
+                                                       others, source)
                             record = self.audit.intent_record(audit_id)
                             criteria = audit_sibling().intent_criteria(record.get("raw_messages") or [], record.get("part"))
                             self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")

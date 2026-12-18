@@ -63,6 +63,12 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             tracing::error!(%error, "Build audit verdict delivery deferred");
         }
     }
+    for open in page["open_audits"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = forward_later_messages(&caller, app, &open).await {
+            // The messages stay in the chat; the next poll sends them again and the broker drops repeats.
+            tracing::error!(%error, "Build audit later messages deferred");
+        }
+    }
     // Docs reviewer launches have their own broker queue; a poll failure never stops the audit work above.
     match webagent_administration_host::dashboard::audit(
         &Host(&caller),
@@ -82,6 +88,43 @@ async fn tick(app: &App) -> anyhow::Result<()> {
         Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
     }
     Ok(())
+}
+
+/// Sends the user's newest messages in an open audit's builder chat to the broker, which keeps
+/// those sent after the intent froze as later messages and re-runs an auditor waiting on the user.
+async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow::Result<()> {
+    let audit_id = open["audit_id"].as_str().unwrap_or_default();
+    let sid = open["session_id"].as_str().unwrap_or_default().to_owned();
+    let owner = open["user_id"].as_str().unwrap_or_default();
+    if audit_id.is_empty() || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Open build audit is missing its chat or owner");
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    let (mut rows, _) = builder.store.chat_snapshot(&sid).await?;
+    // message_kind (operator, agent_message, after_stop) lives in message metadata.
+    crate::shared_projection::messages(&builder, &mut rows).await?;
+    let request = later_messages_request(audit_id, &rows);
+    if request["messages"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    webagent_administration_host::dashboard::audit(&Host(admin), request)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The broker request carrying a builder chat's 20 newest user messages; operator, agent,
+/// notice and page-event messages are left out as they are for the frozen intent.
+fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
+    let record = webagent_administration_host::tools::intent_record(
+        rows,
+        None,
+        &std::collections::HashMap::new(),
+    );
+    let messages = record["raw_messages"].as_array().cloned().unwrap_or_default();
+    let newest = &messages[messages.len().saturating_sub(20)..];
+    json!({"action": "later_messages", "audit_id": audit_id, "messages": newest})
 }
 
 /// The chat title and first message for one docs review launch, or none without an id or message.
@@ -604,10 +647,26 @@ fn model_family(model: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        auditor_session, card_spec, component_id, launch_rows, model_family, session_id,
-        verdict_note,
+        auditor_session, card_spec, component_id, later_messages_request, launch_rows,
+        model_family, session_id, verdict_note,
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn later_messages_carry_only_the_users_newest_words_with_their_send_time() {
+        let mut rows: Vec<Value> = (0..25)
+            .map(|n| json!({"role":"user","content":format!("m{n}"),"created_at":1_700_000_000 + n}))
+            .collect();
+        rows.push(json!({"role":"user","message_kind":"operator","content":"steer","created_at":1_800_000_000}));
+        rows.push(json!({"role":"assistant","content":"reply","created_at":1_800_000_001}));
+        let request = later_messages_request("aud-1", &rows);
+        assert_eq!(request["action"], "later_messages");
+        assert_eq!(request["audit_id"], "aud-1");
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 20);
+        assert_eq!(messages[0]["text"], "m5");
+        assert_eq!(messages[19], json!({"role":"user","text":"m24","at":1_700_000_024}));
+    }
 
     #[test]
     fn an_audit_card_spec_is_from_the_auditor_and_answers_through_the_broker() {
