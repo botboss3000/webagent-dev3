@@ -241,6 +241,7 @@ mod source_tests {
             bridge_route: None,
             compaction: Default::default(),
             effort: None,
+            backups: Vec::new(),
         };
         app.store
             .mutate_platform_roster(
@@ -427,6 +428,7 @@ mod platform_pin_tests {
             bridge_route: None,
             compaction: Default::default(),
             effort: None,
+            backups: Vec::new(),
         };
         app.store
             .mutate_platform_roster(

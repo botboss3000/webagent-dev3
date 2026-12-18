@@ -1067,6 +1067,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         bridge_route: None,
         compaction: Default::default(),
         effort: None,
+        backups: Vec::new(),
     };
     app.store
         .mutate_platform_roster(

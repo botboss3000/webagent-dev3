@@ -133,6 +133,7 @@ mod tests {
             bridge_route: None,
             compaction: Default::default(),
             effort: None,
+            backups: Vec::new(),
         };
         let entries = BTreeMap::from([("model".into(), entry.clone())]);
         let _ = mutate(&app, &admin, 0, Mutation::Draft { entries })

@@ -221,6 +221,7 @@ async fn platform_rotation_and_rollback_never_restore_a_cleared_secret() {
         bridge_route: None,
         compaction: Default::default(),
         effort: None,
+        backups: Vec::new(),
     };
     repo.mutate_platform_roster(
         0,
@@ -299,6 +300,7 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
         bridge_route: None,
         compaction: Default::default(),
         effort: None,
+        backups: Vec::new(),
     };
     repo.mutate_platform_roster(
         0,
@@ -384,6 +386,7 @@ async fn platform_pending_keys_clear_without_touching_the_live_key() {
         bridge_route: None,
         compaction: Default::default(),
         effort: None,
+        backups: Vec::new(),
     };
     repo.mutate_platform_roster(
         0,

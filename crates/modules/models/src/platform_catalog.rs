@@ -30,6 +30,10 @@ pub struct Entry {
     /// Reasoning effort on an agent that sets none for this model; None = the provider's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Other catalog models (catalog ids) a failing call moves to, in order, before the
+    /// agent's own aliases; an agent adding this model adds them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<String>,
 }
 
 impl Entry {
@@ -112,6 +116,10 @@ impl Roster {
                     || e.compaction.validate().is_err()
                     || e.compaction.summarizer != ModelSummarizer::default()
                     || e.effort.as_deref().is_some_and(|effort| !valid_effort(effort))
+                    // Backups name other models of the same catalog, once each.
+                    || e.backups.len() >= crate::model_selection::MAX_CANDIDATES
+                    || e.backups.iter().any(|b| b == id || !entries.contains_key(b))
+                    || e.backups.iter().collect::<BTreeSet<_>>().len() != e.backups.len()
                 {
                     bail!("Invalid platform model metadata");
                 }
@@ -223,6 +231,7 @@ mod tests {
                 bridge_route: None,
                 compaction: Default::default(),
                 effort: None,
+                backups: Vec::new(),
             },
         );
         roster.validate().unwrap();
@@ -242,6 +251,7 @@ mod tests {
             bridge_route: None,
             compaction: Default::default(),
             effort: None,
+            backups: Vec::new(),
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -264,6 +274,7 @@ mod tests {
             bridge_route: None,
             compaction: Default::default(),
             effort: None,
+            backups: Vec::new(),
         };
         roster.draft.insert(
             "beam".into(),
@@ -302,6 +313,7 @@ mod tests {
                 ..Default::default()
             },
             effort: Some("high".into()),
+            backups: Vec::new(),
         };
         assert_eq!(entry.limits_problem(None), None);
         let mut roster = roster();
@@ -323,6 +335,30 @@ mod tests {
         entry.compaction.summarizer = ModelSummarizer::Compaction;
         roster.draft.insert("flash".into(), entry);
         assert!(roster.validate().is_err());
+    }
+    /// A catalog model's backups name other models of the same catalog, once each, never itself.
+    #[test]
+    fn catalog_backups_name_other_catalog_models() {
+        let mut roster = roster();
+        let entry = |id: &str, backups: &[&str]| Entry {
+            id: id.into(),
+            display_name: id.into(),
+            upstream_model: "deepseek-flash".into(),
+            transport: Transport::Deepseek,
+            capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
+            bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
+            backups: backups.iter().map(|b| (*b).to_owned()).collect(),
+        };
+        roster.draft.insert("one".into(), entry("one", &["two"]));
+        roster.draft.insert("two".into(), entry("two", &["one"]));
+        roster.validate().unwrap();
+        for backups in [&["one"][..], &["missing"][..], &["two", "two"][..]] {
+            roster.draft.insert("one".into(), entry("one", backups));
+            assert!(roster.validate().is_err());
+        }
     }
 }
 

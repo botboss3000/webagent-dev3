@@ -487,6 +487,37 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             }
             _ => None,
         };
+        // A catalog model's backups (and theirs) come with it, each only when this owner may
+        // use it; the others are skipped.
+        let mut backups = Vec::new();
+        if let Some(pin) = &platform_pin {
+            let mut queue = pin.entry.backups.clone();
+            let mut seen = BTreeSet::from([pin.entry.id.clone()]);
+            while !queue.is_empty() {
+                let id = queue.remove(0);
+                if backups.len() + 1 >= crate::model_selection::MAX_CANDIDATES
+                    || !seen.insert(id.clone())
+                {
+                    continue;
+                }
+                let backup_source = Source {
+                    origin: Origin::Platform,
+                    entry_id: platform_id(&id),
+                };
+                let Ok(ResolvedSource::Platform { entry, .. }) = self
+                    .resolve_account_model_source(user, &backup_source)
+                    .await
+                else {
+                    continue;
+                };
+                let Ok(backup_pin) = self.pin_platform_source(user, &backup_source).await else {
+                    continue;
+                };
+                queue.extend(backup_pin.entry.backups.iter().cloned());
+                let (backup, backup_connection) = adopted_records(entry);
+                backups.push((backup, backup_connection, backup_pin));
+            }
+        }
         let (source, source_connection) = match resolved {
             ResolvedSource::Byo { entry, connection } => (entry, connection),
             ResolvedSource::Platform { entry, .. } => adopted_records(entry),
@@ -565,6 +596,38 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
         }
+        let mut backup_ids = Vec::new();
+        for (backup, backup_connection, backup_pin) in &backups {
+            if catalog.entries.get(&backup.id).is_some_and(|e| {
+                e.owner_id != "platform_catalog" || e.connection_id != backup_connection.id
+            }) {
+                continue;
+            }
+            let entry = catalog
+                .entries
+                .entry(backup.id.clone())
+                .or_insert_with(|| backup.clone());
+            if entry.allowed_agents.insert(agent.into()) {
+                entry.revision = entry
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
+            }
+            let connection = catalog
+                .connections
+                .entry(backup_connection.id.clone())
+                .or_insert_with(|| backup_connection.clone());
+            if connection.allowed_agents.insert(agent.into()) {
+                connection.revision = connection
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
+            }
+            catalog
+                .platform_sources
+                .insert(backup.id.clone(), backup_pin.clone());
+            backup_ids.push(backup.id.clone());
+        }
         let roster = match catalog.agent_models.entry(agent.into()) {
             std::collections::btree_map::Entry::Occupied(roster) => roster.into_mut(),
             std::collections::btree_map::Entry::Vacant(slot) => slot.insert(AgentModels {
@@ -583,8 +646,10 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 revision: 0,
             }),
         };
-        if !roster.entry_ids.contains(&source.id) {
-            roster.entry_ids.push(source.id.clone());
+        for id in std::iter::once(source.id.clone()).chain(backup_ids) {
+            if !roster.entry_ids.contains(&id) {
+                roster.entry_ids.push(id);
+            }
         }
         if initial_standard {
             if previous_revision != 0 || !roster.roles.is_empty() {

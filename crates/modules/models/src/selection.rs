@@ -246,12 +246,9 @@ impl Catalog {
         if !valid_id(&roster.agent_id) || !valid_id(&roster.owner_id) || roster.revision == 0 {
             bail!("Invalid agent model roster");
         }
-        let aliases = roster.aliases.get(entry_id).map_or(&[][..], Vec::as_slice);
+        let order = self.backup_order(roster, entry_id);
         let mut candidates = Vec::new();
-        for (index, id) in std::iter::once(entry_id)
-            .chain(aliases.iter().map(String::as_str))
-            .enumerate()
-        {
+        for (index, id) in order.iter().map(String::as_str).enumerate() {
             let usable = self.usable(roster, role, id);
             let (entry, connection) = match (usable, index) {
                 (Ok(found), _) => found,
@@ -288,6 +285,29 @@ impl Catalog {
             catalog_revision: self.revision,
             backup_policy: None,
         })
+    }
+
+    /// The order a failing call tries models in: the entry, then its catalog backups (each
+    /// followed by its own), then the agent's aliases for it, each followed by its catalog
+    /// backups. A model already listed is skipped, and the list stops at `MAX_CANDIDATES`.
+    fn backup_order(&self, roster: &AgentModels, entry_id: &str) -> Vec<String> {
+        fn add(catalog: &Catalog, id: &str, order: &mut Vec<String>) {
+            if order.len() >= MAX_CANDIDATES || order.iter().any(|seen| seen == id) {
+                return;
+            }
+            order.push(id.to_owned());
+            if let Some(pin) = catalog.platform_sources.get(id) {
+                for backup in &pin.entry.backups {
+                    add(catalog, &crate::account_catalog::platform_id(backup), order);
+                }
+            }
+        }
+        let mut order = Vec::new();
+        add(self, entry_id, &mut order);
+        for alias in roster.aliases.get(entry_id).into_iter().flatten() {
+            add(self, alias, &mut order);
+        }
+        order
     }
 
     /// The roster entry `id` and its connection, when this agent may use them for `role`.
@@ -1058,6 +1078,44 @@ mod tests {
             serde_json::from_value::<SelectionPlan>(saved).unwrap(),
             plan
         );
+    }
+    /// Catalog backups come first, chained and without repeats, then the agent's aliases;
+    /// the list stops at MAX_CANDIDATES.
+    #[test]
+    fn catalog_backups_chain_before_aliases_once_each() {
+        let mut c = catalog_fixture();
+        let pin = |id: &str, backups: &[&str]| crate::account_catalog::PlatformPin {
+            publication_revision: 1,
+            entry: crate::platform_catalog::Entry {
+                id: id.into(),
+                display_name: id.into(),
+                upstream_model: "deepseek-chat".into(),
+                transport: Transport::Deepseek,
+                capabilities: BTreeSet::from(["text".into()]),
+                bridge_client: None,
+                bridge_route: None,
+                compaction: Default::default(),
+                effort: None,
+                backups: backups.iter().map(|b| (*b).to_owned()).collect(),
+            },
+            credential_generation: "g".into(),
+        };
+        c.platform_sources
+            .insert("platform:p".into(), pin("p", &["q"]));
+        c.platform_sources
+            .insert("platform:q".into(), pin("q", &["p", "r"]));
+        c.platform_sources.insert("platform:r".into(), pin("r", &[]));
+        let mut roster = c.agent_models["agent-a"].clone();
+        roster
+            .aliases
+            .insert("platform:p".into(), vec!["a".into(), "platform:r".into()]);
+        assert_eq!(
+            c.backup_order(&roster, "platform:p"),
+            ["platform:p", "platform:q", "platform:r", "a"]
+        );
+        let many: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
+        roster.aliases.insert("platform:p".into(), many);
+        assert_eq!(c.backup_order(&roster, "platform:p").len(), MAX_CANDIDATES);
     }
     #[test]
     fn aliases_follow_the_selected_entry_in_order() {
