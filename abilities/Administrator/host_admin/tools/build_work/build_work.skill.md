@@ -178,7 +178,9 @@ notice act on the next step straight away. A stage that is only slow sends nothi
 Broker chip and the Builds page show it against its normal range. A passed check is a handoff, not a release.
 
 A queued job names its reason: status and progress carry a `queue` block with its
-position, blocker and jobs ahead, plus a one-line `progress_note`. A queue longer than
+position, blocker and jobs ahead, plus a one-line `progress_note`. A new check replaces
+your task's older queued check of the same kind and profile (`superseded_job_ids` in its
+reply), and resubmitting a stale check once within an hour keeps its queue place. A queue longer than
 10 minutes wakes the monitor, so there is no need to poll while waiting.
 
 The finish result carries `stages` (seconds against each stage's p50–p90 and time
