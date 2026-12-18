@@ -163,3 +163,14 @@ test('each model call is one row, counted apart, with its cache share and estima
   assert.equal(limitsText(limits),'5h 11%');
   assert.equal(limitsText(null),'');
 });
+
+test('a usage-limit wait, its resume and an unscheduled wait each read plainly',()=>{
+  const rows=activityRows([
+    {kind:'retry_scheduled',event_id:'e1',run_id:'r1',seq:1,payload:{usage_reset:true,auto_resume:true,wait_seconds:3660}},
+    {kind:'usage_resumed',event_id:'e2',run_id:'r1',seq:2,payload:{revision:3,fold:'seg-1',waited_for_summary:true}},
+    {kind:'usage_reset_unscheduled',event_id:'e3',run_id:'r1',seq:3,payload:{reason:'both waits are used up'}}]);
+  assert.equal(rows[0].label,'Usage limit reached · resuming 60 s after it resets, in 61 min');
+  assert.equal(rows[1].label,'Resumed after the usage limit reset · fresh session');
+  assert.equal(rows[1].text,'history revision 3 · from fold seg-1 · waited for a summary first');
+  assert.equal(rows[2].label,'Usage limit reached · not resuming automatically: both waits are used up');
+});

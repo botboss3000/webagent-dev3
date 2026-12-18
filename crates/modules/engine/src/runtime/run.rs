@@ -5412,7 +5412,10 @@ impl<
                 // folded context instead of restarting again when the fold lands.
                 if run["usage_resume"] == true {
                     run["usage_resume"] = Value::Null;
+                    // The resumed call records its activity row once it knows the revision.
+                    run["usage_resumed"] = json!({"waited":false});
                     if let Some(mut finished) = background_compaction::running(&sid) {
+                        run["usage_resumed"] = json!({"waited":true});
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         drop(_guard);
@@ -5573,6 +5576,20 @@ impl<
                     None
                 };
                 let lineage = lineage.unwrap_or(Value::Null);
+                if run["usage_resumed"].is_object() {
+                    let waited = run["usage_resumed"]["waited"] == true;
+                    run["usage_resumed"] = Value::Null;
+                    super::failure::usage_resumed_activity(
+                        &mut run,
+                        lineage["history_revision"].as_u64().unwrap_or(0)
+                            + lineage["usage_resumes"].as_u64().unwrap_or(0),
+                        lineage["compaction_segments"]
+                            .as_array()
+                            .and_then(|entries| entries.last())
+                            .map_or(Value::Null, |entry| entry["segment_id"].clone()),
+                        waited,
+                    );
+                }
                 let prepared_provider = match crate::provider::CallDraft::new(
                     &selection,
                     projected_input,

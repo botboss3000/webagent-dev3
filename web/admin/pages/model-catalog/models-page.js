@@ -6,6 +6,9 @@ import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from '../../../pages/agent/model/compaction.js';
+import { createSettingRow, createSettingsStore } from '../../../components/config-rows/settings-page.js';
+import { createConfigList } from '../../../components/config-rows/config-rows.js';
+const USAGE_RESUME='chat.model_backup.auto_resume_on_usage_reset';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
 
@@ -175,6 +178,17 @@ export async function mountAppModels(host) {
       onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras),
       rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)});
     markPending();paint();
+    mountUsageResume().catch(error);
+  }
+  // The app-wide switch that lets a bridge run wait out its usage limit, saved like All Settings.
+  async function mountUsageResume() {
+    q('#ac-usage-resume')?.remove();
+    const store=createSettingsStore(request,'app');
+    const setting=(await store.load()).find(s=>s.id===USAGE_RESUME);
+    if(!setting||!live())return;
+    const box=document.createElement('div');box.id='ac-usage-resume';q('#ac-model-host').after(box);
+    createSettingRow(createConfigList(box,{label:'Bridge usage limits'}),setting,
+      {title:'Resume bridge runs 60 s after a usage limit resets',onSave:store.save(setting)});
   }
   // Save publishes the draft; Reset writes the published catalog back as the draft.
   shelf=mountSaveShelf(q('.ac-category-body'),{leavePrompt:'The model catalog has unsaved changes. They stay as a draft. Leave the page?',

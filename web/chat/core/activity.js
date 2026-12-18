@@ -152,7 +152,8 @@ export function activityRows(events) {
         first_model_again:'trying the first model again'}[p.reason]||'';
       // An offline bridge client has its own story and its own attempt counter; a spent
       // auto-resume says what went wrong instead of only "retries used up".
-      const label=(p.offline?'No client for this model · waiting for a paired client to return · attempt '+p.attempt+' of '+p.of+' · retrying in '+wait
+      const label=(p.usage_reset?'Usage limit reached · resuming 60 s after it resets, in '+wait
+        :p.offline?'No client for this model · waiting for a paired client to return · attempt '+p.attempt+' of '+p.of+' · retrying in '+wait
         :p.auto_resume?'Retries used up'+(reason?' ('+reason+')':'')+' · resuming automatically in '+wait
         :p.backup&&p.to_model?'Switched from '+(p.from_model||'the model')+' to '+p.to_model+(reason?' ('+reason+')':'')+(p.wait_seconds?' · in '+wait:'')
         :p.backup?'Switching to the next model in '+wait
@@ -163,6 +164,15 @@ export function activityRows(events) {
         .filter(Boolean).join(' · ');
       rows.push({id:event.event_id,category:'retries',retry:true,autoResume:!!p.auto_resume,offline:!!p.offline,label,
         text:[meta,p.error].filter(Boolean).join('\n\n'),events:[event]});
+    } else if (kind === 'usage_resumed') {
+      // A run resumed after a usage-limit wait: the revision sent tells the bridge to start fresh.
+      const text=['history revision '+(p.revision??0),p.fold?'from fold '+p.fold:'',
+        p.waited_for_summary?'waited for a summary first':''].filter(Boolean).join(' · ');
+      rows.push({id:event.event_id,category:'retries',retry:true,label:'Resumed after the usage limit reset · fresh session',text,events:[event]});
+    } else if (kind === 'usage_reset_unscheduled') {
+      // Auto-resume was on, but this usage limit could not be waited out.
+      rows.push({id:event.event_id,category:'retries',retry:true,
+        label:'Usage limit reached · not resuming automatically: '+(p.reason||'no reason given'),events:[event]});
     } else if (kind === 'model_unreachable') {
       // Administrators only (run logs): the model, provider and recovery behind the chat's
       // plain "The model is unreachable" notice.

@@ -178,6 +178,20 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         && action == NextAction::Terminal
         && usage_resets < USAGE_RESET_ATTEMPTS
         && usage_wait.is_some();
+    // Allowed but not possible: say why the run stops instead of waiting for the reset.
+    if kind == FailureKind::QuotaExhausted
+        && policy.auto_resume_on_usage_reset
+        && action == NextAction::Terminal
+        && !usage_reset
+    {
+        let reason = usage_reset_refusal(
+            state.response_started,
+            state.uncertain_tool_effect,
+            usage_resets,
+            failure.and_then(|e| e.resets_at),
+        );
+        retry_activity(run, json!({"type":"usage_reset_unscheduled","reason":reason}));
+    }
     if usage_reset {
         state.retries = 0;
         run["attempt"] = json!(0);
@@ -591,6 +605,35 @@ fn move_to(run: &mut Value, plan: &SelectionPlan, index: usize, reason: &str) {
             "from_model":from,"to_model":to.upstream_model,"reason":reason}),
     );
 }
+/// Why a usage-limit wait the app allows could not be scheduled, in the order the checks apply.
+fn usage_reset_refusal(
+    started: bool,
+    uncertain: bool,
+    waits: u64,
+    resets_at: Option<u64>,
+) -> &'static str {
+    if started {
+        "a reply had already started"
+    } else if uncertain {
+        "a tool's effect is uncertain"
+    } else if waits >= USAGE_RESET_ATTEMPTS {
+        "both waits are used up"
+    } else if resets_at.is_none() {
+        "the provider reported no reset time"
+    } else {
+        "the reset is more than 8 days away"
+    }
+}
+
+/// Record that a run resumed after a usage-limit wait: the bridge history revision it sent,
+/// the fold it started from and whether it waited for a summary first.
+pub(crate) fn usage_resumed_activity(run: &mut Value, revision: u64, fold: Value, waited: bool) {
+    retry_activity(
+        run,
+        json!({"type":"usage_resumed","revision":revision,"fold":fold,"waited_for_summary":waited}),
+    );
+}
+
 /// Record an activity-only row for a scheduled retry; context assembly skips `retry:` steps.
 fn retry_activity(run: &mut Value, item: Value) {
     let count = run["retry_rows"].as_u64().unwrap_or(0) + 1;
@@ -1061,6 +1104,10 @@ mod tests {
         let mut off = quota_run(false);
         model_failure(&mut off, &error).unwrap();
         assert_eq!(off["status"], "failed");
+        // Off: no reason row, since nothing was allowed to wait.
+        assert!(off["_activity_items"].as_array().is_none_or(|items| items
+            .iter()
+            .all(|entry| entry["item"]["type"] != "usage_reset_unscheduled")));
         // A reset further away than the longest wait, or none reported, is not waited for.
         let far = webagent_models::transport::quota_failure_until(
             "Bridge provider usage limit reached: limit",
@@ -1078,5 +1125,30 @@ mod tests {
         let mut run = quota_run(true);
         model_failure(&mut run, &unknown).unwrap();
         assert_eq!(run["status"], "failed");
+        let reasons: Vec<_> = run["_activity_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["item"]["type"] == "usage_reset_unscheduled")
+            .map(|entry| entry["item"]["reason"].clone())
+            .collect();
+        assert_eq!(reasons, vec![json!("the provider reported no reset time")]);
+    }
+
+    /// A usage-limit wait that cannot be scheduled names the first check that stopped it.
+    #[test]
+    fn an_unscheduled_usage_wait_names_its_reason() {
+        assert_eq!(usage_reset_refusal(true, true, 2, None), "a reply had already started");
+        assert_eq!(usage_reset_refusal(false, true, 0, Some(1)), "a tool's effect is uncertain");
+        assert_eq!(usage_reset_refusal(false, false, 2, Some(1)), "both waits are used up");
+        assert_eq!(usage_reset_refusal(false, false, 0, None), "the provider reported no reset time");
+        assert_eq!(usage_reset_refusal(false, false, 0, Some(1)), "the reset is more than 8 days away");
+        let mut run = json!({});
+        usage_resumed_activity(&mut run, 3, json!("seg-1"), true);
+        let item = &run["_activity_items"][0]["item"];
+        assert_eq!(item["type"], "usage_resumed");
+        assert_eq!(item["revision"], 3);
+        assert_eq!(item["fold"], "seg-1");
+        assert_eq!(item["waited_for_summary"], true);
     }
 }
