@@ -301,11 +301,17 @@ pub trait MainGuidance<S>: Clone + Send + Sync + 'static {
         rid: &'a str,
         count: usize,
     ) -> impl Future<Output = Result<Vec<(String, String)>>> + Send + 'a;
+    /// Report a broker steward event `kind` for session `sid` with `detail`; fire and forget,
+    /// so it never fails or delays the run. The default reports nothing.
+    fn steward_event(&self, _store: &S, _sid: &str, _kind: &str, _detail: Value) {}
 }
 
 pub trait ModelDiagnostics<S>: Clone + Send + Sync + 'static {
     fn provider_enabled(&self, store: &S) -> bool;
     fn failure(&self, store: &S, evidence: &Value, error: &anyhow::Error, action: &str);
+    /// Run `run` stopped for good on provider error `error`; fire and forget. The default
+    /// reports nothing.
+    fn provider_stop(&self, _store: &S, _run: &Value, _error: &anyhow::Error) {}
 }
 
 /// Access remains the owner of fresh installation/account/agent authority.

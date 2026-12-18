@@ -213,6 +213,25 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
             Ok(())
         }
     }
+    fn steward_event(&self, store: &Store, sid: &str, kind: &str, source: Value) {
+        // A build without the administrator feature has no broker steward.
+        #[cfg(not(feature = "administrator"))]
+        let _ = (store, sid, kind, source);
+        #[cfg(feature = "administrator")]
+        {
+            use webagent_administration::steward;
+            // Only the bounded fields leave: never the pending call's arguments.
+            let detail = match kind {
+                "approval_opened" => steward::approval_opened(&source),
+                "turn_needs_input" => {
+                    steward::turn_needs_input(source["run_id"].as_str().unwrap_or_default())
+                }
+                _ => return,
+            };
+            let user = store.current_user_id();
+            tools::administrator::steward_event(&self.host.build_socket, user, sid, kind, detail);
+        }
+    }
 }
 
 impl webagent_engine::runtime::ports::ModelDiagnostics<Store> for NativePolicy {
@@ -221,6 +240,20 @@ impl webagent_engine::runtime::ports::ModelDiagnostics<Store> for NativePolicy {
     }
     fn failure(&self, store: &Store, evidence: &Value, error: &anyhow::Error, action: &str) {
         crate::diagnostics::failure(store, evidence, error, action)
+    }
+    fn provider_stop(&self, store: &Store, run: &Value, error: &anyhow::Error) {
+        // A build without the administrator feature has no broker steward.
+        #[cfg(not(feature = "administrator"))]
+        let _ = (store, run, error);
+        #[cfg(feature = "administrator")]
+        {
+            use webagent_administration::steward;
+            let detail = steward::provider_error_stop(run, &format!("{error:#}"));
+            let sid = run["session_id"].as_str().unwrap_or_default();
+            let user = store.current_user_id();
+            let socket = &self.host.build_socket;
+            tools::administrator::steward_event(socket, user, sid, "provider_error_stop", detail);
+        }
     }
 }
 

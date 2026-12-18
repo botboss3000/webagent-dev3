@@ -479,6 +479,8 @@ mod definition_tests {
     /// "broker passthrough" tools go to the build broker the same way.
     const UNREGISTERED: &[&str] = &[
         "agent_review",
+        "broker_events",    // Broker passthrough.
+        "broker_incidents", // Broker passthrough.
         "browser_extension_action",
         "browser_extension_status",
         "browser_input",
@@ -520,6 +522,7 @@ mod definition_tests {
         "source_patch",  // Broker passthrough.
         "source_review", // Broker passthrough.
         "start_tunnel",
+        "steward_action", // Broker passthrough.
         "terminal_close",
         "terminal_list",
         "terminal_open",

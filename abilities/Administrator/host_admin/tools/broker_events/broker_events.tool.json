@@ -1,0 +1,68 @@
+{
+  "name": "broker_events",
+  "description": "Read the broker's event log across all sessions (administrators only).",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "since": {
+        "type": "number",
+        "minimum": 0
+      },
+      "kind": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "task_id": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "job_id": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "session_id": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "since": "since is a unix time in seconds; only events at or after it are returned.",
+      "kind": "kind filters to one event kind, for example steward_action, approval_opened or job_failed.",
+      "task_id": "task_id filters to one broker task (label or 64-hex id).",
+      "job_id": "job_id filters to one Broker Job ID.",
+      "session_id": "session_id filters to one chat session.",
+      "limit": "limit is 1 to 200 events per page (default 50).",
+      "offset": "offset pages the result; send the reply's next_offset while has_more is true."
+    }
+  },
+  "match": {
+    "examples": [
+      "what happened in the broker today",
+      "show broker events for this task"
+    ],
+    "keywords": [
+      "broker events",
+      "steward",
+      "event log"
+    ]
+  }
+}

@@ -180,6 +180,10 @@ pub async fn execute(
                 _ => broker_call(host, sid, run_id, name, &request, cancel).await,
             }
         }
+        // Steward reads and records: the broker grants them only to an administrator.
+        "broker_events" | "broker_incidents" | "steward_action" => {
+            broker_call(host, sid, run_id, name, args, cancel).await
+        }
         "performance_work" => performance(host, sid, run_id, args, cancel).await,
         "repository_access" => repository_access(host, sid, args, cancel).await,
         "git_tool" | "resolve_conflict" | "commit_and_push" => {

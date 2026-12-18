@@ -1,0 +1,69 @@
+{
+  "name": "broker_incidents",
+  "description": "Read the broker steward's incidents and their summary (administrators only).",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "all"
+        ]
+      },
+      "since": {
+        "type": "number",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "rule": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "task_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "state": "state is open (default), closed or all.",
+      "since": "since is a unix time in seconds; only incidents updated at or after it are returned.",
+      "limit": "limit is 1 to 100 incidents per page.",
+      "offset": "offset pages the incident list.",
+      "rule": "rule keeps only incidents of one detector rule, for example wait_other or queued_idle.",
+      "task_id": "task_id keeps only incidents of one task, by its Broker ID label."
+    }
+  },
+  "match": {
+    "examples": [
+      "are there open broker incidents",
+      "what is stuck in the broker"
+    ],
+    "keywords": [
+      "incidents",
+      "steward",
+      "stuck build"
+    ]
+  }
+}

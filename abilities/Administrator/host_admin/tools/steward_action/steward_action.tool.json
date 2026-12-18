@@ -1,0 +1,66 @@
+{
+  "name": "steward_action",
+  "description": "Act on a broker steward incident: note a task's owner, resubmit a dropped check, unstick an idle queue, link a fix task, or record a decision (administrators only).",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "incident_id": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "note_owner",
+          "record",
+          "resubmit_check",
+          "kick_queue",
+          "link_fix"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "target_task_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    },
+    "required": [
+      "incident_id",
+      "action",
+      "reason"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "incident_id": "incident_id is an incident's id number from broker_incidents.",
+      "action": "action is note_owner, record, resubmit_check (open check_dropped incident), kick_queue (open queued_idle incident) or link_fix (needs target_task_id).",
+      "reason": "reason is 1 to 500 characters: the note text, or what you decided and why. Never credentials.",
+      "target_task_id": "target_task_id is a Broker ID label: the task whose owner gets the note (defaults to the incident's task), or the fix task for link_fix."
+    }
+  },
+  "match": {
+    "examples": [
+      "tell the owner of the stuck task",
+      "record the steward decision on this incident",
+      "resubmit the check the broker restart dropped",
+      "link the fix task to this incident"
+    ],
+    "keywords": [
+      "steward",
+      "incident",
+      "note owner"
+    ]
+  }
+}

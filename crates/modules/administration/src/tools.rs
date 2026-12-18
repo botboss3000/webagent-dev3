@@ -4,7 +4,7 @@
 //! Tools no ability owns a folder for live under `Administrator/native_tools/`.
 
 /// Every Administrator native tool.
-pub const TOOLS: [&str; 26] = [
+pub const TOOLS: [&str; 29] = [
     "git_tool",
     "resolve_conflict",
     "commit_and_push",
@@ -31,7 +31,14 @@ pub const TOOLS: [&str; 26] = [
     "build_work",
     "performance_work",
     "host_admin",
+    "broker_events",
+    "broker_incidents",
+    "steward_action",
 ];
+
+/// Broker steward tools: each call goes to the broker request of the same name, which
+/// grants it only to an administrator caller.
+pub const STEWARD_TOOLS: [&str; 3] = ["broker_events", "broker_incidents", "steward_action"];
 
 /// Codebase Admin package tools whose live-checkout fallback this module also routes.
 pub const CHECKOUT_TOOLS: [&str; 6] = [
@@ -126,5 +133,15 @@ mod tests {
         assert_eq!(authority_name("build_work", Some("check")), "build_work");
         assert!(renews("build_work", Some("check")) && renews("build_work", Some("finish")));
         assert!(!renews("build_work", Some("status")) && !renews("file_read", None));
+    }
+
+    #[test]
+    fn steward_tools_are_owned_and_get_no_special_authority() {
+        for name in STEWARD_TOOLS {
+            assert!(supported(name) && owns(name) && plugin(name).is_none());
+            // No deploy authority and no lease renewal: the broker checks the caller's role.
+            assert_eq!(authority_name(name, Some("finish")), name);
+            assert!(!renews(name, Some("finish")) && !renews(name, None));
+        }
     }
 }

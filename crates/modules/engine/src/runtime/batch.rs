@@ -852,7 +852,8 @@ impl<
             {
                 current["pending"] = item["pending"].clone();
                 current["pending"]["state"] = json!("waiting");
-                if current["pending"]["waiting_since"].is_null() {
+                let opened = current["pending"]["waiting_since"].is_null();
+                if opened {
                     current["pending"]["waiting_since"] = json!(crate::now());
                 }
                 current["status"] = json!("waiting_approval");
@@ -861,6 +862,12 @@ impl<
                 app.store
                     .save_run(&mut current, "approval_required", &payload)
                     .await?;
+                if opened {
+                    let sid = current["session_id"].as_str().unwrap_or_default();
+                    let store = app.store.records();
+                    app.native
+                        .steward_event(store, sid, "approval_opened", payload);
+                }
             }
             return Ok(());
         }
@@ -872,7 +879,8 @@ impl<
         {
             run["pending"] = item["pending"].clone();
             run["pending"]["state"] = json!("waiting");
-            if run["pending"]["waiting_since"].is_null() {
+            let opened = run["pending"]["waiting_since"].is_null();
+            if opened {
                 run["pending"]["waiting_since"] = json!(crate::now());
             }
             run["status"] = json!("waiting_approval");
@@ -881,6 +889,12 @@ impl<
             app.store
                 .save_run(&mut run, "approval_required", &payload)
                 .await?;
+            if opened {
+                let sid = run["session_id"].as_str().unwrap_or_default();
+                let store = app.store.records();
+                app.native
+                    .steward_event(store, sid, "approval_opened", payload);
+            }
             return Ok(());
         }
         if run["batch"]

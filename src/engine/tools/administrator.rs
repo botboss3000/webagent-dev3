@@ -13,6 +13,38 @@ use tokio_util::sync::CancellationToken;
 use webagent_administration_host::{AdministrationHost, Pending, SessionAccess};
 use webagent_configuration::digest;
 
+/// Report a broker steward event in the background: errors are ignored and nothing waits.
+pub(crate) fn steward_event(
+    socket: &std::path::Path,
+    user: &str,
+    sid: &str,
+    kind: &str,
+    detail: Value,
+) {
+    use webagent_administration::steward;
+    let Some(request) = steward::request(kind, detail) else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let fingerprint = json!(digest(&json!(["steward_event", user, sid])));
+    let identity = webagent_administration_host::trusted(user, sid, &fingerprint, false);
+    let (socket, sid) = (socket.to_path_buf(), sid.to_owned());
+    runtime.spawn(async move {
+        let call = tools::execute_host_trusted(
+            "steward_event",
+            &request,
+            &sid,
+            &socket,
+            Some(identity),
+            CancellationToken::new(),
+        );
+        let wait = std::time::Duration::from_secs(steward::TIMEOUT_SECONDS);
+        let _ = tokio::time::timeout(wait, call).await;
+    });
+}
+
 /// Whether `name` is an Administrator native tool.
 pub(crate) fn supported_schema_name(name: &str) -> bool {
     webagent_administration::tools::supported(name)

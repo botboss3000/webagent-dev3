@@ -7,6 +7,9 @@ use anyhow::{bail, Result};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+/// No broker steward in this build: events are dropped.
+pub(crate) fn steward_event(_: &std::path::Path, _: &str, _: &str, _: &str, _: Value) {}
+
 /// Whether `name` is an Administrator native tool: never in this build.
 pub(crate) fn supported_schema_name(_: &str) -> bool {
     false

@@ -794,22 +794,25 @@ pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
     } else {
         None
     };
+    let before = cursor(run).as_u64().unwrap_or(0);
     match role {
         Some(role) => role_model_failure(run, role, error)?,
         None => model_failure(run, error)?,
     }
+    let action = if cursor(run).as_u64().unwrap_or(0) > before {
+        "backup"
+    } else if run["status"] == "queued" {
+        "retry"
+    } else if run["provider_recovery"]["safe_to_resume"] == true {
+        "resume_required"
+    } else {
+        "terminal"
+    };
     if let Some(evidence) = evidence {
-        let next = cursor(run).as_u64();
-        let action = if next.unwrap_or(0) > evidence["candidate_index"].as_u64().unwrap_or(0) {
-            "backup"
-        } else if run["status"] == "queued" {
-            "retry"
-        } else if run["provider_recovery"]["safe_to_resume"] == true {
-            "resume_required"
-        } else {
-            "terminal"
-        };
         observer.failure(store, &evidence, error, action);
+    }
+    if action == "terminal" {
+        observer.provider_stop(store, run, error);
     }
     Ok(())
 }

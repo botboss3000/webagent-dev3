@@ -725,7 +725,13 @@ impl App {
 /// Tools whose arguments the build broker (`build-service/`, released through the broker's own
 /// lane) reads and validates itself: an asset-only release cannot be checked against that code,
 /// and the broker refuses an action or argument it does not know with a precise error.
-const BROKER_SERVED_TOOLS: [&str; 2] = ["build_work", "performance_work"];
+const BROKER_SERVED_TOOLS: [&str; 5] = [
+    "build_work",
+    "performance_work",
+    "broker_events",
+    "broker_incidents",
+    "steward_action",
+];
 
 /// Why the abilities folder `abilities` cannot replace the live ones: the catalog does not
 /// load, an Administrator tool folder is invalid, a tool folder is skipped, or a tool schema
@@ -1458,6 +1464,7 @@ struct EngineHostState {
     pub(crate) secure: bool,
     pub(crate) chat_preferences_path: PathBuf,
     pub(crate) message_api_token_hash: Option<[u8; 32]>,
+    pub(crate) build_socket: PathBuf,
 }
 impl EngineHostState {
     pub(crate) fn new(app: &App) -> Self {
@@ -1466,6 +1473,7 @@ impl EngineHostState {
             secure: app.secure,
             chat_preferences_path: app.chat_preferences_path.clone(),
             message_api_token_hash: app.message_api_token_hash,
+            build_socket: app.build_socket.clone(),
         }
     }
 }

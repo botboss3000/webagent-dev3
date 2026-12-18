@@ -962,9 +962,35 @@ async fn approval(
             if let Err(error) = guard_access(&scoped, true, false) {
                 return error.into_response();
             }
-            return crate::approval(State(scoped), Path(id), Json(body))
+            // The broker steward hears about decisions only in administrator builds.
+            #[cfg(feature = "administrator")]
+            let socket = scoped.build_socket.clone();
+            #[cfg(feature = "administrator")]
+            let decision = webagent_administration::steward::decision(&body).to_owned();
+            let response = crate::approval(State(scoped), Path(id), Json(body))
                 .await
                 .into_response();
+            #[cfg(feature = "administrator")]
+            if response.status().is_success() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                let detail = webagent_administration::steward::approval_decided(
+                    &run["pending"],
+                    &decision,
+                    &actor,
+                    now,
+                );
+                let sid = run["session_id"].as_str().unwrap_or_default();
+                crate::tools::administrator::steward_event(
+                    &socket,
+                    &actor,
+                    sid,
+                    "approval_decided",
+                    detail,
+                );
+            }
+            return response;
         }
     }
     crate::ApiError(

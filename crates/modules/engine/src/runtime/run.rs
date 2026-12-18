@@ -1513,6 +1513,12 @@ impl<
                     .any(|task| !super::background::finished(task));
             let failures = run["task_failures"].as_u64().unwrap_or(0);
             if closing_holds(&flag, running, failures) {
+                if flag == "needs_input" {
+                    let source = json!({"run_id":run["id"]});
+                    let store = app.store.records();
+                    app.native
+                        .steward_event(store, sid, "turn_needs_input", source);
+                }
                 return Ok(false);
             }
         }
@@ -2722,9 +2728,20 @@ impl<
             }
             let mut payload = run["pending"].clone();
             payload["run_id"] = json!(id);
+            let opened = run["pending"]["state"] == "waiting"
+                && run["pending"]["steward_reported"].is_null();
+            if opened {
+                run["pending"]["steward_reported"] = json!(true);
+            }
             app.store
                 .save_run_observed(&mut run, "approval_required", &payload)
                 .await?;
+            if opened {
+                let sid = run["session_id"].as_str().unwrap_or_default();
+                let store = app.store.records();
+                app.native
+                    .steward_event(store, sid, "approval_opened", payload);
+            }
             return Ok(std::ops::ControlFlow::Break(()));
         }
         if run["pending"]["digest"] != digest(&args) {
