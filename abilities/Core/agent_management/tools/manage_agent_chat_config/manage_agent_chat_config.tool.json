@@ -3,9 +3,9 @@
   "description": "Read, merge-patch or reset an agent's chat preferences (new-session mode, attachment limits) or web chat appearance overlay.",
   "effect": "write",
   "default_policy": {
-    "operator": "allow",
-    "member": "allow",
-    "visitor": "require_approval"
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

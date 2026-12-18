@@ -2,6 +2,7 @@
   "name": "cf_d1_write",
   "description": "Create a D1 database or run one SQL statement that changes it.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

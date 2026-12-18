@@ -3,10 +3,15 @@
   "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects",
   "strict": false,
   "effect": "write",
+  "critical": true,
+  "guard": {
+    "check": "The user asked to call this tool on this MCP connection",
+    "show": ["connection_id", "tool"]
+  },
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",
-    "visitor": "require_approval"
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

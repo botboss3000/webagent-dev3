@@ -2,6 +2,7 @@
   "name": "cf_pages_write",
   "description": "Create a Pages project, or add a domain, environment variable or secret to it.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

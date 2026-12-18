@@ -2,6 +2,7 @@
   "name": "gl_mr_write",
   "description": "Comment on a GitLab merge request or approve it.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

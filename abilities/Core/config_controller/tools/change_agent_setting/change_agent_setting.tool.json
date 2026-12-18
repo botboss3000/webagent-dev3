@@ -7,8 +7,8 @@
     "hint": "call find_setting again: its current value shows whether the earlier change was saved, and a repeat with the old revision is refused"
   },
   "default_policy": {
-    "operator": "allow",
-    "member": "allow",
+    "operator": "require_approval",
+    "member": "require_approval",
     "visitor": "off"
   },
   "parameters": {

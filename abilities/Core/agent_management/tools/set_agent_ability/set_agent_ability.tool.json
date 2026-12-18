@@ -2,6 +2,7 @@
   "name": "set_agent_ability",
   "description": "Set availability for one installed ability without granting new authority. Request: visibility and expected_revision.",
   "effect": "write",
+  "role_access": ["operator", "member"],
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

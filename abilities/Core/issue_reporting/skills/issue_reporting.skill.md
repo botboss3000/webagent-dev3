@@ -30,6 +30,8 @@ Do not file what you can still correct in this call, and do not report the same 
 - `comment` (`entry`, `body`) appends; comments are never edited.
 
 Write what you actually saw, in words a later reader would search for.
+Never include customer or user conversation content or personal data (names, contact
+details, account or order details) in an issue: the tracker is shared across accounts.
 
 Administrators: `issue_read` and `issue_manage` carry their own tool skills with the
 audit workflow (relations, verification, resolving); load them with `load_skill` by tool

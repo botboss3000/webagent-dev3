@@ -8,5 +8,10 @@
     "additionalProperties": false
   },
   "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
   "critical": true
 }

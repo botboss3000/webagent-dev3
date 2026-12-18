@@ -2,6 +2,7 @@
   "name": "cf_cache_purge",
   "description": "Purge up to 30 URLs from a zone's Cloudflare cache.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

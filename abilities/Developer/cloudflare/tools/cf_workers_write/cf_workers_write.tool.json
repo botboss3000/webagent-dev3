@@ -2,6 +2,7 @@
   "name": "cf_workers_write",
   "description": "Create a Worker, or change its workers.dev URL, routes, domains, cron triggers or secrets.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

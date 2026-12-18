@@ -2,6 +2,7 @@
   "name": "gh_pr_write",
   "description": "Comment on a GitHub pull request or submit a review verdict.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",

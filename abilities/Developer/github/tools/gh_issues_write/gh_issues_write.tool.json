@@ -2,6 +2,7 @@
   "name": "gh_issues_write",
   "description": "Create a GitHub issue, comment on one, or close it.",
   "effect": "write",
+  "critical": true,
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",
