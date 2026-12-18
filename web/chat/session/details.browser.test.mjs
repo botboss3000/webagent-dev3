@@ -36,10 +36,12 @@ try {
   const result = await page.evaluate(async () => {
     const { mountDetails } = await import('/web/chat/session/details.js');
     const family = [{ id: 'main', agent_id: 'a1', title: 'Main' }];
-    const request = async (url) => (url.endsWith('/tree') ? { sessions: family.slice() } : {});
+    const launches = [];
+    const request = async (url) => (url.endsWith('/tree') ? { sessions: family.slice() } : url.endsWith('/audit-launches') ? { launches: launches.slice() } : {});
+    const opened = [];
     const details = mountDetails({
       sessionId: 'main', agentId: 'a1', request, note: () => {}, sendText: () => {},
-      openSession: async () => {}, canEdit: () => false, canControl: () => false,
+      openSession: async (id) => { opened.push(id); }, canEdit: () => false, canControl: () => false,
     });
     const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
     const subagents = details.sections.find((section) => section.id === 'subagents');
@@ -49,11 +51,23 @@ try {
     family.push({ id: 'child', agent_id: 'a1', title: 'Spawn', parent_session_id: 'main' });
     details.published({ role: 'assistant', id: 'm1' });
     await settle();
-    return { before, after: subagents.has(), summary: subagents.summary() };
+    const after = subagents.has();
+    const summary = subagents.summary();
+    // A build audit chat joins the list; one tap on a row switches to it.
+    launches.push({ role: 'prebuild', status: 'launched', verdict: 'pass', session_id: 'audit1' });
+    await subagents.panel();
+    const rows = [...subagents.host.querySelectorAll('.session-switch-row')].map((row) => row.textContent);
+    subagents.host.querySelector('[data-session-id="audit1"]').click();
+    subagents.host.querySelector('[data-session-id="main"]').click();
+    return { before, after, summary, title: subagents.title, rows, summary2: subagents.summary(), opened };
   });
   assert.equal(result.before, false, 'no Sub-agents row before any sub-agent');
   assert.equal(result.after, true, 'Sub-agents row appears after a reply, without a reload');
   assert.equal(result.summary, '1');
+  assert.equal(result.title, 'Sessions');
+  assert.deepEqual(result.rows, ['Main session · Main', 'Sub-agent 1 · Spawn', 'Pre-build audit · passed']);
+  assert.equal(result.summary2, '2', 'audit chats count toward the row');
+  assert.deepEqual(result.opened, ['audit1'], 'one tap switches; the open session does nothing');
   console.log('details sub-agents refresh: ok');
 } finally {
   await browser?.close();
