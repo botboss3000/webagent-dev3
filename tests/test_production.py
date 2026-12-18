@@ -58,6 +58,7 @@ FILES = {
     "Cargo.toml": CARGO, "Cargo.lock": LOCK, "src/main.rs": b"fn main() {}\n",
     "abilities/Core/base/base.json": b"{}", "abilities/Administrator/host_admin/host_admin.json": b"{}",
     "abilities/Administrator/codebase_admin/codebase_admin.json": b"{}",
+    "abilities/Administrator/broker_steward/tools/steward_action/steward_action.tool.json": b"{}",
     "ui/main-panel/Administrator/builds/builds-page.js": b"",
     "ui/main-panel/Administrator/host-admin/host-admin-page.js": b"",
     "web/admin/pages/builds/builds.js": b"", "web/admin/pages/host-admin/page.js": b"",

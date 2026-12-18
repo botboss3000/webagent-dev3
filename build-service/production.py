@@ -79,8 +79,10 @@ COLLECT
 """
 # Development-only parts inside allowed folders. The Builds and Host Admin pages moved to
 # web/admin/pages/ (2026-11-27); ui/main-panel/Administrator/ keeps their stubs. The App page and
-# the notifications alerts were shipped before and still are.
-EXCLUDE = ("abilities/Administrator/host_admin", "ui/main-panel/Administrator/builds",
+# the notifications alerts were shipped before and still are. The Broker Steward ability and its
+# steward tools serve only the development build broker, like Host Admin.
+EXCLUDE = ("abilities/Administrator/host_admin", "abilities/Administrator/broker_steward",
+           "ui/main-panel/Administrator/builds",
            "ui/main-panel/Administrator/host-admin", "web/admin/pages/builds",
            "web/admin/pages/host-admin")
 FIRST = "0.1.0"
