@@ -233,6 +233,12 @@ lines you edit, a board note names those files at once: send the corrected edit,
 if it is queued again call `wait` again. Do not abandon and begin a new task because
 the base moved, and never abandon another session's task to get ahead of it.
 
+Whenever you tell the user about another session's task (a blocker, a claim holder,
+an unreleased change, a conflict), name its owning session and link it as
+`[<session name>](/app?session_id=<id>)`. `reservations` gives the session name; when
+it lacks the ID, find it with `search_sessions` on the task label. Operator tasks
+(no WebAgent chat) get the name only.
+
 ## Blocker board
 
 Every broker task has a board of short notes any session can read and post to. Use it
