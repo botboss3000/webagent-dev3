@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Browser Control friction found while checking the app.
+---
+
 # Browser Control friction
 
 Found 2026-12-06 in session "First User Bubble Positioning" while verifying the

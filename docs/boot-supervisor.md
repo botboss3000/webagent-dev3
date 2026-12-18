@@ -22,7 +22,7 @@ No linked fallback occurs in live mode. Compatible updates use registered engine
 publication after actual host adoption; shared contracts/host changes are coordinated.
 
 The fixed webagent-boot-host launcher is a host authority executable, not a
-replaceable implementation. It reuses src/engine_sandbox.rs to install Landlock,
+replaceable implementation. It reuses src/engine/sandbox.rs to install Landlock,
 seccomp, descriptor and memory limits before implementation exec. The daemon
 drops UID/groups, clears the environment and verifies the launcher's protected
 receipt. A whole process-group drain retires both launcher and service. The

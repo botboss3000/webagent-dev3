@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Build warnings cleanup.
+---
+
 # Build warnings cleanup
 
 **Status:** done (A 056fc10, B b398040, C bb7b43c) · **Category:** code quality

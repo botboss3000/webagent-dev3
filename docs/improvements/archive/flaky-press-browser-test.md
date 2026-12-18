@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Flaky press.browser.test.mjs.
+---
+
 # Flaky `press.browser.test.mjs`
 
 **Status:** done (press-test-timing) · **Category:** tests

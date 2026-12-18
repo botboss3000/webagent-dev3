@@ -2,11 +2,12 @@
 
 ## Usage
 
-- Start a sub agent: a child session shown as a tab in this conversation.
+- Start a sub agent: a child session listed in this conversation's Chat options Sessions row.
 - It runs the task in text with this agent or agent_id, and you get a notice with its final reply when it finishes.
 - End your turn after starting it; do not poll.
 
-Starts a sub agent in a child session that shows as a tab in this conversation.
+Starts a sub agent in a child session that this conversation's Chat options Sessions row lists
+(it is left out of the user's session list).
 Give it a complete, specific task in `text`; it does not see this conversation.
 `agent_id` picks another saved agent; without it the child uses this agent.
 

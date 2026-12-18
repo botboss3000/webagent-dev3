@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Ask mode should attempt edits and rely on approval prompts.
+---
+
 # Ask mode should attempt edits and rely on approval prompts
 
 ## Status

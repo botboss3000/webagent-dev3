@@ -150,11 +150,9 @@ on every request, and signed-in pages pick up `enabled` within five seconds.
 
 | Piece | Location |
 | --- | --- |
-| Menu item and form markup | `ui/index.html`, inside `#user-dropdown-menu` |
-| Form behaviour | `ui/shell/feedback/feedback.js` (`mountFeedback`) |
-| Styles | `ui/shell/feedback/feedback.css` |
-| Wiring | `ui/shell/app.js`: mounts the form, calls `setEnabled` from the UI configuration at boot and on its five-second refresh, and calls `reset` when the account menu closes |
-| Start-up preload | `ui/index.html` must list `/ui/shell/feedback/feedback.js` in its modulepreload block; `ui/module-preload.test.cjs` enforces this |
+| Menu item, form markup and behaviour | `web/shell/account-panel.js` (`feedbackForm`), in the sidebar's account panel |
+| Styles | `web/shell/shell.css` (`.account-feedback*`) |
+| Wiring | `web/shell/account-panel.js` `refresh`: each time the panel opens it reads `GET /api/v3/auth/ui-config` and shows **Send feedback** only when `app_ui.feedback.enabled` is true (no polling) |
 
 - **Menu item:** **Send feedback**, placed above **Shut off execution**. It is hidden until
   the UI configuration reports `enabled: true`.
@@ -237,7 +235,6 @@ on every request, and signed-in pages pick up `enabled` within five seconds.
 | `limiter_forgets_idle_accounts_and_stays_bounded` | same | Stale and empty entries dropped, the map stays capped, the longest-idle account goes first |
 | `only_registered_app_accounts_pass_and_refusals_charge_nothing` | `crates/modules/webapp/host/feedback.rs` | 403 when switched off, for the guest role and with no identity; 400 for an invalid report; none of these charged; 429 once over the limit; the payload has no account |
 | `installation_id_is_created_once_and_shared_by_concurrent_first_uses` | same | Two simultaneous first uses agree on one ID, which is reused |
-| `index.html preloads exactly the modules app.js imports at start-up` | `ui/module-preload.test.cjs` | The new module is preloaded |
 
 Not covered by automated tests:
 - The handler's mapping of relay answers (429, other errors, unreachable) to its own

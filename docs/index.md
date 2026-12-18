@@ -10,7 +10,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [V3 ability migration inventory](ability-migration.md) | v2→v3 ability migration inventory | inventory |
-| [V3 Administrator coding contracts](administrator-coding.md) | Coding contracts for the seven Administrator abilities in this development slice | living |
 | [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
 | [Broker steward](broker-steward.md) | Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward card, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards. | wip |
@@ -25,8 +24,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Controlled V3 builds and source ownership](controlled-build-scheduler.md) | Build scheduler actions and policy | runbook |
 | [Desktop and Android app](desktop-app.md) | Desktop app packaging and bridges | spec |
 | [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design |
-| [Native Diagnostics package](diagnostics-package.md) | Diagnostics native package model | product |
-| [V3 diagnostics parity with V2](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap |
 | [Single-call first-message API](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract |
 | [Drop-in abilities and live publication](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract |
 | [Engine modularization plan and ledger](engine-modularization.md) | Engine interfaces, boot/background-service extraction ledger | ledger |
@@ -63,17 +60,11 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Widget page triggers](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec |
 | [V3 workflow and storage decision (Phase 0)](workflow-foundation.md) | Record ownership, workflow checks, storage | living |
 
-## handoffs/
-
-| Document | Summary | Status |
-| --- | --- | --- |
-| [Handoff: per-session callbacks (stage 1)](handoffs/session-callbacks-stage1.md) |  | current |
-
 ## improvements/
 
 | Document | Summary | Status |
 | --- | --- | --- |
-| [Agent follow-through: investigate before "blocked", record before "expected"](improvements/agent-follow-through.md) |  | guidance done |
+| [Agent follow-through: investigate before "blocked", record before "expected"](improvements/agent-follow-through.md) | Legacy backlog, partly done. Investigating refusals; dropped specs; unchecked unavailable results; UI bugs diagnosed without the focus trace; new tests not run on published source. | wip |
 | [A system prompt in the bridge tailored to each client](improvements/bridge-client-prompts.md) |  | current |
 | [Config port roadmap: legacy `ui/` settings → `web/`](improvements/config-port-roadmap.md) |  | open |
 | [Context panel follow-ups](improvements/context-panel-follow-ups.md) |  | done |
@@ -99,28 +90,28 @@ instead; the title is its front-matter title or first heading. `README.md`,
 
 | Document | Summary | Status |
 | --- | --- | --- |
-| [Agent tool gaps](improvements/archive/agent-tool-gaps.md) |  | not reproduced 2026-12-06: no schema offers `_action` to `request_credential` |
-| [Broker finish and UI test stand-in friction](improvements/archive/broker-and-ui-test-friction.md) |  | done before 2026-12-10: `finish` accepts `summary` and ignores it |
-| [Broker claim contention: checks blocked by shared build scopes](improvements/archive/broker-claim-contention.md) |  | resolved 2026-12-09 |
-| [Broker Claims Force Release](improvements/archive/broker-claims-force-release.md) |  | current |
-| [`build_work` finish and review: a refused release and a 19 KB review dump](improvements/archive/broker-finish-and-review.md) |  | done |
-| [Broker: an open task's promotion conflict has no working reconciliation](improvements/archive/broker-promotion-conflict.md) |  | resolved 2026-12-09 |
-| [Broker release and check reporting](improvements/archive/broker-release-reporting.md) |  | done 2026-12-06: broker `8b8d99f` leads `status` with a `summary` |
-| [Broker workflow gaps (archived)](improvements/archive/broker-workflow.md) |  | done 2026-12-06 |
-| [Browser Control friction](improvements/archive/browser-control-friction.md) |  | done |
-| [Browser site saving: `save_site` and per-user `request_site`](improvements/archive/browser-save-site.md) |  | current |
-| [Build warnings cleanup](improvements/archive/build-warnings.md) |  | done |
-| [Ask mode should attempt edits and rely on approval prompts](improvements/archive/chat-mode-approval-prompt.md) |  | current |
-| [Remaining compiler warnings](improvements/archive/compiler-warnings.md) |  | done |
-| [Task marked complete when work is only a draft](improvements/archive/draft-is-not-completion.md) |  | current |
-| [`file_read` returns short documents whole, above the result budget](improvements/archive/file-read-result-budget.md) |  | done 2026-12-11 |
-| [file_search stops at its budget and reads like "no matches"](improvements/archive/file-search-budget.md) |  | done |
-| [Flaky `press.browser.test.mjs`](improvements/archive/flaky-press-browser-test.md) |  | done |
-| [Ability settings hidden from the Abilities page](improvements/archive/hidden-ability-settings.md) |  | done |
-| [Broker install, stale-tree and refusal hints](improvements/archive/install-and-refusal-hints.md) |  | resolved 2026-12-10 |
-| [Continue after user-message-interrupted tool calls](improvements/archive/interrupted-tool-call-resume.md) |  | current |
-| [Phone view swipe between the main page and the chat (archived)](improvements/archive/phone-view-swipe.md) |  | done |
-| [`request_site` refuses the `_action` its published schema lists](improvements/archive/request-site-action-argument.md) |  | done |
+| [Agent tool gaps](improvements/archive/agent-tool-gaps.md) | Archived, closed. Agent tool gaps found 2026-12-06 (request_credential _action not reproduced; the rest fixed). | done |
+| [Broker finish and UI test stand-in friction](improvements/archive/broker-and-ui-test-friction.md) | Archived, done. Broker finish and UI test stand-in friction. | done |
+| [Broker claim contention: checks blocked by shared build scopes](improvements/archive/broker-claim-contention.md) | Archived, resolved. Checks blocked by shared build claim scopes. | done |
+| [Broker Claims Force Release](improvements/archive/broker-claims-force-release.md) | Archived, resolved. An orphaned broker task kept its claims; take_over and admin abandon fixed it. | done |
+| [`build_work` finish and review: a refused release and a 19 KB review dump](improvements/archive/broker-finish-and-review.md) | Archived, done. A refused finish summary and an oversized review result. | done |
+| [Broker: an open task's promotion conflict has no working reconciliation](improvements/archive/broker-promotion-conflict.md) | Archived, resolved. An open task's promotion conflict had no working reconciliation. | done |
+| [Broker release and check reporting](improvements/archive/broker-release-reporting.md) | Archived, done. Broker release and check reporting. | done |
+| [Broker workflow gaps (archived)](improvements/archive/broker-workflow.md) | Archived, done. Six broker workflow gaps, all fixed and released. | done |
+| [Browser Control friction](improvements/archive/browser-control-friction.md) | Archived, done. Browser Control friction found while checking the app. | done |
+| [Browser site saving: `save_site` and per-user `request_site`](improvements/archive/browser-save-site.md) | Archived, built. Browser site saving with save_site and per-user request_site. | done |
+| [Build warnings cleanup](improvements/archive/build-warnings.md) | Archived, done. Build warnings cleanup. | done |
+| [Ask mode should attempt edits and rely on approval prompts](improvements/archive/chat-mode-approval-prompt.md) | Archived, done. Ask mode should attempt edits and rely on approval prompts. | done |
+| [Remaining compiler warnings](improvements/archive/compiler-warnings.md) | Archived, done. Remaining compiler warnings after the build warnings cleanup. | done |
+| [Task marked complete when work is only a draft](improvements/archive/draft-is-not-completion.md) | Archived, done. A task was marked complete when its work was only a draft. | done |
+| [`file_read` returns short documents whole, above the result budget](improvements/archive/file-read-result-budget.md) | Archived, done. file_read returns short documents whole, above the result budget. | done |
+| [file_search stops at its budget and reads like "no matches"](improvements/archive/file-search-budget.md) | Archived, done. file_search stopped at its budget and read like no matches. | done |
+| [Flaky `press.browser.test.mjs`](improvements/archive/flaky-press-browser-test.md) | Archived, done. Flaky press.browser.test.mjs. | done |
+| [Ability settings hidden from the Abilities page](improvements/archive/hidden-ability-settings.md) | Archived, done. Ability settings hidden from the Abilities page. | done |
+| [Broker install, stale-tree and refusal hints](improvements/archive/install-and-refusal-hints.md) | Archived, resolved. Broker install, stale-tree and refusal hints. | done |
+| [Continue after user-message-interrupted tool calls](improvements/archive/interrupted-tool-call-resume.md) | Archived, done. Continue after tool calls interrupted by a user message. | done |
+| [Phone view swipe between the main page and the chat (archived)](improvements/archive/phone-view-swipe.md) | Archived, done. Phone view swipe between the main page and the chat. | done |
+| [`request_site` refuses the `_action` its published schema lists](improvements/archive/request-site-action-argument.md) | Archived, done. request_site refused the _action its published schema listed. | done |
 | [Run status flag and note shown after their run ended](improvements/archive/run-status-reset.md) |  | current |
 | [Session 42594818: release recovery friction (r18-r20)](improvements/archive/session-42594818-release-friction.md) |  | done |
 | [Tool friction from session 42594818 (chat header tap highlight)](improvements/archive/session-42594818-tool-friction.md) |  | done |

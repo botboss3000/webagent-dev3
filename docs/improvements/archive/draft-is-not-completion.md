@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. A task was marked complete when its work was only a draft.
+---
+
 # Task marked complete when work is only a draft
 
 ## Status

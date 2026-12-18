@@ -148,8 +148,8 @@ weight to the shares that produce it. Check the result in
 | Administrator reserve | `config/access/policy.json`, `run_limits.reserved_admin_runs` | 1 | Run slots ordinary accounts cannot take, so an administrator can always start a run. | Read live. |
 | Per-agent cap | same file, `run_limits.max_active_runs_per_agent` | `null` = half the run ceiling, at least 2 | Active runs one agent may have at once for non-administrators. | Read live. |
 | Command budgets | same file, `run_limits.concurrent_commands_per_run` (2), `concurrent_commands_per_user` (4), `command_cpu_seconds_per_run` (3600), `command_cpu_seconds_per_user_day` (14400) | as shown | How many shell commands run at once and how much processor time they may use. | Read live. |
-| Open account databases | `config/storage/storage-settings.json`, `user_database_pools.max_connected` | 384 | Per-account databases holding open connections at once in each process (each connection is a thread). It is a hard bound: a request that finds every slot in use runs one eviction pass (an idle database chosen at random gives way: least-recently-used made 300 users on 256 slots evict exactly the account needed next), then waits first-come; another pass runs only when an account's last open handle closes. A database with an open handle (for example a chat's live view) keeps its slot. At least 8. | Read at process start: the next release. |
-| Connections per account | same file, `user_database_pools.max_connections` | 4 | Connections one per-account database may hold. Account threads ≈ `max_connected` × this. 1–8; use at least 2 (with 1 a request needing a second connection on its own account stalls). Measured 2026-11-27: 4 gave about 70 % more runs a minute than 2 at 200 users. The administrator's and the agent databases keep a fixed 4. | Process start. |
+| Open account databases | `config/storage/storage-settings.json`, `user_database_pools.max_connected` | 384 shipped (64 when the key is absent) | Per-account databases holding open connections at once in each process (each connection is a thread). It is a hard bound: a request that finds every slot in use runs one eviction pass (an idle database chosen at random gives way: least-recently-used made 300 users on 256 slots evict exactly the account needed next), then waits first-come; another pass runs only when an account's last open handle closes. A database with an open handle (for example a chat's live view) keeps its slot. At least 8. | Read at process start: the next release. |
+| Connections per account | same file, `user_database_pools.max_connections` | 4 shipped (2 when the key is absent) | Connections one per-account database may hold. Account threads ≈ `max_connected` × this. 1–8; use at least 2 (with 1 a request needing a second connection on its own account stalls). Measured 2026-11-27: 4 gave about 70 % more runs a minute than 2 at 200 users. The administrator's and the agent databases keep a fixed 4. | Process start. |
 | Idle account lifetime | same file, `user_database_pools.idle_seconds` | 5 | Seconds before an idle per-account connection closes (the administrator's and agent databases: a fixed 5). 1–60. | Process start. |
 | Connect wait | same file, `user_database_pools.connect_wait_ms` | 5000 | How long a request waits for a free account-database slot before it is refused with a retryable 503 (`Retry-After: 2`). Only refusals that wrote nothing (no free slot, a pool timeout, no thread) are 503; a database that stays locked in the middle of a request stays a 500. 0–10000. | Process start. |
 | Runtime blocking threads | same file, `process.max_blocking_threads` | 256 | Threads the runtime may add for blocking work; each is one task against the limit. 8–256. | Process start. |
@@ -197,8 +197,8 @@ states its range.
    200 account databases open and about 590 API tasks, 400 users 401 databases and 1,245 tasks. A
    server that must keep 1,024 sets `max_connected` to 160 (160 × 4 = 640 account threads). Measured on the sidekick tester, 2026-11-24, four loops,
    400 users, a 20 s model: before the bound held, the API reached 1,011 threads, 362 account
-   databases and refused 44 requests with HTTP 500; after it, see the verification in
-   `work/unified-plan/api-task-limit.md`.
+   databases and refused 44 requests with HTTP 500 (the notes on the run after the bound are
+   not kept in this repository).
    **Loop container:** every loop process (`scheduler.loops` of them, one container) has the
    same per-process worst case as the API: `max_connected` × `max_connections` + the blocking
    pool + C workers + the fixed pools (application 8, administrator 4, 4 per open agent
@@ -224,11 +224,11 @@ states its range.
 | Weights API / loop / browser / builds | 400 / 100 / 100 / idle | Defaults. |
 | Caps | none | Use idle threads. |
 | Memory API / loop / browser | 2 / 8 / 3 GiB | Defaults; about 18 GB stays for builds (the compiler takes up to 12 GiB) and the system. |
-| Loops | 2 since 2026-11-24 | User decision; the broker also builds here (`cargo_build_jobs` 10). The loop container's 1,024 tasks fit two loops (start-up peak 285 tasks). |
+| Loops | 2 since 2026-11-24 | User decision; the broker also builds here (`cargo_build_jobs` 10). The loop container's task limit must cover two loops' worst case (step 6: about 3,800; 4,096 on development; start-up peak 285 tasks). |
 | Worker container | on since 2026-11-24: 2 GiB, weight 50, 1024 tasks | The host has the worker network `webagent-worker` and its firewall unit (installed by the user); users' commands, terminals and previews no longer use the API's memory. |
 | Browsers at once | 5 per app, 4 per user | User decision 2026-11-24. |
 | Run ceiling, reserve | 10, 1 | Defaults; raise with more loops after measuring. |
-| Open databases | 64 | Default. |
+| Open databases | 384 × 4 | Shipped `storage-settings.json` (the code falls back to 64 × 2 when the keys are absent); see step 6. |
 
 In force on development since 2026-11-24: builds `"idle"`, browsers 5 per app, **two agent loops**
 (`scheduler.loops: 2`, switched on 09:25 by a live configuration save and a loop-container restart),

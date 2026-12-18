@@ -207,8 +207,8 @@ Compaction model, pinned at admission (`compaction_selection_plan`, with its own
 and `compaction_failover_state`). A self-summary keeps the chat's effort; a Compaction
 call uses its row's default effort, else the provider's. Assignment of the Compaction
 model is in [model-assignment.md](model-assignment.md). When Compaction and all its backups
-fail, the run pauses naming Compaction. With no usable Compaction model (none appointed
-and the Default model cannot stand in) the running model writes every fold
+fail, the run pauses naming Compaction. With no usable Compaction model (none appointed,
+and neither the System default nor the Modes default can stand in) the running model writes every fold
 (`CompactionCall::of_or_running`), except the optional fold when the cache was lost, which
 is skipped. Each fold's source is bounded by the agent's summary input limit
 (`max_source_bytes`, 4 MB by default); a larger history folds its oldest part first and the
@@ -392,12 +392,15 @@ database (`crates/modules/engine/src/runtime/keep_alive.rs`): `keep_alive:{sid}`
 agent, timeout, last call, last real call, pending visit) and `keep_alive_request:{sid}`.
 Both hold `session_id`, so deleting the session erases them, and pings survive restarts.
 
-A loop service checks every account's records every 30 s. Two minutes before the cache
+A loop service ticks every 30 s. Its first pass reads every account; after that each tick
+opens only accounts whose keep-alive deadline in `app.db` has passed. Two minutes before the cache
 timeout (at most half of it) it resends the saved request with one short user question
 appended, so every earlier byte matches the cache; the answer is dropped and nothing is
-saved. A bridge answers from a fork of the chat's harness session, run in the chat folder
-(OpenCode on a separate fork server) so the fork's request starts like the chat's. A ping
-that fails because the bridge cannot fork stops that session's pings. No forced tool call
+saved. A bridge that can fork (Claude, OpenCode, Codex) answers from a fork of the chat's
+harness session, run in the chat folder (OpenCode on a separate fork server) so the fork's
+request starts like the chat's; any other bridge takes the ping in the chat's own session,
+as a closing call its client keeps out of the conversation. A ping that fails because the
+chat's session cannot be forked (no harness session yet) stops that session's pings. No forced tool call
 is used: on Anthropic a `tool_choice` change invalidates cached message blocks.
 
 **States and limits.** On by default for completed and needs-input/approval; off for

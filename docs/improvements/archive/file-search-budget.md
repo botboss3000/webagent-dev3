@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. file_search stopped at its budget and read like no matches.
+---
+
 # file_search stops at its budget and reads like "no matches"
 
 ## 1. Partial searches of `abilities/` and the whole checkout

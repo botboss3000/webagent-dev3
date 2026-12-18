@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. request_site refused the _action its published schema listed.
+---
+
 # `request_site` refuses the `_action` its published schema lists
 
 ## 1. `_action` is offered to `request_site` and then rejected

@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. A refused finish summary and an oversized review result.
+---
+
 # `build_work` finish and review: a refused release and a 19 KB review dump
 
 ## 1. `finish` offers `summary`, then refuses it long and ignores it anyway

@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Broker finish and UI test stand-in friction.
+---
+
 # Broker finish and UI test stand-in friction
 
 **Archived 2026-12-10.** 25 of 27 items done, 2 declined (19 and 23: the user kept the repeat

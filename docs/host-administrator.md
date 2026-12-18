@@ -55,7 +55,7 @@ Administrator abilities at all (security spec section 4).
 
 | Plane | Process | Socket | Answers | What it changes |
 | --- | --- | --- | --- | --- |
-| Build broker | `webagent-build-development.service` (runs as `ar`) | `runtime/build/` | uid 1100 (the app) and the local operator | Source tasks, compiles, tests, releases, broker-held images (dependency bases) |
+| Build broker | `webagent-build-development.service` (main process runs as root; see section 0) | `runtime/build/` | uid 1100 (the app) and the local operator | Source tasks, compiles, tests, releases, broker-held images (dependency bases) |
 | Root host helper | `host_helper.py` (root) | `runtime/host/` | uid 1100 and root | Host files under `/etc/webagent/`, units, containers, packages, broker installs |
 | Host file service | `host_files.py` | `runtime/files/files.sock` | uid 1100 only | File Manager outside the checkout and its terminals (FILES-1..3) |
 
@@ -135,7 +135,7 @@ install is requested. `allow_stale_tree` remains the override for a deliberate r
 
 ## 3a. File Manager outside the checkout (humans only)
 
-The File Manager page (`/app?tab=files`) reaches the whole computer, not just the checkout. It is
+The File Manager page (`#/admin/file-manager`) reaches the whole computer, not just the checkout. It is
 for a signed-in administrator in a browser; in-app agents and SSH requests can never use it or
 request its grants (FILES-2). Code: `crates/modules/files/host/api/file_manager.rs` (routing),
 `build-service/host_files.py` (service, root, `webagent-host-files.service`).
@@ -281,5 +281,18 @@ operator with root reverts with Git); no service reverts `/etc` automatically.
 
 Changes to host control cite these IDs in their broker task summary and update this file and
 the security spec in the same patch (security spec section 5).
+
+## 7. App-side administrator ability limits
+
+These Administrator abilities run inside the app, not on the host, but their fixed limits are
+collected here (they were in the retired Administrator coding record):
+
+| Ability | Limit | Where |
+| --- | --- | --- |
+| Source Control (`git_control`) | At most 8 repository connections per agent; URLs must be HTTPS with no embedded credentials, query or fragment. Routes `GET /api/v3/agents/{id}/repository-connections` and `PUT .../repository-connections/{connection}`; only the connection's owner may update it, and a stale revision answers 409. | `src/api/repository.rs` |
+| Source Control | One agent setting, `git_control.notify_repo_changes` (boolean, default off). | `abilities/Administrator/git_control/git_control.json` |
+| Remote Tunnel | A preview lease lasts 30–1800 s (default 300), one active lease per workspace. | `crates/modules/worker/src/tunnel.rs` |
+| Sandboxed commands | A command's preview servers bind its own ports in 20000–29999 (four per command). | `crates/modules/worker/src/commands.rs`, `sandbox.rs` |
+| Diagnostics | A browser recording returns at most 30 PNG frames over at most 30 s, never a video. | `crates/modules/worker/src/browser/service.rs` |
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

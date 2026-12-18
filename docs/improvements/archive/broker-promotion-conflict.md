@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, resolved. An open task's promotion conflict had no working reconciliation.
+---
+
 # Broker: an open task's promotion conflict has no working reconciliation
 
 Found 2026-12-08 in session "Chat Options Context Control Move" (broker task

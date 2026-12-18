@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. file_read returns short documents whole, above the result budget.
+---
+
 # `file_read` returns short documents whole, above the result budget
 
 ## 1. A 8.6 KB doc comes back in one result

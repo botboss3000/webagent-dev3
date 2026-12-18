@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Ability settings hidden from the Abilities page.
+---
+
 # Ability settings hidden from the Abilities page
 
 ## 1. Manifest settings shown only for an allow-list

@@ -24,7 +24,8 @@ the agent waives it, the user's confirmation.
 Independent Rust agent runtime, subscription provider adapter, and Rust tool worker.
 Source lives independently at `/home/ar/webagent-dev3/code`; app data is beside it in
 `state/` (mounted at `/state`), with `workspaces/`, `runtime/` and the broker's `build-jobs/`.
-Build archives retain virtual `v3/` paths for existing release receipts. See [the root migration](docs/root-migration.md).
+Build archives retain virtual `v3/` paths for existing release receipts; see the
+[broker README](build-service/README.md).
 
 New to this codebase? Start with the
 [plain-language code tour](docs/code-tour.md); [docs/index.md](docs/index.md)
@@ -277,11 +278,12 @@ The Rust application owns policies, approvals, execution state, recovery and shu
 The model receives the schema of every enabled tool of its On abilities; Off tools are
 withheld. Execution checks the current policy again. Named Auto mode runs allowed tools without per-tool approval; Deny still blocks them. The authenticated
 `GET /api/v3/abilities` endpoint exposes the visible catalog and effective tool policies.
-The Administrator catalog contains nine abilities. This coding port implements Codebase Admin,
-Git Control, Terminal Control, Diagnostics, Remote Tunnel, V3 Build and V3 Workspace. Computer Control and Program Screenshot are explicitly excluded. New
-adapters passed authenticated API acceptance; tier and capability-level
-grants do not expand merely because a plugin is installed. See
-[Administrator coding](docs/administrator-coding.md) for configuration and contracts.
+The Administrator group (`abilities/Administrator/`) holds Codebase Admin, Diagnostics,
+Source Control (`git_control`), Host Admin, Remote Tunnel and Terminal Control, plus the
+broker's own Broker Steward, Docs Audit, Pre-build Audit and Post-build Audit. Tier and
+capability-level grants do not expand merely because a plugin is installed. Their limits
+(repository connections, preview tunnels, browser recordings) are in
+[Host administrator](docs/host-administrator.md#7-app-side-administrator-ability-limits).
 The loader rejects duplicate declarations. Unknown v2 tools remain catalog-only
 and cannot be discovered by the agent, loaded, or executed. The development
 container reads v3/abilities from its live v3 mount. If an ability
@@ -719,8 +721,8 @@ can shrink it without placing the entire prefix in one summary request.
 Each fold replaces the previous checkpoint plus aged history with one summary. Public
 chat and tool history remain intact. A durable, hash-only background job removes
 reasoning from the aged private interactions and completed-run recovery snapshots;
-the recent verbatim tail is unchanged. Summary generation uses the run's separately pinned System role and its own
-backup chain. It never falls back to Standard. The summary token target is a prompt allowance, not exact tokenizer
+the recent verbatim tail is unchanged. Summary generation uses the run's separately pinned Compaction model (else the
+System default, else the Modes default; see `docs/model-assignment.md`) and its own backup chain. The summary token target is a prompt allowance, not exact tokenizer
 measurement; configured reserve and validation limits remain hard byte constraints.
 
 Loop-runtime schema 2 removes the duplicate summary reserve. Schema 1 data is migrated
@@ -974,8 +976,9 @@ listed so they can be restored or deleted.
 
 After the first successful assistant turn, the Rust loop makes a separate,
 tool-free title call using only the first user input (up to 600 characters),
-or attachment text and names for an attachment-only message. It uses the first
-message's pinned System role and configured backups only. With no System role,
+or attachment text and names for an attachment-only message. It uses the agent's
+Session naming model (else the System default, else the Modes default; see
+`docs/model-assignment.md`) and its configured backups only. When none resolves,
 the placeholder remains. The title call never inserts chat messages or context.
 
 Encrypted naming state is transactional with message admission and terminal
@@ -1002,5 +1005,3 @@ Activated abilities remain session state. Exact tool and skill selectors remain 
 ## Gradual engine modularization
 
 Consult [the engine modularization ledger](docs/engine-modularization.md) before substantial engine changes. Assess extraction around real contracts and lifecycle boundaries; do not split every edited section automatically. Record boundaries, dependencies, rationale, progress, measurements and verified publication in that ledger. Live builds use --no-default-features --features live-context; stable builds use linked-context. Shared contract changes rebuild consumers; compatible service implementation edits publish independently. Removal pauses affected work without fallback.
-
-Index: docs/index.md — update the README row there whenever you change it.

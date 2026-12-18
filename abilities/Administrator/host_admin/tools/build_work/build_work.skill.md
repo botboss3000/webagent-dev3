@@ -20,7 +20,7 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16; the build audit judges exactly these); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` the audit uses every request since the chat's last released task. `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16; the build audit judges exactly these); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` the audit uses every request since the chat's last released task. `summary` is refused (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -40,7 +40,7 @@ is what each action takes besides `broker_id`.
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
 `check` and `finish` both need `expected_inputs_sha256`: the `workspace_inputs_sha256`
-of your latest file write. `finish` never takes `acceptance` and ignores `summary`: a completed
+of your latest file write. `finish` never takes `acceptance` and refuses `summary`: a completed
 release closes the task itself. `source="published"` (`ui_test` only) overlays the task's changed test files onto published source as a check-only probe; it is never release evidence and never finishable.
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
@@ -249,12 +249,13 @@ ready `note` call for anything more. Notes you wrote are archived when your task
 `notes` with `archived` shows who removed each note and why. `reservations` shows `waiting_behind` on a task
 others queue behind: if it is yours, finish soon or release what they need.
 
-The broker logs coordination events (jobs, claims, installs, notes, approval cards, turns
-ending on a question while you own an open task) for the broker steward
-(`docs/broker-steward.md`). A note or message from the steward names an incident and
-the wait it saw: act on it like any board note (answer, release, or finish), and never
-end a turn on a question to your user while your task holds claims others wait for
-without offering the choice that removes the wait.
+The broker logs coordination events (jobs, claims, installs, notes, timers) for the
+planned broker steward (`docs/broker-steward.md`); approval cards and turns ending on a
+question are planned too, but the app does not send them yet. The steward agent is not
+running yet. If a note or message from it ever names an incident and the wait it saw, act
+on it like any board note (answer, release, or finish). Never end a turn on a question to
+your user while your task holds claims others wait for without offering the choice that
+removes the wait.
 
 ## Ownership and cleanup
 

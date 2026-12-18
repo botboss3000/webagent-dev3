@@ -138,7 +138,8 @@ administrator caller (`crates/modules/abilities/src/ability_access.rs`,
 `crates/modules/access`). A new paid tier gets no abilities until manifests list it.
 
 The running app compares `/code/abilities` with the published release
-it runs (`crates/modules/abilities/src/drift.rs`, rechecked at most every five seconds).
+it runs (rules in `crates/modules/abilities/src/drift.rs`; `src/ability_drift.rs` rechecks at
+most every five seconds).
 Edits to a tool's description or `default_policy`, and changed guidance text
 (`<tool>.skill.md`, `<id>.skill.md`, `skills/*.skill.md`), apply at once with no notice.
 A removed tool or ability, an invalid `<tool>.tool.json`, or a `<tool>.tool.json` whose name,
@@ -271,7 +272,7 @@ material and cannot become an executable fallback.
 
 The initial extraction requires a coordinated app release for the native host
 registration. Subsequent compatible package publications use plugin_deploy
-without replacing API/loop/gate. External event adapters, clone runners and
+without replacing the API or loop. External event adapters, clone runners and
 device execution remain unavailable. This section documents the candidate
 contract; release receipts and live acceptance establish installation status.
 

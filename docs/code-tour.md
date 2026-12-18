@@ -295,8 +295,8 @@ Base read_own_prompt resolves the current caller-owned session before the agent
 and rechecks live access and bundle validity around bounded prompt-slot reads.
 Incoming user messages can first pass the independent V3 manager in src/manager/.
 With the Identity gate enabled, chat admission stores visible text and a durable
-review without creating an agent run. The manager uses a tool-free System-model
-call; only acceptance commits the model-facing interaction and queued run.
+review without creating an agent run. The manager uses a tool-free Message admission
+model call (else the System default, else the Modes default); only acceptance commits the model-facing interaction and queued run.
 See docs/manager.md for states, ownership and interruption behavior.
 
 Internal slots are omitted; locked slots and nonmanagers are reported read-only.
@@ -448,8 +448,7 @@ Blank or zero removes the scheduler concurrency cap; 1–16 sets a startup limit
 Scheduler changes require a loop restart. Account and queue limits still apply.
 
 Committed run transitions feed fixed-admin metadata through `diagnostics::committed`
-after the observed Store save wrappers commits. See `docs/diagnostics-parity.md` for the
-staged V2 parity work and remaining coverage boundaries.
+after the observed Store save wrappers commits.
 
 ## Direct development UI editing
 
