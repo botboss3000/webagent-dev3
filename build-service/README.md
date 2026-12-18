@@ -127,6 +127,17 @@ the live checkout or containers by hand. All commands below run **on the server*
    shipped for #195 is only the message and unbuffered output above; the 600 s stops are not
    fixed: their cause is unknown and the limit is unchanged. Planned: find the cause when one
    recurs, which `last test reported` now makes visible by naming the test that never finished.
+   **Check queue places.** A new check supersedes the same task's older check of the
+   same kind (`check_task`, `feature_profile` and source) while that one is still
+   `queued`: the older job ends `cancelled` with phase `superseded` and reason
+   `superseded by <new job id>`, and the new job takes the earliest `created_at` of the
+   jobs it replaced, so it keeps their queue position. The submit reply lists them in
+   `superseded_job_ids`. Running jobs and other tasks' jobs are never superseded. A check
+   that ended `stale` (its task changed while it ran) and finished within the last hour
+   gives its original `created_at` to the task's next check of the same kind, once
+   (`requeued_as` on the stale job). A queued job's `queue.blocker` names what runs ahead:
+   kind `running_job` with `operation`, short `job_id` and a detail such as `running check
+   for <task>` or `running release build for <task>` (`another task` for another caller).
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.

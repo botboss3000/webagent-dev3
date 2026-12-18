@@ -6453,9 +6453,15 @@ class Broker:
             blocker = {"kind": "uncertain_release", "job_id": hold.get("job_id"), "task_id": hold.get("task_id")}
         elif job.get("waiting_reason"):
             blocker = {"kind": "waiting_reason", "detail": job["waiting_reason"]}
-        elif any(other.get("status") == "running" and other.get("operation") not in HOT_OPERATIONS
-                 for other in pending[:position - 1]):
-            blocker = {"kind": "release_queue", "detail": "running release build"}
+        elif (running := next((other for other in pending[:position - 1] if other.get("status") == "running"
+                               and other.get("operation") not in HOT_OPERATIONS), None)) is not None:
+            # Name the running job's own operation; another caller's task stays unnamed, as in jobs_ahead.
+            operation = running.get("operation") or "job"
+            label = {"check": "check", "build": "release build", "build_deploy": "release build"}.get(operation, operation.replace("_", " "))
+            same_caller = (running.get("user_id"), running.get("workspace")) == (job.get("user_id"), job.get("workspace"))
+            owner = running.get("task_id") if same_caller and running.get("task_id") else "another task"
+            blocker = {"kind": "running_job", "operation": operation, "job_id": (running.get("job_id") or "")[:8],
+                       "detail": f"running {label} for {owner}"}
         elif job.get("operation") in HOT_OPERATIONS and any(
                 other.get("status") in {"queued", "running"} and other is not job for other in pending):
             blocker = {"kind": "fast_release_queue", "detail": "earlier queued release"}
@@ -8675,6 +8681,7 @@ class Broker:
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
+            superseded=self._take_check_place(job)
             self.jobs[job_id]=job;self._save(job)
             item["last_check_job_id"]=job_id
             item["last_activity_at"]=time.time();item.pop("leftover_notice",None);self._save_work()
@@ -8682,6 +8689,7 @@ class Broker:
             self._start_next()
         if request_id:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
+                    **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
                     **({"note":"Edit nothing in this task until the check ends: an edit makes its result stale."}if task_id is not None else{})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
@@ -8746,6 +8754,36 @@ class Broker:
             self.check_runs[job_id]=(job,item,root,blob,before,"test_group",run_timeout,event)
             self._start_next()
         return {"job_id":job_id,"task":"test_group","group":group,"repeat":repeat,"run_timeout_seconds":run_timeout,"source":job["source"],"status":"queued","inputs_sha256":before}
+
+    # Cancel this task's older queued checks of the same kind and give the new check their queue place, or a just-stale run's place.
+    def _take_check_place(self,job):
+        def same(other):
+            return (other is not job and other.get("operation")=="check" and other.get("task_id")==job.get("task_id")
+                    and (other.get("user_id"),other.get("workspace"))==(job.get("user_id"),job.get("workspace"))
+                    and other.get("check_task")==job.get("check_task")
+                    and other.get("feature_profile","default")==job.get("feature_profile","default")
+                    and other.get("check_source","draft")==job.get("check_source","draft"))
+        now=time.time();places=[];superseded=[]
+        for other in list(self.jobs.values()):
+            if not same(other):continue
+            if other.get("status")=="queued":
+                # Only a check that never started is superseded; running jobs and other tasks are untouched.
+                self.check_runs.pop(other["job_id"],None)
+                event=self.job_cancellations.pop(other["job_id"],None)
+                if event is not None:event.set()
+                reason="superseded by "+job["job_id"]
+                other.update(status="cancelled",phase="superseded",finished_at=now,reason=reason,superseded_by=job["job_id"])
+                other["check_result"]={"task_id":other.get("task_id"),"job_id":other["job_id"],"task":other.get("check_task"),
+                    "feature_profile":other.get("feature_profile","default"),"status":"cancelled","superseded_by":job["job_id"],
+                    "inputs_sha256":other.get("inputs_sha256"),"log_excerpt":reason}
+                self._save(other);places.append(other["created_at"]);superseded.append(other["job_id"])
+            elif other.get("status")=="stale" and not other.get("requeued_as") and now-(other.get("finished_at") or 0)<=3600:
+                # A check stopped because its task changed is resubmitted at its original place.
+                other["requeued_as"]=job["job_id"];self._save(other);places.append(other["created_at"])
+        if places and min(places)<job["created_at"]:
+            job["queue_created_at"]=job["created_at"];job["created_at"]=min(places)
+        if superseded:job["supersedes"]=superseded
+        return superseded
 
     def _execute_check(self,job,item,root,blob,before,task,timeout,event):
         """Execute a captured check outside coordination; interrupted jobs require an explicit new request."""
