@@ -41,6 +41,11 @@ pub struct BackupPolicy {
     /// than entries. The client is gone, so a provider Retry-After never applies.
     #[serde(default = "default_offline_resume_delays")]
     pub offline_resume_delays_seconds: Vec<u64>,
+    /// When a bridge model hits its usage limit and no backup model is left, wait for the
+    /// limit to reset and resume the run 60 s after it, on a fresh bridge session. Global (app
+    /// layer only); off by default, and older configs and pinned plans parse as off.
+    #[serde(default)]
+    pub auto_resume_on_usage_reset: bool,
 }
 
 fn default_offline_resume_attempts() -> u8 {
@@ -81,6 +86,7 @@ impl Default for BackupPolicy {
             auto_resume_attempts: 1,
             offline_resume_attempts: default_offline_resume_attempts(),
             offline_resume_delays_seconds: default_offline_resume_delays(),
+            auto_resume_on_usage_reset: false,
         }
     }
 }
@@ -299,6 +305,16 @@ mod tests {
         let mut empty = serde_json::to_value(&policy).unwrap();
         empty["offline_resume_delays_seconds"] = json!([]);
         assert!(BackupPolicy::from_value(empty).is_err());
+    }
+
+    #[test]
+    fn usage_reset_resume_is_off_by_default_and_parses() {
+        assert!(!BackupPolicy::default().auto_resume_on_usage_reset);
+        let mut on = serde_json::to_value(BackupPolicy::default()).unwrap();
+        on["auto_resume_on_usage_reset"] = json!(true);
+        assert!(BackupPolicy::from_value(on).unwrap().auto_resume_on_usage_reset);
+        let live = BackupPolicy::parse(include_bytes!("../../../../config/chat/model-backup.json"));
+        assert!(!live.unwrap().auto_resume_on_usage_reset);
     }
 
     #[test]

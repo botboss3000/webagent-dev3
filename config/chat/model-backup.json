@@ -1,6 +1,7 @@
 {
   "auto_resume_after_seconds": 180,
   "auto_resume_attempts": 1,
+  "auto_resume_on_usage_reset": false,
   "jitter_percent": 25,
   "max_retry_after_seconds": 60,
   "offline_resume_attempts": 3,
