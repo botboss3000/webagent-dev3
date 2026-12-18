@@ -437,4 +437,42 @@ class StewardBrokerTests(unittest.TestCase):
                          ("closed","c"*40,1))
         with self.assertRaises(ValueError):self.b.steward_request("broker_incidents",admin,"steward-ws",{"fix":1})
 
+class TakeOverRebindTests(unittest.TestCase):
+    """take_over records the taking chat on the task: that chat finds it by label, the creating chat is refused."""
+    def key(self,user,workspace,label):return host.hashlib.sha256(host.canonical([user,workspace,label])).hexdigest()
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
+        real=self.key("u1","old-chat","rebind-task")
+        self.item={"task_id":"rebind-task","user_id":"u1","workspace":"old-chat","key":real,"status":"open","mode":"isolated","summary":"s"}
+        self.b=types.SimpleNamespace(work=host.WorkTable({real:self.item}),work_dir=Path(self.dir.name),_incoming_lease=lambda trusted:None,
+            scheduler=types.SimpleNamespace(write_record=lambda path,state:Path(path).write_text(json.dumps(state)),failed_release=lambda item:False))
+        self.b.broker_arguments=types.MethodType(host.Broker.broker_arguments,self.b)
+    def review(self,workspace):
+        return self.b.broker_arguments({"name":"build_work","trusted":{"user_id":"u1"},"workspace":workspace},{"action":"review","broker_id":"rebind-task"})
+    def test_the_taking_chat_finds_the_task_by_label_and_the_creating_chat_is_refused(self):
+        with self.assertRaises(ValueError)as unknown:self.review("new-chat")
+        self.assertIn("Unknown Broker ID",str(unknown.exception))
+        self.item["workspace"]="new-chat";self.b.work.alias(self.item)
+        args,context=self.review("new-chat")
+        self.assertEqual((args["task_id"],context["broker_id"],context["state"]),("rebind-task","rebind-task","open"))
+        new=self.key("u1","new-chat","rebind-task")
+        self.assertIs(self.b.work.get(new),self.item);self.assertIs(self.b.work[new],self.item);self.assertIn(new,self.b.work)
+        self.assertIs(self.b.work[self.item["key"]],self.item)
+        with self.assertRaises(ValueError)as refused:self.review("old-chat")
+        self.assertIn("was taken over by another chat",str(refused.exception))
+    def test_lookups_after_take_over_return_the_task_own_key_for_its_draft_folder(self):
+        self.item["workspace"]="new-chat";self.b.work.alias(self.item)
+        lookup=types.MethodType(host.Broker._task_lookup,self.b);trusted={"user_id":"u1"}
+        self.assertEqual(lookup("rebind-task",trusted,"new-chat"),(self.item["key"],self.item))
+        self.assertEqual(lookup(self.key("u1","new-chat","rebind-task"),trusted,"new-chat"),(self.item["key"],self.item))
+        self.assertEqual(lookup("rebind-task",trusted,"other-chat")[1],None)
+    def test_aliases_rebuild_from_the_saved_table_which_saves_as_plain_json(self):
+        moved=dict(self.item,workspace="new-chat")
+        saved=json.loads(host.canonical(host.WorkTable({moved["key"]:moved})))
+        self.assertEqual(list(saved),[moved["key"]])
+        table=host.WorkTable(saved)
+        self.assertEqual(table.get(self.key("u1","new-chat","rebind-task"))["workspace"],"new-chat")
+        self.assertIsNone(table.get(self.key("u1","other-chat","rebind-task")))
+        self.assertEqual(host.WorkTable({self.item["key"]:self.item}).aliases,{})
+
 if __name__=="__main__":unittest.main()

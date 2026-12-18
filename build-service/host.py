@@ -89,6 +89,45 @@ class LockedAudit:
                 return value(*args, **kwargs)
         return locked
 
+
+class WorkTable(dict):
+    """The broker's task table, which also finds a taken-over task from the chat that took it over.
+
+    A task keeps the key its creating chat built (its draft folder and ownership record use it). take_over
+    records the taking chat as the task's user_id and workspace, and that chat's lookups rebuild
+    sha256(user_id, workspace, label), so the rebuilt key is kept as an alias of the task's real key.
+    Aliases are derived from the saved tasks, so a restarted broker rebuilds them."""
+
+    def __init__(self, items=()):
+        super().__init__(items)
+        self.aliases = {}
+        for item in list(self.values()):
+            self.alias(item)
+
+    def alias(self, item):
+        """Point the key the task's recorded chat would rebuild at the task's real key."""
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not isinstance(item.get("task_id"), str) \
+                or item.get("user_id") is None or item.get("workspace") is None:
+            return
+        for stale in [name for name, key in self.aliases.items() if key == item["key"]]:
+            del self.aliases[stale]
+        rebuilt = hashlib.sha256(canonical([item["user_id"], item["workspace"], item["task_id"]])).hexdigest()
+        if rebuilt != item["key"] and not dict.__contains__(self, rebuilt):
+            self.aliases[rebuilt] = item["key"]
+
+    def _real(self, key):
+        return key if dict.__contains__(self, key) else self.aliases.get(key, key)
+
+    def get(self, key, default=None):
+        return dict.get(self, self._real(key), default)
+
+    def __getitem__(self, key):
+        return dict.__getitem__(self, self._real(key))
+
+    def __contains__(self, key):
+        return dict.__contains__(self, self._real(key))
+
+
 SOURCE = Path(CONFIG["checkout_root"])
 
 STATE = Path(CONFIG["state_root"])
@@ -4407,9 +4446,10 @@ class Broker:
         self.work_path = self.work_dir / "items.json"
         if self.work_path.is_symlink():
             raise ValueError("symlink coordination receipt forbidden")
-        self.work = json.loads(self.work_path.read_text()) if self.work_path.exists() else {}
-        if not isinstance(self.work, dict) or len(self.work) > 1000:
+        saved = json.loads(self.work_path.read_text()) if self.work_path.exists() else {}
+        if not isinstance(saved, dict) or len(saved) > 1000:
             raise ValueError("invalid coordination registry")
+        self.work = WorkTable(saved)
         self.performance = performance.Performance(self)
         self.production = production.Production(self, self.state, CONFIG["checkout_root"], executor_module.RUST, release)
         self.scheduler=scheduler_module.Scheduler(self,CONFIG)
@@ -5611,9 +5651,12 @@ class Broker:
         if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
             raise ValueError("bounded task_id required")
         if re.fullmatch(r"[a-f0-9]{64}", task_id) and task_id in self.work:
-            return task_id, self.work[task_id]
+            item = self.work[task_id]
+            return item.get("key", task_id), item
         key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
-        return key, self.work.get(key)
+        item = self.work.get(key)
+        # A taken-over task is found under the taking chat's key; its draft folder keeps the task's own key.
+        return (item.get("key", key) if item else key), item
 
     @staticmethod
     def _job_promoted(job):
@@ -7536,6 +7579,8 @@ class Broker:
                 "summary": "Isolated source work: " + task_id, "mode": "isolated"})
             item = self.work[key]
             if implicit:item["implicit_source"]=True;self._save_work()
+        # The draft folder is named by the task's own key, which differs from this chat's after a take_over.
+        key = item.get("key", key)
         if item.get("mode") != "isolated" or item["status"] != "open":
             # A closed generation may return its exact committed receipt, never edit again.
             receipt=item.get("applies",{}).get(args.get("request_id"))if mutating else None
@@ -8591,7 +8636,7 @@ class Broker:
             self._incoming_lease(trusted)
             key=hashlib.sha256(canonical([trusted["user_id"],workspace,task_id])).hexdigest();item=self.work.get(key)
             if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
-            root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
+            key=item.get("key",key);root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
             if before!=expected:raise ValueError("Stale task source inputs")
             lint_paths=None
             if task in executor_module.LINT_TASKS:
@@ -8667,7 +8712,7 @@ class Broker:
             if task_id is not None:
                 key=hashlib.sha256(canonical([trusted["user_id"],workspace,task_id])).hexdigest();item=self.work.get(key)
                 if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
-                root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
+                key=item.get("key",key);root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
                 if before!=expected:raise ValueError("Stale task source inputs")
                 if any(j.get("task_id")==task_id and self._owned(j,trusted,workspace)and j["status"]in {"running","queued"}and j["operation"]!="check"for j in self.jobs.values()):
                     raise ValueError("This task already has pending execution")
@@ -8802,6 +8847,9 @@ class Broker:
                 target=None
             key=hashlib.sha256(canonical([trusted["user_id"],workspace,target])).hexdigest()if target else None
             current=self.work.get(key)
+            # A task taken over by another chat is recorded there; this chat's key still names it, so refuse plainly.
+            if current is not None and current.get("workspace")is not None and(current.get("user_id"),current.get("workspace"))!=(trusted["user_id"],workspace):
+                raise ValueError("Broker work "+str(current.get("task_id"))+" was taken over by another chat; continue it there, or take it back with build_work take_over task_id "+str(current.get("task_id")))
             if selected not in (None,"new")and current is None:raise ValueError("Unknown Broker ID in this caller session")
             if selected is None and current and current["status"]!="open"and creates:
                 # A source write right after the current task's failed release reopens that task, not new work.
@@ -9804,6 +9852,7 @@ class Broker:
                 item = self.work.get(key)
                 if not item or item.get("mode") != "isolated" or item["status"] != "open":
                     raise ValueError("open isolated task required")
+                key = item.get("key", key)
                 root = self.work_dir / "trees" / key
                 source = root / "v3"
                 matches = []
@@ -9866,6 +9915,7 @@ class Broker:
                 item = self.work.get(key)
                 if not item or item.get("mode") != "isolated" or item["status"] != "open":
                     raise ValueError("open isolated task required")
+                key = item.get("key", key)
                 root = self.work_dir / "trees" / key
                 source_root = root / "v3"
                 source = source_root
@@ -9922,6 +9972,7 @@ class Broker:
                 item = self.work.get(key)
                 if not item or item.get("mode") != "isolated" or item["status"] != "open":
                     raise ValueError("open isolated task required")
+                key = item.get("key", key)
                 root = self.work_dir / "trees" / key
                 source = root / "v3"
                 for part in parts:
@@ -10528,6 +10579,15 @@ class Broker:
                         ownership = self.scheduler.store.reclaim(before["id"], owner, request_id, reason=reason, administrator=bool(admin or not same_owner))
                     item["ownership_epoch"] = ownership["epoch"]
                     item.pop("suspended_by", None)
+                    # The taking chat now works on the task: record it on the task, so that chat's lookups by label
+                    # find it and the creating chat is refused. The key, draft folder and ownership record stay.
+                    operator = bool(trusted.get("local_caller") or trusted.get("bridge_caller"))
+                    item["user_id"] = trusted["user_id"]
+                    item["workspace"] = workspace
+                    item["provenance"] = {"origin": "operator" if operator else "webagent",
+                                          "session_id": None if operator else workspace, "session_name": session_name(trusted)}
+                    if isinstance(self.work, WorkTable):
+                        self.work.alias(item)
                     self._save_work()
                     rebase = self.rebase_draft(item) if item.get("workspace_path") else None
                     # Reconcile task base against current source; report conflicts but keep the draft/claims.

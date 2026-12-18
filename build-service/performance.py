@@ -264,7 +264,8 @@ class Performance:
         item = self.broker.work.get(key)
         if not item or item.get("mode") != "isolated" or item.get("status") != "open":
             raise ValueError("open isolated performance task required")
-        source_root = self.broker.work_dir / "trees" / key
+        # The draft folder is named by the task's own key, which differs from this chat's after a take_over.
+        source_root = self.broker.work_dir / "trees" / item.get("key", key)
         blob, actual = self.broker.performance_snapshot(source_root)
         if actual != expected:
             raise ValueError("stale performance task inputs")

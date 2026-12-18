@@ -1268,6 +1268,16 @@ action still succeeds, so a task is never locked out. The `base_behind_release`
 warning counts a newer file as read only when a non-Markdown, non-`build-service/`
 file the task changed contains its full path or full filename.
 
+`take_over` also moves the task to the taking chat: it records that chat's user and
+workspace (and `provenance`) on the task, so the new owner's `broker_id`, `review`,
+`check` and `finish` find it by label and its new jobs report there. The task keeps its
+key, so its draft folder (`trees/<key>`) and ownership record do not move: `WorkTable` in
+`host.py` maps the key the taking chat rebuilds to the real key, derived from the saved
+tasks so a restarted broker rebuilds it. Every path that reaches the draft (`_task_lookup`,
+file reads, lists, searches and edits, check and test-group requests, performance runs) uses
+the task's own `key`, never the key the caller rebuilds. The creating chat is then refused with "was taken
+over by another chat" and can take the task back with its own `take_over`.
+
 `status` accepts the task label or the 64-hex `id` it returns, and that same
 `id` (also shown by `takeover_preview` and `reservations`) is accepted as
 `task_id` by `takeover_preview`, `takeover`, `recover`, `reservations` and the
