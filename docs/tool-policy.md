@@ -338,6 +338,11 @@ Rules for the split:
   `missing_argument` or `invalid_arguments`, the engine adds the call's `action` hint to the
   result (arguments::add_action_hint); other error kinds get no hint.
 
+Isolated plugin tools (plugin.json `dispatch: isolated`) use the same tool folders as native
+tools, `tools/<tool>/<tool>.tool.json` and `<tool>.skill.md`, listed in the package's
+`build.assets`; there is no separate schema file, so their argument errors carry the same
+hints.
+
 When designing a new tool, apply this split from the start: a bare schema, a consolidated
 skill for the common/critical cases, and hints for rare arguments and actions. Track its
 conversion (or initial compliance) in [tool-guidance-roadmap.md](tool-guidance-roadmap.md).

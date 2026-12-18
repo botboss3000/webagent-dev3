@@ -587,8 +587,8 @@ Every finding from either auditor carries `tests: {coverage, missing_cases}`. Co
 `adequate` (a test fails if the criterion breaks), `weak` (tests would miss a likely
 break), `missing` (behaviour changed and nothing tests it) or `not needed` (prose,
 configuration or other changes no test can check). `weak` and `missing` list each test
-case to add, one line each, at most eight. Both `runner.py` files and `schemas.json`
-require the field; the broker accepts findings without it (records from before this
+case to add, one line each, at most eight. Both `runner.py` files and the verdict tools'
+`tool.json` definitions require the field; the broker accepts findings without it (records from before this
 step) and counts them as not reviewed.
 
 The pre-build auditor makes a code change with `missing` tests `not met`, naming the tests

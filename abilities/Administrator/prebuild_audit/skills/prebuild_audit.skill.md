@@ -13,10 +13,8 @@ every criterion against the raw user request; the raw request wins. Judge
 whether the planned change and the build's verification steps will satisfy
 each criterion. You may raise the starting tier with a reason, never lower it.
 
-The brief lists every changed path. Its diff gives each file an even share; a
-file cut short ends with a `... trimmed:` line. That file is not missing: call
-`prebuild_audit_task_view` with `path` set to it and read its whole diff before
-judging it.
+The brief lists every changed path. A file whose diff ends with a `... trimmed:`
+line is not missing: read it with `prebuild_audit_task_view` (see its tool skill).
 
 A code change need not carry its doc in the same release. Accept it when the doc
 already describes the behaviour in the checkout (released earlier), or the
@@ -31,26 +29,8 @@ cards to the user.
 
 ## Returning the verdict
 
-Call `prebuild_audit_verdict` with:
-
-- `criteria`: the frozen criteria exactly as the broker supplied them.
-- `verdict`: `pass`, `revise`, `ask` or `stop`.
-- `findings`: one or more findings. Each names one criterion id and has its own
-  verdict (`met`, `partly`, `not met`, `unclear` or `out of scope`), `evidence`
-  (what you saw), `required_change` (empty unless something must change) and
-  `user_input_needed` (true when only the user can settle the criterion).
-  A finding that is not met may add `cause` (unclear intent, missing guidance, missing
-  or weak tool, model limitation, auditor false positive) and `area` (where it sits,
-  such as docs or Builds page); the broker files one grouped audit-feedback Issue per
-  cause and area and adds later ones as occurrences.
-
-## Asking the user
-
-With verdict `ask`, give the finding that needs the user a `question` (at most 200
-characters) and 2-3 `choices`. Write it for the user, not the builder: say what their
-messages asked for and what is in doubt, for example "Your messages asked for X and Y.
-The change also does Z. Did you want Z?" with "Yes, keep Z" and "No, remove Z". The
-broker adds "Something else…" and shows your words unchanged.
+Call `prebuild_audit_verdict`; its tool skill covers the fields, asking the user, the
+rules it enforces and what the broker does with each verdict.
 
 A "Later user messages" section lists what the user said after the intent froze,
 including answers to your earlier question. When one settles the doubt, judge on it
@@ -72,16 +52,3 @@ with `required_change` naming the tests to add, and verdict `revise`. `weak` is 
 `partly` with the cases named when a likely regression would slip through, else `met`.
 Write each missing case in one line as the situation and the expected result, so the builder
 can write it without guessing. Never write the tests yourself.
-
-Rules the tool enforces:
-
-- Every finding must name a criterion in the frozen intent record.
-- `pass` may not contain a `not met` criterion.
-- `revise` needs at least one `not met` finding with a required change.
-- Every finding needs `tests`; `weak` or `missing` coverage needs `missing_cases`.
-
-The tool returns the validated verdict, the criteria covered and the unmet
-criteria. The broker records the verdict: `pass` allows deployment, `revise`
-holds deployment and lets the compile finish so it can be reused, `ask` waits
-for the user, and `stop` cancels the job before deployment. Each criterion
-gets at most three fix rounds; the broker opens the audit card after that.

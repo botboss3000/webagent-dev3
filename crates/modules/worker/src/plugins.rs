@@ -191,13 +191,8 @@ pub fn package(packages: &Packages, binding: &Value) -> Result<Verified, Refused
     } else {
         read(entrypoint, 32 * 1024 * 1024)?
     };
-    let schemas = read(
-        manifest["schemas"]
-            .as_str()
-            .ok_or_else(|| refused("Unsafe package file"))?,
-        256 * 1024,
-    )?;
-    let hashes = json!([sha256(&raw), sha256(&code), sha256(&schemas)]);
+    // Tool definitions are declared build assets, so scheme 2 pins them below.
+    let hashes = json!([sha256(&raw), sha256(&code)]);
     let identity = if scheme == 2 {
         let build = match manifest.get("build") {
             None => json!({}),

@@ -1,0 +1,30 @@
+{
+  "name": "prebuild_audit_task_view",
+  "description": "Read-only view of the task you are auditing: its latest checks and jobs, current draft diff and recorded evidence. Pass path to read one changed file's whole diff.",
+  "effect": "read",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "One changed file path from the brief, such as docs/a.md; returns that file's whole diff instead of the trimmed one.",
+        "minLength": 1,
+        "maxLength": 400
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "usage_hint": "Call with no arguments for the task overview, or with path set to one changed file from the brief to read its whole diff.",
+  "hints": {
+    "arguments": {
+      "path": "path is one changed file path exactly as the brief lists it (1 to 400 characters), for example docs/a.md; omit it for the overview."
+    }
+  }
+}

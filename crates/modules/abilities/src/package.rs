@@ -462,16 +462,42 @@ impl Package {
                 anyhow::bail!("Plugin is not executable");
             }
         }
-        let schema_bytes = read(&relative(root, &manifest["schemas"])?, 256 * 1024)?;
-        let schemas: Vec<Value> = serde_json::from_slice(&schema_bytes)?;
+        // Tool folders define the schemas, like every other tool; each definition must be
+        // a declared build asset so the worker's binding generation pins it.
+        let folders = crate::tool_definitions::read_folder(root)?
+            .ok_or_else(|| anyhow!("Isolated plugin tools need tool folders"))?;
+        let assets: Vec<&str> = manifest["build"]["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut schemas = Vec::with_capacity(tools.len());
+        for name in tools {
+            let folder = folders
+                .iter()
+                .find(|tool| &tool.name == name)
+                .ok_or_else(|| anyhow!("Plugin tool has no tool folder: {name}"))?;
+            let definition = folder
+                .definition
+                .as_ref()
+                .map_err(|error| anyhow!("{error:#}"))?;
+            let file = format!(
+                "tools/{name}/{}",
+                crate::tool_definitions::definition_file(name)
+            );
+            if !assets.contains(&file.as_str()) {
+                anyhow::bail!("Plugin build assets must list {file}");
+            }
+            schemas.push(definition.schema());
+        }
         let mut names = std::collections::BTreeSet::new();
         let native = H::native_schemas();
         for schema in &schemas {
             let name = schema["name"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Missing schema name"))?;
-            if !tools.iter().any(|t| t == name)
-                || !names.insert(name)
+            if !names.insert(name)
                 || native.iter().any(|s| s["name"] == name)
                 || matches!(name, "publish_main_message" | "codebase_admin_protocol")
                 || ["administrator_", "v3_", "ability_plugin", "mcp_"]
@@ -492,8 +518,7 @@ impl Package {
         }
         let hashes = json!([
             hex::encode(Sha256::digest(bytes)),
-            hex::encode(Sha256::digest(code)),
-            hex::encode(Sha256::digest(schema_bytes))
+            hex::encode(Sha256::digest(code))
         ]);
         let legacy_generation = digest(&hashes);
         let generation = digest(&json!([hashes, runtime_input_hashes(root, &manifest)?]));
@@ -736,8 +761,9 @@ pub mod registered_tests {
             )
             .unwrap();
             std::fs::write(path.join("runner.py"), "print('fixture')").unwrap();
-            std::fs::write(path.join("plugin.json"),serde_json::to_vec(&json!({"id":"fixture_ability","dispatch":"isolated","protocol":1,"interface":1,"runtime":"python3","entrypoint":"runner.py","schemas":"schemas.json","effect":"write","tools":["fixture_echo"]})).unwrap()).unwrap();
-            std::fs::write(path.join("schemas.json"),serde_json::to_vec(&json!([{"type":"function","name":"fixture_echo","description":"Echo supplied text","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}])).unwrap()).unwrap();
+            std::fs::write(path.join("plugin.json"),serde_json::to_vec(&json!({"id":"fixture_ability","dispatch":"isolated","protocol":1,"interface":1,"runtime":"python3","entrypoint":"runner.py","effect":"write","tools":["fixture_echo"],"build":{"assets":["tools/fixture_echo/fixture_echo.tool.json"]}})).unwrap()).unwrap();
+            std::fs::create_dir_all(path.join("tools/fixture_echo")).unwrap();
+            std::fs::write(path.join("tools/fixture_echo/fixture_echo.tool.json"),serde_json::to_vec(&json!({"name":"fixture_echo","description":"Echo supplied text","effect":"write","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},"hints":{"arguments":{"text":"text is the words to echo."}}})).unwrap()).unwrap();
             path
         }
         pub fn new_tools_and_guidance_are_loaded_without_native_registration<H: crate::TestHost>() {
@@ -783,7 +809,7 @@ pub mod registered_tests {
             let path = package::<H>(dir.path());
             let p = path.join("plugin.json");
             let mut manifest: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
-            manifest["build"] = json!({"inputs":["runner.py","helper.py"],"assets":["skills/fixture_ability.skill.md"]});
+            manifest["build"] = json!({"inputs":["runner.py","helper.py"],"assets":["skills/fixture_ability.skill.md","tools/fixture_echo/fixture_echo.tool.json"]});
             std::fs::write(path.join("helper.py"), "VALUE = 1").unwrap();
             std::fs::write(&p, serde_json::to_vec(&manifest).unwrap()).unwrap();
             let before = Package::load::<H>(&path, "fixture_ability", &["fixture_echo".into()])
@@ -809,6 +835,36 @@ pub mod registered_tests {
                 .unwrap()
                 .unwrap();
             assert_ne!(next.generation, asset.generation);
+            std::fs::write(
+                path.join("tools/fixture_echo/fixture_echo.tool.json"),
+                serde_json::to_vec(&json!({"name":"fixture_echo","description":"Echo supplied text","effect":"write","parameters":{"type":"object","properties":{"text":{"type":"string","maxLength":9}},"required":["text"],"additionalProperties":false}})).unwrap(),
+            )
+            .unwrap();
+            let definition = Package::load::<H>(&path, "fixture_ability", &["fixture_echo".into()])
+                .unwrap()
+                .unwrap();
+            assert_ne!(asset.generation, definition.generation);
+        }
+        /// An isolated plugin's tools come from its tool folders, each declared as a build asset.
+        pub fn plugin_tools_need_declared_tool_folders<H: crate::TestHost>() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = package::<H>(dir.path());
+            let tools = ["fixture_echo".to_owned()];
+            let loaded = Package::load::<H>(&path, "fixture_ability", &tools)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                loaded.binding("fixture_echo").unwrap()["schema"]["parameters"]["required"],
+                json!(["text"])
+            );
+            let p = path.join("plugin.json");
+            let mut manifest: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+            manifest["build"]["assets"] = json!([]);
+            std::fs::write(&p, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let error = Package::load::<H>(&path, "fixture_ability", &tools).unwrap_err();
+            assert!(error.to_string().contains("must list tools/fixture_echo"));
+            std::fs::remove_dir_all(path.join("tools")).unwrap();
+            assert!(Package::load::<H>(&path, "fixture_ability", &tools).is_err());
         }
         pub fn pending_packages_withdraw_bindings_and_cannot_declare_trusted_core_kind<
             H: crate::TestHost,

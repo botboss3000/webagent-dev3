@@ -158,7 +158,9 @@ administrator may rebuild; the broker commits what it released.
 
 An isolated package lives at abilities/<Group>/<ability_id>. Retain the
 existing <ability_id>.json declaration format, own .skill.md, tools/ guidance
-and skills/ selectable guidance. Add plugin.json and schemas.json:
+and skills/ selectable guidance. Define each tool in the app's common tool folder,
+tools/<tool>/<tool>.tool.json plus <tool>.skill.md (docs/tool-policy.md section 9),
+and add plugin.json:
 
     {
       "id": "example",
@@ -167,7 +169,6 @@ and skills/ selectable guidance. Add plugin.json and schemas.json:
       "interface": 1,
       "runtime": "python3",
       "entrypoint": "runner.py",
-      "schemas": "schemas.json",
       "effect": "write",
       "tools": ["example_echo"],
       "build": {
@@ -175,12 +176,18 @@ and skills/ selectable guidance. Add plugin.json and schemas.json:
         "inputs": ["runner.py"],
         "dependencies": [],
         "flags": [],
-        "assets": ["example.json", "skills/example.skill.md", "schemas.json"]
+        "assets": ["example.json", "skills/example.skill.md",
+                   "tools/example_echo/example_echo.tool.json",
+                   "tools/example_echo/example_echo.skill.md"]
       }
     }
 
-Tool schemas use the provider function shape: type=function, name, description,
-and parameters. Parameters support closed objects, arrays, strings, integers,
+Every tool in plugin.json `tools` needs its tool folder, and its tool.json must be
+listed in build.assets so the build generation pins the definition; a missing folder,
+an invalid definition or an undeclared tool.json rejects the package. The tool.json
+carries the schema (name, description, parameters), effect, default_policy, task,
+usage_hint and per-argument hints, so argument errors name the argument and show its
+hint like every other tool. Parameters support closed objects, arrays, strings, integers,
 numbers, booleans and null; required, enum, numeric bounds and length/item bounds.
 References, dynamic schema composition and unknown keywords are rejected.
 Tool names cannot collide with native/private controls or another ability.
@@ -194,7 +201,7 @@ are supplied by the trusted bridge. Python uses isolated mode; load package-loca
 helpers explicitly. Timeouts, invalid frames and process failures conservatively
 produce uncertain write results. Use failed only for an authoritative known failure; report uncertain when effects cannot be established. Reconcile before retrying. Generic interface 1
 classifies every invocation as a potential write, including pure computations;
-new tool policy defaults deny until an administrator explicitly grants it.
+each tool's access default comes from its tool.json default_policy.
 Background execution is limited to existing vetted native tools.
 
 A standalone Rust crate uses runtime=executable, build.toolchain=rust-1.99,

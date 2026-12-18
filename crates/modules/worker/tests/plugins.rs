@@ -38,8 +38,7 @@ fn fixture() -> Fixture {
         .join("v3/abilities/Core/echo");
     std::fs::create_dir_all(&root).expect("package");
     let manifest = json!({"id":"echo","protocol":1,"dispatch":"isolated","effect":"write",
-        "runtime":"python3","entrypoint":"runner.py","schemas":"schemas.json",
-        "tools":["echo_text"]});
+        "runtime":"python3","entrypoint":"runner.py","tools":["echo_text"]});
     std::fs::write(root.join("plugin.json"), manifest.to_string()).expect("manifest");
     std::fs::write(
         root.join("runner.py"),
@@ -48,7 +47,6 @@ fn fixture() -> Fixture {
          'status':'success','output':{'echo':frame['arguments'],'tool':frame['tool']}}))\n",
     )
     .expect("runner");
-    std::fs::write(root.join("schemas.json"), "[]").expect("schemas");
     Fixture {
         dir,
         packages,
@@ -59,11 +57,7 @@ fn fixture() -> Fixture {
 impl Fixture {
     fn binding(&self) -> Value {
         let read = |name: &str| std::fs::read(self.root.join(name)).expect("package file");
-        let hashes = json!([
-            hash(&read("plugin.json")),
-            hash(&read("runner.py")),
-            hash(&read("schemas.json"))
-        ]);
+        let hashes = json!([hash(&read("plugin.json")), hash(&read("runner.py"))]);
         json!({"root":self.root,"id":"echo","name":"echo_text","invocation_id":"inv-1",
             "generation":hash(hashes.to_string().as_bytes()),"generation_scheme":1})
     }
@@ -115,17 +109,20 @@ fn changed_moved_or_foreign_packages_are_refused() {
 fn declared_helpers_are_pinned_and_legacy_bindings_remain_readable() {
     let fixture = fixture();
     let manifest = json!({"id":"echo","protocol":1,"dispatch":"isolated","effect":"write",
-        "runtime":"python3","entrypoint":"runner.py","schemas":"schemas.json",
-        "tools":["echo_text"],"build":{"inputs":["runner.py","helper.py"],"assets":[]}});
+        "runtime":"python3","entrypoint":"runner.py","tools":["echo_text"],
+        "build":{"inputs":["runner.py","helper.py"],"assets":["tools/echo_text/echo_text.tool.json"]}});
+    std::fs::create_dir_all(fixture.root.join("tools/echo_text")).expect("tool folder");
+    std::fs::write(
+        fixture.root.join("tools/echo_text/echo_text.tool.json"),
+        "{}",
+    )
+    .expect("tool");
     std::fs::write(fixture.root.join("plugin.json"), manifest.to_string()).expect("manifest");
     std::fs::write(fixture.root.join("helper.py"), "VALUE = 1").expect("helper");
     let read = |name: &str| std::fs::read(fixture.root.join(name)).expect("package file");
-    let hashes = json!([
-        hash(&read("plugin.json")),
-        hash(&read("runner.py")),
-        hash(&read("schemas.json"))
-    ]);
-    let files = json!({"helper.py":hash(&read("helper.py")),"runner.py":hash(&read("runner.py"))});
+    let hashes = json!([hash(&read("plugin.json")), hash(&read("runner.py"))]);
+    let files = json!({"helper.py":hash(&read("helper.py")),"runner.py":hash(&read("runner.py")),
+        "tools/echo_text/echo_text.tool.json":hash(&read("tools/echo_text/echo_text.tool.json"))});
     let mut binding = fixture.binding();
     binding["generation_scheme"] = json!(2);
     binding["generation"] = json!(hash(json!([hashes, files]).to_string().as_bytes()));
@@ -135,6 +132,16 @@ fn declared_helpers_are_pinned_and_legacy_bindings_remain_readable() {
     legacy["generation"] = json!(hash(hashes.to_string().as_bytes()));
     package(&fixture.packages, &legacy).expect("scheme 1 verifies");
     std::fs::write(fixture.root.join("helper.py"), "VALUE = 2").expect("helper");
+    let refusal = package(&fixture.packages, &binding).expect_err("stale");
+    assert_eq!(refusal.to_string(), "Stale package binding");
+    // A changed tool definition makes the binding stale too.
+    std::fs::write(fixture.root.join("helper.py"), "VALUE = 1").expect("helper");
+    package(&fixture.packages, &binding).expect("restored");
+    std::fs::write(
+        fixture.root.join("tools/echo_text/echo_text.tool.json"),
+        "{\"a\":1}",
+    )
+    .expect("tool");
     let refusal = package(&fixture.packages, &binding).expect_err("stale");
     assert_eq!(refusal.to_string(), "Stale package binding");
 }

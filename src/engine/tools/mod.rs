@@ -198,10 +198,15 @@ pub(crate) fn definition_problems() -> Vec<String> {
             }),
     );
     let pending = pending_tools();
+    let plugin = plugin_tools();
     problems.extend(
         definitions::definitions()
             .keys()
-            .filter(|name| !handlers.contains(name.as_str()) && !pending.contains(name.as_str()))
+            .filter(|name| {
+                !handlers.contains(name.as_str())
+                    && !pending.contains(name.as_str())
+                    && !plugin.contains(name.as_str())
+            })
             .map(|name| {
                 format!("Tool folder {name} has no compiled handler; it is listed but cannot run")
             }),
@@ -228,6 +233,41 @@ fn pending_tools() -> std::collections::BTreeSet<String> {
             let bytes = std::fs::read(ability.path().join(format!("{id}.json"))).ok()?;
             let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
             (manifest["readiness"] == "pending").then(|| manifest["tools"].clone())
+        })
+        .flat_map(|tools| {
+            tools
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tool| tool.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Tools of abilities that ship a `plugin.json`: they run through the generic
+/// ability-plugin executor instead of a compiled handler, so their tool folders
+/// do not need a matching handler in `definition_problems`.
+fn plugin_tools() -> std::collections::BTreeSet<String> {
+    let Some(root) = webagent_abilities::tool_definitions::root() else {
+        return Default::default();
+    };
+    let groups = std::fs::read_dir(root).into_iter().flatten().flatten();
+    groups
+        .flat_map(|group| {
+            std::fs::read_dir(group.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .filter_map(|ability| {
+            let id = ability.file_name().to_string_lossy().into_owned();
+            if !ability.path().join("plugin.json").is_file() {
+                return None;
+            }
+            let bytes = std::fs::read(ability.path().join(format!("{id}.json"))).ok()?;
+            let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            Some(manifest["tools"].clone())
         })
         .flat_map(|tools| {
             tools

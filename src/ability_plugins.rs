@@ -55,7 +55,9 @@ pub(crate) async fn execute(
                     "prebuild_audit_task_view" => {
                         #[cfg(feature = "administrator")]
                         return Ok(
-                            match call_broker(app, &task_view_request(sid, args), name, cancel).await {
+                            match call_broker(app, &task_view_request(sid, args), name, cancel)
+                                .await
+                            {
                                 Ok(response) => {
                                     json!({"status": "success", "output": response["output"]})
                                 }
@@ -249,6 +251,12 @@ mod catalog_tests {
     #[test]
     fn incompatible_protocol_and_core_schema_collision_are_rejected() {
         webagent_abilities::plugins_testing::catalog_tests::incompatible_protocol_and_core_schema_collision_are_rejected::<crate::abilities::NativeHost>();
+    }
+    #[test]
+    fn plugin_tools_need_declared_tool_folders() {
+        webagent_abilities::plugins_testing::catalog_tests::plugin_tools_need_declared_tool_folders::<
+            crate::abilities::NativeHost,
+        >();
     }
 }
 #[cfg(test)]

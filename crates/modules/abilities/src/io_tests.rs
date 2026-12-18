@@ -184,13 +184,14 @@ fn package(root: &Path) -> PathBuf {
         ),
         (
             "plugin.json",
-            json!({"id":"fixture_echo","dispatch":"isolated","protocol":1,"interface":1,"runtime":"python3","entrypoint":"runner.py","schemas":"schemas.json","effect":"write","tools":["fixture_echo"],"build":{"inputs":["runner.py","helper.py"],"assets":["skills/fixture_echo.skill.md"]}}),
+            json!({"id":"fixture_echo","dispatch":"isolated","protocol":1,"interface":1,"runtime":"python3","entrypoint":"runner.py","effect":"write","tools":["fixture_echo"],"build":{"inputs":["runner.py","helper.py"],"assets":["skills/fixture_echo.skill.md","tools/fixture_echo/fixture_echo.tool.json"]}}),
         ),
         (
-            "schemas.json",
-            json!([{"type":"function","name":"fixture_echo","description":"Echo fixture","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}]),
+            "tools/fixture_echo/fixture_echo.tool.json",
+            json!({"name":"fixture_echo","description":"Echo fixture","effect":"write","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}),
         ),
     ] {
+        std::fs::create_dir_all(path.join(name).parent().unwrap()).unwrap();
         std::fs::write(path.join(name), serde_json::to_vec(&body).unwrap()).unwrap();
     }
     std::fs::create_dir_all(path.join("skills")).unwrap();

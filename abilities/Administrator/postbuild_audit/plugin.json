@@ -5,7 +5,6 @@
   "interface": 1,
   "runtime": "python3",
   "entrypoint": "runner.py",
-  "schemas": "schemas.json",
   "effect": "write",
   "tools": [
     "postbuild_audit_verdict"
@@ -19,8 +18,9 @@
     "flags": [],
     "assets": [
       "postbuild_audit.json",
-      "schemas.json",
-      "skills/postbuild_audit.skill.md"
+      "skills/postbuild_audit.skill.md",
+      "tools/postbuild_audit_verdict/postbuild_audit_verdict.tool.json",
+      "tools/postbuild_audit_verdict/postbuild_audit_verdict.skill.md"
     ]
   }
 }

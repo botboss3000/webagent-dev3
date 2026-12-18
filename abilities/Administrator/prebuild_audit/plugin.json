@@ -5,7 +5,6 @@
   "interface": 1,
   "runtime": "python3",
   "entrypoint": "runner.py",
-  "schemas": "schemas.json",
   "effect": "write",
   "tools": [
     "prebuild_audit_task_view",
@@ -20,8 +19,11 @@
     "flags": [],
     "assets": [
       "prebuild_audit.json",
-      "schemas.json",
-      "skills/prebuild_audit.skill.md"
+      "skills/prebuild_audit.skill.md",
+      "tools/prebuild_audit_task_view/prebuild_audit_task_view.tool.json",
+      "tools/prebuild_audit_task_view/prebuild_audit_task_view.skill.md",
+      "tools/prebuild_audit_verdict/prebuild_audit_verdict.tool.json",
+      "tools/prebuild_audit_verdict/prebuild_audit_verdict.skill.md"
     ]
   }
 }
