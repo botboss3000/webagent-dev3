@@ -17,7 +17,10 @@ use webagent_configuration::digest;
 use webagent_models::settings::{Bridge, Settings};
 use webagent_models::{
     model_selection::FailureKind,
-    transport::{offline_failure, typed_failure, typed_failure_after, BridgeCall, BridgeQueue},
+    transport::{
+        offline_failure, quota_failure_until, typed_failure, typed_failure_after, BridgeCall,
+        BridgeQueue,
+    },
 };
 
 // Document keys in bridge.db. Every value is sealed with the master codec.
@@ -632,12 +635,34 @@ fn failure_of(doc: &Value) -> anyhow::Error {
         Some("auth") => (FailureKind::InvalidCredentials, "authorization failed"),
         _ => (FailureKind::Transient, "error"),
     };
+    if kind == FailureKind::QuotaExhausted {
+        return quota_failure_until(
+            format!("Bridge provider {label}: {error}"),
+            retry_after,
+            doc["resets_at"].as_u64(),
+        );
+    }
     typed_failure_after(
         kind,
         false,
         format!("Bridge provider {label}: {error}"),
         retry_after,
     )
+}
+
+/// When a route's usage limit lets calls through again: the latest reset among its windows that
+/// are used up (any window when the route reports `over` without a full one). None when the
+/// route reports no reset time.
+fn limit_reset(limits: Option<&Value>) -> Option<u64> {
+    let windows = limits?["windows"].as_array()?;
+    let resets = |full: bool| {
+        windows
+            .iter()
+            .filter(|w| !full || w["used_percent"].as_f64().is_some_and(|p| p >= 100.0))
+            .filter_map(|w| w["resets_at"].as_u64())
+            .max()
+    };
+    resets(true).or_else(|| resets(false))
 }
 
 /// The body document belonging to a call key.
@@ -1186,8 +1211,18 @@ pub async fn reply(
                 .as_str()
                 .filter(|c| matches!(*c, "overloaded" | "quota" | "auth" | "stalled" | "upstream"));
             let retry_after = input["retry_after"].as_u64().filter(|s| *s <= 600);
+            // A usage limit keeps when the serving route's limit resets, from the limits this
+            // client reported with the reply, so the run can wait for it.
+            let resets_at = (category == Some("quota"))
+                .then(|| {
+                    call["offered_route"]
+                        .as_str()
+                        .and_then(|route| limit_reset(caller.limits.get(route)))
+                })
+                .flatten();
             json!({"state":"failed","error":error.chars().take(300).collect::<String>(),
-                "source":source,"category":category,"retry_after":retry_after})
+                "source":source,"category":category,"retry_after":retry_after,
+                "resets_at":resets_at})
         }
         None => {
             json!({"state":"replied","reply":{"message":input["message"],"usage":input["usage"]}})
@@ -1740,6 +1775,27 @@ mod tests {
             1001 + b.unclaimed_call_seconds,
             &b
         ));
+    }
+
+    /// A usage limit carries when the serving route's full window resets.
+    #[test]
+    fn usage_limits_carry_the_governing_reset_time() {
+        let limits = json!({"status":"over","windows":[
+            {"name":"5h","used_percent":100.0,"resets_at":500},
+            {"name":"week","used_percent":100.0,"resets_at":900},
+            {"name":"opus","used_percent":40.0,"resets_at":2000}]});
+        assert_eq!(super::limit_reset(Some(&limits)), Some(900));
+        let unclear = json!({"status":"over","windows":[{"name":"5h","used_percent":80.0,"resets_at":300}]});
+        assert_eq!(super::limit_reset(Some(&unclear)), Some(300));
+        assert_eq!(super::limit_reset(Some(&json!({"status":"over"}))), None);
+        assert_eq!(super::limit_reset(None), None);
+        let error = super::failure_of(&json!({"error":"limit","source":"upstream",
+            "category":"quota","resets_at":900}));
+        let failure = error
+            .downcast_ref::<webagent_models::transport::ProviderFailure>()
+            .unwrap();
+        assert_eq!(failure.kind, super::FailureKind::QuotaExhausted);
+        assert_eq!(failure.resets_at, Some(900));
     }
 
     /// Upstream overload, quota and auth stay distinct from a failing client, with the wait kept.

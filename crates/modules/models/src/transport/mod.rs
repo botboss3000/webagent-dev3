@@ -74,6 +74,10 @@ pub struct ProviderFailure {
     /// The provider's own client is not running (a bridge with no paired client online). Nothing
     /// was sent, so the run may resume by itself later, like after a temporary error.
     pub offline: bool,
+    /// When a usage limit is reported to reset (Unix seconds): a bridge route's governing limit
+    /// window, so a run with no backup left may wait for it (backup policy
+    /// `auto_resume_on_usage_reset`). None for every other failure.
+    pub resets_at: Option<u64>,
 }
 impl std::fmt::Display for ProviderFailure {
     /// Expose only the sanitized failure label through the standard error display.
@@ -96,6 +100,7 @@ pub fn typed_failure(
         http_status: None,
         retry_after: None,
         offline: false,
+        resets_at: None,
     }
     .into()
 }
@@ -109,6 +114,7 @@ pub fn offline_failure(detail: impl Into<String>) -> anyhow::Error {
         http_status: None,
         retry_after: None,
         offline: true,
+        resets_at: None,
     }
     .into()
 }
@@ -127,6 +133,25 @@ pub fn typed_failure_after(
         http_status: None,
         retry_after,
         offline: false,
+        resets_at: None,
+    }
+    .into()
+}
+/// A usage-limit failure that also says when the limit resets (Unix seconds).
+pub fn quota_failure_until(
+    detail: impl Into<String>,
+    retry_after: Option<u64>,
+    resets_at: Option<u64>,
+) -> anyhow::Error {
+    ProviderFailure {
+        kind: crate::model_selection::FailureKind::QuotaExhausted,
+        response_started: false,
+        detail: detail.into(),
+        transport: None,
+        http_status: None,
+        retry_after,
+        offline: false,
+        resets_at,
     }
     .into()
 }
@@ -169,6 +194,7 @@ fn transport_failure(error: reqwest::Error, started: bool, detail: &str) -> anyh
         }),
         retry_after: None,
         offline: false,
+        resets_at: None,
     }
     .into()
 }
@@ -404,6 +430,7 @@ async fn response_failure(
         http_status: Some(status),
         retry_after,
         offline: false,
+        resets_at: None,
     }
     .into()
 }
@@ -930,6 +957,7 @@ impl Provider {
                             http_status: Some(http_status),
                             retry_after: None,
                             offline: false,
+                            resets_at: None,
                         }
                         .into())
                     }
