@@ -86,7 +86,8 @@
           "retry_verified_failed_release",
           "retry_packaging_release",
           "ui_waivers",
-          "accept_ui_failure"
+          "accept_ui_failure",
+          "evidence"
         ]
       },
       "archived": {
@@ -112,6 +113,25 @@
         "type": "string",
         "pattern": "^[a-f0-9]{40}$"
       },
+      "checks": {
+        "type": [
+          "array",
+          "object"
+        ],
+        "items": {
+          "type": "string"
+        }
+      },
+      "criterion": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "evidence": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      },
       "detail": {
         "type": "string",
         "enum": [
@@ -128,6 +148,9 @@
       "expected_inputs_sha256": {
         "type": "string",
         "pattern": "^[a-f0-9]{64}$"
+      },
+      "if_checked": {
+        "type": "boolean"
       },
       "expected_revision": {
         "type": "integer",
@@ -246,6 +269,20 @@
         "minimum": 1,
         "maximum": 600
       },
+      "requests": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "string",
+          "pattern": "^u[1-9][0-9]{0,5}$"
+        }
+      },
+      "part": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
       "bump": {
         "type": "string",
         "enum": [
@@ -335,6 +372,9 @@
   "hints": {
     "arguments": {
       "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
+      "criterion": "criterion is one frozen intent criterion id from the audit record (for example s1.2 or task-1); evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
+      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
+      "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned. Never invent one.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
       "label": "label is a lowercase hyphenated slug naming the outcome, 8 to 60 characters of letters, digits and hyphens, no leading or trailing hyphen (for example abilities-chart-refresh). It must be unique; pick another if it is taken.",
@@ -374,11 +414,11 @@
       "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does."
     },
     "actions": {
-      "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",
+      "begin": "begin takes broker_id new, label and summary, plus optional paths (1 to 128 intended source paths whose current holders are returned), nothing else. It opens one independently deployable outcome; it never builds or deploys.",
       "status": "status takes broker_id, plus optional job_id to inspect one job (optional detail and offset page its long lists), or optional task_id (label or 64-hex id) to read another task.",
       "preflight": "preflight takes broker_id only (offset pages a long result). Drift needs an explicit decide.",
       "check": "check takes check, expected_inputs_sha256 (do not edit the task until it ends: an edit makes the result stale); optional timeout_seconds, request_id, compiler_memory_cap, feature_profile (check only), test_filter (test only), ui_tests (ui_test only; partial run), source ('published' for ui_test probe against live source; check-only).",
-      "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review, and nothing else: it refuses summary, since the begin summary is the release note. When the task changes web/ files, pass check ui_test on the same digest first, so a UI failure costs a check instead of closing the task. It freezes those inputs and starts the release; end your turn and wait for the notice.",
+      "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review, and optional if_checked true to admit only when the latest full check passed on the same inputs; it refuses summary, since the begin summary is the release note. When the task changes web/ files, pass check ui_test on the same digest first, so a UI failure costs a check instead of closing the task. It freezes those inputs and starts the release; end your turn and wait for the notice.",
       "decide": "decide takes broker_id, sync_decision (synchronize, proceed or cancel) and expected_sync_digest, answering a preflight synchronization question.",
       "reconcile": "reconcile takes job_id (the uncertain release holding the queue; another session's needs this call approved), reconcile (adopt or mark_not_installed) and reason (3 to 500 characters). Administrator only, and the release queue must be idle. It never rebuilds, restores or rolls back: adopt verifies the release already serving and promotes its exact checked source, or accepts it as the queue base when the checkout still conflicts; mark_not_installed closes a hot UI release whose assets never went live. Backend recovery stays with the local operator.",
       "rebuild_checkout": "rebuild_checkout takes request_id and expected_sync_digest: preflight's checkout_drift.digest (not its task synchronization digest). Administrator only: it ships the live checkout's unpublished source as a normal isolated release in the dev lane, with the usual tests and promotion, so the checkout and the deployed release agree again.",
@@ -401,7 +441,8 @@
       "take_over": "take_over takes task_id (and reason as administrator, or when taking over another session's task). It reclaims a settled task for the caller at any time (no stall wait; a reply warning names a session active in the last two minutes): preserves draft, claims, revision and epoch, renews heartbeat, reconciles the task base against current source, and reports any promotion conflict before check/finish. No task_key or epoch guessing. Refused when jobs are active or have unreconciled live effects.",
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
-      "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait."
+      "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
+      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Once every frozen criterion has evidence, the broker starts the post-build auditor on its own; the auditor reads the evidence and the running result, and its verdict arrives as a notice."
     }
   },
   "match": {

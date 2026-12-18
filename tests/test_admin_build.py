@@ -198,6 +198,11 @@ class BuildTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.state = Path(self.temp.name) / "jobs"
         self.runner = FakeRunner()
+        # These tests cover builds, not the build audit: keep the live auditor assignments out of every broker they start.
+        import unittest.mock
+        audit_off = unittest.mock.patch.object(host.Broker, "_audit_config", lambda self: None)
+        audit_off.start()
+        self.addCleanup(audit_off.stop)
         self.broker = host.Broker(self.state, self.runner)
         self.workspace = str(uuid.uuid4())
         self.trusted = {"user_id": "fixture-user", "session_id": self.workspace, "lease_until": time.time() + 30, "access_fingerprint": "f" * 64}
@@ -295,6 +300,19 @@ class BuildTests(unittest.TestCase):
         Path(first["workspace_path"], "README.md").write_text("planned edit")
         self.assertEqual(self.call("v3_build_work", begin)["workspace_inputs_sha256"], status())
 
+    def test_finish_if_checked_requires_and_records_a_full_green_check(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        with self.assertRaisesRegex(ValueError,"finish --if-checked refused: this task has no check job"):
+            self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+                "expected_inputs_sha256":digest, "if_checked":True})
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        self.broker.jobs["check-ok"] = {"job_id":"check-ok", "operation":"check", "task_id":"plan-task", "check_task":"test",
+            "status":"completed", "created_at":time.time()-10, "inputs_sha256":digest, "rust_tests":{"status":"passed"}}
+        item["last_check_job_id"] = "check-ok"
+        receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+            "expected_inputs_sha256":digest, "if_checked":True})
+        self.assertEqual(self.broker.jobs[receipt["job_id"]]["check_evidence"]["job_id"], "check-ok")
     def test_preflight_reports_the_release_plan_finish_uses(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
         digest = self.plan_fixture()
@@ -326,6 +344,14 @@ class BuildTests(unittest.TestCase):
                               ({"expected_inputs_sha256":"a"*64, "limit":5}, "argument: limit")):
             with self.assertRaisesRegex(ValueError, message):
                 self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", **args})
+
+    def test_finish_accepts_the_server_supplied_intent_for_the_audit(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        job = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
+            "expected_inputs_sha256":digest,
+            "intent":{"raw_messages":[{"role":"user","text":"Fix the typo"}], "task_list":{"steps":[]}}})
+        self.assertTrue(job.get("job_id"))
 
     def broker_fixture(self, files):
         self.runner.blob = context(extra={"v3/README.md":"released", "v3/build-service/README.md":"broker"})
@@ -520,6 +546,12 @@ class BuildTests(unittest.TestCase):
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual("needs_decision",job["status"])
         self.assertFalse(self.runner.calls)
+        again = self.call("v3_build_work",dict(action="finish",task_id="sync-task",expected_inputs_sha256=digest))
+        self.assertEqual("needs_decision",again["status"])
+        self.assertIn("action=decide",again["next"])
+        paused = self.broker._view(job)["paused_decision"]
+        self.assertTrue(paused["may_be_stale"])
+        self.assertIsInstance(paused["taken_at"],float)
         report = self.call("v3_build_work",dict(action="preflight",task_id="sync-task"))["synchronization"]
         stale = self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",expected_sync_digest="0"*64))
         self.assertEqual("needs_decision",stale["status"])
@@ -527,6 +559,7 @@ class BuildTests(unittest.TestCase):
         report = self.call("v3_build_work",dict(action="preflight",task_id="sync-task"))["synchronization"]
         resumed = self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",expected_sync_digest=report["digest"]))
         self.assertEqual(result["job_id"],resumed["job_id"])
+        self.assertGreaterEqual(job["lease_until"],time.time()+3*3600)
         self.assertEqual("completed",self.wait(result)["status"])
 
     def test_drift_during_build_pauses_before_effects_and_survives_restart(self):
@@ -1897,7 +1930,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("conflict", report["status"])
         self.assertFalse(report["promoted"])
         self.assertEqual(["README.md"], [row["path"] for row in report["conflicts"]])
-        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256", "base_lines"},
                          set(report["conflicts"][0]))
         self.assertEqual("reopen", report["unblock"])
         self.assertTrue(report["can"]["reopen"] and report["can"]["abandon"])
@@ -1934,7 +1967,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("edit_draft", report["unblock"])
         self.assertTrue(report["can"]["abandon"])
         self.assertFalse(report["can"]["reopen"] or report["can"]["synchronize"] or report["can"]["proceed"])
-        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256", "base_lines"},
                          set(report["conflicts"][0]))
         self.assertEqual(builds, len([call for call in self.runner.calls if call[0] == "build"]))
         status = self.call("v3_build_work", {"action": "status", "task_id": "conflict-two"})["own"][0]
@@ -2696,6 +2729,41 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(self.broker.jobs[submitted["job_id"]].get("revoked"))
         self.runner.block.set()
         self.assertEqual("completed", self.wait(submitted)["status"])
+
+    def test_cancelled_workspace_operation_revokes_only_its_own_lease(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        job = self.broker.jobs[submitted["job_id"]]
+        self.broker.workspace_leases["op"] = {
+            key: job[key] for key in ("user_id", "session_id", "workspace", "owner") if key in job}
+        self.broker.workspace_leases["op"].update(access_fingerprint="d" * 64, lease_until=time.time() + 30)
+        revoked = self.call("administrator_host_revoke", trusted={**self.trusted, "access_fingerprint": "d" * 64})
+        self.assertEqual(1, revoked["updated"])
+        self.assertTrue(self.broker.workspace_leases["op"].get("revoked"))
+        self.assertFalse(job.get("revoked"))
+        self.runner.block.set()
+        self.assertEqual("completed", self.wait(submitted)["status"])
+
+    def test_revocation_records_its_reason_on_the_job(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        self.call("administrator_host_revoke", trusted={**self.trusted, "revoke_reason": "revoked: session stopped"})
+        self.runner.block.set()
+        ended = self.wait(submitted)
+        self.assertEqual("cancelled", ended["status"])
+        self.assertEqual("revoked: session stopped", self.broker.jobs[submitted["job_id"]]["revoke_reason"])
+        self.assertIn("revoked: session stopped", ended["reason"])
+
+    def test_changed_fingerprint_records_build_permission_changed(self):
+        self.runner.block = threading.Event()
+        self.addCleanup(self.runner.block.set)
+        submitted = self.build()
+        changed = {**self.trusted, "access_fingerprint": "e" * 64, "lease_until": time.time() + 30}
+        self.call("administrator_host_lease", trusted=changed)
+        self.runner.block.set()
+        self.assertIn("revoked: build permission changed", self.wait(submitted)["reason"])
 
     def test_a_workspace_operation_lease_does_not_touch_build_authority(self):
         # A source report or workspace seed renews its own transient lease while it runs.

@@ -1170,12 +1170,13 @@ async fn execution_scope(
     if !access.admitted() || access.ability_permission("automation") == access::Permission::Off {
         return Err(anyhow!("Automation ability unavailable"));
     }
-    let visibility = app
+    let mut visibility = app
         .store
         .for_agent(agent)
         .await?
         .agent_abilities_for(agent)
         .await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     if visibility["visibility"]["automation"] == "off" {
         return Err(anyhow!("Automation ability disabled"));
     }
@@ -2756,18 +2757,20 @@ mod authenticated_caller_namespace_tests {
         // Both ceilings permit Automation; authenticated caller identity still owns its namespace.
         let ladder = app.store.capability_levels("shared_default").await.unwrap();
         let mut operator = ladder.levels["operator"].clone();
-        operator
-            .ability_permissions
-            .insert("automation".into(), crate::access::Permission::Auto);
+        operator.ability_exposure.insert(
+            "automation".into(),
+            crate::access::capabilities::Exposure::Loaded,
+        );
         app.store
             .save_capability_level("shared_default", operator, ladder.revision)
             .await
             .unwrap();
         let levels = app.store.capability_levels("shared_default").await.unwrap();
         let mut member = levels.levels["member"].clone();
-        member
-            .ability_permissions
-            .insert("automation".into(), crate::access::Permission::Auto);
+        member.ability_exposure.insert(
+            "automation".into(),
+            crate::access::capabilities::Exposure::Loaded,
+        );
         app.store
             .save_capability_level("shared_default", member, levels.revision)
             .await

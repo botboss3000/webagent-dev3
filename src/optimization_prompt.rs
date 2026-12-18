@@ -279,24 +279,26 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut settings = app.store.agent_abilities().await.unwrap();
-        let revision = settings["revision"].as_u64().unwrap();
-        settings["visibility"]["codebase_admin"] = json!("off");
-        settings["revision"] = json!(revision + 1);
-        app.store
-            .save_agent_abilities(&settings, revision)
-            .await
-            .unwrap();
+        async fn set_codebase_availability(
+            app: &App,
+            exposure: crate::access::capabilities::Exposure,
+        ) {
+            let levels = app.store.capability_levels("shared_default").await.unwrap();
+            let mut level = levels.levels["operator"].clone();
+            level
+                .ability_exposure
+                .insert("codebase_admin".into(), exposure);
+            app.store
+                .save_capability_level("shared_default", level, levels.revision)
+                .await
+                .unwrap();
+        }
+        set_codebase_availability(&app, crate::access::capabilities::Exposure::Off).await;
         assert!(prospective(&app, &sid, &run, &["file_edit"])
             .await
             .unwrap()
             .is_none());
-        settings["visibility"]["codebase_admin"] = json!("on_request");
-        settings["revision"] = json!(revision + 2);
-        app.store
-            .save_agent_abilities(&settings, revision + 1)
-            .await
-            .unwrap();
+        set_codebase_availability(&app, crate::access::capabilities::Exposure::OnRequest).await;
         let permissions = app
             .store
             .agent_tool_permissions("shared_default")

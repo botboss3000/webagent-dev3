@@ -8,11 +8,6 @@
   "order": 2,
   "placeholder": false,
   "readiness": "ready",
-  "default_policy": {
-    "operator": "allow",
-    "member": "require_approval",
-    "visitor": "off"
-  },
   "owner_tier": [
     "free",
     "administrator"

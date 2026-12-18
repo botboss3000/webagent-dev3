@@ -10,6 +10,17 @@ spec = importlib.util.spec_from_file_location("host_helper", Path(__file__).reso
 helper_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper_module)
 APP, OPERATOR, OTHER, ROOT = 1100, os.getuid(), 4242, 0
+
+
+# The running user's account name; build sandboxes may run as a uid with no passwd entry, so fall back
+# to an account that always exists (the helper resolves operator_account with getpwnam).
+def operator_name():
+    import pwd
+    try:
+        return pwd.getpwuid(OPERATOR).pw_name
+    except KeyError:
+        return "root"
+
 PASS = "correct horse battery"
 
 
@@ -19,7 +30,7 @@ class HelperTests(unittest.TestCase):
         self.now = 1000.0
         import pwd
         profile = {**helper_module.DEFAULTS, "state": self.temp.name, "app_uid": APP,
-                   "operator_account": pwd.getpwuid(OPERATOR).pw_name, "window_openers": ["app", "host"],
+                   "operator_account": operator_name(), "window_openers": ["app", "host"],
                    "approvers": ["app", "host"]}
         self.helper = helper_module.Helper(profile, clock=lambda: self.now,
                                            runner=lambda *a, **k: type("R", (), {"stdout": "up"})())
@@ -398,7 +409,7 @@ class SupervisorTests(unittest.TestCase):
         self.unit.write_text("ExecStart=/releases/old/bootstrap.py\n")
         self.commands, self.healthy = [], True
         profile = {**helper_module.DEFAULTS, "state": str(root / "host"), "app_uid": APP, "health_seconds": 120,
-                   "operator_account": pwd.getpwuid(OPERATOR).pw_name, "build_config": str(self.config), "unit_dir": str(root / "units")}
+                   "operator_account": operator_name(), "build_config": str(self.config), "unit_dir": str(root / "units")}
         self.helper = helper_module.Helper(profile, clock=lambda: 1000.0, runner=self.fake)
 
     def tearDown(self):
@@ -474,13 +485,79 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tree"):
             self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
                                      "args": {"task_id": "t-1", "tree_hash": "cd" * 32}})
-        (self.state_root / "job2.json").write_text(json.dumps({"status": "running"}))
-        self.helper.profile["drain_seconds"] = 0
+
+    def test_a_job_running_past_the_cap_is_waited_for_never_killed_and_logged(self):
+        import json
+        config = json.loads(self.config.read_text())
+        config["scheduler"] = {"install_drain_seconds": 10}
+        self.config.write_text(json.dumps(config))
+        job = self.state_root / "job2.json"
+        job.write_text(json.dumps({"status": "running"}))
+        ticks = iter(range(1000, 10**6, 5))
+        self.helper.clock = lambda: next(ticks)
+        sleeps = []
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 4:  # the release build ends on its own, long after the cap
+                job.write_text(json.dumps({"status": "completed"}))
+            self.assertFalse(any("install" in c for c in self.commands))
         request, install = self.install()
-        with self.assertRaisesRegex(RuntimeError, "busy"):
-            install()
-        self.assertEqual("resume", self.commands[-1][self.commands[-1].index("maintenance") + 1])
-        self.assertFalse(any("install" in c for c in self.commands))
+        with mock.patch.object(helper_module.time, "sleep", sleep):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertEqual((["job2.json"], 10, True), (result["drain"]["waited_on"], result["drain"]["cap_seconds"],
+                                                     result["drain"]["past_cap"]))
+        self.assertGreater(result["drain"]["waited_seconds"], 10)
+        events = [json.loads(line) for line in (self.helper.state / "log.jsonl").read_text().splitlines()]
+        waiting = [e for e in events if e["event"] == "broker_install_waiting"]
+        self.assertEqual(1, len(waiting))
+        self.assertEqual(["job2.json"], waiting[0]["waiting_on"])
+        self.assertTrue(any(e["event"] == "broker_install_drained" for e in events))
+        self.assertFalse(any("cancel" in c for c in self.commands))
+
+    def test_queued_jobs_do_not_hold_the_drain(self):
+        import json
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "queued"}))
+        request, install = self.install()
+        result = install()
+        self.assertEqual(([], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
+        self.assertEqual(600, result["drain"]["cap_seconds"])
+
+    def start_writes_receipts(self, writes):
+        """Runner whose broker start rewrites receipts, as jobs do while an install runs."""
+        import json
+        real = self.fake
+        def fake(command, **kw):
+            if command[:2] == ["systemctl", "start"]:
+                for name, status in writes.items():
+                    (self.state_root / name).write_text(json.dumps({"status": status}))
+            return real(command, **kw)
+        self.helper.runner = fake
+        return fake
+
+    def test_receipts_jobs_update_during_the_install_keep_the_new_release(self):
+        import json
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "queued"}))
+        fake = self.start_writes_receipts({"job2.json": "running", "job3.json": "queued"})
+        request, _ = self.install()
+        run = lambda command, timeout=30: fake(command).stdout
+        result = self.helper.install_broker(request["args"], request["id"], run)
+        self.assertEqual(("new", True), (result["installed_release"], result["health"]["healthy"]))
+        self.assertIn("/releases/new", self.config.read_text())
+
+    def test_a_rewritten_or_lost_finished_receipt_still_restores_the_previous_release(self):
+        fake = self.start_writes_receipts({"job1.json": "running"})
+        self.helper.profile["health_seconds"] = 30
+        ticks = iter(range(1000, 10**6))
+        self.helper.clock = lambda: next(ticks)
+        request, _ = self.install()
+        run = lambda command, timeout=30: fake(command).stdout
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            with self.assertRaisesRegex(RuntimeError, "job receipts changed: job1.json.*restored release"):
+                self.helper.install_broker(request["args"], request["id"], run)
+        self.assertIn("/releases/old", self.config.read_text())
+        (self.state_root / "job1.json").unlink()
+        self.assertFalse(self.helper.broker_health({"job1.json": "queued"})["healthy"])
 
     def test_resume_retries_until_the_restarted_broker_answers(self):
         refusals = [2]
@@ -538,6 +615,7 @@ class SupervisorTests(unittest.TestCase):
         with mock.patch.object(helper_module.time, "sleep", sleep):
             result = install()
         self.assertEqual((1, "new"), (len(sleeps), result["installed_release"]))
+        self.assertEqual((["job2.json"], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
 
 
 if __name__ == "__main__":

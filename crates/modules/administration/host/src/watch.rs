@@ -35,8 +35,15 @@ pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
                 continue;
             }
         }
+        // A refused lookup means build access itself ended; a different digest means a
+        // building input (permission, deploy gate, Codebase Admin state) changed.
+        let reason = if fresh.is_err() {
+            "revoked: build access refused"
+        } else {
+            "revoked: build permission changed"
+        };
         let valid = fresh.is_ok_and(|value| record["access_fingerprint"] == value.as_str());
-        let identity = trusted(
+        let mut identity = trusted(
             store.current_user_id(),
             sid,
             &record["access_fingerprint"],
@@ -45,6 +52,7 @@ pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
         let command = if valid {
             "administrator_host_lease"
         } else {
+            identity["revoke_reason"] = json!(reason);
             "administrator_host_revoke"
         };
         let request = host.broker(
@@ -59,7 +67,7 @@ pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
             tracing::warn!(sid, command, "renewal request failed");
         }
         if !valid {
-            tracing::warn!(sid, "authority changed: jobs revoked");
+            tracing::warn!(sid, reason, "authority changed: jobs revoked");
             store.delete(&format!("administrator_host:{sid}")).await?;
         }
     }

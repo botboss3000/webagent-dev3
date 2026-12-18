@@ -1,3 +1,8 @@
+---
+status: living
+summary: What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup
+---
+
 # Live model-call context
 
 Sister spec: [compaction.md](compaction.md) covers model limits (the ceiling), folds,
@@ -116,8 +121,8 @@ providers and for bridge harnesses.
 | Rules | `crates/modules/chat/src/task_list.rs` | Sections (`s1`) and steps (`s1.2`) with server-assigned ids; statuses `open`, `in_progress`, `blocked`, `done`, `cancelled`; section notes, closing summary and plan flag; step outcome, evidence ids and `started_at`/`finished_at` (ms); one write adds or updates one section (`apply`), with the change lines and the sections it `created`, `started` and `closed` (`marks`); the gate's filing write (`gate`) and the turn-end settling (`settle`); snapshot and step line texts |
 | Storage | `crates/modules/chat/host/storage/task_list.rs` | Current list `base_tasks:{sid}` and every revision `base_tasks:{sid}:r{n}` in the session owner's user plane, erased with the session; revision-fenced writes with a receipt per tool call (`task_list_write`) or user request (`task_list_user_write`); the user's changes wait in the current document until delivered; the snapshot view `base_tasks:{sid}:view` |
 | Tools | `abilities/Core/task_progress/tools/` | `task_list_read` (overview, one section, an old revision, or the changes between two) and `task_list_write` (one section and its steps; `expected_revision` optional and not enforced, since a write changes only what it names); both core and allowed for every role |
-| Plan seeding | `set_execution_mode` | Sending `plan` with no `mode` saves the plan in the current mode; leaving Plan with an approved plan adds a user-requested section from its checklist (plan flag set, no step started). Either way the result reports the section as `task_list`, and the plan artifact's checklist follows that section's progress, from agent writes and panel edits |
-| Panel | `web/chat/controls/tasks-chip.js`, `GET/POST /api/v3/sessions/{sid}/tasks` | The Tasks chip (done/total) and panel with History; everyone who can view the chat reads it, anyone who can send edits it (observers read-only); every write adds a session event so open chats refresh |
+| Plan seeding | `set_execution_mode` | Sending `plan` with no `mode` saves the plan in the current mode; leaving Plan with an approved plan adds a user-requested section from its checklist (plan flag set, no step started). Each plan is kept as its own session artifact of kind `plan`, id `plan-N` (the first free number, at most 100 per session; a retried call reuses the identical plan it saved), and its section records that id as `plan_id`. Either way the result reports the section as `task_list`, and each plan's checklist follows its own section's progress, from agent writes and panel edits; a section saved before plans were numbered has no `plan_id` and keeps the single `plan` artifact |
+| Panel | `web/chat/controls/tasks-chip.js`, `GET/POST /api/v3/sessions/{sid}/tasks` | The Tasks chip (done/total) and panel with Tasks, Plan and History tabs. The Plan tab, shown only when the session has a plan, lists a Draft first while a `set_execution_mode` plan waits for approval (read from the pending run's arguments), then the saved `plan-N` artifacts newest first; plans are not listed in the Artifacts chip; everyone who can view the chat reads it, anyone who can send edits it (observers read-only); every write adds a session event so open chats refresh |
 | Texts | `config/configuration/prompts/task_list.json` | Snapshot heading and rule, empty text, step line, fold hint, user change heading, gate change heading; read live, no compile |
 | Skill | `abilities/Core/task_progress/skills/task_progress.skill.md` | When to keep the list and how; loaded by default (`task_progress.skill.json`), so it is in the instructions whenever the ability is on |
 
@@ -392,4 +397,4 @@ the original result transaction, scoped to session/run/step. Authenticated priva
 activity shows it beside the output; public chat is not hydrated from it, and old history
 is not backfilled.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

@@ -6,6 +6,8 @@
 
 import { mountChatActionPanel, createChatAction } from '../core/chat-action-panel.js';
 import { api } from '../../shell/api.js';
+import { auditorLink } from './auditor-link.js';
+import { watchAuditLaunches } from './audit-launch-rows.js';
 import { buildReplyForm } from '../core/reply-panel.js';
 import { answeredRuns } from '../transcript/answers.js';
 import { createRecoveryDetails } from '../core/recovery-details.js';
@@ -31,6 +33,11 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   const host = document.createElement('div');
   host.id = 'chat-action-panel';
   band.append(host);
+  // The build auditors' rows (role, verdict, chat link); empty unless this chat's owner has audits.
+  const auditRows = document.createElement('div');
+  auditRows.className = 'v3-audit-launches';
+  band.append(auditRows);
+  const stopAuditRows = watchAuditLaunches({ box: auditRows, sessionId });
   const note = (message) => console.warn('chat:', message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
   const actions = mountChatActionPanel({ root: surface, guard, request, note });
@@ -98,6 +105,9 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     if (spec.lifecycle?.dismissed === true) { existing?.remove(); return; }
     const reply = spec.authority === 'user_reply' && spec.type === 'choice';
     const replyForm = spec.authority === 'user_reply' && spec.type === 'form';
+    // A build auditor's question, delivered by the server; it is answered, never dismissed.
+    const audit = spec.authority === 'user_reply' && spec.type === 'audit_card';
+    if (audit) { renderAudit(row, spec, existing); return; }
     if ((spec.authority !== 'display_only' && !reply && !replyForm) || !['status', 'todo_list', 'choice', 'approval', 'form'].includes(spec.type)) return;
     if (existing && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
     const data = spec.data || {};
@@ -173,6 +183,48 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     transcript.placeCards();
   }
 
+  /* An audit card: from the build auditor, one criterion, its choices plus free text. The answer
+     goes to the build broker through the server and posts no chat message. */
+  function renderAudit(row, spec, existing) {
+    if (existing && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
+    const data = spec.data || {};
+    const body = document.createElement('div');
+    body.className = 'message-content';
+    body.append(Object.assign(document.createElement('small'), { className: 'v3-audit-from', textContent: 'From the build auditor' + (typeof data.criterion === 'string' && data.criterion ? ' · criterion ' + data.criterion : '') }));
+    if (typeof data.prompt === 'string' && data.prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: data.prompt }));
+    const open = auditorLink(data);
+    if (open) body.append(open);
+    const choices = (Array.isArray(data.choices) ? data.choices.slice(0, 4) : []).filter((choice) => typeof choice === 'string' && choice);
+    const state = spec.lifecycle?.user_state;
+    const answer = spec.lifecycle?.answer || {};
+    const dismiss = Object.assign(document.createElement('button'), { type: 'button', hidden: true });
+    body.append(buildReplyForm({
+      fields: [{ name: 'choice', label: '', type: 'radio', options: choices, other: true, comment: false, required: true }],
+      state, values: { choice: answer.choice || answer.text || '' }, comments: {}, dismiss,
+      send: async (answers) => {
+        const value = String(answers[0]?.value ?? '');
+        const submitted = choices.includes(value) ? { choice: value } : { text: value };
+        await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('audit:' + spec.id) });
+        spec.lifecycle = { user_state: 'answered', answer: submitted };
+        renderAudit({ ...row, revision: Number(row.revision || 0) + 1 }, spec, [...list.children].find((node) => node.dataset.componentId === spec.id));
+        await refresh();
+      },
+    }));
+    const card = document.createElement('div');
+    card.className = 'chat-panel-card';
+    card.dataset.componentId = spec.id;
+    card.dataset.componentRevision = String(row.revision);
+    const panel = createChatAction({ title: spec.title || 'Audit card', body });
+    panel.classList.add('v3-reply-panel', 'v3-audit-card');
+    if (state) panel.classList.add('is-' + state);
+    card.append(panel);
+    if (typeof row.created_at === 'number') card.dataset.componentCreated = String(row.created_at);
+    if (Number.isFinite(row.after_seq)) card.dataset.componentAfter = String(row.after_seq);
+    if (existing?.isConnected) existing.replaceWith(card);
+    else list.append(card);
+    transcript.placeCards();
+  }
+
   function components(items) {
     if (!Array.isArray(items)) return;
     const current = new Set(items.map((row) => row?.component?.id));
@@ -188,5 +240,5 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function access(detail, session) { actions.showAccess(detail, session); }
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
-  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); announcer.remove(); } };
+  return { runs, components, credential, access, site, destroy() { stopAuditRows(); actions.destroy(); host.remove(); auditRows.remove(); announcer.remove(); } };
 }

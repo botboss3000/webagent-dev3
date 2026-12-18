@@ -20,7 +20,7 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` only; `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16; the build audit judges exactly these); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` the audit uses every request since the chat's last released task. `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -28,6 +28,7 @@ is what each action takes besides `broker_id`.
 | `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
 | `accept_ui_failure` | `job_id`, `paths` (exactly the failing UI test files), `reason`; only for a release paused on UI tests |
+| `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); after the release deployed |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
@@ -60,6 +61,13 @@ reconcile a lost response instead of starting another. When a provider requires
 optional fields, pass null for unused task_id, request_id and digest fields; never
 invent placeholder values.
 
+When a build audit is active, after your release deploys the broker asks for
+verification evidence on each frozen criterion. Call `evidence` once per criterion
+with what you verified and the checks that showed it; the release result's
+next_step lists the criteria still missing evidence. Once every criterion has
+evidence, the post-build auditor starts automatically and its verdict arrives as a
+notice.
+
 Every result has `status` at the top. On success `output` is an object with the
 action's fields (`inputs_sha256`, `job_id`, ...). When a call failed, was held
 (`error_kind`) or is running in the background, `output` is a message string: read
@@ -86,6 +94,10 @@ so do the step it was missing first:
 If a retry is still held as `possible_duplicate`, check the earlier call's result: repeat
 with `_repeat_of` only when it was refused and changed nothing.
 
+Finish every edit before you start a check. An edit made while a check runs changes
+the task inputs and makes that check stale; cancel the running check if you still need
+to edit.
+
 A full build takes about 25 minutes and fails late, so prove a Rust change first
 on the same unchanged input digest (from a fresh review, list or read):
 
@@ -99,8 +111,9 @@ on the same unchanged input digest (from a fresh review, list or read):
    replaceable implementation crates; never add a dependency to make it compile.
 3. check=test with test_filter (a test-name substring such as
    runtime::recovery) for each changed module's tests and any new test by name.
-   Without a filter the whole suite does not fit in 600 seconds. check=check
-   skips `#[cfg(test)]`, so a test-only change needs check=test.
+   An unfiltered check=test gets the release suite time limit and is still slower
+   than filtered checks. check=check skips `#[cfg(test)]`, so a test-only change
+   needs check=test.
 4. check=fmt and check=clippy. They report only on the Rust files your task
    changed; fmt never rewrites: it returns the rustfmt diff and ends by telling you to apply it with your own file_edit.
    clippy reports every warning in those files, including old ones: fix findings
@@ -154,8 +167,9 @@ remains available when you already have the current revision/epoch.
 
 review starts with `expected_inputs_sha256` and per-file added/removed counts, then a
 diff of at most 80 lines per file and 6000 bytes in all (`diff_truncated`); read a file
-for the rest. finish takes broker_id and that digest only: it refuses `summary`, since
-the begin summary is the release note.
+for the rest. finish takes broker_id and that digest, plus optional `if_checked: true`
+to admit only when the latest full check passed on the same inputs; it refuses
+`summary`, since the begin summary is the release note.
 
 finish freezes the reviewed inputs and starts the release. finish, check and wait
 return at once with a job ID; end your turn without polling. A background notice wakes
@@ -163,6 +177,10 @@ you when the job ends or stalls (no progress for 15 minutes), and its text names
 next step: on a stalled notice tell the user and read status with job_id; on an end
 notice act on the next step straight away. A stage that is only slow sends nothing; the
 Broker chip and the Builds page show it against its normal range. A passed check is a handoff, not a release.
+
+A queued job names its reason: status and progress carry a `queue` block with its
+position, blocker and jobs ahead, plus a one-line `progress_note`. A queue longer than
+10 minutes wakes the monitor, so there is no need to poll while waiting.
 
 The finish result carries `stages` (seconds against each stage's p50–p90 and time
 left) and `closeout` (release commit and claim release). Report the stages as a
@@ -192,8 +210,15 @@ A forced refresh is limited to one a day; one preparation runs at a time.
 
 ## Waiting for claims
 
-A file edit refused with `ownership_conflict` is not lost: your task is queued for
-those files and the broker keeps the edit. Do not tell the user you are blocked or ask
+Most claims are advisory: another task holding or editing the same text file never
+blocks you. Edit, check and release in parallel; separate-line changes merge, and a
+same-line clash is reported at promotion for you to fix then. Never call `wait`,
+pause your edits or hold a finish because another task touches the same files; a
+passed check's claims never queue anyone. Only exclusive claims (root build files
+such as `Cargo.toml`, `Cargo.lock`, `Dockerfile`, and binary files) refuse an edit.
+
+A file edit refused with `ownership_conflict` (an exclusive claim) is not lost: your
+task is queued for those files and the broker keeps the edit. Do not tell the user you are blocked or ask
 them to say retry; call `wait` with your `broker_id` (no `job_id`) as the refusal says,
 and end your turn. The wait sends your refused edit again about once a minute, which
 keeps your place; its notice wakes you when the task holds its claims and says what
@@ -223,6 +248,13 @@ naming you and the contested claims, and each refusal's `blockers[].note_with` h
 ready `note` call for anything more. Notes you wrote are archived when your task ends;
 `notes` with `archived` shows who removed each note and why. `reservations` shows `waiting_behind` on a task
 others queue behind: if it is yours, finish soon or release what they need.
+
+The broker logs coordination events (jobs, claims, installs, notes, approval cards, turns
+ending on a question while you own an open task) for the broker steward
+(`docs/broker-steward.md`). A note or message from the steward names an incident and
+the wait it saw: act on it like any board note (answer, release, or finish), and never
+end a turn on a question to your user while your task holds claims others wait for
+without offering the choice that removes the wait.
 
 ## Ownership and cleanup
 

@@ -7,6 +7,7 @@ One shared tracker at `<state root>/db/issues.db`; every session writes and read
 - When a task section closes: what cost you a retry, workaround, guess or wrong answer.
 - As soon as you notice it, while the error text and steps are fresh.
 - When the user asks you to report it.
+- When the turn-end reminder asks about a tool error or retry, file its cause (what should change), not the error text, which is filed automatically. Check existing entries first; if the cause is already filed, add an occurrence instead of a duplicate.
 
 Do not file what you can still correct in this call, and do not report the same thing twice.
 

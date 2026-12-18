@@ -66,13 +66,10 @@ async fn deduplication_settings_are_the_controls_visibility_without_mode_or_stat
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
     let engine = app.engine();
-    let (_, mut visibility, _) = engine.ability_controls(&sid).await.unwrap();
+    let (_, visibility, _) = engine.ability_controls_parts(&sid).await.unwrap();
     let settings = engine.ability_settings(&sid).await.unwrap();
-    // Only the capability decoration differs; deduplication reads neither.
-    visibility
-        .as_object_mut()
-        .unwrap()
-        .remove("_capability_exposure");
+    // The undecorated controls parts are the settings deduplication reads; the capability
+    // decoration that replaces the visibility map is the only difference.
     assert_eq!(settings, visibility);
     // The fingerprint keeps its value from the same setting.
     let fingerprint = engine

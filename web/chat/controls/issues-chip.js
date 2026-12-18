@@ -6,7 +6,7 @@
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const STATUS = {open: 'pending', in_progress: 'in-progress', resolved: 'completed', wontfix: 'completed', duplicate: 'completed'};
+const STATUS = {open: 'pending', in_progress: 'in-progress', unverified: 'need-help', resolved: 'completed', wontfix: 'completed', duplicate: 'completed'};
 const CLOSED = new Set(['resolved', 'wontfix', 'duplicate']);
 
 /** One tracker entry as an expand-list row. */

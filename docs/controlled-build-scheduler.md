@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Build scheduler actions and policy
+---
+
 # Controlled V3 builds and source ownership
 
 The protected broker separates source ownership, attributable execution and short serialized publication. Independent isolated ability packages can compile in parallel; the monolithic engine and its actual compiler inputs remain one component. Core image builds share an engine artifact component even when a task edits only packaging or broker code. Standalone checks use their own `engine-check` component and `execution:rust-check` token, so one check runs beside one release under the same memory and CPU admission. No manifest may hide a compiled dependency.
@@ -32,10 +37,14 @@ A manually parked compiler waits for explicit resume. Automatic resume requires 
 
 Use the existing administrator Builds page at /app?tab=builds. Unfinished tasks remain visible independently of receipt filters. Resource cards expose opaque phase IDs and bounded pause/resume/priority/reconciliation controls. Completion belongs to the actual owner; administrative takeover is explicit. Each unfinished task card shows its owner, last heartbeat, reserved areas and claimed files. Administrators can suspend a whole task (free its claims and queued requests, keep its edits) or abandon it, with a required reason that reaches the owning chat (POST /api/v3/admin/builds/tasks/{task_id}/control with the exact task_key); the broker refuses both while the task has a queued or running job, so a stuck release is reconciled instead.
 
+A waiting task posts one automatic note per blocker and claim set; resolving that note suppresses re-posting until the claim set changes. Releasing, suspending or abandoning claims posts a note to every task still queued on those paths. A note to a finished task is refused with its owning session named instead. `buildctl monitor` follows a check-only task's latest check job and exits with a check result that is never reported as a release.
+
+Queued jobs expose a queue block (position, blocker, jobs ahead and a short progress note); long queues wake `buildctl monitor` at 10 minutes and every 20 minutes after. `build_work status`, resources, reservations and cancel return compact bounded views by default; resources hides finished phases unless `detail=phases`, reservations filters by paths and hides claimless waiting rows, and reads or `begin` paths report non-blocking holder and waiter labels. `check=crate` refuses a crate excluded from the workspace with the working next call instead of a Cargo error, an unfiltered `check=test` gets the release suite time limit, UI test notices lead with the requested fixtures and per-file status, fixture load errors lead with their first error line, and Rust failure lines keep both sides of an assertion. `finish --if-checked` admits only when the task's latest full check passed on the same inputs and records that check evidence on the release job. A failed Rust release test stage compares only its failing tests against the published base snapshot, preferring cached base test artifacts and otherwise using a bounded base-test compile and rerun; the notice and `failure_line` say `also fails on published <base>: pre-existing, not caused by this task` or `passes on published <base>: caused by this task` when the comparison finishes, and otherwise say the comparison was unavailable without changing the original failure. An orphaned task's contested claims are freed after its board notice is delivered to an unreachable chat (stopped, inactive or gone at once; otherwise after five minutes from delivery, never while a job is active), with the reason recorded and waiting tasks notified.
+
 Operators use buildctl schedule --input request.json for structured actions with revisions, epochs and stable request IDs. Agents use build_work. Model-supplied owners, host commands, PIDs and cgroup paths are never accepted.
 
 Publication retains synchronization checks, dependency-aware rebasing, live authority, frozen input attestations, immutable source receipts, healthy adoption and rollback; no review is required. Privileged host edits are outside agent locks; checkout drift is detected before promotion/completion. Logical reservations cannot prevent a privileged SSH operator from changing files.
 
 Acceptance must cover concurrent unrelated compilation, same-component serialization, corrections before completion, fresh queued baselines, duplicate requests, handoff fencing, orphan/restart recovery, resource controls, source-write confinement and authenticated Builds journeys. Retained test and release receipts provide evidence; this document alone is not deployment evidence.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

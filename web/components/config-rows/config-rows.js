@@ -24,9 +24,9 @@ const node = (tag, className = '', text = '') => {
   return element;
 };
 
-/** The bordered list a group of rows lives in. */
-export function createConfigList(host, {label = ''} = {}) {
-  const list = node('div', 'ac-list');
+/** The bordered list a group of rows lives in; plain places the rows directly on the caller's stage. */
+export function createConfigList(host, {label = '', plain = false} = {}) {
+  const list = node('div', plain ? 'cfr-stage' : 'ac-list');
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   return list;
@@ -34,8 +34,8 @@ export function createConfigList(host, {label = ''} = {}) {
 
 /* Row shell: title (with optional help badge) on the left, the control on the right;
    the hint drops to its own line. Stacked rows put the field under the title. */
-function shell(list, {title, hint, tip, stacked = false}) {
-  const row = node('div', 'ac-ability-row cfr-row' + (stacked ? ' cfr-stacked' : ''));
+function shell(list, {title, hint, tip, stacked = false, hover = true}) {
+  const row = node('div', 'ac-ability-row cfr-row' + (stacked ? ' cfr-stacked' : '') + (hover ? '' : ' cfr-no-hover'));
   const label = node('div', 'ac-ability-label cfr-label');
   const name = node('div', 'ac-ability-name', title);
   const badge = tipBadge(tip);
@@ -72,8 +72,8 @@ function saver({key, form, onSave, control, error, draft}) {
 }
 
 /** An on/off switch row. */
-export function createToggleRow(list, {title, hint, tip, value = false, disabled = false, key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
+export function createToggleRow(list, {title, hint, tip, hover = true, value = false, disabled = false, key, form, onSave, draft} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   const toggle = createSwitch({label: title, value, disabled,
     onChange: checked => commit(checked, !checked, prior => toggle.setValue(prior))});
@@ -87,9 +87,9 @@ export function createToggleRow(list, {title, hint, tip, value = false, disabled
 /** A dropdown row; options are [value, label] pairs. With colourPair, the 'custom' option
  *  shows a light and a dark colour input beside the dropdown and the value is then that
  *  {light, dark} pair of hex colours (the web chat's `colour` settings). */
-export function createSelectRow(list, {title, hint, tip, options = [], value = '', colourPair = false, disabled = false,
+export function createSelectRow(list, {title, hint, tip, hover = true, options = [], value = '', colourPair = false, disabled = false,
   key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
+  const {row, control, error} = shell(list, {title, hint, tip, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   const isPair = next => colourPair && next != null && typeof next === 'object';
   let current = value;
@@ -136,8 +136,8 @@ export function createSelectRow(list, {title, hint, tip, options = [], value = '
 
 /** A one-line text row; saves when the field is left, or 700 ms after typing stops. */
 export function createTextRow(list, {title, hint, tip, value = '', placeholder = '', maxLength, disabled = false,
-  stacked = false, key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip, stacked});
+  stacked = false, hover = true, key, form, onSave, draft} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip, stacked, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   let saved = value;
   let timer = null;
@@ -165,9 +165,9 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
 /** A number row drawn as the shared stepper (arrows inside the field, clamped to min/max);
  *  unit (or a currency's prefix), when given, is drawn inside the field. With units (for
  *  example ['px', '%']) a unit dropdown sits beside the stepper and the value is {width, unit}. */
-export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', prefix = '', units = null,
+export function createNumberRow(list, {title, hint, tip, hover = true, value = 0, min, max, step = 1, unit = '', prefix = '', units = null,
   disabled = false, key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
+  const {row, control, error} = shell(list, {title, hint, tip, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   const read = next => units ? {width: Number(next?.width ?? 0), unit: units.includes(next?.unit) ? next.unit : units[0]}
     : Number(next);
@@ -198,8 +198,8 @@ export function createNumberRow(list, {title, hint, tip, value = 0, min, max, st
 }
 
 /** A choice row: radio cards under the title; options are {value, title, hint}. */
-export function createChoiceRow(list, {title, hint, tip, options = [], value = '', disabled = false, key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip, stacked: true});
+export function createChoiceRow(list, {title, hint, tip, hover = true, options = [], value = '', disabled = false, key, form, onSave, draft} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   let current = value;
   const cards = createChoiceCards({label: title, options, value, disabled, onChange: next => {
@@ -214,9 +214,9 @@ export function createChoiceRow(list, {title, hint, tip, options = [], value = '
 }
 
 /** A long text row: the shared Markdown editor under the title. Saves 900 ms after typing stops. */
-export function createLongTextRow(list, {title, hint, tip, value = '', placeholder, defaultText = '', maxLength,
+export function createLongTextRow(list, {title, hint, tip, hover = true, value = '', placeholder, defaultText = '', maxLength,
   minHeight = 120, maxHeight = 340, disabled = false, key, form, onSave, draft} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip, stacked: true});
+  const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   let saved = value;
   let timer = null;
   const commit = saver({key, form, onSave, control, error, draft});
@@ -239,8 +239,8 @@ export function createLongTextRow(list, {title, hint, tip, value = '', placehold
 }
 
 /** A read-only text row (skills, prompt slots): the shared editor without its toolbar. */
-export function createReadTextRow(list, {title, hint, tip, value = '', placeholder = 'Loading…', minHeight = 60, maxHeight = 340} = {}) {
-  const {row, control} = shell(list, {title, hint, tip, stacked: true});
+export function createReadTextRow(list, {title, hint, tip, hover = true, value = '', placeholder = 'Loading…', minHeight = 60, maxHeight = 340} = {}) {
+  const {row, control} = shell(list, {title, hint, tip, stacked: true, hover});
   control.classList.add('cfr-read');
   const editor = createRichTextEditor({value, label: title, placeholder, readOnly: true, minHeight, maxHeight});
   control.append(editor.element);
@@ -248,8 +248,8 @@ export function createReadTextRow(list, {title, hint, tip, value = '', placehold
 }
 
 /** A row of buttons; actions are {label, kind: 'primary'|'danger'|'', onClick}. */
-export function createActionRow(list, {title, hint, tip, actions = []} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
+export function createActionRow(list, {title, hint, tip, hover = true, actions = []} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip, hover});
   const bar = node('div', 'cfr-actions');
   const buttons = actions.map(action => {
     const button = node('button', 'ac-btn' + (action.kind ? ' ac-btn-' + action.kind : ''), action.label);
@@ -269,9 +269,10 @@ export function createActionRow(list, {title, hint, tip, actions = []} = {}) {
   return {row, control: bar, buttons};
 }
 
-/** A form: rows that save together with one Save button, plus Reset and an unsaved-changes note.
- *  onSave(values) and onReset() return promises; values maps each row key to its draft. */
-export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', resetLabel = ''} = {}) {
+/** A form: rows that save together with one Save button, plus Reset and an optional unsaved-changes note.
+ *  onSave(values) and onReset() return promises; values maps each row key to its draft.
+ *  showDirty=false hides only the neutral note; Saving, Saved and errors still show. */
+export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', resetLabel = '', showDirty = true} = {}) {
   const values = new Map();
   const savedValues = new Map();
   const bar = node('div', 'cfr-form-bar');
@@ -284,10 +285,15 @@ export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', res
   save.disabled = true;
   bar.append(state, ...(reset ? [reset] : []), save);
   const dirty = () => [...values].some(([key, value]) => savedValues.get(key) !== value);
-  const paint = (text = dirty() ? 'Unsaved changes' : '', kind = dirty() ? 'dirty' : '') => {
+  const paint = (text, kind = '') => {
+    const isDirty = dirty();
+    if (text === undefined) {
+      text = showDirty && isDirty ? 'Unsaved changes' : '';
+      kind = showDirty && isDirty ? 'dirty' : '';
+    }
     state.textContent = text;
     state.dataset.state = kind;
-    save.disabled = !dirty();
+    save.disabled = !isDirty;
   };
   const form = {
     element: bar,

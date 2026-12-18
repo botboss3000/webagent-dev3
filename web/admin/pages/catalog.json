@@ -72,6 +72,15 @@
       "type": "app_configuration"
     },
     {
+      "id": "performance",
+      "title": "Performance tracker",
+      "description": "How builder agents and build auditors perform: problems, fixes, test reviews and auditor results.",
+      "panelId": "app-performance-page",
+      "order": 26,
+      "admin": true,
+      "type": "app_configuration"
+    },
+    {
       "id": "user-policies",
       "title": "User Policies",
       "description": "Global registration and entitlement policies.",

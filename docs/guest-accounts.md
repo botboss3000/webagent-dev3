@@ -1,3 +1,8 @@
+---
+status: spec
+summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
+---
+
 # Guest accounts
 
 A guest is an ordinary account row with the anonymous tier: the role `guest` is derived from the
@@ -246,4 +251,4 @@ new generation) and skips the new-account charge, a taken username is refused wi
 test guest is not upgraded, and restricted mode still creates a pending account. The browser behaviour
 is covered by `web/shell/signed-out-open.browser.test.mjs`.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

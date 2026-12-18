@@ -1,3 +1,8 @@
+---
+status: spec
+summary: Widget page triggers: events, rules, suggestions, the app's corner chat
+---
+
 # Widget page triggers
 
 A website that embeds an agent's chat widget can tell the widget what the visitor does (a click,
@@ -131,4 +136,4 @@ repository notices go to the action panel of the chat whose client read them, an
 `data-chat-secondary` leaves the address bar, chat toggle, notification colours and screen-wake
 control to the column (`data-chat-lock-agent` keeps it on its agent).
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

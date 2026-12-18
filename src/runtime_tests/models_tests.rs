@@ -210,9 +210,10 @@ async fn image_generation_stays_off_without_an_image_out_model() {
     let mut levels = app.store.capability_levels("shared_default").await.unwrap();
     for id in ["operator", "member", "visitor"] {
         let mut level = levels.levels[id].clone();
-        level
-            .ability_permissions
-            .insert("image_generation".into(), crate::access::Permission::Auto);
+        level.ability_exposure.insert(
+            "image_generation".into(),
+            crate::access::capabilities::Exposure::Loaded,
+        );
         levels = app
             .store
             .save_capability_level("shared_default", level, levels.revision)

@@ -84,10 +84,13 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
             .unwrap_or("shared_default")
             .to_owned()
     };
+    // Sub-agent sessions are left out: their parent chat's Sub-agents row opens them.
     let wanted = |row: &Value| {
-        args.agent
-            .as_deref()
-            .is_none_or(|agent| agent_of(row) == agent)
+        row["parent_session_id"].as_str().is_none_or(str::is_empty)
+            && args
+                .agent
+                .as_deref()
+                .is_none_or(|agent| agent_of(row) == agent)
     };
     let list = app.store.ordered_visible_sessions_status(archived).await?;
     let actor = crate::shared_chat::actor(&app);
@@ -452,6 +455,20 @@ pub(crate) async fn prepare_session_id(
         .await?;
     let value = json!({"conversation_privacy":privacy,"participation":{"active":initial_active,"revision":0,"generation":0},"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
+    // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
+    let mut value = value;
+    for field in ["audit_builder_session_id", "audit_id"] {
+        let text = body.get(field).and_then(Value::as_str).filter(|text| {
+            !text.is_empty()
+                && text.len() <= 128
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+        if let Some(text) = text {
+            value[field] = json!(text);
+        }
+    }
     let result = json!({"id":id,"agent_id":agent_id,"title":title});
     let mode = {
         let config = crate::agents_api::modes_config(&app.store, agent_id).await?;
@@ -797,7 +814,10 @@ pub(crate) async fn session_tree_api(
             .filter(|row| row["agent_id"].as_str().unwrap_or("shared_default") == agent)
             .filter_map(|row| {
                 let id = row["id"].as_str()?.to_owned();
-                Some((id, row["parent_session_id"].as_str().map(str::to_owned)))
+                let parent = row["parent_session_id"]
+                    .as_str()
+                    .or(row["audit_builder_session_id"].as_str());
+                Some((id, parent.map(str::to_owned)))
             })
             .collect(),
     };
@@ -1068,7 +1088,9 @@ async fn change_session_mode_authorized(
     app.store
         .atomic_docs_event(docs, &id, "session_mode_changed", &next)
         .await?;
-    phase3_api::stop_session_runs(&app, &id).await?;
+    // A mode change keeps admitted builds: the lease watcher revokes one only if its
+    // build permission or deploy gate actually changed.
+    phase3_api::stop_session_resources(&app, &id, true).await?;
     Ok(Json(next))
 }
 pub(crate) async fn archive_session_api(
@@ -1307,6 +1329,15 @@ mod session_list_page_tests {
         assert_eq!(ids_of(&filtered), all);
         let other = page(None, None, Some("agent-elsewhere")).await.unwrap().0;
         assert!(other["sessions"].as_array().unwrap().is_empty());
+        // A sub-agent session under one of them is not listed.
+        let child = crate::runtime_tests::conversation(&app).await;
+        crate::runtime_tests::queued(&app, &child).await;
+        let mut doc = app.store.get(&key("session", &child)).await.unwrap().unwrap();
+        doc["parent_session_id"] = json!(ids[1]);
+        app.store.put(&key("session", &child), &doc).await.unwrap();
+        let after = page(None, None, None).await.unwrap().0;
+        assert!(!ids_of(&after).contains(&child), "sub-agent sessions stay out of the list");
+        assert_eq!(ids_of(&after), all);
         assert_eq!(
             page(Some(0), None, None).await.unwrap_err().0,
             StatusCode::BAD_REQUEST

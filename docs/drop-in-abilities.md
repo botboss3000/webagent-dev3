@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Plugin/ability package contract, publication lane
+---
+
 # Drop-in abilities and live publication
 
 The Rust engine discovers validated immutable catalogs at request/model-call
@@ -103,11 +108,18 @@ tool or skill is `on_request`. Saved data written before these names (`visible`,
 
 ## Ability access defaults and app tiers
 
-An ability's manifest may declare `default_policy` per role, like `<tool>.tool.json`. It is
-shown on the Abilities page ("Default: …") but grants nothing: a level with no saved
-permission for the ability (and no `*`) keeps it off, so a new ability stays off for
-existing agents until an Operator switches it on. Once on, its tools without a saved
-permission use their `<tool>.tool.json` defaults and its skills their `default_mode`.
+An ability's manifest may declare `default_policy`: the availability the ability starts with for
+each built-in role (`operator`, `member`, `visitor`). The only values are `loaded` and `off`.
+A capability level with no saved choice for an ability (and no `*`) uses the default for the
+first rung it names (the level, then the levels below it); an ability or role without a
+declared default is off, so a new ability stays off for existing agents until an owner
+enables it on a level. Base is always loaded. A level's saved choice lives in its
+`ability_exposure` and is capped by the saved choices of the levels above it, so an upper
+level can hold an ability off without rewriting the levels below. The Abilities page shows
+the resolved availability for the viewed level; turning an ability on or off saves that
+level's `ability_exposure` (the Operator level included). Once on, its tools without a saved
+permission use their `<tool>.tool.json` defaults and its skills their `default_mode`. The
+administrator Ability configuration page edits each manifest's per-role defaults.
 
 Every ability manifest must declare `owner_tier`, the app tiers whose owners' agents may
 have it (for example `["free", "administrator"]`, or `["plus", "administrator"]` for a
@@ -116,8 +128,8 @@ A tier also gets every ability a tier ranked below it gets (the access policy's
 `tier_order`, highest first), so a listed tier grants every tier above it and a new tier
 needs no manifest change; an unknown tier counts as the lowest one. The agent owner's tier
 decides: an ability the owner's
-tier lacks stays offered but its tools fail with the tier reason (its saved settings are
-kept and return on an upgrade). A `<tool>.tool.json` may declare its own `owner_tier`, which
+tier lacks is hidden from the agent with its tools, as if switched off (its saved settings
+are kept and return on an upgrade); dispatch still refuses a call with the tier reason. A `<tool>.tool.json` may declare its own `owner_tier`, which
 overrides its ability's list; a tool several abilities provide works through any the
 owner's tier allows. A manifest may also declare `role_access`, a hard limit on which
 built-in roles may have the ability. Administrator-group abilities must list exactly
@@ -263,4 +275,4 @@ without replacing API/loop/gate. External event adapters, clone runners and
 device execution remain unavailable. This section documents the candidate
 contract; release receipts and live acceptance establish installation status.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

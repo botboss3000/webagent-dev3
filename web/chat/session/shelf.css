@@ -1,59 +1,21 @@
-/* Session shelf: a full-height panel from the right edge over a dimmed backdrop, as wide as a
-   phone allows and 360 px on a desktop. Rows reuse the dropdown's two-line block (row.css). */
+/* Session shelf content over the shared slide-in shelf (web/components/shelf/): the component
+   positions the panel, fades its backdrop, clips it inside a card and slides it. This file
+   draws the right-edge panel (88% of a contained card) and its rows, which reuse the
+   dropdown's two-line block (row.css). */
 .chat-shelf-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-drawer-backdrop, 40);
   background: rgb(0 0 0 / 0.35);
-  transition: opacity 0.2s ease-out;
-}
-
-/* A closing shelf slides out while its backdrop fades; neither takes taps meanwhile. */
-.chat-shelf-backdrop.is-closing {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.chat-shelf.is-closing {
-  pointer-events: none;
 }
 
 .chat-shelf {
-  position: fixed;
-  inset: 0 0 0 auto;
-  z-index: var(--z-drawer, 41);
   display: flex;
   flex-direction: column;
   width: min(360px, 88vw);
   background: var(--bg-1);
   color: var(--fg-1);
   border-left: var(--border-width, 1px) solid var(--border);
-  transform: translateX(100%);
-  transition: transform 0.2s ease-out;
 }
-
-.chat-shelf.is-open {
-  transform: none;
-}
-
-/* Inside the corner chat's window or the chat card (openShelf's container): it covers only
-   that box, and the box clips it, so its slide and the card's rounded corners frame it. */
-.chat-shelf-backdrop.is-contained,
-.chat-shelf.is-contained { position: absolute; }
-
-:has(> .chat-shelf.is-contained) { overflow: clip; }
 
 .chat-shelf.is-contained { width: min(360px, 88%); }
-
-/* Kept on its own layer for its whole life: inside a rounded, clipped card a layer dropped as
-   the slide ends is redrawn against the card's corners, which jolts the shelf on phones. */
-.chat-shelf.is-contained { will-change: transform; }
-.chat-shelf-backdrop.is-contained { will-change: opacity; }
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-shelf,
-  .chat-shelf-backdrop { transition: none; }
-}
 
 .chat-shelf-head {
   display: flex;

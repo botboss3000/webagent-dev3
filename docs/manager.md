@@ -1,3 +1,8 @@
+---
+status: product
+summary: Manager review states, claims, scheduler
+---
+
 # V3 session manager — incoming-message gate
 
 This is an independent V3 implementation. No V2 manager prompts, configuration,
@@ -61,4 +66,4 @@ No new database file or runtime-data source snapshot is introduced.
 Future publication and tool gates should get separate modules under
 src/manager/gates with explicit event, evidence and effect contracts.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

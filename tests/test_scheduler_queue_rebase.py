@@ -21,7 +21,12 @@ def diff(path,before,after,new=False,mode=None):
     return head+"".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),"/dev/null"if new else"a/"+path,"b/"+path))
 
 class QueueRebaseTests(unittest.TestCase):
-    setUp=base.SchedulerBrokerTests.setUp;tearDown=base.SchedulerBrokerTests.tearDown
+    tearDown=base.SchedulerBrokerTests.tearDown
+    def setUp(self):
+        # These fixtures contest docs/shared.md as an ordinary claimed file; docs normally never claim.
+        held=patch.object(fixtures.host.scheduler_module.ownership,"mergeable_doc",lambda path:False)
+        held.start();self.addCleanup(held.stop)
+        base.SchedulerBrokerTests.setUp(self)
     call=base.SchedulerBrokerTests.call;begin=base.SchedulerBrokerTests.begin
     write=base.SchedulerBrokerTests.write;board=base.SchedulerBrokerTests.board
     def prepare(self):
@@ -188,6 +193,20 @@ class QueueRebaseTests(unittest.TestCase):
         self.assertEqual((result["status"],result["rebased"]),("success",True))
         self.assertNotIn("queued_patch",waiter)
         with self.assertRaisesRegex(ValueError,"stale source inputs"):self.apply(waiter,other,"rb-other2-s",expected)
+
+    def test_finish_names_a_queued_patch_before_closing_the_task(self):
+        """A queued edit is never dropped in silence: finish names its request and paths and keeps it on the record."""
+        self.prepare();first=self.begin("rb-first-finish");waiter=self.begin("rb-waiter-finish")
+        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
+        self.write(waiter,"docs/own.md","mine\n")
+        expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-finish-q")
+        reply=self.call("build_work",{"action":"finish","task_id":waiter["task_id"],
+            "expected_inputs_sha256":expected})
+        self.assertEqual(reply["status"],"closed",reply)
+        self.assertEqual(reply["queued_patch"]["request_id"],"rb-finish-q")
+        self.assertEqual(reply["queued_patch"]["paths"],["docs/shared.md"])
+        self.assertIn("not applied",reply["queued_patch"]["warning"])
+        self.assertEqual(waiter["dropped_queued_patch"]["request_id"],"rb-finish-q")
 
     def test_a_queued_patch_another_release_shipped_is_noted_as_published(self):
         self.prepare();self.board()

@@ -134,6 +134,10 @@ pub trait AdministrationHost: Sync {
     fn session_title<'a>(&'a self, _sid: &'a str) -> Pending<'a, Result<Option<String>>> {
         Box::pin(async { Ok(None) })
     }
+    /// The raw user messages and task list the build broker freezes as the audit's intent.
+    fn session_intent<'a>(&'a self, _sid: &'a str) -> Pending<'a, Result<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
     /// Send `name` to the protected build broker.
     fn broker<'a>(
         &'a self,

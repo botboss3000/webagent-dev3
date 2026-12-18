@@ -226,6 +226,7 @@ mod tests {
     }
 }
 
+pub mod build_audit;
 pub mod catalog;
 pub mod live;
 pub mod paths;

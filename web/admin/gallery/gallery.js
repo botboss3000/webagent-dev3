@@ -13,6 +13,7 @@ import { applySurface, loadSharedStyles, resolveSurface } from '../../components
 
 import { tipBadge } from '../../components/tooltip/tooltip.js';
 import { createConfigText } from '../../components/config-text/config-text.js';
+import { createSwitch } from '../../components/config-controls/config-controls.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
@@ -274,13 +275,32 @@ const SPECIMENS = {
     rows.createActionRow(list, { title: 'Action row', hint: 'createActionRow: buttons', actions: [{ label: 'Test', onClick: () => {} }, { label: 'Apply', kind: 'primary', onClick: () => {} }, { label: 'Remove', kind: 'danger', onClick: () => {} }] });
     const heading = document.createElement('p');
     heading.className = 'card-note';
-    heading.textContent = 'createConfigForm: rows that collect into one Save, with Reset.';
-    body.append(heading);
-    const form = rows.createConfigForm(body, { onSave: saved, onReset: saved, resetLabel: 'Reset' });
-    const formList = rows.createConfigList(body, { label: 'Rows in a form' });
-    rows.createTextRow(formList, { title: 'Display name', value: 'WebAgent', key: 'name', form });
-    rows.createToggleRow(formList, { title: 'Show tool calls', value: false, key: 'tools', form });
-    form.attach();
+    heading.textContent = 'createConfigForm: one form whose options are live below.';
+    const options = { showDirty: true, hover: true, plain: false };
+    const switches = document.createElement('div');
+    switches.className = 'g-row g-config-options';
+    const demo = document.createElement('div');
+    demo.className = 'g-config-demo';
+    const drawForm = () => {
+      demo.replaceChildren();
+      const form = rows.createConfigForm(demo, { onSave: saved, onReset: saved, resetLabel: 'Reset', showDirty: options.showDirty });
+      const formList = rows.createConfigList(demo, { label: 'Rows in a form', plain: options.plain });
+      rows.createTextRow(formList, { title: 'Display name', value: 'WebAgent', key: 'name', form, hover: options.hover });
+      rows.createToggleRow(formList, { title: 'Show tool calls', value: false, key: 'tools', form, hover: options.hover });
+      form.attach();
+    };
+    const optionSwitch = (key, label, get, set) => {
+      const control = createSwitch({ label, value: get(), onChange: value => { set(value); drawForm(); } });
+      control.element.classList.add('g-config-option');
+      control.element.dataset.option = key;
+      control.element.append(Object.assign(document.createElement('span'), { textContent: label }));
+      switches.append(control.element);
+    };
+    optionSwitch('showDirty', 'Show “Unsaved changes”', () => options.showDirty, value => { options.showDirty = value; });
+    optionSwitch('hover', 'Highlight rows on hover', () => options.hover, value => { options.hover = value; });
+    optionSwitch('bordered', 'Bordered list', () => !options.plain, value => { options.plain = !value; });
+    drawForm();
+    body.append(heading, switches, demo);
   }),
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
   'config-controls': (body) => live(body, '../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {

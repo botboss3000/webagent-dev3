@@ -255,7 +255,7 @@ class TaskFileTests(unittest.TestCase):
                 ([{"old_text":"first","new_text":"x"},{"old_text":"missing","new_text":"y"}],"edits\\[2\\].old_text must match exactly once"),
                 ([{"old_text":"first\nbeta","new_text":"x"},{"old_text":"beta","new_text":"y"}],"overlap"),
                 ([],"1 to 20"),
-                ([{"old_text":"first","new_text":"x","path":"other"}],"only old_text and new_text"))):
+                ([{"old_text":"first","new_text":"x","path":"other"}],"each edit takes old_text and new_text, or start_line"))):
             with self.assertRaisesRegex(ValueError,error):
                 self.call("file_edit", {"task_id":read["task_id"],"path":read["path"],"edits":edits,
                     "request_id":"multi-bad-"+str(number),
@@ -265,6 +265,43 @@ class TaskFileTests(unittest.TestCase):
                 "new_text":"x","edits":[{"old_text":"beta","new_text":"y"}],
                 "request_id":"multi-bad-both","expected_inputs_sha256":read["workspace_inputs_sha256"]})
         self.assertEqual(self.read()["lines"],["first","beta","third"])
+
+    def edit_by(self, read, request, **edit):
+        return self.call("file_edit", {"task_id":read["task_id"],"path":read["path"],"request_id":request,
+            "expected_inputs_sha256":read["workspace_inputs_sha256"], **edit})
+
+    def test_line_range_edit_needs_the_read_hash(self):
+        read=self.read()
+        with self.assertRaisesRegex(ValueError,"line-range edit needs expected_sha256"):
+            self.edit_by(read,"line-edit-00",start_line=2,end_line=2,new_text="second")
+        with self.assertRaisesRegex(ValueError,"end_line <= 3"):
+            self.edit_by(read,"line-edit-01",start_line=2,end_line=4,new_text="x",expected_sha256=read["sha256"])
+        result=self.edit_by(read,"line-edit-02",start_line=2,end_line=2,new_text="second",
+                            expected_sha256=read["sha256"])
+        self.assertEqual(result["status"],"success")
+        self.assertEqual(self.read()["lines"],["alpha","second","gamma"])
+        read=self.read()
+        self.edit_by(read,"line-edit-03",expected_sha256=read["sha256"],
+            edits=[{"start_line":1,"end_line":1,"new_text":""},{"old_text":"gamma","new_text":"third"}])
+        self.assertEqual(self.read()["lines"],["second","third"])
+
+    def test_over_escaped_and_reindented_old_text_still_match_once(self):
+        read=self.read()
+        self.edit_by(read,"escape-write-01",old_text="beta",new_text='call("{\\"id\\":\\"web\\"}")')
+        read=self.read()
+        over='call("{\\\\\\"id\\\\\\":\\\\\\"web\\\\\\"}")'
+        result=self.edit_by(read,"escape-edit-01",old_text=over,new_text=over.replace("web","app"))
+        self.assertIn("one level of backslash escaping",result["edit_notes"][0])
+        self.assertEqual(self.read()["lines"][1],'call("{\\"id\\":\\"app\\"}")')
+        read=self.read()
+        result=self.edit_by(read,"loose-edit-01",old_text="  alpha \n"+self.read()["lines"][1]+"   ",new_text="first")
+        self.assertIn("leading and trailing spaces",result["edit_notes"][0])
+        self.assertEqual(self.read()["lines"][:2],["first","gamma"])
+
+    def test_zero_match_names_the_closest_line_and_the_line_range_option(self):
+        read=self.read()
+        with self.assertRaisesRegex(ValueError,"matched 0 times.*Closest is line 3: gamma.*start_line and end_line"):
+            self.edit_by(read,"closest-edit-01",old_text="gamma ray",new_text="x")
 
     def test_empty_file_and_noop_write(self):
         result=self.call("file_write", {"task_id":"empty-task-01","path":"docs/empty.md","content":"","request_id":"empty-request-01"})
@@ -302,6 +339,21 @@ class TaskFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"existing task file"):
             self.call("file_write", {"task_id":read["task_id"],"path":"docs/missing.md","delete":True,
                 "request_id":"delete-bad-02","expected_inputs_sha256":current})
+
+    def test_delete_of_a_changed_file_restores_live_text_and_index_is_refused(self):
+        read=self.read()
+        folder=Path(next(iter(self.broker.work.values()))["workspace_path"])
+        live=(folder/"docs/example.md").read_bytes()
+        changed=self.call("file_write", {"task_id":read["task_id"],"path":read["path"],"content":"draft change\n",
+            "request_id":"drop-request-01","expected_inputs_sha256":read["workspace_inputs_sha256"]})
+        dropped=self.call("file_write", {"task_id":read["task_id"],"path":read["path"],"delete":True,
+            "request_id":"drop-request-02","expected_inputs_sha256":changed["workspace_inputs_sha256"]})
+        self.assertEqual(dropped["status"],"success")
+        self.assertEqual((folder/"docs/example.md").read_bytes(),live)
+        self.assertNotIn("deleted file mode",dropped.get("diff",""))
+        with self.assertRaisesRegex(ValueError,"never part of a draft"):
+            self.call("file_write", {"task_id":read["task_id"],"path":"docs/index.md","content":"x\n",
+                "request_id":"drop-request-03","expected_inputs_sha256":dropped["workspace_inputs_sha256"]})
 
     def test_binary_text_guard_and_wrong_task_id(self):
         self.read();item=next(iter(self.broker.work.values()))

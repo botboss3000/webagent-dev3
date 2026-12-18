@@ -42,9 +42,34 @@ def overlap(left,right):
     """Directory reservations conflict with every descendant, not string-prefix siblings."""
     return left==right or left.startswith(right+"/")or right.startswith(left+"/")
 
+# The advisory claim a docs or ability-skill edit holds: it satisfies ownership but never conflicts, even with itself.
+ADVISORY_DOCS="module:advisory:docs"
+
+def mergeable_doc(path):
+    """Markdown under docs/ (except the generated index) or an ability, merged as text instead of claimed."""
+    path=path.removeprefix("v3/")
+    return path.endswith(".md")and path!="docs/index.md"and path.startswith(("docs/","abilities/"))
+
+# Claims the broker derives for ordinary source files: shown for coordination, never blocking, since drafts merge three-way at release.
+ADVISORY_PREFIXES=("path:","module:advisory:","module:backend:","module:crate:","module:general","module:ui:","module:web:","module:asset:","module:ability:","module:engine-component:","module:service:","module:broker")
+
+# Root build and deploy files that shape every build: the only text paths that keep the exclusive module:workspace claim.
+WORKSPACE_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh"})
+# Binary files outside the known asset folders cannot merge as text, so they stay exclusive too.
+BINARY_SUFFIXES=(".png",".jpg",".jpeg",".gif",".ico",".webp",".woff",".woff2",".ttf",".otf",".wasm",".zip",".tar",".gz",".db",".sqlite",".bin",".so",".pdf")
+
+def advisory(scope):
+    """Whether a claim only informs other tasks; module:workspace, execution:* and unknown tokens stay exclusive."""
+    return scope.startswith(ADVISORY_PREFIXES)
+
+def blocking_overlap(left,right):
+    """Overlap that makes a task wait: both claims exclusive and overlapping."""
+    return not advisory(left)and not advisory(right)and scope_overlap(left,right)
+
 def scope_overlap(left,right):
     """Retain legacy UI module exclusions when a new task requests only write paths."""
     # A stored legacy module:engine is an ordinary token: it conflicts only with itself, never with Rust owners.
+    if ADVISORY_DOCS in (left,right):return False
     if left.startswith("module:ui:")and right.startswith("path:ui/"):
         return overlap("ui/"+left.removeprefix("module:ui:"),right[5:])
     if right.startswith("module:ui:")and left.startswith("path:ui/"):
@@ -185,7 +210,10 @@ class Components:
         attestations decide the release lane and never widen these claims."""
         output=set()
         for raw in paths:
-            path=source_path(raw);parts=path.split("/");output.add("path:"+path)
+            path=source_path(raw);parts=path.split("/")
+            # Docs and ability skills merge as text at release: they hold only the advisory claim, which never blocks.
+            if mergeable_doc(path):output.add(ADVISORY_DOCS);continue
+            output.add("path:"+path)
             package=self.package_scopes(path,patch)
             if package is not None:output.update(package)
             elif path.startswith("abilities/")and len(parts)>=3:output.add("module:ability:"+"/".join(parts[1:3]))
@@ -198,9 +226,49 @@ class Components:
             elif path.startswith(("ui/","web/")):
                 if not self.ui_file_reservations:output.add("module:"+parts[0]+":"+(parts[1]if len(parts)>1 else"shell"))
             elif path.startswith(("docs/","tools/"))or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
-            # Shared build files (Cargo.toml/lock, build.rs, Dockerfile, ...) and unknown paths fence only each other.
-            else:output.add("module:workspace")
+            # Shared build files and binaries cannot merge as text, so they fence only each other.
+            elif path in WORKSPACE_FILES or path.lower().endswith(BINARY_SUFFIXES):output.add("module:workspace")
+            # Every other text file (tests/, scripts, root docs, config, plugins, services) merges three-way at release.
+            else:output.add("module:asset:"+path)
         return sorted(output)
+
+# Shared build files: a change to one can affect every check, so it still drops them all.
+SHARED_BUILD_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile"})
+# Which checks a re-merge invalidates: the crates a landed path can reach, plus "ui" when landed UI files can change UI tests.
+def remerge_affected(components,released,drafted):
+    """Name the checks a re-merge invalidates; [] keeps them all.
+
+    Returns crate paths (and "." for the root crate or the whole workspace) whose Rust checks
+    no longer count, plus "ui" when the release changed web/ or ui/ files, which UI tests read.
+    Docs never count. A shared build file (Cargo.toml, Cargo.lock, build.rs, Dockerfile,
+    .cargo/) counts as the whole workspace; so does every Rust path when the Cargo graph cannot
+    be read. Other paths outside every crate (web/, ui/, config/, abilities/, plugins/, broker
+    files, tests) are not Rust compile inputs and keep Rust checks."""
+    released,drafted=([p for p in paths if not mergeable_doc(p.removeprefix("v3/"))]for paths in(released,drafted))
+    if not released or not drafted:return []
+    try:packages,edges=components.package_graph()
+    except (ValueError,OSError,UnicodeError,tarfile.TarError,TypeError,AttributeError,tomllib.TOMLDecodeError):packages,edges={},{}
+    def crates(paths):
+        found=set()
+        for raw in paths:
+            path=raw.removeprefix("v3/")
+            if path in SHARED_BUILD_FILES or path.startswith(".cargo/"):found.add("*");continue
+            owner=max((p for p in packages if p!="."and(path==p or path.startswith(p+"/"))),key=len,default=None)
+            if owner:found.add(owner)
+            elif path.startswith("src/")or path.startswith("crates/"):found.add("."if"."in packages else"*")
+        return found
+    def reach(start):
+        seen=set();pending=[start]
+        while pending:
+            for dep in edges.get(pending.pop(),()):
+                if dep not in seen:seen.add(dep);pending.append(dep)
+        return seen
+    hit=set()
+    if any(p.removeprefix("v3/").startswith(("web/","ui/"))for p in released):hit.add("ui")
+    for landed in crates(released):
+        for mine in crates(drafted):
+            if "*"in(landed,mine)or landed==mine or mine in reach(landed)or landed in reach(mine):hit.update((landed,mine))
+    return sorted({"."if name=="*"else name for name in hit})
 
 class Connection(sqlite3.Connection):
     """SQLite context managers commit transactions and also close their owned descriptor."""
@@ -300,13 +368,13 @@ class Ownership:
             candidates=other["scopes"]if other["state"]in ACTIVE else []
             if other["state"]=="waiting" and (other["created"],other["id"])<(task["created"],task["id"]):
                 new=[s for s in scopes if s not in task["scopes"]]
-                modules=[s for s in new if s.startswith("module:")]
+                modules=[s for s in new if s.startswith("module:")and not advisory(s)]
                 queued=other["requested"]
                 if modules:
                     if set(modules)&set(queued):result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]});continue
-                elif not any(s.startswith("module:")for s in scopes):
+                elif not any(s.startswith("module:")and not advisory(s)for s in scopes):
                     candidates+=queued
-            if any(scope_overlap(a,b)for a in scopes for b in candidates):
+            if any(blocking_overlap(a,b)for a in scopes for b in candidates):
                 result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]})
         return result
     def check(self,task,owner,revision,epoch,db):
@@ -583,3 +651,122 @@ class Ownership:
             current=self.update(db,destination,state="owned",scopes=value["scopes"],requested=[],heartbeat=self.clock())
             return {"previous":original,"task":current}
         return self.mutate(request,["transfer",task,owner,revision,epoch,target,new_owner,administrator,reason],operation)
+
+# Broker steward event log (docs/broker-steward.md). It lives in this module, not a new file, because a broker
+# install runs the previously installed installer, which copies only the modules it already lists.
+EVENT_RETENTION_DAYS=30
+EVENT_KINDS={
+    "job_created","job_queued","job_status","stage_start","stage_end","job_terminal","job_revoked",
+    "claim_requested","claim_granted","claim_waited","claim_released",
+    "install_requested","install_refused","install_merged","install_done",
+    "note_posted","note_cleared","wait_cycle",
+    "approval_opened","approval_decided","turn_needs_input","provider_error_stop",
+    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action"}
+# Kinds root-run scripts (the installer, cleanup timers) may leave in the spool folder for the broker to record.
+SPOOL_KINDS={"install_requested","install_refused","install_merged","install_done","timer_heartbeat"}
+SPOOL_NAME=re.compile(r"[0-9]{1,20}-[0-9a-f]{16}\.json")
+SPOOL_BYTES=65536
+EVENT_DETAIL_BYTES=16384
+TERMINAL_JOB={"completed","failed","cancelled","uncertain","interrupted"}
+
+def job_snapshot(job):
+    """The parts of a job record whose changes the event log reports."""
+    return (job.get("status"),job.get("phase"),str(job.get("waiting_reason")or"")[:200],bool(job.get("revoked")))
+def job_events(previous,job):
+    """Events a saved job record adds since its previous snapshot (None for a new job), and its new snapshot."""
+    current=job_snapshot(job)
+    if previous==current:return [],current
+    old=previous or (None,None,"",False)
+    status,phase,waiting,revoked=current
+    out=[]
+    if previous is None:out.append(("job_created",{"operation":job.get("operation"),"status":status}))
+    if old[0]=="running"and old[1]and(old[1]!=phase or status!="running"):out.append(("stage_end",{"phase":old[1],"status":status}))
+    if status=="queued"and(old[0]!="queued"or old[2]!=waiting):out.append(("job_queued",{"waiting_reason":waiting or None}))
+    elif status=="running"and phase and(phase!=old[1]or old[0]!="running"):out.append(("stage_start",{"phase":phase}))
+    elif status in TERMINAL_JOB and old[0]!=status:out.append(("job_terminal",{"status":status,"phase":phase,"reason":str(job.get("reason")or"")[:500]or None}))
+    elif status!=old[0]and status not in {"queued","running"}:out.append(("job_status",{"status":status,"phase":phase}))
+    if revoked and not old[3]:out.append(("job_revoked",{"reason":str(job.get("revoke_reason")or"")[:500]or None,"status":status}))
+    return out,current
+
+# Append-only coordination events in their own SQLite file; writes never raise and old rows age out.
+class EventLog:
+    """Rows of (time, kind, task, owning session name and id, job, detail); kept EVENT_RETENTION_DAYS."""
+    def __init__(self,path,clock=time.time,retention_days=EVENT_RETENTION_DAYS):
+        self.path=Path(path);self.clock=clock;self.retention=retention_days*86400;self.last_prune=0.
+        if self.path.is_symlink():raise PermissionError("Event log symlink")
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        fd=os.open(self.path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600);info=os.fstat(fd);os.close(fd)
+        if not stat.S_ISREG(info.st_mode)or info.st_nlink!=1 or info.st_uid!=os.getuid()or info.st_mode&0o077:raise PermissionError("Event log identity")
+        with self.connect()as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at REAL NOT NULL,kind TEXT NOT NULL,task TEXT,
+              session_name TEXT,session_id TEXT,job TEXT,detail TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_at ON events(at);
+            CREATE INDEX IF NOT EXISTS events_kind ON events(kind,at);
+            CREATE INDEX IF NOT EXISTS events_task ON events(task,at);
+            """)
+    def connect(self):
+        """One bounded-wait connection per call; callers on several threads never share one."""
+        db=sqlite3.connect(self.path,timeout=5,factory=Connection);db.row_factory=sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000");return db
+    def record(self,kind,task=None,session_name=None,session_id=None,job=None,detail=None,at=None):
+        """Append one event and return its id; an unknown kind or a storage failure records nothing and returns None."""
+        try:
+            if kind not in EVENT_KINDS:return None
+            text=json.dumps(detail if detail is not None else {},sort_keys=True,separators=(",",":"),default=str)
+            if len(text)>EVENT_DETAIL_BYTES:text=json.dumps({"truncated":True,"head":text[:EVENT_DETAIL_BYTES-200]})
+            names=[None if v is None else str(v)[:200]for v in (task,session_name,session_id,job)]
+            when=at if isinstance(at,(int,float))and not isinstance(at,bool)else self.clock()
+            with self.connect()as db:
+                return db.execute("INSERT INTO events(at,kind,task,session_name,session_id,job,detail)VALUES(?,?,?,?,?,?,?)",(when,kind,*names,text)).lastrowid
+        except Exception:  # noqa: BLE001 - the log is evidence only; no broker path may fail on it
+            return None
+    def read(self,since=None,kind=None,task=None,job=None,session_id=None,limit=50,offset=0):
+        """A newest-first page of events matching every given filter."""
+        if not isinstance(limit,int)or isinstance(limit,bool)or not 1<=limit<=200:raise ValueError("limit is 1 to 200")
+        if not isinstance(offset,int)or isinstance(offset,bool)or offset<0:raise ValueError("offset is 0 or more")
+        where=[];values=[]
+        if since is not None:
+            if not isinstance(since,(int,float))or isinstance(since,bool):raise ValueError("since is a Unix time in seconds")
+            where.append("at>=?");values.append(float(since))
+        for column,value in (("kind",kind),("task",task),("job",job),("session_id",session_id)):
+            if value is None:continue
+            if not isinstance(value,str)or not 1<=len(value)<=200:raise ValueError(column+" must be a string of 1 to 200 characters")
+            where.append(column+"=?");values.append(value)
+        sql="SELECT * FROM events"+(" WHERE "+" AND ".join(where)if where else"")+" ORDER BY id DESC LIMIT ? OFFSET ?"
+        with self.connect()as db:rows=db.execute(sql,[*values,limit+1,offset]).fetchall()
+        more=len(rows)>limit
+        events=[{**{k:r[k]for k in ("id","at","kind","task","session_name","session_id","job")},"detail":json.loads(r["detail"])}for r in rows[:limit]]
+        return {"events":events,"next_offset":offset+limit if more else None,"has_more":more,"retention_days":self.retention//86400}
+    def prune(self,every=3600):
+        """Delete events past the retention window, at most once per `every` seconds; returns rows removed."""
+        now=self.clock()
+        if now-self.last_prune<every:return 0
+        self.last_prune=now
+        try:
+            with self.connect()as db:return db.execute("DELETE FROM events WHERE at<?",(now-self.retention,)).rowcount
+        except sqlite3.Error:return 0
+    def ingest(self,folder,resolve=None,limit=500):
+        """Record, then delete, the event files root-run scripts left in folder; an unreadable or unknown file is dropped.
+        resolve(detail) may return task, session_name and session_id for the event."""
+        folder=Path(folder);count=0
+        try:names=sorted(e.name for e in os.scandir(folder)if SPOOL_NAME.fullmatch(e.name))[:limit]
+        except OSError:return 0
+        for name in names:
+            path=folder/name
+            try:
+                fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+                with os.fdopen(fd,"rb")as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError("not a file")
+                    value=json.loads(stream.read(SPOOL_BYTES+1))
+                detail=value.get("detail",{})if isinstance(value,dict)else None
+                if isinstance(detail,dict)and value.get("kind")in SPOOL_KINDS:
+                    at=value.get("at")
+                    if not isinstance(at,(int,float))or isinstance(at,bool)or not 0<at<=self.clock()+60:at=None
+                    names_for={k:v for k,v in (resolve(detail)if resolve else {}).items()if k in {"task","session_name","session_id"}}
+                    if self.record(value["kind"],detail=detail,at=at,**names_for)is not None:count+=1
+            except (OSError,ValueError,TypeError,AttributeError):pass
+            try:path.unlink()
+            except OSError:pass
+        return count

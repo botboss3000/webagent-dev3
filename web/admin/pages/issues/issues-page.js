@@ -99,6 +99,18 @@ export async function mountIssues(host) {
       reopenRow.append(el('span', 'it-label', 'Deferred'), button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
       actions.append(reopenRow);
     }
+    if (entry.status === 'unverified') {
+      // A fix shipped in a commit but not confirmed: resolving it is the confirmation step.
+      const note = el('input', 'ac-input'); note.placeholder = 'Confirmation note'; note.setAttribute('aria-label', 'Confirmation note'); note.maxLength = 2000; note.value = entry.resolution_note || '';
+      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Confirmation commit or release'); commit.maxLength = 200; commit.value = entry.resolution_commit || '';
+      const confirm = button('Mark resolved', () => manage({action: 'resolve', entries: [entry.entry], status: 'resolved', note: note.value.trim(), commit: commit.value.trim()}));
+      const ready = () => { confirm.disabled = !note.value.trim() || !commit.value.trim(); };
+      note.oninput = commit.oninput = ready; ready();
+      const verifyRow = el('div', 'it-action');
+      verifyRow.append(el('span', 'it-label', 'Unverified fix'), note, commit, confirm,
+        button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
+      actions.append(verifyRow);
+    }
     if (['open', 'in_progress'].includes(entry.status)) {
       // Revise: prefilled copies of the entry's words. The store keeps each replaced text
       // as a comment and refuses when nothing differs, so the page only sends non-empty
@@ -122,7 +134,7 @@ export async function mountIssues(host) {
       const note = el('input', 'ac-input'); note.placeholder = 'Resolution note'; note.setAttribute('aria-label', 'Resolution note'); note.maxLength = 2000;
       const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Commit or release'); commit.maxLength = 200;
       const resolve = (state) => manage({action: 'resolve', entries: [entry.entry], status: state, note: note.value.trim(), commit: commit.value.trim()});
-      const close = [button('Resolve', () => resolve('resolved')), button('Won’t fix', () => resolve('wontfix'))];
+      const close = [button('Resolve', () => resolve('resolved')), button('Unverified fix', () => resolve('unverified')), button('Won’t fix', () => resolve('wontfix'))];
       const ready = () => { for (const b of close) b.disabled = !note.value.trim() || !commit.value.trim(); };
       note.oninput = commit.oninput = ready; ready();
       const resolveRow = el('div', 'it-action'); resolveRow.append(el('span', 'it-label', 'Close'), note, commit, ...close);

@@ -17,6 +17,31 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// What a board note's delivery reports for a builder chat that is not active: an archived or
+/// deleted chat parks its broker task for good, any other inactive chat leaves it unattended.
+fn inactive_outcome(status: &Value) -> &'static str {
+    match status.as_str() {
+        Some("archived") => "archived",
+        Some("deleted") => "deleted",
+        _ => "inactive",
+    }
+}
+
+#[cfg(test)]
+mod inactive_outcome_tests {
+    use super::inactive_outcome;
+    use serde_json::json;
+
+    #[test]
+    fn archived_and_deleted_chats_are_reported_by_name() {
+        assert_eq!(inactive_outcome(&json!("archived")), "archived");
+        assert_eq!(inactive_outcome(&json!("deleted")), "deleted");
+        assert_eq!(inactive_outcome(&json!("paused")), "inactive");
+        assert_eq!(inactive_outcome(&json!(null)), "inactive");
+    }
+}
+
 impl<
         S: ScopedStorage
             + ModelRecords
@@ -404,7 +429,9 @@ impl<
             let _guard = app.handles.gate.lock().await;
             let outcome = match owner {
                 None => "gone",
-                Some((_, session)) if session["status"] != "active" => "inactive",
+                Some((_, session)) if session["status"] != "active" => {
+                    inactive_outcome(&session["status"])
+                }
                 Some((view, _)) => {
                     let stop_key = format!("session_stopped:{sid}");
                     let stopped = view
@@ -628,7 +655,10 @@ impl<
             job_id = item["job_id"].as_str().map(str::to_owned);
             if job_id.is_none() && item["status"] == "open" {
                 return Ok(BuildPoll::Done(json!({"status":"error","output":{
-                "task_id":task,"status":"not_submitted","reason":"Task remains open; no build was submitted"}})));
+                "task_id":task,"status":"not_submitted","reason":not_submitted_reason(item,
+                    run["pending"]["external_job"]["no_reply"] == true),
+                "release_attempts":if run["pending"]["external_job"]["no_reply"] == true {
+                    Value::Null } else { item["release_attempts"].clone() }}})));
             }
             if job_id.is_none() {
                 return Ok(BuildPoll::Waiting(None));
@@ -685,9 +715,7 @@ impl<
         if !terminal || closing {
             return Ok(BuildPoll::Waiting(progress));
         }
-        let mut output = json!({"task_id":task,"job_id":job_id,"status":state,
-        "phase":job["phase"],"reason":job["reason"],"log":job["log"],"synchronization":job["synchronization"],
-        "stages":progress,"closeout":job["rebuild_closeout"]});
+        let mut output = ended_output(task, &job_id, state, job, progress);
         if state == "completed" {
             let health = crate::tools::transport::execute_host_trusted(
                 "v3_build_status",
@@ -761,19 +789,26 @@ impl<
         if requested.is_empty() {
             if let Some(edit) = replay {
                 // Granted by another call, or applied by a send whose reply was lost: the same
-                // request returns its receipt, or says why it cannot apply now.
+                // request returns its receipt, or says why it cannot apply now. A replay that
+                // is still queued means another path is blocked; never report the whole request
+                // as granted.
                 let reply = Self::replay(app, run, sid, edit).await;
-                return Ok(BuildPoll::Done(granted(task, edit, &replayed(&reply))));
+                let outcome = replayed(&reply);
+                if outcome == Replayed::Queued {
+                    return Ok(BuildPoll::Waiting(None));
+                }
+                return Ok(BuildPoll::Done(granted(task, edit, &outcome)));
             }
             return done("claims_granted", format!("Task {task} now holds its claims. Repeat the call that was refused (a check or finish: run it again); edits already in your draft are kept."));
         }
+        let progress = claim_progress(&row);
         let waited = now().saturating_sub(
             run["pending"]["external_job"]["submitted_at"]
                 .as_u64()
                 .unwrap_or(0),
         );
         if waited > CLAIM_WAIT_SECONDS {
-            return done("still_queued", format!("Task {task} is still queued for claims after 2 hours; reservations with this task_id lists blocked_by. Tell the user who blocks it; board notes are free text, the blocked_by list is the broker's state."));
+            return done("still_queued", format!("Task {task} is still queued for claims after 2 hours; reservations with this task_id lists blocked_by. Tell the user who blocks it; board notes are free text, the blocked_by list is the broker's state.{progress}"));
         }
         // A task orphaned while it waited goes back to waiting; the next poll retries.
         if row["state"] == "orphaned" {
@@ -822,9 +857,16 @@ impl<
         tracing::info!(task, status = %reply["status"], acquired = %reply["output"]["acquired"],
             "claim wait retried the reservation");
         if reply["output"]["acquired"] == true {
-            if replay.is_some() {
-                // The next poll sends the queued edit once more and reports what became of it.
-                return Ok(BuildPoll::Waiting(None));
+            if let Some(edit) = replay {
+                // Send the queued edit in this same poll, so the agent wakes as soon as the
+                // claims are won; a still-blocked or refused send is retried next poll.
+                let reply = Self::replay(app, run, sid, edit).await;
+                return Ok(match replayed(&reply) {
+                    outcome @ (Replayed::Applied(_) | Replayed::NoLongerFits(..)) => {
+                        BuildPoll::Done(granted(task, edit, &outcome))
+                    }
+                    Replayed::Queued | Replayed::NotApplied(_) => BuildPoll::Waiting(None),
+                });
             }
             return done("claims_granted", format!("Task {task} now holds its claims. Repeat the call that was refused (a check or finish: run it again); edits already in your draft are kept."));
         }
@@ -1257,6 +1299,77 @@ pub(crate) async fn open_then_lock<'g, V>(
     (opened, gate.lock().await)
 }
 
+/// Why a finish left an open task with no job id, and the one safe next step.
+/// The broker creates the job and closes the task together, so an open task with no job
+/// means this finish created nothing; with no broker reply the broker was unreachable.
+fn not_submitted_reason(item: &Value, no_reply: bool) -> String {
+    if no_reply {
+        return "The broker was unreachable or restarting and never answered this finish; \
+                no job was created and nothing was built. Wait a minute, then finish again \
+                with the same expected_inputs_sha256."
+            .to_owned();
+    }
+    let attempts = item["release_attempts"].as_array().map_or(0, Vec::len);
+    if attempts == 0 {
+        "Nothing was built: status shows no release attempt. Finish again with the same \
+         expected_inputs_sha256; no new job was created."
+            .to_owned()
+    } else {
+        "Nothing new was built: status shows an earlier release attempt. Inspect it with \
+         build_work status and job_id before deciding whether to finish again; never retry \
+         an uncertain attempt."
+            .to_owned()
+    }
+}
+
+/// A claim wait's partial grant: requested paths it holds and paths still blocked.
+fn claim_progress(row: &Value) -> String {
+    let entries: Vec<&Value> = row["requested_status"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let granted: Vec<&str> = entries
+        .iter()
+        .filter(|entry| entry["granted"] == true)
+        .filter_map(|entry| entry["scope"].as_str())
+        .collect();
+    let blocked: Vec<String> = entries
+        .iter()
+        .filter(|entry| entry["granted"] != true)
+        .filter_map(|entry| {
+            let scope = entry["scope"].as_str()?;
+            let by: Vec<&str> = entry["blocked_by"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|blocker| blocker["task"].as_str())
+                .collect();
+            Some(if by.is_empty() {
+                scope.to_owned()
+            } else {
+                format!("{scope} ({})", by.join(", "))
+            })
+        })
+        .collect();
+    format!(
+        " Granted: {}. Still blocked: {}.",
+        if granted.is_empty() {
+            "none".to_owned()
+        } else {
+            granted.join(", ")
+        },
+        if blocked.is_empty() {
+            "none".to_owned()
+        } else {
+            blocked.join(", ")
+        }
+    )
+}
+
 /// A short name for a background broker job's notice row: the check kind or "Release build".
 fn job_title(follow: &Value) -> String {
     let args = &follow["pending"]["arguments"];
@@ -1267,6 +1380,27 @@ fn job_title(follow: &Value) -> String {
         Some("finish") => "release build".to_owned(),
         _ => "job".to_owned(),
     }
+}
+
+/// The ended job's result as the agent receives it. It carries the broker's `next_step` (the
+/// reopen call after a failed release, the evidence the build audit still needs after an
+/// audited one) and the failing tests and line that the failure notice tells the agent to read.
+fn ended_output(
+    task: Option<&str>,
+    job_id: &str,
+    state: &str,
+    job: &Value,
+    progress: Option<Value>,
+) -> Value {
+    let mut output = json!({"task_id":task,"job_id":job_id,"status":state,
+    "phase":job["phase"],"reason":job["reason"],"log":job["log"],"synchronization":job["synchronization"],
+    "stages":progress,"closeout":job["rebuild_closeout"]});
+    for key in ["next_step", "failing_tests", "failure_line"] {
+        if !job[key].is_null() {
+            output[key] = job[key].clone();
+        }
+    }
+    output
 }
 
 /// What a job's end leaves for the agent to do. A passed check never releases, so its
@@ -1295,11 +1429,12 @@ fn next_step(follow: &Value, output: &Value) -> Option<String> {
                 .to_owned(),
         ),
         "failed" => Some(
-            "The job failed and the task stays open. Read failing_tests and failure_line in this \
-             result (never the log tail), fix those named tests and rerun each with \
-             build_work action=check check=test before the next finish. A timeout in a test you \
-             did not touch is usually load from the full suite: rerun it alone, and if it \
-             passes retry the release once on the same digest without editing."
+            "The job failed. Read failing_tests and failure_line in this result (never the log \
+             tail), fix those named tests and rerun each with build_work action=check check=test \
+             before the next finish. Read build_work action=status with this job_id for the task's \
+             real state: a failed release closes its task, so reopen it before editing. A timeout \
+             in a test you did not touch is usually load from the full suite: rerun it alone, and \
+             if it passes retry the release once on the same digest without editing."
                 .to_owned(),
         ),
         "uncertain" => Some(
@@ -1335,15 +1470,10 @@ fn passed_check_next(follow: &Value) -> Option<String> {
         ),
         _ => "build_work action=finish with this task's broker_id".to_owned(),
     };
-    // Cargo checks claim the shared Rust roots; a UI test claims only the changed paths.
-    let claims = if args["check"] == "ui_test" {
-        ""
-    } else {
-        " Until then the task keeps src, Cargo.toml and Cargo.lock claimed, so other tasks' edits to them queue."
-    };
     Some(format!(
         "The check passed but did not release, so the task stays open. To ship these inputs, call \
-         {finish}; otherwise keep editing and check again.{claims}"
+         {finish}; otherwise keep editing and check again. Its claims are advisory: other tasks \
+         edit and release the same files in parallel, and nothing queues behind it."
     ))
 }
 
@@ -1815,6 +1945,61 @@ mod tests {
         ));
         assert!(lease_lost(&lease(Some(now + 30), None), now, &live));
         assert!(lease_lost(&lease(Some(now + 30), Some("loop-a")), now, &[]));
+    }
+
+    #[test]
+    fn a_claim_wait_names_granted_and_blocked_paths() {
+        let row = json!({"requested_status":[
+            {"scope":"path:docs/own.md","granted":true,"blocked_by":[]},
+            {"scope":"path:docs/readme.md","granted":false,
+             "blocked_by":[{"task":"other-task","session":"other"}]}]});
+        let text = claim_progress(&row);
+        assert!(text.contains("Granted: path:docs/own.md"), "{text}");
+        assert!(
+            text.contains("Still blocked: path:docs/readme.md (other-task)"),
+            "{text}"
+        );
+        assert_eq!(claim_progress(&json!({})), "");
+    }
+
+    #[test]
+    fn not_submitted_says_whether_anything_was_attempted() {
+        let none = not_submitted_reason(&json!({"release_attempts":[]}), false);
+        assert!(none.contains("no release attempt") && none.contains("Finish again"));
+        let earlier = not_submitted_reason(&json!({"release_attempts":[{"job_id":"j"}]}), false);
+        assert!(earlier.contains("earlier release attempt") && earlier.contains("job_id"));
+        assert!(earlier.contains("never retry an uncertain attempt"));
+    }
+
+    // Seen 12-17: a finish sent while the broker restarted got no reply; the agent was told
+    // "Nothing new was built" with older attempts instead of "unreachable, finish again".
+    #[test]
+    fn a_finish_with_no_broker_reply_says_unreachable_and_finish_again() {
+        let item = json!({"release_attempts":[{"job_id":"eb50d612"},{"job_id":"93062ab6"}]});
+        let reason = not_submitted_reason(&item, true);
+        assert!(reason.contains("unreachable or restarting"), "{reason}");
+        assert!(reason.contains("no job was created"), "{reason}");
+        assert!(
+            reason.contains("finish again with the same expected_inputs_sha256"),
+            "{reason}"
+        );
+        assert!(!reason.contains("Nothing new was built"), "{reason}");
+    }
+
+    #[test]
+    fn an_ended_job_keeps_the_brokers_next_step_and_failures() {
+        let job = json!({"phase":"finished","next_step":"Record evidence for s1",
+                         "failing_tests":["t::a"],"failure_line":"panicked"});
+        let output = ended_output(Some("task-1"), "j1", "completed", &job, None);
+        assert_eq!(output["next_step"], "Record evidence for s1");
+        assert_eq!(output["failing_tests"], json!(["t::a"]));
+        let follow = json!({"pending":{"arguments":{"action":"finish"}}});
+        assert_eq!(
+            next_step(&follow, &output).unwrap(),
+            "Record evidence for s1"
+        );
+        let plain = ended_output(None, "j2", "completed", &json!({}), None);
+        assert!(plain.get("next_step").is_none());
     }
 
     #[test]
@@ -2301,16 +2486,19 @@ mod tests {
     }
 
     #[test]
-    fn a_passed_rust_check_names_the_claims_it_keeps_and_a_ui_test_does_not() {
+    fn a_passed_check_says_its_claims_are_advisory_and_never_queue_others() {
         let kept = "keeps src, Cargo.toml and Cargo.lock claimed";
+        let advisory = "nothing queues behind it";
         let follow = |check: &str| {
             serde_json::json!({"pending":{"arguments":{"action":"check","check":check,
                 "expected_inputs_sha256":"ab"}}})
         };
         let rust = passed_check_next(&follow("test")).unwrap();
-        assert!(rust.contains(kept), "{rust}");
+        assert!(!rust.contains(kept), "{rust}");
+        assert!(rust.contains(advisory), "{rust}");
         assert!(rust.contains("expected_inputs_sha256 ab"), "{rust}");
         let ui = passed_check_next(&follow("ui_test")).unwrap();
         assert!(!ui.contains(kept), "{ui}");
+        assert!(ui.contains(advisory), "{ui}");
     }
 }

@@ -1,3 +1,8 @@
+---
+status: contract
+summary: Outbound notifications contract, including per-session callbacks
+---
+
 # Dev 3 outbound notifications — Phase 1
 
 Owner-reviewed Phase 0 contract, revised 2026-10-09. Development only.
@@ -175,4 +180,4 @@ Both answer 404 for another account's session and only ever read the caller's ow
 store. Settings: `config/notifications/callbacks.json`, described by
 `config/notifications/callbacks.settings.json`.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

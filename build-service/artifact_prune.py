@@ -96,8 +96,29 @@ def plan(root, items, jobs, mounts, now, grace=604800):
             j=jobs.get(path.name,{})
             if j.get("status")=="completed" and old(path) and not blocked(path):out.append(path)
     return out
+# Broker steward events (docs/broker-steward.md): root never opens the broker's SQLite, so it leaves one JSON file in
+# <state>/coordination/events-spool that the broker records each minute. Same helper as lifecycle.py: this script is
+# copied alone to /usr/local/sbin, so it cannot import it.
+def steward_spool(state_root,kind,detail):
+    """Leave one event for the broker's event log, never following a link; best effort, never raises."""
+    fds=[]
+    try:
+        for part in (str(state_root),"coordination","events-spool"):
+            fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fds[-1] if fds else None))
+        folder=fds[-1];info=os.fstat(folder);name="%d-%s"%(time.time_ns(),os.urandom(8).hex())
+        fd=os.open("."+name+".tmp",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+        try:
+            if os.geteuid()==0:os.fchown(fd,info.st_uid,info.st_gid)
+            os.write(fd,json.dumps({"kind":kind,"at":time.time(),"detail":detail},default=str).encode())
+        finally:os.close(fd)
+        os.rename("."+name+".tmp",name+".json",src_dir_fd=folder,dst_dir_fd=folder)
+    except Exception:pass
+    finally:
+        for fd in fds:os.close(fd)
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--apply",action="store_true");args=ap.parse_args()
+    # Every run is a heartbeat, deferred or not; the steward learns the period from the gaps between runs.
+    steward_spool(ROOT,"timer_heartbeat",{"timer":"v3-artifact-prune","apply":args.apply})
     with (ROOT/".v3-prune.lock").open("a") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:print("deferred: another prune holds the lock");return

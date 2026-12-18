@@ -503,11 +503,11 @@ impl ToolFactors {
     }
 }
 impl ToolDecision {
-    /// Whether the agent is shown the tool. A tool blocked only by the owner's tier stays
-    /// listed so a call explains the tier; dispatch still refuses it as Off.
+    /// Whether the agent is shown the tool: only when it may run. A tool the owner's tier
+    /// blocks is hidden like any other Off tool; dispatch still refuses it as Off.
     #[must_use]
     pub fn offered(&self) -> bool {
-        self.permission != Permission::Off || self.reason == Reason::TierDenied
+        self.permission != Permission::Off
     }
     /// Auto waives a human tool checkpoint after every independent denial has
     /// been resolved. Ask, Plan and custom modes keep it.
@@ -658,6 +658,13 @@ mod tests {
             .reason,
             Reason::TierDenied
         );
+        // Tier-blocked tools are hidden, not offered with a tier error.
+        assert!(!ToolFactors {
+            tier: Permission::Off,
+            ..base
+        }
+        .resolve()
+        .offered());
         assert_eq!(
             ToolFactors {
                 ability: Permission::Off,
@@ -738,6 +745,7 @@ mod tests {
         assert_eq!(ask.for_execution_mode(&auto).permission, Permission::Auto);
         assert_eq!(ask.for_execution_mode(&auto).reason, Reason::Allowed);
         assert_eq!(denied.for_execution_mode(&auto), denied);
+        assert!(!denied.offered());
         assert_eq!(
             ask.for_execution_mode(&json!({"execution_mode":"ask"})),
             ask

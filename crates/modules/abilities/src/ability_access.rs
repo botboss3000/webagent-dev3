@@ -1,11 +1,12 @@
 //! What each ability declares about access, as tools declare theirs in `<tool>.tool.json`: its
-//! manifest's `default_policy` by capability level, `owner_tier` (the app tiers whose
-//! owners' agents may have it) and `role_access` (the built-in roles that may ever have
-//! it). Read once per process from the same abilities folder as the tool definitions. The
-//! default is shown, not applied: an ability stays closed until a level grants it. A
-//! manifest without `owner_tier` grants no tier and is reported. A listed tier also grants
-//! every tier ranked above it in the policy's `tier_order` (a tier gets what any tier below it
-//! gets), so a new tier needs no manifest change.
+//! manifest's `default_policy` availability by built-in role, `owner_tier` (the app tiers
+//! whose owners' agents may have it) and `role_access` (the built-in roles that may ever
+//! have it). Read once per process from the same abilities folder as the tool definitions.
+//! A capability level with no saved ability availability uses the manifest default for its
+//! role; an ability with no declared default is off. A manifest without `owner_tier` grants
+//! no tier and is reported. A listed tier also grants every tier ranked above it in the
+//! policy's `tier_order` (a tier gets what any tier below it gets), so a new tier needs no
+//! manifest change.
 use crate::tool_definitions::ROLES;
 use serde_json::Value;
 use std::{
@@ -14,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use webagent_access::{Permission, ADMINISTRATOR_TIER};
+use webagent_access::{capabilities::Exposure, ADMINISTRATOR_TIER};
 
 /// The group whose abilities only an administrator owner and caller may use.
 pub const ADMINISTRATOR_GROUP: &str = "Administrator";
@@ -26,7 +27,7 @@ pub const BUILT_IN_TIER: &str = webagent_access::FREE_TIER;
 /// One ability's declared access.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AbilityAccess {
-    pub default_policy: BTreeMap<String, Permission>,
+    pub default_policy: BTreeMap<String, Exposure>,
     /// Tiers whose owners' agents may have this ability, with every tier ranked above them;
     /// empty grants none.
     pub owner_tier: Vec<String>,
@@ -38,10 +39,10 @@ pub struct AbilityAccess {
 }
 
 impl AbilityAccess {
-    /// The default for the first of `rungs` (a level, then the levels below it) this
-    /// ability names; `None` when it names none.
+    /// The default availability for the first of `rungs` (a level, then the levels below
+    /// it) this ability names; `None` when it names none.
     #[must_use]
-    pub fn default_for(&self, rungs: &[String]) -> Option<Permission> {
+    pub fn default_for(&self, rungs: &[String]) -> Option<Exposure> {
         rungs
             .iter()
             .find_map(|rung| self.default_policy.get(rung))
@@ -137,8 +138,8 @@ pub fn load_all(root: &Path) -> Registry {
     registry
 }
 
-/// `default_policy`: absent, or an object of known roles to permissions.
-fn defaults(value: &Value) -> Result<BTreeMap<String, Permission>, String> {
+/// `default_policy`: absent, or an object of known roles to `loaded` or `off` availability.
+fn defaults(value: &Value) -> Result<BTreeMap<String, Exposure>, String> {
     if value.is_null() {
         return Ok(BTreeMap::new());
     }
@@ -146,15 +147,16 @@ fn defaults(value: &Value) -> Result<BTreeMap<String, Permission>, String> {
         .as_object()
         .ok_or("default_policy must be an object")?;
     let mut defaults = BTreeMap::new();
-    for (role, permission) in roles {
+    for (role, exposure) in roles {
         if !ROLES.contains(&role.as_str()) {
             return Err(format!("default_policy names an unknown role: {role}"));
         }
-        let permission = permission
-            .as_str()
-            .and_then(|permission| Permission::from_policy(permission).ok())
-            .ok_or("default_policy values are allow, require_approval or deny")?;
-        defaults.insert(role.clone(), permission);
+        let exposure = match exposure.as_str() {
+            Some("loaded") => Exposure::Loaded,
+            Some("off") => Exposure::Off,
+            _ => return Err("default_policy values are loaded or off".into()),
+        };
+        defaults.insert(role.clone(), exposure);
     }
     Ok(defaults)
 }
@@ -218,9 +220,24 @@ pub fn registry() -> &'static Registry {
     loaded
 }
 
-/// An ability's declared default for a level's rungs, shown on the Abilities page.
-pub fn default_for(id: &str, rungs: &[String]) -> Option<Permission> {
+/// An ability's declared default availability for a level's rungs.
+pub fn default_for(id: &str, rungs: &[String]) -> Option<Exposure> {
     registry().abilities.get(id)?.default_for(rungs)
+}
+
+/// Every manifest ability's default availability for a level's rungs; an ability that
+/// declares no default for them is off.
+pub fn default_map(rungs: &[String]) -> BTreeMap<String, Exposure> {
+    registry()
+        .abilities
+        .iter()
+        .map(|(id, ability)| {
+            (
+                id.clone(),
+                ability.default_for(rungs).unwrap_or(Exposure::Off),
+            )
+        })
+        .collect()
 }
 
 /// Whether ability `id` works on an agent whose owner holds `owner_tiers` for a caller on
@@ -284,13 +301,13 @@ mod tests {
         write(
             root,
             "Web/web_search/web_search.json",
-            r#"{"default_policy":{"operator":"allow","member":"require_approval"},"owner_tier":["free"]}"#,
+            r#"{"default_policy":{"operator":"loaded","member":"off"},"owner_tier":["free"]}"#,
         );
         write(root, "Core/plain/plain.json", "{}");
         write(
             root,
             "Core/broken/broken.json",
-            r#"{"default_policy":{"admin":"allow"},"owner_tier":[]}"#,
+            r#"{"default_policy":{"admin":"loaded"},"owner_tier":[]}"#,
         );
         write(
             root,
@@ -312,7 +329,7 @@ mod tests {
         };
         assert_eq!(
             search.default_for(&rungs(&["member", "visitor"])),
-            Some(Permission::Ask)
+            Some(Exposure::Off)
         );
         assert_eq!(search.default_for(&rungs(&["visitor"])), None);
         assert!(search.allows(&rungs(&["free", "anonymous"]), "anonymous"));
@@ -424,5 +441,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn manifest_default_policy_accepts_only_loaded_and_off_and_absent_defaults_to_off() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            root.path(),
+            "Web/room/room.json",
+            r#"{"default_policy":{"operator":"loaded","member":"off"},"owner_tier":["free"]}"#,
+        );
+        write(
+            root.path(),
+            "Web/plain/plain.json",
+            r#"{"owner_tier":["free"]}"#,
+        );
+        write(
+            root.path(),
+            "Web/bad/bad.json",
+            r#"{"default_policy":{"member":"allow"},"owner_tier":["free"]}"#,
+        );
+        write(
+            root.path(),
+            "Web/unknown/unknown.json",
+            r#"{"default_policy":{"admin":"loaded"},"owner_tier":["free"]}"#,
+        );
+        write(
+            root.path(),
+            "Web/shape/shape.json",
+            r#"{"default_policy":["loaded"],"owner_tier":["free"]}"#,
+        );
+        let registry = load_all(root.path());
+        assert!(registry.abilities.contains_key("room"));
+        assert!(registry.abilities.contains_key("plain"));
+        assert!(registry.abilities["plain"].default_policy.is_empty());
+        assert!(!registry.abilities.contains_key("bad"));
+        assert!(!registry.abilities.contains_key("unknown"));
+        assert!(!registry.abilities.contains_key("shape"));
+        assert_eq!(registry.problems.len(), 3, "{:?}", registry.problems);
+        assert!(registry
+            .problems
+            .iter()
+            .any(|problem| problem.contains("default_policy values are loaded or off")));
+        assert!(registry
+            .problems
+            .iter()
+            .any(|problem| problem.contains("unknown role")));
+        assert!(registry
+            .problems
+            .iter()
+            .any(|problem| problem.contains("must be an object")));
+        let room = &registry.abilities["room"];
+        let rungs = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            room.default_for(&rungs(&["operator", "member"])),
+            Some(Exposure::Loaded)
+        );
+        assert_eq!(
+            room.default_for(&rungs(&["member", "visitor"])),
+            Some(Exposure::Off)
+        );
+        assert_eq!(room.default_for(&rungs(&["visitor"])), None);
     }
 }

@@ -52,7 +52,7 @@
       "file_glob": "Searches only files whose name or path matches: * ? [seq] [!seq], case-sensitive, where * also crosses /, for example *.rs or crates/*/src/*.rs; {a,b} braces are not supported. Published source only.",
       "comments_only": "true or false. true matches only comment lines of .rs .js .ts .c .h .css .py .sh .toml and .yaml files; on one file without a query it lists its comments. Published source only.",
       "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
-      "broker_id": "A returned Broker ID searches that task's private draft (a literal query and optional path only); new starts separate isolated work. Omit to search published source; never invent an ID."
+      "broker_id": "A returned Broker ID searches that task's private draft (a literal query and optional path only); new is not for reads and is treated as published source. Omit to search published source; never invent an ID."
     }
   }
 }

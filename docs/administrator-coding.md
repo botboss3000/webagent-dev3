@@ -1,3 +1,8 @@
+---
+status: living
+summary: Coding contracts for the seven Administrator abilities in this development slice
+---
+
 # V3 Administrator coding contracts
 
 This development slice covers seven Administrator abilities: Codebase Admin, Git Control, Terminal Control, Diagnostics, Remote Tunnel, V3 Build and V3 Workspace. Computer Control and Program Screenshot are excluded. The broader ability catalog still contains pending ports and placeholders; these seven do not establish complete catalog parity.
@@ -54,4 +59,4 @@ Focused Rust/worker tests and authenticated V3 API calls cover ownership, policy
 
 The Abilities UI can be checked through frontend syntax and detached-DOM tests. API-only validation does not claim rendered browser, theme or journey evidence.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

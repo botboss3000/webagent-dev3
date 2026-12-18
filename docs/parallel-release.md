@@ -1,3 +1,8 @@
+---
+status: runbook
+summary: Parallel release/task isolation rules
+---
+
 # Parallel source work and serial V3 releases
 
 Codex, the V3 native agent, and the V2 Python bridge share one protected host
@@ -45,4 +50,4 @@ from the same task or job ID. Polling does not wake an idle agent. Automatic
 development deployment requires the caller's authorized finish action;
 production is outside this workflow.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

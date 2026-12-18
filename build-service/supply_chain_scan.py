@@ -18,7 +18,7 @@ from pathlib import Path
 
 TRIVY = "aquasec/trivy@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c"  # v0.76.1
 ROOT = Path("/home/ar/webagent-dev3/supply-chain")
-CONTAINERS = {"api": "webagent-dev-v3", "loop": "webagent-dev-v3-loop", "gate": "webagent-dev-v3-gate"}
+CONTAINERS = {"api": "webagent-dev-v3", "loop": "webagent-dev-v3-loop"}
 # Stream D6: the worker and browser containers have their own images (or, before that, run the API
 # image); each is scanned when the container exists. When one of them runs an image another role
 # already has (the worker on the API image), that role's reports are copied instead of a rescan.

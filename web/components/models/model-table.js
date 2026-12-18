@@ -1870,6 +1870,11 @@ export function mountModelTable(host, opts = {}) {
   // Mirrors the look of the session-dropdown more-menu info rows.
   // `locked` disables the checkbox; `lockHint` explains WHY it's locked (or, for
   // an editable inherited row, what editing it does).
+  // The two default roles: role key, title, list marker, toggle tooltip.
+  const DEFAULT_ROLES = [
+    ['standard', 'Modes default', '★', 'Modes without their own model run on this model. Mark another model to move it.'],
+    ['system_default', 'System default', '⚙', 'System tasks, compaction and the guard without their own model run on this model. Mark another model to move it.'],
+  ];
   function _buildRoleToggle(parent, capable, checked, label, tooltip, onChange, locked, lockHint, incapableHint) {
     const row = document.createElement('div'); row.className = 'ac-saved-role-row';
     const lbl = document.createElement('span'); lbl.className = 'ac-saved-role-label';
@@ -2494,6 +2499,16 @@ export function mountModelTable(host, opts = {}) {
       delBtn.textContent = removeLabel;
     };
     const removeFromRoster = async () => {
+      // A model holding a default may leave only once the default moved, unless no other
+      // text model could take it.
+      const held = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
+      const heir = S.providers.some(x => x._uid !== p._uid && x.text_capable !== false);
+      if (held.length && heir) {
+        const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
+        _flashSaveCheck(node, false, `Assign the ${held.join(' and ')} to another model before removing this one`);
+        if (agentLocalRoster) resetAgentRemoval();
+        return;
+      }
       delBtn.disabled = true;
       const removedIndex = S.providers.findIndex(x => x._uid === p._uid);
       const removed = S.providers[removedIndex];
@@ -2554,7 +2569,7 @@ export function mountModelTable(host, opts = {}) {
   // default radio persist IN PLACE — no list rebuild — so editing a row never
   // collapses the table or disturbs the scroll position.
   function _buildSavedRow(p, readOnly, checked, cfgAnchor, rolesEditable) {
-    const isRoleAssigned = hasRole(p, 'standard');
+    const isRoleAssigned = DEFAULT_ROLES.some(([role]) => hasRole(p, role));
     const rowWrap = document.createElement('div'); rowWrap.className = 'ac-row ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
     rowWrap.dataset.mtUid = p._uid;
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
@@ -2590,10 +2605,8 @@ export function mountModelTable(host, opts = {}) {
     // Compact role markers follow the model name, keeping the usage column clear.
     const flagsCell = document.createElement('span');
     flagsCell.className = 'ac-saved-flags';
-    // Only the Default is marked here; modes, compaction and system tasks pick theirs below the list.
-    [
-      ['★', 'Default', 'standard'],
-    ].forEach(([symbol, title, role]) => {
+    // Only the two defaults are marked here; modes, compaction and system tasks pick theirs below the list.
+    DEFAULT_ROLES.forEach(([role, title, symbol]) => {
       if (!hasRole(p, role)) return;
       const flag = document.createElement('span');
       flag.className = 'ac-role-flag';
@@ -2633,11 +2646,11 @@ export function mountModelTable(host, opts = {}) {
     rolesCell.style.position = 'relative';
     if (!catalogOnly) {
     // Build a badge string showing assigned roles
-    const roleLabels = hasRole(p, 'standard') ? ['Default'] : [];
+    const roleLabels = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
     const rolesBtn = document.createElement('button');
     rolesBtn.type = 'button';
     rolesBtn.className = 'ac-saved-roles-btn';
-    rolesBtn.title = roleLabels.length ? 'Default model' : 'Not the Default model';
+    rolesBtn.title = roleLabels.length ? roleLabels.join(' and ') : 'Not a default model';
     rolesBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
     rolesCell.appendChild(rolesBtn);
     // Floating popover — section-based like the chat header more-menu,
@@ -2655,7 +2668,7 @@ export function mountModelTable(host, opts = {}) {
     rolesHead.className = 'ac-pm-section-head';
     const rolesTitle = document.createElement('span');
     rolesTitle.className = 'ac-pm-section-title';
-    rolesTitle.textContent = 'Default';
+    rolesTitle.textContent = 'Defaults';
     rolesHead.appendChild(rolesTitle);
     rolesSection.appendChild(rolesHead);
 
@@ -2686,10 +2699,12 @@ export function mountModelTable(host, opts = {}) {
     // toggles stay locked (the lock hint explains why).
     const locked = readOnly && !rolesEditable;
     const lockHint = ' (app default — read-only)';
-    // Exactly one model is the Default: marking this one moves it here.
-    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'standard'), 'Default',
-      'The model chats, modes, compaction and system tasks use unless another is picked below the list',
-      (v, cb) => persistRole('standard', v, cb), locked, lockHint);
+    // Exactly one model holds each default: marking this one moves it here. A default is
+    // never unchecked, only moved by marking another model.
+    DEFAULT_ROLES.forEach(([role, title, , tooltip]) => {
+      _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, role), title, tooltip,
+        (v, cb) => { if (!v) { cb.checked = true; return; } persistRole(role, v, cb); }, locked, lockHint);
+    });
     popover.appendChild(rolesSection);
 
     // ── Wire popover open/close ──
@@ -2998,7 +3013,7 @@ export function mountModelTable(host, opts = {}) {
         // first, let the adapter merge the server UUID, then persist Text.
         if (becomesStandard) {
           if (!newP.entry_id) throw new Error('The server did not assign a model entry ID');
-          S.roleAssignments.standard = String(newP.entry_id);
+          for (const [role] of DEFAULT_ROLES) S.roleAssignments[role] ??= String(newP.entry_id);
           await saveRoster();
         }
       } catch (error) {

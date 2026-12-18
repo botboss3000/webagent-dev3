@@ -38,6 +38,11 @@ textarea {
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* The desktop column eases its width; while the shared shelf is active the shelf's transform
+   transition applies instead. */
+#sidebar:not(.shelf) {
   transition: flex-basis 0.18s ease, width 0.18s ease;
 }
 
@@ -517,28 +522,40 @@ body.sidebar-collapsed #sidebar-toggle {
     gap: 6px;
   }
 
-  #sidebar {
-    position: fixed;
-    z-index: var(--z-drawer);
-    width: min(280px, calc(100vw - 60px));
-    flex-basis: auto;
-    transform: translateX(calc(-100% - 12px));
-    transition: transform 0.2s ease;
-    /* fitDrawerToCard gives the drawer the view's leading corners inline; clipping its own
-       content to them is what makes the corners read, the way the chat card clips the session
-       shelf (a bare border-radius would only round the drawer's background). */
+  /* The drawer opens inside the card on stage at every drawer width up to 900 px (shell.js), so
+     both the content panel and the shown chat card position and clip it to their corners. */
+  #content {
+    position: relative;
     overflow: clip;
   }
 
-  body.menu-open #sidebar {
-    transform: translateX(0);
+  #sidebar {
+    width: min(300px, 84vw);
+    flex-basis: auto;
+    overflow: clip;
+  }
+
+  /* Closed, the sidebar rests off-screen as a fixed panel; while the shared shelf is active its
+     .shelf class owns position, inset, transform and the slide motion. */
+  #sidebar:not(.shelf) {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: var(--z-drawer);
+    transform: translateX(-100%);
+  }
+
+  #sidebar.shelf.is-contained {
+    width: min(300px, 84%);
   }
 
   #sidebar-backdrop {
-    position: fixed;
-    inset: 0;
     z-index: var(--z-drawer-backdrop);
     background: rgba(0, 0, 0, 0.45);
+  }
+
+  /* Closed, the backdrop is not part of the shared shelf; the shelf adds .shelf-backdrop only while open. */
+  #sidebar-backdrop:not(.shelf-backdrop) {
+    display: none;
   }
 
   /* The open sidebar drawer, or the app chat's session shelf, covers every agent widget. */
@@ -548,10 +565,6 @@ body.sidebar-collapsed #sidebar-toggle {
   body:has(#chat-panel .chat-session-title[aria-expanded="true"]) > .wa-chat-launcher {
     visibility: hidden;
   }
-  body:not(.menu-open) #sidebar-backdrop {
-    display: none;
-  }
-
   #sidebar-toggle {
     display: none;
   }
@@ -568,7 +581,7 @@ body.sidebar-collapsed #sidebar-toggle {
   }
 
   body.sidebar-collapsed #sidebar {
-    width: min(280px, calc(100vw - 60px));
+    width: min(300px, 84vw);
   }
 
   body.sidebar-collapsed .brand-name,
@@ -720,11 +733,14 @@ body.chat-hidden #chat-divider {
   }
 
   /* The content panel paints the page it always did, now inside its clipped corners. Its
-     radius belongs to the shell, not to the chat config (--content-radius, below). */
+     radius belongs to the shell, not to the chat config (--content-radius, below). The
+     phone sidebar drawer is moved inside it (shell.js) and clipped by these corners. */
   #content {
     --content-radius: 25px;
     background: var(--page-paint);
     border-radius: var(--content-radius);
+    position: relative;
+    overflow: clip;
   }
 
   /* The chat view is a transparent stage holding the chat mount; the chat's own card (the
@@ -776,16 +792,6 @@ body.chat-hidden #chat-divider {
     will-change: transform, opacity;
   }
 
-  /* The drawers take the active view's corners inline (fitDrawerToCard): the content panel's
-     25 px, or the shown agent's chat card radius. These are the phone defaults so a frame that
-     cannot be measured never leaves the drawer square; the fit overrides them when it can. */
-  #sidebar {
-    border-radius: 25px 0 0 25px;
-  }
-
-  #sidebar-backdrop {
-    border-radius: 25px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -833,15 +839,8 @@ body.chat-hidden #chat-divider {
 
 @media (max-width: 900px) {
   #sidebar {
-    inset: 0 auto 0 0;
-    width: min(300px, 84vw);
     border-radius: 0;
     box-shadow: none;
-    transform: translateX(-100%);
-  }
-
-  body.sidebar-collapsed #sidebar {
-    width: min(300px, 84vw);
   }
 }
 
@@ -981,6 +980,27 @@ body.page-full-bleed .content-body {
   font-size: 11px;
   font-weight: 600;
   color: var(--fg-3);
+}
+
+/* The sign-in form sits directly in the account section, aligned with the panel's labels. */
+.account-sign-in {
+  padding-inline: var(--nav-pad-x);
+}
+
+.account-sign-in .cfr-row,
+.account-sign-in .account-sign-in-warning {
+  padding-inline: 0;
+}
+
+.account-sign-in .cfr-form-bar {
+  padding: 6px 0 0;
+}
+
+/* Smaller inner padding lets the sign-in and create-account buttons fit the sidebar's width. */
+.account-sign-in .cfr-form-bar .ac-btn-primary,
+.account-sign-in .account-sign-in-toggle {
+  max-width: 100%;
+  padding-inline: 8px;
 }
 
 /* The note above the sidebar sign-in form's toggle: signing in leaves this browser's guest chats behind. */

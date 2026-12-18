@@ -74,9 +74,9 @@
   display: flex;
   align-items: center;
   min-height: var(--composer-height);
-  border-radius: var(--ap-composer-radius, var(--composer-radius));
+  border-radius: var(--ap-composer-radius, var(--composer-radius, calc(var(--control-size, 40px) / 2)));
   overflow: hidden;
-  clip-path: inset(0 round var(--composer-radius));
+  clip-path: inset(0 round var(--composer-radius, calc(var(--control-size, 40px) / 2)));
   pointer-events: none;
 }
 

@@ -1,11 +1,11 @@
 ---
 id: issue_manage
 title: Audit and edit the shared issue tracker
-when_to_use: Triage tracker rows and their relations, verify premises against code, park deferred work, resolve entries with the delivering commit.
+when_to_use: Triage tracker rows and their relations, verify premises against code, park deferred work, mark fixes unverified, resolve entries with the delivering commit.
 default_mode: on_request
 owner_tier: [administrator]
 minimum_access: administrator
-keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred
+keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred, unverified
 ---
 
 # issue_manage: audit and edit the shared issue tracker
@@ -28,9 +28,13 @@ Work the queue in this order, and write what you actually verified.
 - Park work you are not doing now with `set_status` (`entries`, `status: deferred`), and
   unpark the same way. `deferred` is a drawer, not a refusal: duplicate matching skips it
   and detection never reopens it.
-- Resolve only what you verified: `resolve` (`entries`, `status` `resolved` or `wontfix`,
-  the `commit` that delivered the fix, a `note` for the reason). Both are stored on every
-  entry it changes.
+- When a fix is released but nobody has confirmed the behaviour, use `set_status` (`status:
+  unverified`, required `commit`, optional `note`) or `resolve` (`status: unverified` with
+  commit and note). The commit is stored in `resolution_commit` but `resolved_at` stays
+  unset; duplicate intake links later reports `regards`, not `suggested`.
+- Mark an unverified fix `resolved` only after confirmation with `resolve` (`status:
+  resolved`, the commit and a note recording what was confirmed). Use `resolve` for
+  `wontfix` too; both store the commit and note on every entry they change.
 - Correct wording with `revise` (`entry` plus any of `title`, `body`, `detail`,
   `error_signature`): the replaced text is kept as a comment, so a correction never
   erases history. Closed rows are never revisable.

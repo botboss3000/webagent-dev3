@@ -477,17 +477,40 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         state_path.write_text(json.dumps(value))
     def show(progress):
         print(status_line(progress) + "\n\n" + stage_table(progress), flush=True)
-    held, quiet = None, 0
+    held, quiet, following_check = None, 0, False
     while True:
         if job_id is None:
             task = own_task(task_id, request)
             if task.get("status") == "abandoned":
                 print(json.dumps({"task_id": task_id, "result": "task abandoned"}));return 1
             if not task.get("job_id"):
-                if clock() - started > timeout:
-                    print(json.dumps({"task_id": task_id, "result": "no job appeared", "status": task.get("status")}));return 2
-                pause(POLL_SECONDS);continue
-            job_id = task["job_id"]
+                check_id = task.get("last_check_job_id")
+                if check_id:
+                    # A check-only task has no release job yet: follow its check job instead of
+                    # staying silent, and never present its terminal state as a release.
+                    check = request("v3_worker_job", {"job_id": check_id})
+                    cstatus = check.get("status")
+                    following_check = True
+                    shown = (saved or {}).get("check_seen")
+                    if shown != [check_id, cstatus]:
+                        print(json.dumps({"task_id": task_id, "job_id": check_id, "check": True,
+                                          "released": False, "status": cstatus,
+                                          "next": f"waiting for a release job; check {check_id} is {cstatus} - follow it with --job {check_id}"}), flush=True)
+                        save({"job_id": check_id, "check_seen": [check_id, cstatus], "status": cstatus,
+                              "finished": [], "queue": [], "stalled": [], "notes_seen": []})
+                    if cstatus in TERMINAL:
+                        print(json.dumps({"task_id": task_id, "job_id": check_id, "check": True,
+                                          "result": "check_" + str(cstatus), "released": False,
+                                          "reason": _excerpt(check.get("reason"), 400)}, sort_keys=True))
+                        state_path.unlink(missing_ok=True)
+                        return DECISION_EXIT
+                    job_id = check_id
+                else:
+                    if clock() - started > timeout:
+                        print(json.dumps({"task_id": task_id, "result": "no job appeared", "status": task.get("status")}));return 2
+                    pause(POLL_SECONDS);continue
+            else:
+                job_id = task["job_id"]
         try:
             progress = request("v3_build_progress", {"job_id": job_id})
             quiet = 0
@@ -502,6 +525,12 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         status = progress.get("status")
         if status in TERMINAL:
             job = request("v3_worker_job", {"job_id": job_id})
+            if following_check:
+                print(json.dumps({"task_id": task_id, "job_id": job_id, "check": True,
+                                  "result": "check_" + str(status), "released": False,
+                                  "reason": _excerpt(job.get("reason"), 400)}, sort_keys=True))
+                state_path.unlink(missing_ok=True)
+                return DECISION_EXIT
             healthy = None
             if status == "completed":
                 containers = request("v3_build_status", {})["containers"]
@@ -518,7 +547,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         queue = [[a.get("job_id"), a.get("phase")] for a in progress.get("queued_behind") or []]
         current = {"job_id": job_id, "status": status, "finished": finished, "queue": queue,
                    "stalled": (saved or {}).get("stalled", []),
-                   "notes_seen": (saved or {}).get("notes_seen", [])}
+                   "notes_seen": (saved or {}).get("notes_seen", []),
+                   "queue_notice_next": (saved or {}).get("queue_notice_next", 600)}
         if saved is None or saved.get("job_id") != job_id:
             saved = current;save(current);show(progress)
         changed = (status != saved["status"] or set(finished) - set(saved["finished"])
@@ -555,6 +585,12 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                 stalled.append(row["name"])
                 print(f"background {row['name']} failed: {row.get('result') or 'no detail'}")
                 save(current);show(progress);return DECISION_EXIT
+        if status == "queued":
+            elapsed = progress.get("job_seconds") or 0
+            if elapsed >= current.get("queue_notice_next", 600):
+                current["queue_notice_next"] = elapsed + 1200
+                print(f"queued {minutes(elapsed)} without starting: " + status_line(progress), flush=True)
+                save(current); show(progress); return DECISION_EXIT
         idle = progress.get("idle_seconds") or 0
         if status == "running" and not progress.get("running_stages") and idle > STALL_SECONDS and "between stages" not in stalled:
             # No command running and nothing reported: the runner never started its next step.
@@ -735,6 +771,7 @@ def main():
     finish.add_argument("--expected", required=True, help="inputs_sha256 obtained from inputs")
     finish.add_argument("--sync-decision", choices=("synchronize", "proceed", "cancel"))
     finish.add_argument("--sync-digest", help="exact digest returned by preflight")
+    finish.add_argument("--if-checked", action="store_true", help="queue only when the latest full check passed for these inputs")
     preflight = commands.add_parser("preflight", help="read content-free checkout drift for a task")
     preflight.add_argument("task_id")
     preflight.add_argument("--offset", type=int, default=0)
@@ -835,6 +872,7 @@ def main():
     group.add_argument("--run-timeout",type=int,help="seconds per repetition, 60 to 3600 (default: the group's)")
     group.add_argument("--request-id",help="stable ID to resume a request (default: a new one)")
     commands.add_parser("nightly-tests",help="run every listed opt-in group once on the published source and write the summary (the timer runs this)")
+    commands.add_parser("docs-daily",help="ask the broker to queue today's docs reviewer run on open docs follow-up issues (the timer runs this)")
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
@@ -865,6 +903,9 @@ def main():
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="nightly-tests":
         summary=nightly_tests();print(json.dumps(summary,sort_keys=True));return 0 if summary["status"]!="failed"else 1
+    if args.command=="docs-daily":
+        # One request ID a day: asking again the same day returns the day's launch instead of queueing a second.
+        print(json.dumps(call("build_work",{"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}),sort_keys=True));return 0
     if args.command=="check":
         if not 1<=args.timeout<=600:parser.error("--timeout must be between 1 and 600 seconds")
         request={"action":"check","task_id":args.task_id,"check":args.check,"expected_inputs_sha256":args.expected,
@@ -1006,6 +1047,7 @@ def main():
             if args.sync_decision:
                 arguments["sync_decision"] = args.sync_decision
                 arguments["expected_sync_digest"] = args.sync_digest
+            if args.if_checked:arguments["if_checked"]=True
         if args.command == "preflight":
             arguments["offset"] = args.offset
         if args.command == "decide":

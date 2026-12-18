@@ -1,3 +1,8 @@
+---
+status: inventory
+summary: v2→v3 ability migration inventory
+---
+
 # V3 ability migration inventory
 
 Catalog foundation only: 82 source directories across 13 groups. V2 remains intact.
@@ -141,4 +146,4 @@ migration does not deploy or activate new functionality.
 - `web_scraper`: ability; pending. Adapt independently in a later functional wave.
 
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

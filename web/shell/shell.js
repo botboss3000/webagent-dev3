@@ -17,6 +17,7 @@ import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
 import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
+import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
@@ -118,7 +119,18 @@ function toggleCollapse() {
 // The phone's back press closes the open sidebar before it leaves the page.
 let sidebarBack = null;
 
-function closeMenu() {
+// The sidebar and its backdrop belong to the shell; on a phone they move inside the view on
+// stage and come back here when the drawer closes.
+const drawerSidebar = document.getElementById('sidebar');
+const drawerBackdrop = document.getElementById('sidebar-backdrop');
+const sidebarHome = {
+  panel: { parent: drawerSidebar?.parentNode, next: drawerSidebar?.nextSibling },
+  backdrop: { parent: drawerBackdrop?.parentNode, next: drawerBackdrop?.nextSibling },
+};
+// The shared slide-in shelf the sidebar drawer uses on phones and tablets up to 900 px.
+let sidebarShelf = null;
+
+function closeMenu({ immediate = false } = {}) {
   const back = sidebarBack;
   sidebarBack = null;
   back?.();
@@ -126,30 +138,13 @@ function closeMenu() {
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
   }
-  // The fitted drawer keeps its place while it slides out, then returns to its own layout.
-  setTimeout(() => { if (!document.body.classList.contains('menu-open')) fitDrawerToCard(null); }, 300);
+  sidebarShelf?.close({ immediate });
 }
 
-/* On a phone the drawers open inside the view on stage: the content panel's own clamped
-   corners on a main page, the chat card's (the shown agent's) rounded corners on the chat.
-   The drawer takes the frame's leading corners and the backdrop all four. `card` null clears
-   the fit. The frame is the screen on a full-bleed phone card, so the fit is the same clip a
-   rounded ancestor would give; the two must stay one mechanism if a card ever gains a margin. */
-function fitDrawerToCard(card) {
-  const rect = card?.getBoundingClientRect();
-  const measured = card && rect?.width ? getComputedStyle(card).borderTopLeftRadius : '';
-  // A frame that cannot be measured, or reports no corners, leaves the phone defaults in
-  // shell.css to the drawer rather than writing a square corner over them.
-  const radius = parseFloat(measured) > 0 ? measured : '';
-  for (const id of ['sidebar', 'sidebar-backdrop']) {
-    const element = document.getElementById(id);
-    if (!element) continue;
-    element.style.top = rect && radius ? `${rect.top}px` : '';
-    element.style.left = rect && radius ? `${rect.left}px` : '';
-    element.style.bottom = rect && radius ? `${window.innerHeight - rect.bottom}px` : '';
-    element.style.right = rect && radius && id === 'sidebar-backdrop' ? `${window.innerWidth - rect.right}px` : '';
-    element.style.borderRadius = !radius ? '' : id === 'sidebar' ? `${radius} 0 0 ${radius}` : radius;
-  }
+/* Opens the drawer inside the card on stage, or moves an already open one to the new card. */
+function placeDrawer() {
+  if (!window.matchMedia('(max-width: 900px)').matches) return;
+  sidebarShelf?.open(drawerFrame());
 }
 
 /* The view whose corners the drawers open inside: the chat card the chat view (or, at tablet
@@ -332,6 +327,7 @@ function renderNav() {
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
         { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
         { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
+        { iconName: 'gauge', label: 'Performance tracker', href: '#/admin/performance' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
         { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
@@ -794,7 +790,7 @@ async function boot() {
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
-    fitDrawerToCard(drawerFrame());
+    placeDrawer();
     document.body.classList.add('menu-open');
     document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {
@@ -806,7 +802,9 @@ async function boot() {
   sidebarBackdrop?.addEventListener('click', closeMenu);
   // A rotation, a resize or the keyboard keeps the open drawer inside the view's corners.
   const refitDrawer = () => {
-    if (document.body.classList.contains('menu-open')) fitDrawerToCard(drawerFrame());
+    if (!document.body.classList.contains('menu-open')) return;
+    if (window.matchMedia('(max-width: 900px)').matches) placeDrawer();
+    else closeMenu({ immediate: true });
   };
   window.addEventListener('resize', refitDrawer);
   window.visualViewport?.addEventListener('resize', refitDrawer);
@@ -866,14 +864,17 @@ async function boot() {
     const token = ++settleToken;
     setTimeout(() => { if (token === settleToken) applyView(state.view); }, 280);
   };
-  addDrawer({
+  sidebarShelf = createShelf({
     side: 'left',
-    panel: document.getElementById('sidebar'),
+    panel: drawerSidebar,
     backdrop: sidebarBackdrop,
-    isOpen: () => document.body.classList.contains('menu-open'),
-    open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
-    close: closeMenu,
-    enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    home: sidebarHome,
+    swipe: {
+      isOpen: () => document.body.classList.contains('menu-open'),
+      open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
+      close: closeMenu,
+      enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    },
   });
   // On the phone chat page the left edge goes back to the saved main page instead: both views
   // travel as one strip, so the panel arriving is already beside the chat.

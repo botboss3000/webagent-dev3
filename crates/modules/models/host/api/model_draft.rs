@@ -675,8 +675,12 @@ mod tests {
         assert_eq!(view["revision"], 0);
         assert_eq!(view["unpublished"], false);
         assert_eq!(view["can_publish"], false);
-        // The empty Compaction slot uses the Default model, so nothing is missing.
-        assert_eq!(kinds(&view), []);
+        // An agent saved before the System default existed is asked for one; its empty
+        // Compaction slot uses the Modes default meanwhile, so compaction is not missing.
+        assert_eq!(
+            kinds(&view),
+            [("system_default_missing".to_owned(), String::new())]
+        );
         assert_eq!(view["models"]["one"]["context_tokens"], 1_048_576);
         assert!(
             view["models"]["two"]["limits"]["trigger_tokens"]
@@ -689,6 +693,7 @@ mod tests {
         // ceiling on the agent.
         let mut draft = view["draft"].clone();
         draft["roster"]["roles"]["compaction"] = json!({"entry_id":"two"});
+        draft["roster"]["roles"]["system_default"] = json!({"entry_id":"one"});
         let saved = put(&app, 0, &draft).await.unwrap();
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["unpublished"], true);
@@ -842,6 +847,7 @@ mod tests {
         let mut draft = get(&app).await["draft"].clone();
         draft["pending_keys"] = json!({"two":"credential:one"});
         draft["roster"]["roles"]["compaction"] = json!({"entry_id":"one"});
+        draft["roster"]["roles"]["system_default"] = json!({"entry_id":"one"});
         draft["roster"]["aliases"] = json!({});
         draft["roster"]["compaction"] =
             json!({"two":{"trigger_tokens":100_000,"summarizer":"compaction"}});

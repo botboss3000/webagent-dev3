@@ -7,11 +7,6 @@
   "order": 2,
   "placeholder": false,
   "readiness": "ready",
-  "default_policy": {
-    "operator": "allow",
-    "member": "allow",
-    "visitor": "allow"
-  },
   "owner_tier": [
     "plus",
     "administrator"

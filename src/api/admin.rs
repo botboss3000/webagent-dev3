@@ -150,10 +150,15 @@ pub(crate) async fn agent_context_composition(
     Path(id): Path<String>,
     sent: impl Fn(&str) -> bool,
 ) -> Api {
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), &id)
+        .await?;
     let levels = levels_stamp(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
     let slots = app.store.list_prompt_slots().await?;
-    let visibility = agent_abilities(&app).await?;
+    let mut visibility = agent_abilities(&app).await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     let revision = format!(
         "{}:{levels}",
         composition_revision(
@@ -319,9 +324,14 @@ pub(crate) async fn agent_context_composition_revision(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> Api {
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), &id)
+        .await?;
     let levels = levels_stamp(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
-    let visibility = agent_abilities(&app).await?;
+    let mut visibility = agent_abilities(&app).await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     let revision = format!(
         "{}:{levels}",
         composition_revision(
@@ -597,16 +607,13 @@ mod composition_revision_tests {
             .find(|ability| ability["id"] != "base" && count(&ability["potential"]) > 0)
             .expect("an ability with guidance");
         let id = target["id"].as_str().unwrap().to_owned();
-        let mut settings = app.store.agent_abilities().await.unwrap();
-        let settings_revision = settings["revision"].as_u64().unwrap();
-        for field in ["visibility", "skill_visibility"] {
-            if !settings[field].is_object() {
-                settings[field] = json!({});
-            }
-            settings[field][&id] = json!("loaded");
-        }
+        let levels = app.store.capability_levels("shared_default").await.unwrap();
+        let mut operator = levels.levels["operator"].clone();
+        operator
+            .ability_exposure
+            .insert(id.clone(), crate::access::capabilities::Exposure::Loaded);
         app.store
-            .save_agent_abilities(&settings, settings_revision)
+            .save_capability_level("shared_default", operator, levels.revision)
             .await
             .unwrap();
         let ability_value = |value: &Value| -> Value {
@@ -631,11 +638,13 @@ mod composition_revision_tests {
         );
         let potential = count(&visible["potential"]);
         assert!(potential >= count(&visible["now"]));
-        let mut settings = app.store.agent_abilities().await.unwrap();
-        let settings_revision = settings["revision"].as_u64().unwrap();
-        settings["visibility"][&id] = json!("off");
+        let levels = app.store.capability_levels("shared_default").await.unwrap();
+        let mut operator = levels.levels["operator"].clone();
+        operator
+            .ability_exposure
+            .insert(id.clone(), crate::access::capabilities::Exposure::Off);
         app.store
-            .save_agent_abilities(&settings, settings_revision)
+            .save_capability_level("shared_default", operator, levels.revision)
             .await
             .unwrap();
         let hidden = ability_value(&composition(app.clone()).await);

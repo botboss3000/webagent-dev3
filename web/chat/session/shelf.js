@@ -18,7 +18,7 @@ import { createExpandingComposer } from '../../components/expanding-composer/exp
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
-import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
+import { createShelf } from '../../components/shelf/shelf.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
@@ -87,26 +87,6 @@ export function closeShelf() {
   open?.();
 }
 
-// Slides a closing shelf back out to the right while its backdrop fades, then removes both.
-export function slideAway(shelf, backdrop, after) {
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    backdrop.remove();
-    shelf.remove();
-    after?.();
-  };
-  shelf.classList.remove('is-open');
-  shelf.classList.add('is-closing');
-  backdrop.classList.add('is-closing');
-  const seconds = parseFloat(getComputedStyle(shelf).transitionDuration) || 0;
-  if (!seconds) { finish(); return; }
-  shelf.addEventListener('transitionend', (event) => { if (event.target === shelf) finish(); });
-  // A hidden tab may never end the transition, so a timer removes the shelf regardless.
-  setTimeout(finish, seconds * 1000 + 100);
-}
-
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close. With `agents`, the shelf
@@ -143,7 +123,6 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
   shelf.className = 'chat-shelf';
-  if (container) { shelf.classList.add('is-contained'); backdrop.classList.add('is-contained'); }
   shelf.setAttribute('role', 'dialog');
   shelf.setAttribute('aria-label', supportsFilter ? 'All agent sessions' : 'Sessions');
 
@@ -191,11 +170,14 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   actionRow.className = 'chat-shelf-actions';
   if (actions) { actionRow.append(actions); shelf.append(actionRow); }
   shelf.append(list);
-  (container || document.body).append(backdrop, shelf);
-  // A forced layout gives the closed position a frame to slide from; requestAnimationFrame
-  // is not used because a hidden tab never runs it.
-  shelf.getBoundingClientRect();
-  shelf.classList.add('is-open');
+  const shelfSlide = createShelf({
+    side: 'right',
+    panel: shelf,
+    backdrop,
+    container,
+    swipe: { close: done },
+  });
+  shelfSlide.open(container);
   trigger?.setAttribute('aria-expanded', 'true');
 
   const timer = setInterval(() => tickTimes(list), 1000);
@@ -206,11 +188,11 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   // The phone's back press closes the shelf before it leaves the chat.
   let releaseBack = null;
   function done() {
+    if (!open) return;
     open = null;
     const back = releaseBack;
     releaseBack = null;
     back?.();
-    removeDrawer();
     agentMenu?.close();
     agentMenu = null;
     filterMenu?.close();
@@ -219,11 +201,10 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     moreObserver.disconnect();
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
-    slideAway(shelf, backdrop, () => { if (actions && shelf.contains(actions)) actions.remove(); });
+    shelfSlide.close({ after: () => { if (actions && shelf.contains(actions)) actions.remove(); } });
     trigger?.focus();
   }
   open = done;
-  const removeDrawer = addDrawer({ side: 'right', panel: shelf, backdrop, close: done });
   if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; done(); return true; });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);

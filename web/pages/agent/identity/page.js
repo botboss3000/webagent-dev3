@@ -8,6 +8,7 @@ import { renderManager } from './manager.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderAppearance } from './appearance.js';
 import { renderLifecycle } from './lifecycle.js';
+import { builtInTemplates, loadTemplates, replaceAgentTemplate } from '../../new-agent/templates.js';
 import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
 
@@ -154,6 +155,21 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     hint:'Shown to chat users when this agent\'s model cannot be reached. Leave blank to show no address.',
     onSave: value => saveField('admin_contact_email', value.trim())});
   contactRow.control.dataset.field = 'admin_contact_email';
+  if(agent.can_manage){
+    // Chat style: replaces this agent's whole chat look with a template (docs/agent-chat-templates.md).
+    const styleRow = createSelectRow(profileList, {title:'Chat style template', options:[['','Choose a template…'],...builtInTemplates], value:'',
+      hint:'Replaces this agent\'s chat look. No template and WebAgent default reset it to the app\'s chat configuration; fine-tune afterwards in Chat configurator.',
+      onSave: async value => {
+        if(!value) return;
+        const label = styleRow.control.selectedOptions[0]?.textContent || value;
+        try {
+          if(!window.confirm('Replace this agent\'s chat look with “'+label+'”? Its current chat look is lost.')) return;
+          await replaceAgentTemplate(request, agentId, value);
+        } finally { styleRow.setValue(''); }
+      }});
+    styleRow.control.dataset.field = 'chat_template';
+    loadTemplates().then(list => { for(const [value,label] of list) styleRow.control.add(new Option(label,value)); }).catch(()=>{});
+  }
   renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
   if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
   renderSharedChat(stage, agent, persist);

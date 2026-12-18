@@ -31,7 +31,7 @@ class StaleTreeGuardTests(unittest.TestCase):
     def layout(self,base,tree,installed):
         import io,tarfile
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup);root=Path(temporary.name)
-        folder=root/"tree";(folder/"v3/build-service").mkdir(parents=True);release=root/"release";release.mkdir()
+        folder=root/__import__("hashlib").sha256(str(root).encode()).hexdigest();(folder/"v3/build-service").mkdir(parents=True);release=root/"release";release.mkdir()
         with tarfile.open(folder/"baseline.tar","w")as archive:
             for name,body in base.items():
                 info=tarfile.TarInfo("v3/build-service/"+name);info.size=len(body);archive.addfile(info,io.BytesIO(body))
@@ -66,10 +66,57 @@ class StaleTreeGuardTests(unittest.TestCase):
         kept,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom B\n"},installed={})
         self.assertEqual(lifecycle.stale_tree(kept,release,lineage=lineage),[])
         self.assertEqual(lifecycle.stale_tree(kept,release),["host.py"])
+    def test_uncommitted_bytes_of_a_closed_task_are_replaced_and_an_open_task_is_named(self):
+        """#225: a closed or abandoned task's uncommitted install never blocks; an open one blocks and is named."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        self.assertEqual(lineage[0]["tree"],a.name)
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        for status in ("closed","abandoned"):
+            report={}
+            self.assertEqual(lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a",status)},report=report),[])
+            self.assertEqual(report["replaced"],[{"file":"host.py","tree":a.name,"task_id":"task-a","status":status}])
+        report={}
+        self.assertEqual(lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a","open")},report=report),["host.py"])
+        self.assertEqual(lifecycle.describe_holder(report["holders"]["host.py"]),"host.py=task task-a (open)")
+        # The holder's own task reinstalling a changed version of its tree is never blocked by its earlier install.
+        (a/"v3/build-service/host.py").write_bytes(b"one\nfrom A, revised\n")
+        self.assertEqual(lifecycle.stale_tree(a,release,lineage=lineage,tasks={a.name:("task-a","open")}),[])
+        # #229: every holder comes before the advice, so a truncated refusal still names them all.
+        second={"file":"scheduler.py","tree":"f"*64,"task_id":None,"status":None}
+        refusal=lifecycle.stale_refusal("e08dee74abcd",[report["holders"]["host.py"],second])
+        self.assertTrue(refusal.startswith("Tree would revert uncommitted installs: host.py=task task-a (open); scheduler.py=tree ffffffffffff. "),refusal)
+        lifecycle.record_lineage(root,b,"r2",report.get("replaced",[{"file":"host.py"}]))
+        self.assertEqual(lifecycle.read_lineage(root)[-1]["replaced"],[{"file":"host.py"}])
+    def test_an_open_holders_install_merges_into_a_copy_and_only_a_conflict_refuses(self):
+        """#229: another open task's uncommitted install merges into a separate copy; the task tree is untouched."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        holder={"file":"host.py","tree":None,"task_id":"task-a","status":"open"}
+        b,release=self.layout(base={"host.py":b"one\ntwo\nthree\n"},tree={"host.py":b"one\ntwo\nthree\nfrom B\n"},installed={"host.py":b"from A\none\ntwo\nthree\n"})
+        self.assertEqual(lifecycle.merge_holders(b,release,[holder],root/"merged"),[])
+        self.assertEqual((root/"merged"/"host.py").read_bytes(),b"from A\none\ntwo\nthree\nfrom B\n")
+        self.assertEqual((b/"v3/build-service/host.py").read_bytes(),b"one\ntwo\nthree\nfrom B\n")
+        c,release2=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"B\n"},installed={"host.py":b"A\n"})
+        self.assertEqual(lifecycle.merge_holders(c,release2,[holder],root/"conflict"),[holder])
+        self.assertIn("begin a fresh task from checkout HEAD",lifecycle.stale_refusal("e08dee74abcd",[holder]))
+    def test_install_conflict_reads_the_broker_task_list(self):
+        import json
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1")
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        (root/"coordination").mkdir();items=root/"coordination/items.json"
+        items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"open"}}))
+        conflict=lifecycle.install_conflict(b,release,root,root,root)
+        self.assertEqual([h["task_id"] for h in conflict["stale"]],["task-a"]);self.assertEqual(conflict["replaced"],[])
+        items.write_text(json.dumps({a.name:{"task_id":"task-a","status":"closed"}}))
+        conflict=lifecycle.install_conflict(b,release,root,root,root)
+        self.assertEqual(conflict["stale"],[]);self.assertEqual([h["task_id"] for h in conflict["replaced"]],["task-a"])
     def test_install_refuses_unless_explicitly_overridden(self):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)
-        self.assertIn('if stale and not args.allow_stale_tree:',source)
+        self.assertIn('if conflict["stale"] and not args.allow_stale_tree:',source)
 
 class BootPinTests(unittest.TestCase):
     """Broker installs repoint the boot host's reviewed-release drop-in instead of leaving it stale."""
