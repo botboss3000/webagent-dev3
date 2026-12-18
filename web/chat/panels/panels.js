@@ -7,7 +7,6 @@
 import { mountChatActionPanel, createChatAction } from '../core/chat-action-panel.js';
 import { api } from '../../shell/api.js';
 import { auditorLink } from './auditor-link.js';
-import { watchAuditLaunches } from './audit-launch-rows.js';
 import { buildReplyForm } from '../core/reply-panel.js';
 import { answeredRuns } from '../transcript/answers.js';
 import { createRecoveryDetails } from '../core/recovery-details.js';
@@ -33,11 +32,6 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   const host = document.createElement('div');
   host.id = 'chat-action-panel';
   band.append(host);
-  // The build auditors' rows (role, verdict, chat link); empty unless this chat's owner has audits.
-  const auditRows = document.createElement('div');
-  auditRows.className = 'v3-audit-launches';
-  band.append(auditRows);
-  const stopAuditRows = watchAuditLaunches({ box: auditRows, sessionId });
   const note = (message) => console.warn('chat:', message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
   const actions = mountChatActionPanel({ root: surface, guard, request, note });
@@ -216,5 +210,5 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function access(detail, session) { actions.showAccess(detail, session); }
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
-  return { runs, components, credential, access, site, destroy() { stopAuditRows(); actions.destroy(); host.remove(); auditRows.remove(); } };
+  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); } };
 }

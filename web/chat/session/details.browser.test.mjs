@@ -37,7 +37,9 @@ try {
     const { mountDetails } = await import('/web/chat/session/details.js');
     const family = [{ id: 'main', agent_id: 'a1', title: 'Main' }];
     const launches = [];
-    const request = async (url) => (url.endsWith('/tree') ? { sessions: family.slice() } : url.endsWith('/audit-launches') ? { launches: launches.slice() } : {});
+    const request = async (url) => (url.endsWith('/tree') ? { sessions: family.slice() }
+      : url.endsWith('/audit-launches') ? { launches: launches.slice() }
+      : url.endsWith('/first-message') ? { text: 'First of ' + decodeURIComponent(url.split('/')[2]) } : {});
     const opened = [];
     const details = mountDetails({
       sessionId: 'main', agentId: 'a1', request, note: () => {}, sendText: () => {},
@@ -53,21 +55,28 @@ try {
     await settle();
     const after = subagents.has();
     const summary = subagents.summary();
-    // A build audit chat joins the list; one tap on a row switches to it.
+    // A build audit chat joins the expand list; opening its row shows its first message, pressing that opens it.
     launches.push({ role: 'prebuild', status: 'launched', verdict: 'pass', session_id: 'audit1' });
     await subagents.panel();
-    const rows = [...subagents.host.querySelectorAll('.session-switch-row')].map((row) => row.textContent);
-    subagents.host.querySelector('[data-session-id="audit1"]').click();
-    subagents.host.querySelector('[data-session-id="main"]').click();
-    return { before, after, summary, title: subagents.title, rows, summary2: subagents.summary(), opened };
+    const rows = [...subagents.host.querySelectorAll('.xl-task')].map((row) => row.querySelector('.xl-title').textContent + ' · ' + row.querySelector('.xl-tag').textContent);
+    const audit = subagents.host.querySelector('.xl-task[data-id="audit1"]');
+    const tappedRow = opened.length;
+    audit.querySelector('.xl-head').click();
+    await settle();
+    const prompt = audit.querySelector('.spawn-prompt');
+    const promptText = prompt?.textContent;
+    prompt.click();
+    return { before, after, summary, title: subagents.title, rows, summary2: subagents.summary(), tappedRow, promptText, opened };
   });
   assert.equal(result.before, false, 'no Sub-agents row before any sub-agent');
   assert.equal(result.after, true, 'Sub-agents row appears after a reply, without a reload');
   assert.equal(result.summary, '1');
-  assert.equal(result.title, 'Sessions');
+  assert.equal(result.title, 'Sub-agents');
   assert.deepEqual(result.rows, ['Main session · Main', 'Sub-agent 1 · Spawn', 'Pre-build audit · passed']);
   assert.equal(result.summary2, '2', 'audit chats count toward the row');
-  assert.deepEqual(result.opened, ['audit1'], 'one tap switches; the open session does nothing');
+  assert.equal(result.tappedRow, 0, 'opening a row does not switch');
+  assert.equal(result.promptText, 'First of audit1');
+  assert.deepEqual(result.opened, ['audit1'], 'pressing the first message switches');
   console.log('details sub-agents refresh: ok');
 } finally {
   await browser?.close();

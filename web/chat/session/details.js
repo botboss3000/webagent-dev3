@@ -10,6 +10,7 @@ import { createControlPanel } from '../../components/control-popover-panel/contr
 import { openPopover } from '../../components/popover/popover.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { launchState } from '../panels/audit-launch-rows.js';
+import { createExpandList } from '../../components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
 import { createArtifactsChip } from '../controls/artifacts-chip.js';
@@ -38,7 +39,7 @@ const make = (tag, className = '', text) => {
 
 const AUDIT_ROLES = { prebuild: 'Pre-build audit', postbuild: 'Post-build audit', second: 'Second audit' };
 
-/** The Sessions switcher: the open session's root (Main), its sub-agents and its build audit chats. */
+/** The sub-agent sessions under the open session's root: Main first, then every sub-agent, then the root's build audit chats. */
 function createSubagents({ request, sessionId, agentId, host, onChange, openSession }) {
   let items = [];
   let rootId = sessionId;
@@ -84,27 +85,43 @@ function createSubagents({ request, sessionId, agentId, host, onChange, openSess
     } catch { audits = []; }
     onChange();
   }
-  // One tap on a row switches to that session.
   function draw() {
     const box = make('div', 'sub-chip-menu family-spawn-menu spawn-panel');
-    box.setAttribute('aria-label', 'Sessions');
-    if (!members.length && !audits.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No other sessions.')); return; }
+    box.setAttribute('aria-label', 'Sub-agent sessions');
+    if (!members.length && !audits.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No sub-agent sessions.')); return; }
     const main = items.find((item) => item.id === rootId) || { id: rootId };
     const rows = [
-      { id: main.id, label: 'Main session', detail: main.title || 'Main chat' },
-      ...members.map((member, index) => ({ id: member.id, label: `Sub-agent ${index + 1}`, detail: member.title || 'New Session' })),
-      ...audits.map((row) => ({ id: row.session_id, label: AUDIT_ROLES[row.role] || 'Audit', detail: launchState(row) })),
+      { id: main.id, title: 'Main session', icon: 'LayoutDashboard', badge: main.title || 'Main chat' },
+      ...members.map((member, index) => ({ id: member.id, title: `Sub-agent ${index + 1}`, icon: 'GitBranch', badge: member.title || 'New Session' })),
+      ...audits.map((row) => ({ id: row.session_id, title: AUDIT_ROLES[row.role] || 'Audit', icon: 'ShieldCheck', badge: launchState(row) })),
     ];
-    for (const row of rows) {
-      const button = make('button', 'session-switch-row');
-      button.type = 'button';
-      button.dataset.sessionId = row.id;
-      button.append(make('strong', '', row.label), make('span', '', ' · ' + row.detail));
-      if (row.id === sessionId) button.setAttribute('aria-current', 'true');
-      button.addEventListener('click', () => { if (row.id !== sessionId) void openSession(row.id); });
-      box.append(button);
-    }
+    // Opening a row loads that session's first message (a sub-agent's starting prompt); pressing it opens the session.
+    const list = createExpandList({
+      label: 'Sub-agent sessions',
+      defaultOpen: () => false,
+      onExpand: async (row, open, slot) => {
+        if (!open) return;
+        slot.replaceChildren(make('p', 'spawn-prompt-status', 'Loading…'));
+        let text = '';
+        try { text = (await request(`/sessions/${encodeURIComponent(row.id)}/first-message`))?.text || ''; } catch (error) {
+          slot.replaceChildren(make('p', 'spawn-prompt-status', error.message));
+          delete slot.dataset.loaded;
+          return;
+        }
+        const link = make('button', 'spawn-prompt', text || 'No message yet');
+        link.type = 'button';
+        link.title = 'Open ' + row.title;
+        link.addEventListener('click', (event) => { event.stopPropagation(); if (row.id !== sessionId) void openSession(row.id); });
+        slot.replaceChildren(link);
+      },
+    });
+    list.update(rows.map((row) => ({
+      id: row.id, title: row.title, lazy: true, status: 'pending', pill: row.id === sessionId ? 'Open' : false,
+      icon: row.icon, badges: [row.badge].filter(Boolean),
+    })));
+    box.append(list.element);
     host.replaceChildren(box);
+    window.lucide?.createIcons?.();
   }
   return {
     load,
@@ -139,7 +156,7 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
   void subagents.load();
   return {
     sections: [
-      section('subagents', 'Sessions', subagents),
+      section('subagents', 'Sub-agents', subagents),
       section('tasks', 'Tasks', tasks, () => tasks.has()),
       section('issues', 'Issues tracker', issues, () => issues.has()),
       section('builds', 'Builds', builds),
