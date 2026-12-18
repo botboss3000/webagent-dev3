@@ -111,6 +111,15 @@ export function noticeRow(message, how, host = null) {
     row.append(remedy || card);
     return row;
   }
+  // A passed build audit, written for the user; the agent never reads it.
+  if (kind === 'audit_notice') {
+    const card = document.createElement('div');
+    card.className = 'notice-card';
+    card.append(Object.assign(document.createElement('strong'), { textContent: 'From the build auditor' }),
+      Object.assign(document.createElement('p'), { textContent: String(message.content.text || '') }));
+    row.append(card);
+    return row;
+  }
   if (kind === 'page_event') {
     // Only the event's first line; the data after it is for the agent.
     const text = String(message.content ?? message.text).slice(PAGE_EVENT.length).split('\n')[0];

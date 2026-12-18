@@ -7,20 +7,6 @@ import {stewardCard} from './steward.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
-// Plain names for the audit stages a job can record as skipped.
-const AUDIT_STAGE_NAMES = {prebuild: 'Pre-build', postbuild: 'Post-build', second: 'Second auditor', docs: 'Docs'};
-
-// The line on a task card naming the audit stages its release skipped because no auditor was assigned.
-export function auditSkippedLine(jobs) {
-  const stages = [...new Set(jobs.flatMap(job => Array.isArray(job.audit_skipped) ? job.audit_skipped : []))]
-    .filter(stage => AUDIT_STAGE_NAMES[stage]);
-  if (!stages.length) return null;
-  const line = document.createElement('p');
-  line.className = 'tp-audit-skipped';
-  line.textContent = 'Audit skipped (no auditor): ' + stages.map(stage => AUDIT_STAGE_NAMES[stage]).join(', ');
-  return line;
-}
-
 // Operator tasks carry their provenance at the end of the summary:
 // "[origin=claude-code; session=<session name>; session_id=<id>]". Only the session name is shown.
 // Task IDs and session names come from task summaries; they are rendered as text only.
@@ -952,8 +938,6 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (!live) counter.textContent = 'finished in ' + minutes(elapsedNow()) + ' min';
     card.append(counter);
     card.append(beforeRelease(group.jobs));
-    const skipped = auditSkippedLine(group.jobs);
-    if (skipped) card.append(skipped);
     const slowRows = [];
     if (jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages) {
       card.append(stageTable(jobSnapshot, live ? ageNow() : 0, FAILED.includes(main.status), slowRows));

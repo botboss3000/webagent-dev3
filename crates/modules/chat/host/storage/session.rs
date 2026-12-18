@@ -138,6 +138,69 @@ impl Store {
         webagent_chat::session::touch_session_activity(self, tx, sid).await
     }
 
+    /// Post a build auditor's pass into a session as a user-facing notice the model never
+    /// reads (no run starts), and mark the session complete unless its flag asks for
+    /// something else (input, waiting, failure, error or stop). Returns false when the notice
+    /// was already posted or the session is gone.
+    pub(crate) async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool> {
+        let session_key = format!("session:{sid}");
+        let _guard = self.context_gate.write().await;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE docs SET key=key WHERE key=?")
+            .bind(&session_key)
+            .execute(&mut *tx)
+            .await?;
+        let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+            .bind(&session_key)
+            .fetch_optional(&mut *tx)
+            .await?
+        else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let inserted = sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,'','notice',?,strftime('%s','now')) ON CONFLICT(id) DO NOTHING")
+            .bind(notice_id)
+            .bind(sid)
+            .bind(self.encode_user_record(&json!({"kind":"audit","text":text}))?)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if inserted == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.touch_session_activity(&mut tx, sid).await?;
+        let mut session = self.unseal(&raw)?;
+        let settled = matches!(
+            session["flag"].as_str(),
+            None | Some("complete" | "unverified" | "incomplete" | "unflagged")
+        );
+        if settled && session["status"] == "active" {
+            let revision = session["metadata_revision"].as_u64().unwrap_or(0).saturating_add(1);
+            session["last_active_at"] = json!(crate::now());
+            session["flag"] = json!("complete");
+            session["flag_source"] = json!("system");
+            session["notification"] = json!("Build audit passed");
+            session["notification_pending"] = json!(false);
+            session["flag_set_at"] = json!(crate::now());
+            session["flag_dismissed"] = json!(false);
+            session["metadata_revision"] = json!(revision);
+            self.write_document(&mut tx, &session_key, &session).await?;
+            let result = json!({"session":self.summary_in(&session)?});
+            sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES(?, 'session_updated', ?)")
+                .bind(sid)
+                .bind(self.encode_user_record(&result)?)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.context_cache
+            .lock()
+            .unwrap()
+            .invalidate(&self.context_cache_key(sid));
+        Ok(true)
+    }
+
     /// Read one session's public metadata.
     pub async fn session_read_summary(&self, sid: &str) -> Result<Value> {
         let session = self
@@ -2575,6 +2638,36 @@ mod tests {
         };
         assert_eq!(active["session"]["flag_dismissed"], false);
         assert_eq!(active["session"]["metadata_revision"], 2);
+    }
+
+    #[tokio::test]
+    async fn an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for (sid, flag) in [("done", "unverified"), ("ask", "needs_input")] {
+            store
+                .put(
+                    &format!("session:{sid}"),
+                    &json!({"id":sid,"title":"T","created_at":100,"status":"active",
+                    "flag":flag,"flag_source":"agent","flag_run_id":"r1"}),
+                )
+                .await
+                .unwrap();
+        }
+        assert!(store.post_audit_pass("done", "audit-pass-v1", "Passed").await.unwrap());
+        assert!(!store.post_audit_pass("done", "audit-pass-v1", "Passed").await.unwrap());
+        assert!(store.post_audit_pass("ask", "audit-pass-v2", "Passed").await.unwrap());
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT session_id, role FROM chat ORDER BY seq")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, vec![("done".into(), "notice".into()), ("ask".into(), "notice".into())]);
+        let done = store.session_read_summary("done").await.unwrap();
+        assert_eq!(done["flag"], "complete");
+        assert_eq!(done["notification"], "Build audit passed");
+        let ask = store.session_read_summary("ask").await.unwrap();
+        assert_eq!(ask["flag"], "needs_input");
     }
 
     /// Verify metadata patch receipt replay and stale-checkpoint writes preserve newer user metadata.

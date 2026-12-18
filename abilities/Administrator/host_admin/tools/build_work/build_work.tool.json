@@ -372,8 +372,8 @@
   "hints": {
     "arguments": {
       "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
-      "criterion": "criterion is one frozen intent criterion id from the audit record (for example s1.2 or task-1); evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
-      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only. After an audited release deploys, the build audit's post-build auditor starts only once every frozen criterion has the builder's evidence, and the release result's next_step lists the criteria still missing it.",
+      "criterion": "criterion is one criterion id the release result's next_step lists (for example s1.2 or task-1); evidence action only; use it only when a release result's next_step asks for it.",
+      "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
       "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned. Never invent one.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
@@ -442,7 +442,7 @@
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
       "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
-      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Once every frozen criterion has evidence, the broker starts the post-build auditor on its own; the auditor reads the evidence and the running result, and its verdict arrives as a notice."
+      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed."
     }
   },
   "match": {

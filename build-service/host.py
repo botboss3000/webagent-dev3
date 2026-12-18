@@ -8925,21 +8925,6 @@ class Broker:
         """Which stages have an auditor assigned, reread at each audit step so a change applies to the next release."""
         return audit_sibling().stage_switches(SOURCE / "config/system/build-audit.json")
 
-    # Note an audit stage with no auditor on its job so the Builds page shows it as skipped.
-    def _audit_note_skipped(self, job, stage):
-        if job is None:
-            return
-        with self.lock:
-            skipped = job.setdefault("audit_skipped", [])
-            if stage not in skipped:
-                skipped.append(stage)
-                self._save(job)
-
-    def _audit_job(self, audit_id):
-        """The newest job carrying this audit, or None."""
-        rows = [job for job in self.jobs.values() if job.get("audit_id") == audit_id]
-        return max(rows, key=lambda job: job.get("created_at") or 0) if rows else None
-
     def _audit_applies(self, item):
         """Audit in-app builders' tasks while a pre-build, post-build or second auditor is assigned;
         local operator tasks are reviewed by their operator and have no app chat to carry audit cards."""
@@ -9013,7 +8998,6 @@ class Broker:
         for stage, role, at in (("post", "postbuild", ("deployed", "postbuilding")), ("second", "second", ("second_review",))):
             if state in at and not stages[role]:
                 state = self.audit.skip_stage(audit_id, stage)["state"]
-                self._audit_note_skipped(self._audit_job(audit_id), role)
         if state == "deployed":
             if "postbuild" not in roles:
                 self._audit_enqueue_register(audit_id, "postbuild", config)
@@ -9047,7 +9031,6 @@ class Broker:
                 return
             agent = config.get("docs")
             if not agent:
-                self._audit_note_skipped(job, "docs")
                 return
             module = audit_sibling()
             paths = [p for p in job.get("changed_paths") or [] if isinstance(p, str)]
@@ -9098,7 +9081,7 @@ class Broker:
             snap = self.audit.snapshot(job["audit_id"])
         except Exception:
             return None
-        if snap["state"] != "deployed":
+        if snap["state"] != "deployed" or not self._audit_stages()["postbuild"]:
             return None
         done = {row["criterion"] for row in snap.get("evidence") or []}
         missing = [c for c in snap.get("criteria") or [] if c["id"] not in done]
@@ -9119,7 +9102,6 @@ class Broker:
             return True
         if not self._audit_stages()["prebuild"] and self.audit.snapshot(audit_id)["state"] in ("intent_frozen", "building", "revising"):
             self.audit.skip_stage(audit_id, "pre")
-            self._audit_note_skipped(job, "prebuild")
         gate = self.audit.deploy_gate(audit_id)
         # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
         # release; the auditor runs alongside the build and usually answers after it compiles.
@@ -9676,7 +9658,7 @@ class Broker:
                             if index < DASHBOARD_JOBS or job["status"] in ("queued", "running", "needs_decision")]:
                     view = self._view(job, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
-                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated", "audit_skipped"}}
+                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
                     view["log"] = view["log"][-2048:]
                     view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
                     summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")

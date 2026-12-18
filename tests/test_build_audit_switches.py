@@ -1,4 +1,4 @@
-"""Build audit stages with no auditor assigned (None on the Builds page) are skipped and recorded as skipped, never passed."""
+"""Build audit stages with no auditor assigned (None on the Builds page) are passed over silently: no verdict, no job mark, no worker text."""
 import importlib.util
 import json
 from pathlib import Path
@@ -85,20 +85,18 @@ class SkipTests(unittest.TestCase):
             _save=lambda _job: None, _audit_config=lambda: config,
             _audit_stages=lambda: stages, _audit_enqueue_register=never, _audit_enqueue_launch=never,
             _docs_store=never)
-        fake._audit_note_skipped = lambda j, s: host.Broker._audit_note_skipped(fake, j, s)
-        fake._audit_job = lambda a: host.Broker._audit_job(fake, a)
         return fake
 
     def test_a_role_with_no_auditor_launches_none(self):
         fake = self.broker(dict(ON, prebuild=False), config={"prebuild": None, "postbuild": "agent-post"})
         self.assertIsNone(host.Broker._audit_enqueue_launch(fake, "audit-1", "prebuild"))
 
-    def test_a_skipped_prebuild_is_recorded_as_skipped_and_lets_the_release_deploy(self):
+    def test_a_prebuild_with_no_auditor_leaves_no_verdict_and_lets_the_release_deploy(self):
         aid = self.building()
         job = {"job_id": "j1", "audit_id": aid, "user_id": "builder", "created_at": 1}
         self.assertTrue(host.Broker._audit_deploy_allowed(self.broker(dict(ON, prebuild=False), job), job))
-        self.assertEqual(job["audit_skipped"], ["prebuild"])
-        self.assertEqual(self.verdicts(aid), [("pre", "skipped", "no auditor")])
+        self.assertNotIn("audit_skipped", job)
+        self.assertEqual(self.verdicts(aid), [])
         row = self.store._audit(aid)
         self.assertEqual((row["state"], row["prebuild_verdict"]), ("prebuild_passed", "skipped"))
 
@@ -109,7 +107,7 @@ class SkipTests(unittest.TestCase):
         self.assertNotIn("audit_skipped", job)
         self.assertEqual(self.verdicts(aid), [])
 
-    def test_post_and_second_with_no_auditor_complete_a_high_tier_audit_as_skipped(self):
+    def test_post_and_second_with_no_auditor_complete_a_high_tier_audit_silently(self):
         aid = self.building(["config/access/policy.json"])
         self.store.record_verdict(aid, "pre", "agent-pre", "pass", [{"criterion": "fix", "verdict": "met",
                                   "evidence": "ok", "required_change": "", "user_input_needed": False}])
@@ -117,18 +115,27 @@ class SkipTests(unittest.TestCase):
         job = {"job_id": "j1", "audit_id": aid, "user_id": "builder", "created_at": 1}
         host.Broker._audit_advance(self.broker(dict(ON, postbuild=False, second=False), job), aid)
         self.assertEqual(self.store._audit(aid)["state"], "complete")
-        self.assertEqual([row[:2] for row in self.verdicts(aid)[-2:]], [("post", "skipped"), ("second", "skipped")])
-        self.assertEqual(job["audit_skipped"], ["postbuild", "second"])
+        self.assertEqual([row[:2] for row in self.verdicts(aid)], [("pre", "pass")])
+        self.assertNotIn("audit_skipped", job)
+
+    def test_a_release_with_no_postbuild_auditor_is_not_asked_for_evidence(self):
+        aid = self.building()
+        self.store.record_verdict(aid, "pre", "agent-pre", "pass", [{"criterion": "fix", "verdict": "met",
+                                  "evidence": "ok", "required_change": "", "user_input_needed": False}])
+        self.store.mark_deployed(aid, "j1")
+        job = {"job_id": "j1", "audit_id": aid, "task_id": "task-1"}
+        self.assertIsNone(host.Broker._audit_evidence_next(self.broker(dict(ON, postbuild=False)), job))
+        self.assertIn("Missing: fix", host.Broker._audit_evidence_next(self.broker(ON), job))
 
     def test_a_skip_is_refused_outside_its_stage(self):
         aid = self.building()
         with self.assertRaisesRegex(audit.AuditError, "post stage cannot be skipped in state building"):
             self.store.skip_stage(aid, "post")
 
-    def test_docs_review_with_no_auditor_queues_nothing_and_marks_the_job(self):
+    def test_docs_review_with_no_auditor_queues_nothing_and_leaves_no_mark(self):
         job = {"job_id": "j1", "changed_paths": ["build-service/audit.py"]}
         host.Broker._docs_release_launch(self.broker(ON, config={"prebuild": "agent-pre", "docs": None}), job)
-        self.assertEqual(job["audit_skipped"], ["docs"])
+        self.assertNotIn("audit_skipped", job)
 
     def test_with_no_auditor_at_all_a_release_is_not_marked(self):
         job = {"job_id": "j1", "changed_paths": ["build-service/audit.py"]}

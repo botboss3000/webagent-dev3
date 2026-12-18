@@ -20,7 +20,9 @@ cards to the user.
 Call `postbuild_audit_verdict` with:
 
 - `criteria`: the frozen criteria exactly as the broker supplied them.
-- `verdict`: `pass`, `revise`, `ask` or `stop`.
+- `verdict`: `pass`, `revise`, `ask` or `stop`. A pass goes to the user, not the
+  builder: it is shown in their chat as the closing word on the change, so write its
+  summary as a short completion message for them. Revise, ask and stop go to the builder.
 - `findings`: one or more findings. Each names one criterion id and has its own
   verdict (`met`, `partly`, `not met`, `unclear` or `out of scope`), `evidence`
   (what you saw), `required_change` (empty unless something must change) and

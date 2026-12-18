@@ -172,8 +172,9 @@ Batch independent searches and reads in one step.
 - A settings descriptor `type` must be one of: boolean, integer, number, enum,
   string, length, object, agent_id, colour (`crates/modules/configuration/src/catalog.rs`).
   There is no `array`; for a list use `object` or describe it in the file's `_instructions`.
-- Split a large feature into one broker task per layer (storage, delivery,
-  routes) and release each; a failure then costs one small cycle.
+- Group changes into as few releases as the risk allows: each release waits about
+  30 minutes, so split only when combining is truly risky. UI and docs changes ship
+  in their own lane; release them apart from back-end work they do not depend on.
 
 ## Specialised guidance
 

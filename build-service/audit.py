@@ -1203,9 +1203,9 @@ class AuditStore:
         return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
                 "findings": checked}
 
-    # Record an audit stage with no auditor assigned as skipped (never as a pass) and move on.
+    # Pass over an audit stage with no auditor assigned: no verdict row, so nothing is delivered or shown.
     def skip_stage(self, audit_id, stage):
-        """Skip a pre, post or second stage with no auditor: store a skipped verdict and advance the state."""
+        """Skip a pre, post or second stage with no auditor: advance the state without storing a verdict."""
         row = self._audit(audit_id)
         allowed = {"pre": ("intent_frozen", "building", "revising"),
                    "post": ("deployed", "postbuilding"), "second": ("second_review",)}
@@ -1221,11 +1221,6 @@ class AuditStore:
             state = "complete"
         now = _now()
         with self.db:
-            self.db.execute(
-                "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                ("ver-" + uuid.uuid4().hex[:12], audit_id, stage, "no auditor", "skipped", "[]", 0, now),
-            )
             self.db.execute(
                 "UPDATE audits SET state=?,updated_at=?,prebuild_verdict=CASE WHEN ?='pre' THEN 'skipped' "
                 "ELSE prebuild_verdict END,postbuild_verdict=CASE WHEN ?='post' THEN 'skipped' ELSE "

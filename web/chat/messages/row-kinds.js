@@ -3,6 +3,8 @@
 //   background_update  an agent_message carrying platform_notice.notices (sub-agents, broker builds,
 //                      background tool calls): one compact expandable row per notice
 //   run_notice         role "notice": a run stopped, failed or paused, as a small card
+//   audit_notice       role "notice" with content kind "audit": a passed build audit for the
+//                      user, as a card the agent never reads
 //   system             role "system": a one-line status
 //   agent_message      another agent's message: a bubble labelled with its sender
 //   operator           an agent operator's message: a bubble labelled "(Agent Operator)"
@@ -14,6 +16,7 @@
 export const KINDS = {
   background_update: { render: 'activity', max_rows: 20 },
   run_notice: { render: 'card' },
+  audit_notice: { render: 'card' },
   system: { render: 'line' },
   agent_message: { render: 'bubble', label: true },
   operator: { render: 'bubble', label: true },
@@ -28,6 +31,7 @@ export const PAGE_EVENT = '[Page event] ';
 
 /* The kind key a stored message belongs to. */
 export function kindOf(message) {
+  if (message.role === 'notice' && message.content?.kind === 'audit') return 'audit_notice';
   if (message.role === 'notice') return 'run_notice';
   if (message.role === 'system') return 'system';
   if (message.message_kind === 'agent_message' && Array.isArray(message.platform_notice?.notices) && message.platform_notice.notices.length) return 'background_update';

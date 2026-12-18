@@ -174,10 +174,37 @@ async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Posts one post-build or second-auditor verdict into its builder chat as a notice from
-/// the audit, then tells the broker it was delivered.
+/// Whether a verdict asks the builder to act; a pass or a skipped stage needs no note.
+fn verdict_needs_builder(verdict: &Value) -> bool {
+    !matches!(verdict["verdict"].as_str(), Some("pass" | "skipped"))
+}
+
+/// Posts one post-build or second-auditor verdict that needs action into its builder chat as
+/// a notice from the audit, then tells the broker it was delivered. A pass wakes nobody: it
+/// is shown to the user as a notice the builder never reads and marks the chat complete.
 async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
     let id = verdict["id"].as_str().unwrap_or_default();
+    if !verdict_needs_builder(verdict) {
+        if !component_id(id) {
+            anyhow::bail!("Build audit verdict is missing its id");
+        }
+        let sid = verdict["session_id"].as_str().unwrap_or_default();
+        let owner = verdict["user_id"].as_str().unwrap_or_default();
+        if verdict["verdict"] == "pass" && session_id(sid) && !owner.is_empty() {
+            app.store
+                .for_user(owner)
+                .await?
+                .post_audit_pass(sid, &format!("audit-pass-{id}"), &pass_text(verdict))
+                .await?;
+        }
+        webagent_administration_host::dashboard::audit(
+            &Host(app),
+            json!({"action": "verdict_delivered", "verdict_id": id}),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+        return Ok(());
+    }
     let sid = verdict["session_id"]
         .as_str()
         .unwrap_or_default()
@@ -204,6 +231,18 @@ async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The user-facing text of a passed review: which review passed and the auditor's summary.
+fn pass_text(verdict: &Value) -> String {
+    let review = if verdict["stage"] == "second" { "Second-auditor review" } else { "Post-build review" };
+    let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
+    let mut text = format!("Build audit {audit_id}: {review} passed. No changes needed.");
+    if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
+        text.push(' ');
+        text.push_str(summary.trim());
+    }
+    text
+}
+
 /// The notice a builder reads when a post-build or second-auditor verdict arrives: the
 /// verdict, its unmet findings and, unless it passed, what to do next.
 fn verdict_note(verdict: &Value) -> String {
@@ -215,7 +254,6 @@ fn verdict_note(verdict: &Value) -> String {
     let result = verdict["verdict"].as_str().unwrap_or("unknown");
     let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
     let next = match result {
-        "pass" => "No action needed; the review is finished.",
         "revise" => "Fix the findings below in a new broker task, check it and release it.",
         "ask" => "An audit card asks the user; wait for their answer before changing anything.",
         "stop" => "Stop work on this change and tell the user why the auditor stopped it.",
@@ -648,7 +686,7 @@ fn model_family(model: &str) -> String {
 mod tests {
     use super::{
         auditor_session, card_spec, component_id, later_messages_request, launch_rows,
-        model_family, session_id, verdict_note,
+        model_family, pass_text, session_id, verdict_needs_builder, verdict_note,
     };
     use serde_json::{Value, json};
 
@@ -733,6 +771,22 @@ mod tests {
             "verdict": "revise", "summary": "C1 not met: add a test"}));
         assert!(revise.contains("Second-auditor review verdict: revise"));
         assert!(revise.contains("Fix the findings") && revise.contains("C1 not met: add a test"));
+    }
+
+    #[test]
+    fn a_pass_reads_as_a_finished_review_for_the_user() {
+        let text = pass_text(&json!({"audit_id": "aud-1", "stage": "post", "summary": " All met "}));
+        assert_eq!(text, "Build audit aud-1: Post-build review passed. No changes needed. All met");
+    }
+
+    #[test]
+    fn only_a_verdict_that_needs_action_reaches_the_builder() {
+        for quiet in ["pass", "skipped"] {
+            assert!(!verdict_needs_builder(&json!({"verdict": quiet})), "{quiet}");
+        }
+        for act in ["revise", "ask", "stop"] {
+            assert!(verdict_needs_builder(&json!({"verdict": act})), "{act}");
+        }
     }
 
     #[test]

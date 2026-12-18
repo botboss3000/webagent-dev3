@@ -184,9 +184,9 @@ try{
    assert.match(card.text,/Queued but idle ×3/);
    assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5,true,'the steward card stays inside the viewport');
    assert.equal(card.display,mobile?'block':'table-cell','phone stacks rows; desktop keeps a table');
-   // A release whose stages had no auditor says so on its task card.
-   await page.waitForFunction(()=>document.querySelector('#tab-builds .tp-audit-skipped'));
-   assert.equal(await page.locator('#tab-builds .tp-audit-skipped').innerText(),'Audit skipped (no auditor): Pre-build, Docs');
+   await page.waitForFunction(()=>document.querySelector('#tab-builds .build-card.task-panel'));
+   // A stage with no auditor leaves no mark on the task card, even from an older job that carries one.
+   assert.equal(await page.locator('#tab-builds .tp-audit-skipped').count(),0);
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // Choosing an agent without the matching ability warns beside that choice.

@@ -20,7 +20,7 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16; the build audit judges exactly these); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` the audit uses every request since the chat's last released task. `summary` is refused (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `finish` | `expected_inputs_sha256` and `requests` (the task list's `u` labels of the user messages this task delivers, 1–16); optional `part` (≤ 200 characters naming this task's stage of a staged plan, e.g. "R2 of 3: the expiry notice"). A label that is not a user request in this chat refuses finish; without `requests` every request since the chat's last released task is used. `summary` is refused (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -28,7 +28,7 @@ is what each action takes besides `broker_id`.
 | `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
 | `accept_ui_failure` | `job_id`, `paths` (exactly the failing UI test files), `reason`; only for a release paused on UI tests |
-| `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); after the release deployed |
+| `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); only when a release result's `next_step` asks for it |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
@@ -61,12 +61,11 @@ reconcile a lost response instead of starting another. When a provider requires
 optional fields, pass null for unused task_id, request_id and digest fields; never
 invent placeholder values.
 
-When a build audit is active, after your release deploys the broker asks for
-verification evidence on each frozen criterion. Call `evidence` once per criterion
-with what you verified and the checks that showed it; the release result's
-next_step lists the criteria still missing evidence. Once every criterion has
-evidence, the post-build auditor starts automatically and its verdict arrives as a
-notice.
+Group changes into as few releases as the risk allows. Each release waits about 30
+minutes in the queue and build, so a run of small releases makes a change slower and
+harder to follow, not safer. Split only when combining is truly risky. UI and docs
+changes ship in a separate lane: release them apart from back-end work when they do
+not depend on it, so they do not complicate the back-end release.
 
 Every result has `status` at the top. On success `output` is an object with the
 action's fields (`inputs_sha256`, `job_id`, ...). When a call failed, was held
