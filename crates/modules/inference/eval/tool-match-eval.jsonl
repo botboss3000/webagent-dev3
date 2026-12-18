@@ -96,14 +96,11 @@
 {"id": "t96", "kind": "tool", "query": "ask the user for their API key", "expect": ["request_credential"]}
 {"id": "t97", "kind": "tool", "query": "is the API key stored", "expect": ["check_credential"]}
 {"id": "t98", "kind": "tool", "query": "list stored credentials", "expect": ["list_vault_keys"]}
-{"id": "t99", "kind": "tool", "query": "connect my ChatGPT subscription", "expect": ["request_agent_login"]}
 {"id": "t100", "kind": "tool", "query": "record a decision for future sessions", "expect": ["main_notes_write"]}
 {"id": "t101", "kind": "tool", "query": "read the shared notes", "expect": ["main_notes_read"]}
 {"id": "t102", "kind": "tool", "query": "save these browser steps as a script", "expect": ["script_save"]}
 {"id": "t103", "kind": "tool", "query": "run the saved script", "expect": ["script_run"]}
 {"id": "t104", "kind": "tool", "query": "which scripts do I have", "expect": ["script_list"]}
-{"id": "t105", "kind": "tool", "query": "rate this skill", "expect": ["rate_skill"]}
-{"id": "t106", "kind": "tool", "query": "save this agent identity as a preset", "expect": ["manage_agent_profiles"]}
 {"id": "t107", "kind": "tool", "query": "start a sub agent to research this", "expect": ["start_spawn"]}
 {"id": "t108", "kind": "tool", "query": "run three variants in parallel", "expect": ["start_spawn"]}
 {"id": "t109", "kind": "tool", "query": "start a new separate session", "expect": ["start_session"]}

@@ -399,14 +399,6 @@ impl NativeHost for Host<'_> {
             .map_err(|e| anyhow!(e.1)))
         })
     }
-    fn rating_asset<'a>(
-        &'a self,
-        sid: &'a str,
-        run_id: &'a str,
-        args: &'a Value,
-    ) -> Pending<'a, Result<Value>> {
-        Box::pin(tools::core_skills::rating_asset(self.0, sid, run_id, args))
-    }
     fn scoped_session_agent_id<'a>(
         &'a self,
         store: &'a StoreCore,

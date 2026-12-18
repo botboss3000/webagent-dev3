@@ -6,7 +6,7 @@
 pub const ID: &str = "base";
 pub const NAME: &str = "Base";
 pub const DESCRIPTION: &str = "Core conversation tools for caller-owned session search, context compaction and recall, action ledger reads and declarative presentation. Remaining declarations need separate V3 contracts.";
-pub const MIGRATION_NOTE: &str = "Native V3 Base tools include discovery, skills, private profiles and ratings, task artifacts, presentations, context controls and protected account/connection setup; private webhook inboxes, session scripts, the credential vault, self-editing and clock/arithmetic utilities are separate abilities (Webhooks, Scripts, Credentials & Vault, Self-Editing, Utilities). Live policy and exact owning API authority still apply.";
+pub const MIGRATION_NOTE: &str = "Native V3 Base tools include discovery, skills, task artifacts, presentations, context controls and protected account registration; private webhook inboxes, session scripts, the credential vault, self-editing and clock/arithmetic utilities are separate abilities (Webhooks, Scripts, Credentials & Vault, Self-Editing, Utilities). Live policy and exact owning API authority still apply.";
 
 /// Tools of the Credentials & Vault ability (`abilities/Core/credentials`).
 pub const CREDENTIAL_TOOLS: &[&str] = &["request_credential", "check_credential", "list_vault_keys"];
@@ -36,9 +36,6 @@ pub const TOOLS: &[&str] = &[
     "background_calls_read",
     "background_calls_cancel",
     "present_chat_component",
-    "manage_agent_profiles",
-    "rate_skill",
-    "request_agent_login",
     #[cfg(feature = "test-support")]
     "test_owner_purchase",
 ];

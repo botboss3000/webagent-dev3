@@ -372,30 +372,6 @@ const COMPILED: &[(&str, &[&str], &[&str])] = &[
         &["form", "buttons", "choice"],
     ),
     (
-        "manage_agent_profiles",
-        &[
-            "save this agent identity as a preset",
-            "apply a saved profile to an agent",
-        ],
-        &["profile", "identity preset"],
-    ),
-    (
-        "rate_skill",
-        &[
-            "give feedback on a skill",
-            "rate how useful this guidance was",
-        ],
-        &["rate", "feedback"],
-    ),
-    (
-        "request_agent_login",
-        &[
-            "connect a ChatGPT subscription",
-            "start a device login for a model provider",
-        ],
-        &["login", "subscription", "device code"],
-    ),
-    (
         "main_notes_read",
         &[
             "read the shared notes across sessions",

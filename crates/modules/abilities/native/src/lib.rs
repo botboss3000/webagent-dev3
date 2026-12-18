@@ -295,13 +295,6 @@ pub trait NativeHost: Sync {
         mode: &'a str,
         expected_revision: u64,
     ) -> Pending<'a, Result<Result<Value>>>;
-    /// The skill asset `args` selects for rating, without its text, under live skill access.
-    fn rating_asset<'a>(
-        &'a self,
-        sid: &'a str,
-        run_id: &'a str,
-        args: &'a Value,
-    ) -> Pending<'a, Result<Value>>;
     /// The agent that owns session `sid`, read through agent store `store`'s planes.
     fn scoped_session_agent_id<'a>(
         &'a self,
