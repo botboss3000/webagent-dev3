@@ -10,10 +10,7 @@
   "placeholder": false,
   "tools": [
     "host_admin",
-    "build_work",
-    "broker_events",
-    "broker_incidents",
-    "steward_action"
+    "build_work"
   ],
   "readiness": "ready",
   "owner_tier": [

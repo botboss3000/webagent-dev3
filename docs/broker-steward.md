@@ -24,8 +24,8 @@ and its unblock actions, (4) fix-the-cause tasks and incident history.
 ## 1. Event log
 
 Current (broker task `broker-steward-event-log`, commit `633c2bd5`). The app-side writers and
-the Host Admin tools are in progress (not released, broker task
-`steward-app-tools-and-writers`).
+the steward tools are current (broker task `steward-app-tools-and-writers`, release job
+`14cce4c6`); they belong to the `broker_steward` ability.
 
 `build-jobs/coordination/events.sqlite`, owned by the broker's service account (mode 0600,
 WAL). Append-only: rows are never updated; rows older than 30 days are deleted hourly.
@@ -76,8 +76,8 @@ keepalive-type units other than the two cleanup timers, and the supply-chain sca
 `broker_events` (administrators only): `since`, `kind`, `task_id`, `job_id`, `session_id`,
 `limit` 1-200 (default 50), `offset`. Returns newest-first `events`
 (`id, at, kind, task, session_name, session_id, job, detail`), `next_offset`, `has_more` and
-`retention_days`. Works while the broker is drained. The Host Admin tool of the same name
-will call it (in progress, not released, broker task `steward-app-tools-and-writers`).
+`retention_days`. Works while the broker is drained. The `broker_steward` tool of the same name
+calls it (release job `14cce4c6`).
 
 ## 2. Detector and incidents
 
@@ -142,13 +142,16 @@ steward runs exist (section 4).
 
 ## 4. The steward agent
 
-Planned (agent and ability scaffold in broker task `broker-steward-ability-docs`). The unblock
+Current, except steward run launch (Planned, below). The `broker_steward` ability is ready and
+owns the tools `broker_events`, `broker_incidents` and `steward_action`, which are current
+(broker task `steward-app-tools-and-writers`, release job `14cce4c6`); the Steward agent is
+created by an administrator on the Agents page and started by hand in a chat. The unblock
 actions `resubmit_check` and `kick_queue` and the `check_dropped` rule are current (broker
 task `broker-steward-unblock-actions`, commit `22189abd`); `link_fix` and incident history are
 current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`).
 
-An in-app Administrator agent with the `broker_steward` ability (its primary skill) and the
-Host Admin tools `broker_events`, `broker_incidents`, `steward_action` and `build_work`. Its
+An in-app Administrator agent with the `broker_steward` ability (its primary skill and its
+tools `broker_events`, `broker_incidents` and `steward_action`) and Host Admin `build_work`. Its
 model and backup model are assigned by the user. It edits no code and approves no cards.
 
 ### Steward run launch and concurrency
@@ -209,7 +212,7 @@ repeats after its fix task released shows the fix did not hold.
 ### Incident history and fix tracking
 
 Current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`). The agent
-reaches it through the Host Admin tools, which are still in progress (see section 4).
+reaches it through its `broker_incidents` tool (release job `14cce4c6`).
 
 - Each incident carries `waited_seconds` (its current occurrence) and `time_lost_seconds`
   (every occurrence: the broker adds each occurrence's wait to the incident's `lost_seconds`
@@ -244,8 +247,8 @@ Every steward act calls `steward_action` (`incident_id`, `action` `note_owner`, 
 which logs a `steward_action` event with the incident id and records the action on the
 incident; `note_owner` also posts a board note (author `broker`) on the incident's task or
 the target task. The broker request is current
-(commit `5a82edff`, administrators only); the Host Admin tool that calls it is in progress
-(not released, broker task `steward-app-tools-and-writers`).
+(commit `5a82edff`, administrators only); the `steward_action` tool that calls it is
+current (release job `14cce4c6`).
 
 ## Open decisions
 

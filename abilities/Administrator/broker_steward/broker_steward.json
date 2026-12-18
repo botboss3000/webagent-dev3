@@ -3,12 +3,16 @@
   "kind": "ability",
   "icon": "activity",
   "color": "#9ece6a",
-  "description": "Watch the build broker's coordination event log and open incidents, clear broker-level blockers no session owns, message the session that owns any other blocker, and open a broker task to fix each recurring cause. Approves no approval cards and edits no code. Uses the Host Admin tools (broker_events, broker_incidents, steward_action, build_work).",
+  "description": "Watch the build broker's coordination event log and open incidents, clear broker-level blockers no session owns, message the session that owns any other blocker, and open a broker task to fix each recurring cause. Approves no approval cards and edits no code. Owns the steward tools (broker_events, broker_incidents, steward_action) and uses Host Admin build_work.",
   "skill_summary": "Read open incidents, act only on broker-level blockers no session owns, message owners of session-owned blockers, and open a broker fix task for the cause; never approve cards, force installs, cancel others' tasks, change models or touch production.",
   "order": 8,
   "placeholder": false,
-  "tools": [],
-  "readiness": "pending",
+  "tools": [
+    "broker_events",
+    "broker_incidents",
+    "steward_action"
+  ],
+  "readiness": "ready",
   "config": {},
   "owner_tier": [
     "administrator"

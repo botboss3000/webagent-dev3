@@ -3631,22 +3631,22 @@ pub mod registered_tests {
                     "checkout_edit"
                 ]
             );
-            // The build broker and broker steward tools belong to Host Admin, which never
-            // ships in production.
+            // The build broker tools belong to Host Admin and the steward tools to Broker
+            // Steward; production releases leave both abilities out.
             let host = catalog
                 .abilities
                 .iter()
                 .find(|ability| ability.id == "host_admin")
                 .unwrap();
+            assert_eq!(host.tools, ["host_admin", "build_work"]);
+            let steward = catalog
+                .abilities
+                .iter()
+                .find(|ability| ability.id == "broker_steward")
+                .unwrap();
             assert_eq!(
-                host.tools,
-                [
-                    "host_admin",
-                    "build_work",
-                    "broker_events",
-                    "broker_incidents",
-                    "steward_action"
-                ]
+                steward.tools,
+                ["broker_events", "broker_incidents", "steward_action"]
             );
             assert!(catalog
                 .abilities
