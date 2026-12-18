@@ -83,7 +83,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     catch(error){if(error.status===409){await read().catch(()=>{});onConflict?.();}throw error;}
   }
   // An entry as this page shows it: the draft's details over the catalog record.
-  const shown=id=>{const e=catalog.entries[id];const d=draftView?.draft?.entries?.[id];return e&&d?{...e,...d,bridge_clients:d.bridge_clients||[],bridge_route:d.bridge_route}:e;};
+  const shown=id=>{const e=catalog.entries[id];const d=draftView?.draft?.entries?.[id];return e&&d?{...e,...d,bridge_clients:d.bridge_clients||[],bridge_route:d.bridge_route,auto_resume_on_usage_reset:!!d.auto_resume_on_usage_reset}:e;};
   const rows=()=> (roster()?.entry_ids||[]).map(shown).filter(Boolean).map(e=>{
     const c=catalog.connections[e.connection_id];
     return {entry_id:e.id,connection_id:c.id,catalog_source_id:data.adoptions?.[e.id]?.source_id||(catalog.platform_sources?.[e.id]?'':'byo:'+e.id),provider:c.transport,model:e.upstream_model,display_name:data.adoptions?.[e.id]?.alias||e.display_name,
@@ -95,6 +95,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       aliases:roster()?.aliases?.[e.id]||[],
       compaction:roster()?.compaction?.[e.id]||null,
       bridge_clients:e.bridge_clients||[],bridge_route:e.bridge_route||'',
+      auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset,
       credential_configured:!!statuses.get(c.id)?.connected,
       credential_email:c.owner_id===data.caller_id ? (statuses.get(c.id)?.account_email||'') : '',
       catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo',
@@ -150,9 +151,11 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
         // the shared entry at Publish; only what differs from the entry is kept.
         const detail={display_name:p.display_name||e.upstream_model,
           capabilities:[['decision',!!p.decision_capable],['text',p.text_capable!==false],['vision',p.vision_capable],['image',p.image_capable],['voice',p.voice_capable],['video',p.video_capable]].filter(([,enabled])=>enabled).map(([name])=>name).sort(),
-          ...(p.bridge_clients?.length?{bridge_clients:[...p.bridge_clients]}:{}),...(p.bridge_route?{bridge_route:p.bridge_route}:{})};
+          ...(p.bridge_clients?.length?{bridge_clients:[...p.bridge_clients]}:{}),...(p.bridge_route?{bridge_route:p.bridge_route}:{}),
+          ...(p.auto_resume_on_usage_reset&&p.provider?.endsWith('_bridge')?{auto_resume_on_usage_reset:true}:{})};
         const current={display_name:e.display_name,capabilities:[...e.capabilities].sort(),
-          ...(e.bridge_clients?.length?{bridge_clients:e.bridge_clients}:{}),...(e.bridge_route?{bridge_route:e.bridge_route}:{})};
+          ...(e.bridge_clients?.length?{bridge_clients:e.bridge_clients}:{}),...(e.bridge_route?{bridge_route:e.bridge_route}:{}),
+          ...(e.auto_resume_on_usage_reset?{auto_resume_on_usage_reset:true}:{})};
         if(JSON.stringify(detail)!==JSON.stringify(current))details[e.id]=detail;
       }else if(p.display_name!==e.display_name)throw Error('Only the model owner can rename this connection');
       rowIds.push(e.id);

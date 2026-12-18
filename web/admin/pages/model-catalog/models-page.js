@@ -47,13 +47,15 @@ export async function mountAppModels(host) {
   const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,
     api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],bridge_route:e.bridge_route||'',catalog_origin:'platform',
-    compaction:e.compaction||null,default_effort:e.effort||''}));}
+    compaction:e.compaction||null,default_effort:e.effort||'',backups:e.backups||[],auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset}));}
   // The catalog entries the server stores, one per row.
   const entries=list=>Object.fromEntries(list.map(row=>[row.entry_id,{id:row.entry_id,display_name:row.display_name||row.model,upstream_model:row.model,transport:row.provider,
     capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])],
     ...(bridge(row)?{bridge_client:row.bridge_clients?.[0],...(row.bridge_route?{bridge_route:row.bridge_route}:{})}:{}),
     // Context limits and effort every agent that adds the model starts from; its ceiling is the agents' limit.
-    ...(row.compaction&&Object.keys(row.compaction).length?{compaction:row.compaction}:{}),...(row.default_effort?{effort:row.default_effort}:{})}]));
+    ...(row.compaction&&Object.keys(row.compaction).length?{compaction:row.compaction}:{}),...(row.default_effort?{effort:row.default_effort}:{}),
+    // Catalog backups tried before an agent's aliases, and a bridge model's usage-limit resume.
+    ...(row.backups?.length?{backups:[...row.backups]}:{}),...(bridge(row)&&row.auto_resume_on_usage_reset?{auto_resume_on_usage_reset:true}:{})}]));
   function setRoster(data) {
     roster=data.roster||{revision:0,draft:{},published_revision:null};
     published=(roster.history||[]).find(h=>h.revision===roster.published_revision)?.entries||{};
@@ -85,7 +87,7 @@ export async function mountAppModels(host) {
     if(keyRows.length)pendingKeys=(await request(path)).pending_keys||[];
     staged=rows(roster.draft);paint();
   }
-  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route',compaction:'context limits',effort:'default effort'};
+  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route',compaction:'context limits',effort:'default effort',backups:'backups',auto_resume_on_usage_reset:'resume after usage limit'};
   const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   const label=e=>e.display_name||e.upstream_model;
   /** Each change from the published catalog, with an undo that writes the draft without it. */

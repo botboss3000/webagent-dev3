@@ -35,7 +35,8 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     const c = data.connections[e.connection_id] || {};
     return { entry_id: e.id, connection_id: e.connection_id, provider: c.transport, model: e.upstream_model, display_name: e.display_name,
       api_key: '', catalog_origin: 'byo', ...catalogCapabilityFlags([...e.capabilities], c.transport),
-      bridge_clients: e.bridge_clients || [], bridge_route: e.bridge_route || '', credential_configured: stored(e.connection_id) };
+      bridge_clients: e.bridge_clients || [], bridge_route: e.bridge_route || '',
+      auto_resume_on_usage_reset: !!e.auto_resume_on_usage_reset, own_entry: true, credential_configured: stored(e.connection_id) };
   });
   // Any write the server refuses as stale reloads the list before the message is shown.
   async function guarded(work) {
@@ -60,8 +61,9 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
         credential_ref: '', allowed_agents: [], revision: 1, revoked: false };
       const entry = { ...(old || { id, owner_id: data.owner_id, connection_id: connectionId, allowed_agents: [], revision: 1 }),
         upstream_model: old?.upstream_model || p.model, display_name: p.display_name || p.model, capabilities: capsOf(p) };
-      delete entry.bridge_clients; delete entry.bridge_route;
+      delete entry.bridge_clients; delete entry.bridge_route; delete entry.auto_resume_on_usage_reset;
       if (isBridge(p.provider)) {
+        if (p.auto_resume_on_usage_reset) entry.auto_resume_on_usage_reset = true;
         if (p.bridge_clients?.length) entry.bridge_clients = [...p.bridge_clients];
         if (p.bridge_route) entry.bridge_route = p.bridge_route;
       }

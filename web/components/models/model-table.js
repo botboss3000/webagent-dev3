@@ -11,6 +11,7 @@ import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-co
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 import { createSelectRow } from '../config-rows/config-rows.js';
+import { createSwitch } from '../config-controls/config-controls.js';
 
 // COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
 // Don't write hex/rgb colour literals when styling elements. CSS variables resolve
@@ -2271,6 +2272,10 @@ export function mountModelTable(host, opts = {}) {
     // MODEL-ALIASES: an agent model's ordered backups. A call that fails on this model moves
     // down the list, under the agent's backup policy, to each alias able to do that call.
     if (!catalogOnly && p.entry_id) renderAliases(p, body);
+    // CATALOG-BACKUPS: a catalog model's ordered catalog backups, tried before an agent's aliases.
+    if (catalogOnly && p.entry_id) renderAliases(p, body, 'backups');
+    // USAGE-RESUME: only where the model's owner edits it (the catalog page, or your own model).
+    if (p.entry_id && isBridgeRow(p) && (catalogOnly || p.own_entry)) renderUsageResume(p, body);
 
     // ── MODEL-PRICE-EDIT: the BYO price is click-to-edit ────────────────────
     // One click swaps the value for a PAIR of rate fields, because a price is a pair
@@ -2973,11 +2978,12 @@ export function mountModelTable(host, opts = {}) {
   const capable = (row, key) => key === 'text_capable' ? row[key] !== false : !!row[key];
   const sharesCapability = (a, b) => [...CAPABILITY_FLAGS.map(flag => flag[3]), 'transcription_capable']
     .some(key => capable(a, key) && capable(b, key));
-  // Ordered aliases of saved model `p`: one line each with up/down/remove, then a
-  // dropdown of the agent's other models and a + that appends the chosen one.
-  function renderAliases(p, body) {
+  // Ordered aliases (or, on the catalog page, catalog backups) of saved model `p`: one line each
+  // with up/down/remove, then a dropdown of the other models and a + that appends the chosen one.
+  function renderAliases(p, body, key = 'aliases') {
+    const backups = key === 'backups';
     const saved = new Map(S.providers.filter(row => row.entry_id).map(row => [String(row.entry_id), row]));
-    const aliases = (p.aliases || []).filter(id => saved.has(id));
+    const aliases = (p[key] || []).filter(id => saved.has(id));
     const button = (label, html, onClick) => {
       const element = document.createElement('button');
       element.type = 'button'; element.className = 'ac-btn ac-btn-ghost ac-btn-sm ac-model-alias-btn';
@@ -2988,25 +2994,25 @@ export function mountModelTable(host, opts = {}) {
     };
     // Save, rebuild the rows and reopen this one so the editor stays in view.
     const save = async (next, control) => {
-      const before = p.aliases;
-      p.aliases = next; control.disabled = true; _markSaving(control);
+      const before = p[key];
+      p[key] = next; control.disabled = true; _markSaving(control);
       try {
         await saveRoster();
         renderSaved();
         saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"] .ac-saved-name-click`)?.click();
       } catch (error) {
-        p.aliases = before; control.disabled = false;
+        p[key] = before; control.disabled = false;
         _flashSaveCheck(control, false, error?.message || 'Not saved');
       }
     };
     const section = document.createElement('div');
     section.className = 'ac-model-meta-line ac-model-meta-aliases';
     const label = document.createElement('span');
-    label.className = 'ac-model-meta-k'; label.textContent = 'Aliases:';
+    label.className = 'ac-model-meta-k'; label.textContent = backups ? 'Backups:' : 'Aliases:';
     section.appendChild(label);
     const list = document.createElement('div');
     list.className = 'ac-model-alias-list';
-    list.setAttribute('aria-label', `Aliases of ${rowDisplayName(p)}`);
+    list.setAttribute('aria-label', `${backups ? 'Backups' : 'Aliases'} of ${rowDisplayName(p)}`);
     aliases.forEach((id, index) => {
       const row = document.createElement('div');
       row.className = 'ac-model-alias-row';
@@ -3016,7 +3022,7 @@ export function mountModelTable(host, opts = {}) {
       const move = (from, to) => { const next = [...aliases]; next.splice(to, 0, next.splice(from, 1)[0]); return next; };
       const up = button('Move up', icon('chevron-up', { size: '15px' }), el => save(move(index, index - 1), el));
       const down = button('Move down', icon('chevron-down', { size: '15px' }), el => save(move(index, index + 1), el));
-      const remove = button('Remove alias', icon('x', { size: '15px' }), el => save(aliases.filter(other => other !== id), el));
+      const remove = button(backups ? 'Remove backup' : 'Remove alias', icon('x', { size: '15px' }), el => save(aliases.filter(other => other !== id), el));
       up.disabled = index === 0; down.disabled = index === aliases.length - 1;
       row.append(name, up, down, remove);
       list.appendChild(row);
@@ -3025,7 +3031,7 @@ export function mountModelTable(host, opts = {}) {
     addRow.className = 'ac-model-alias-add-row';
     const select = document.createElement('select');
     select.className = 'ac-input ac-model-alias-select';
-    select.setAttribute('aria-label', `Model to add as an alias of ${rowDisplayName(p)}`);
+    select.setAttribute('aria-label', `Model to add as ${backups ? 'a backup' : 'an alias'} of ${rowDisplayName(p)}`);
     select.add(new Option('Choose a model…', ''));
     for (const [id, row] of saved) {
       if (row === p || aliases.includes(id)) continue;
@@ -3034,15 +3040,42 @@ export function mountModelTable(host, opts = {}) {
       option.disabled = !fits;
       select.add(option);
     }
-    const add = button('Add alias', icon('plus', { size: '15px' }), el => save([...aliases, select.value], el));
+    const add = button(backups ? 'Add backup' : 'Add alias', icon('plus', { size: '15px' }), el => save([...aliases, select.value], el));
     add.disabled = true;
     select.addEventListener('change', () => { add.disabled = !select.value; });
     addRow.append(select, add);
     const hint = document.createElement('div');
     hint.className = 'ac-hint';
-    hint.textContent = 'When a call on this model fails, it moves down this list to the next model able to do that call, under the agent\'s backup policy.';
+    hint.textContent = backups
+      ? 'When a call on this model fails, it tries these catalog models in order, before the agent\'s own aliases, under the agent\'s backup policy.'
+      : 'When a call on this model fails, it moves down this list to the next model able to do that call, under the agent\'s backup policy.';
     section.append(list, addRow, hint);
     // No backup-model warning; bridge availability is handled by runtime fallback/backup configuration.
+    body.querySelector('.ac-model-meta-list').appendChild(section);
+  }
+
+  // A bridge model's own switch: when it hits its usage limit with no backup left, the run waits
+  // and resumes 60 s after the limit resets. It applies to every agent that uses this model.
+  function renderUsageResume(p, body) {
+    const section = document.createElement('div');
+    section.className = 'ac-model-meta-line ac-model-meta-usage-resume';
+    const label = document.createElement('span');
+    label.className = 'ac-model-meta-k'; label.textContent = 'Resume after usage limit:';
+    const toggle = createSwitch({ label: `Resume ${rowDisplayName(p)} after its usage limit resets`,
+      value: !!p.auto_resume_on_usage_reset,
+      onChange: async on => {
+        const before = !!p.auto_resume_on_usage_reset;
+        p.auto_resume_on_usage_reset = on; _markSaving(toggle.element);
+        try { await saveRoster(); _flashSaveCheck(toggle.element, true); }
+        catch (error) {
+          p.auto_resume_on_usage_reset = before; toggle.setValue(before);
+          _flashSaveCheck(toggle.element, false, error?.message || 'Not saved');
+        }
+      } });
+    const hint = document.createElement('div');
+    hint.className = 'ac-hint';
+    hint.textContent = 'When this model reaches its usage limit and no backup is left, the run waits and resumes 60 s after the limit resets, on a fresh session. Applies to every agent using this model.';
+    section.append(label, toggle.element, hint);
     body.querySelector('.ac-model-meta-list').appendChild(section);
   }
 
@@ -3356,6 +3389,9 @@ export function mountModelTable(host, opts = {}) {
         connection_id: p.connection_id || '',
         catalog_source_id: p.catalog_source_id || '',
         aliases: Array.isArray(p.aliases) ? p.aliases.map(String) : [],
+        // A catalog model's catalog backups (catalog page) and a bridge model's usage-limit resume.
+        backups: Array.isArray(p.backups) ? p.backups.map(String) : [],
+        auto_resume_on_usage_reset: !!p.auto_resume_on_usage_reset,
         // The row's own default effort and compaction limits: a save writes every row's back,
         // so dropping them here would clear them on the next unrelated save.
         default_effort: p.default_effort || '',
