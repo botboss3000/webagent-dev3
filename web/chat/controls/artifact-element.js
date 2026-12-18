@@ -2,17 +2,20 @@
 // (its own route serves it as an opaque origin with no network), and the bridge it talks
 // to. Every request is checked here before the app acts on it:
 // - preview on/off: this chat's UI previews, or a sub-agent's named in the card's params
-//   (the server checks it), after a click in the element; the page then reloads in the
-//   same tab;
+//   (the server checks it), after a click in the element and then the user's press of a
+//   confirm button the app draws below the frame; the page then reloads in the same tab;
 // - prompt: sent as the user's own message after a countdown the user can cancel, after
 //   a click;
 // - open: allow-listed app routes (or this chat) in the same tab, after a click;
 // - resize: the card's height, bounded.
+// "A click in the element" is focus moving into this frame shortly before the request, and
+// it covers one request. The page's own user activation is not used: it is set by a click
+// anywhere in the app, so it cannot tell a click in this element from any other.
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 /** How long after a click in the element its requests count as the user's. */
-const CLICK_WINDOW_MS = 5000;
+export const CLICK_WINDOW_MS = 5000;
 const MIN_HEIGHT = 80, MAX_HEIGHT = 560;
 
 async function csrf() {
@@ -28,11 +31,26 @@ export function routeAllowed(route, routes, sid) {
 }
 
 /**
+ * The click check for one frame: `focusIn()` records focus moving into the frame, and
+ * `take()` answers whether that happened within CLICK_WINDOW_MS, using it up either way.
+ */
+export function clickGate(now = Date.now) {
+  let at = 0;
+  return {
+    focusIn() { at = now(); },
+    take() { const recent = at > 0 && now() - at < CLICK_WINDOW_MS; at = 0; return recent; },
+  };
+}
+
+/**
  * Builds the element part of card `row` in chat `sid`: the frame, and the countdown strip
  * for prompts. `send(text)` sends the user's message.
  */
 export function elementFrame(row, sid, send) {
   const box = el('div', 'artifact-element');
+  // Focus moves here after a request uses a click, so the next click into the frame
+  // registers as a new focus move.
+  box.tabIndex = -1;
   const status = el('p', 'artifact-element-status', 'Loading…'); status.setAttribute('role', 'status');
   const strip = el('div', 'artifact-element-countdown'); strip.hidden = true;
   box.append(status, strip);
@@ -50,13 +68,17 @@ export function elementFrame(row, sid, send) {
   // named in the card's params (the server checks it belongs to this conversation).
   const named = row.params?.preview_session;
   const previewSession = typeof named === 'string' && /^[0-9a-f-]{36}$/.test(named) ? named : sid;
-  let clickedAt = 0;
-  // A click into the frame moves focus to it; that is the only click the page can see.
-  const noteClick = () => { if (document.activeElement === frame) clickedAt = Date.now(); };
+  const gate = clickGate();
+  // A click into the frame moves focus to it and blurs this window; that is the only click
+  // the page can see. Some browsers update activeElement only after the blur event.
+  const focusedHere = () => document.activeElement === frame;
+  const noteClick = () => { if (focusedHere()) gate.focusIn(); else setTimeout(() => { if (focusedHere()) gate.focusIn(); }, 0); };
   window.addEventListener('blur', noteClick);
-  // A click inside the frame also activates this page (user activation reaches ancestor
-  // frames); focus moving into the frame is the fallback where that is unavailable.
-  const clicked = () => navigator.userActivation ? navigator.userActivation.isActive : Date.now() - clickedAt < CLICK_WINDOW_MS;
+  const clicked = () => {
+    const recent = gate.take();
+    if (focusedHere()) box.focus({preventScroll: true});
+    return recent;
+  };
   const reply = (id, ok, value, error) => frame.contentWindow?.postMessage({webagent: 1, id, ok, value, error}, '*');
   let pending = null;
   function countdown(text) {
@@ -74,6 +96,22 @@ export function elementFrame(row, sid, send) {
       cancel.onclick = e => { requestTouchVibration(e); done(false); };
     });
   }
+  /** Asks the user, below the frame, to confirm a preview change; resolves true on Confirm. */
+  function confirmPreview(variant) {
+    pending?.cancel();
+    const label = el('span', 'artifact-element-countdown-text', variant
+      ? 'This element wants to turn on the UI preview “' + variant + '”. The app reloads and loads the preview’s files until you turn it off.'
+      : 'This element wants to turn off the UI preview. The app reloads.');
+    const confirm = el('button', 'artifact-element-confirm', variant ? 'Turn on' : 'Turn off'); confirm.type = 'button';
+    const cancel = el('button', 'artifact-element-cancel', 'Cancel'); cancel.type = 'button';
+    strip.replaceChildren(label, confirm, cancel); strip.hidden = false;
+    return new Promise(resolve => {
+      const done = ok => { strip.hidden = true; strip.replaceChildren(); pending = null; resolve(ok); };
+      pending = {cancel: () => done(false)};
+      confirm.onclick = e => { if (!e.isTrusted) return; requestTouchVibration(e); done(true); };
+      cancel.onclick = e => { requestTouchVibration(e); done(false); };
+    });
+  }
   async function handle(data) {
     const {id, type} = data;
     try {
@@ -88,10 +126,10 @@ export function elementFrame(row, sid, send) {
         return reply(id, true, {variant: current.session_id === previewSession ? current.variant : null});
       }
       if (!clicked()) return reply(id, false, null, 'Only after a click in the element');
-      clickedAt = 0;
       if (type === 'preview.set') {
         const variant = data.variant == null ? null : String(data.variant);
         if (variant !== null && !/^[a-z0-9_-]{1,32}$/.test(variant)) return reply(id, false, null, 'Invalid variant');
+        if (!(await confirmPreview(variant))) return reply(id, false, null, 'Cancelled');
         status.textContent = variant ? 'Turning the preview on…' : 'Turning the preview off…'; status.hidden = false;
         const response = await fetch('/api/v3/sessions/' + encodeURIComponent(sid) + '/ui-preview', {
           method: 'POST', credentials: 'same-origin',

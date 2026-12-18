@@ -19,6 +19,7 @@ fn in_v6(address: u128, network: [u16; 8], prefix: u32) -> bool {
 }
 
 /// Matches Python's ipaddress global-unicast ranges; mapped IPv4 addresses use their IPv4 range.
+/// Stricter than Python in one place: the NAT64 prefix 64:ff9b::/96 is never global here.
 #[must_use]
 pub fn is_global(ip: IpAddr) -> bool {
     match ip {
@@ -55,6 +56,9 @@ pub fn is_global(ip: IpAddr) -> bool {
             let private = [
                 ([0, 0, 0, 0, 0, 0, 0, 1], 128),
                 ([0, 0, 0, 0, 0, 0, 0, 0], 128),
+                // NAT64 (RFC 6052): a gateway would forward these to the embedded IPv4
+                // address, private ones included, so the whole well-known prefix is refused.
+                ([0x64, 0xff9b, 0, 0, 0, 0, 0, 0], 96),
                 ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),
                 ([0x100, 0, 0, 0, 0, 0, 0, 0], 64),
                 ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23),
@@ -106,6 +110,9 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::808:808",
         ] {
             let address = value.parse().expect("valid test IP");
             assert!(!public(address), "{value}");

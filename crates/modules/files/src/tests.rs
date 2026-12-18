@@ -260,6 +260,35 @@ fn quota_message_limits_and_content_policy() {
             && !inline_media("image/svg+xml")
             && !inline_media("text/html")
     );
+    // Stored scripts, pages, styles and XML come back as plain text; inert and binary types keep theirs.
+    for active in [
+        "text/html",
+        "text/javascript",
+        "text/css",
+        "text/xml",
+        "text/html; charset=utf-8",
+        "Text/JavaScript",
+        "application/xml",
+        "application/xhtml+xml",
+    ] {
+        assert_eq!(
+            served_media(active),
+            "text/plain; charset=utf-8",
+            "{active}"
+        );
+    }
+    for kept in [
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "image/png",
+        "image/svg+xml",
+        "application/json",
+        "application/pdf",
+        "video/mp4",
+    ] {
+        assert_eq!(served_media(kept), kept);
+    }
     let input = describe_input(&json!({"media_type":"image/png","data":"AAAA"}));
     assert_eq!(
         input[0]["content"][1]["image_url"],

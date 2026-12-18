@@ -99,6 +99,30 @@ pub(crate) async fn signed_in(
     count(app, format!("user:{lane}:{user_id}"), cap, what).await
 }
 
+/// New agent access requests one account may file per hour. Each waits in that agent's
+/// queue for its Operators, and one account may ask any number of agents.
+pub(crate) const ACCESS_REQUESTS_PER_HOUR: u32 = 20;
+
+/// Count one new access request by `user_id`; the seconds to wait when the hour's cap is used.
+pub(crate) async fn access_request(app: &App, user_id: &str) -> Option<u64> {
+    let key = format!("user:access_request:{user_id}");
+    let at = now();
+    if app
+        .login_attempts
+        .hit(key.clone(), ACCESS_REQUESTS_PER_HOUR, 3600, at)
+        .await
+    {
+        return None;
+    }
+    crate::api::notifications::alert(app, "rate_limited");
+    Some(
+        app.login_attempts
+            .retry_after(&key, ACCESS_REQUESTS_PER_HOUR, at)
+            .await
+            .max(1),
+    )
+}
+
 /// Messaging API calls per bearer token; runs after the token is verified.
 pub(crate) async fn messaging(State(app): State<App>, request: Request, next: Next) -> Response {
     let token = request

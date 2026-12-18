@@ -121,6 +121,22 @@ class HelperTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # a write is reverted once
             self.helper.handle(APP, {"op": "request", "action": "host_revert", "args": {"request_id": write["id"]}, "requester": {"session": "s"}})
 
+    def test_file_write_never_edits_the_profile_or_build_config(self):
+        folder = Path(self.temp.name) / "etc-webagent"
+        (folder / "development").mkdir(parents=True)
+        config = folder / "development" / "build-service.json"
+        self.helper.profile["editable"] = [str(folder) + "/*", "/etc/webagent/*"]
+        self.helper.profile["build_config"] = str(config)
+        link = folder / "alias"
+        link.symlink_to(folder / "development", target_is_directory=True)
+        for path in (str(helper_module.PROFILE), "/etc/webagent/development/build-service.json",
+                     "/etc/webagent/production/build-service.json", str(config), str(link / "build-service.json")):
+            with self.assertRaisesRegex(PermissionError, "never edits the host profile", msg=path):
+                self.helper.handle(APP, {"op": "request", "action": "file_write", "args": {"path": path, "content": "{}"}, "requester": {"session": "s"}})
+        # Other files under the editable folder stay editable.
+        record = self.helper.handle(APP, {"op": "request", "action": "file_write", "args": {"path": str(folder / "other.json"), "content": "{}"}, "requester": {"session": "s"}})
+        self.assertEqual("pending", record["state"])
+
     def test_paths_outside_the_profile_and_boot_paths(self):
         with self.assertRaises(PermissionError):
             self.helper.handle(APP, {"op": "request", "action": "file_write", "args": {"path": "/etc/passwd", "content": "x"}, "requester": {"session": "s"}})

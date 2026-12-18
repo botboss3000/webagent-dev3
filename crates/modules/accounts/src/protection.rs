@@ -4,7 +4,19 @@ pub fn valid_origin(origin: Option<&str>, host: &str, secure: bool) -> bool {
     })
 }
 pub fn valid_csrf(method: &str, expected: &str, supplied: Option<&str>) -> bool {
-    matches!(method, "GET" | "HEAD" | "OPTIONS") || supplied.unwrap_or("") == expected
+    matches!(method, "GET" | "HEAD" | "OPTIONS")
+        || same_secret(supplied.unwrap_or("").as_bytes(), expected.as_bytes())
+}
+/// Compares a supplied secret with the expected one in time that depends only on the length,
+/// so response timing does not reveal how many leading bytes of a guess were right.
+fn same_secret(supplied: &[u8], expected: &[u8]) -> bool {
+    supplied.len() == expected.len()
+        && std::hint::black_box(
+            supplied
+                .iter()
+                .zip(expected)
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b)),
+        ) == 0
 }
 pub fn session_cookie(token: &str, duration: u64, secure: bool) -> String {
     format!(
@@ -59,6 +71,9 @@ mod tests {
         assert!(valid_csrf("GET", "csrf", None));
         assert!(!valid_csrf("POST", "csrf", None));
         assert!(valid_csrf("POST", "csrf", Some("csrf")));
+        assert!(!valid_csrf("POST", "csrf", Some("csrg")));
+        assert!(!valid_csrf("POST", "csrf", Some("csrf2")));
+        assert!(!valid_csrf("POST", "csrf", Some("")));
         assert!(session_cookie("token", 600, true).ends_with("; Secure"));
         assert!(session_cookie("token", 600, false).contains("HttpOnly; SameSite=Strict"));
     }

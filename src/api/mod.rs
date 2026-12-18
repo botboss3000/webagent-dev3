@@ -719,7 +719,8 @@ pub(super) fn router(app: App) -> Router {
         .layer(tower_http::timeout::RequestBodyTimeoutLayer::new(std::time::Duration::from_secs(30)))
         .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
         .layer(middleware::from_fn(diagnostics::http_errors))
-        .layer(middleware::from_fn(|request:Request,next:Next|async move{
+        // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
+        .layer(middleware::from_fn({let secure=app.secure;move|request:Request,next:Next|async move{
             let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js");
             // Static UI code is the same for every account: let the browser keep it and
             // revalidate each use (a body-less 304 when unchanged), so a page load stops
@@ -736,8 +737,11 @@ pub(super) fn router(app: App) -> Router {
             response.headers_mut().insert("x-content-type-options",HeaderValue::from_static("nosniff"));
             response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));
             if !response.headers().contains_key("content-security-policy") {response.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));}
+            // Browsers keep HTTPS for this host for a year; they ignore the header on plain
+            // HTTP and on IP addresses, so a direct-address check is unaffected.
+            if secure {response.headers_mut().insert("strict-transport-security",HeaderValue::from_static("max-age=31536000"));}
             response
-        })).with_state(app)
+        }})).with_state(app)
 }
 
 // Native Core tools arrive after persisted tool-policy/approval checks. Domain handlers still own tenant and revision admission.

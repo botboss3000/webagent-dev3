@@ -48,7 +48,8 @@ only through `window.webagent`, which the app adds:
 - `webagent.preview.status()`: a promise of `{variant}` for the card's preview session in
   this browser (`variant` is null when off). `webagent.preview.on(variant)` and
   `webagent.preview.off()` turn a variant of this chat's UI previews (see the UI proposals
-  skill) on or off; the app then reloads the page in the same tab. A card whose `params`
+  skill) on or off, after a click in the element and the user's press of the confirm button
+  the app shows below it; the app then reloads the page in the same tab. A card whose `params`
   name `preview_session` (one of this chat's sub-agent sessions) previews that session's
   variants instead.
 - `webagent.prompt(text)`: sends `text` as the user's next message after a short countdown
@@ -56,6 +57,11 @@ only through `window.webagent`, which the app adds:
 - `webagent.open(route)`: opens an allowed app page (listed in the ability's
   `elements.json`) in the same tab, after a click.
 - `webagent.resize(height)`: asks for a card height in pixels (bounded by the app).
+
+"A click in the element" means the user clicked into the element's frame within the last
+5 seconds, and each click covers one request (prompt, open or preview). Call these from the
+click handler of a button, not after a delay or from typing; a refused request answers
+"Only after a click in the element", and the next click into the element counts again.
 
 The app checks every request and ignores anything else. Keep elements small and readable on
 a phone (360 px wide) and on desktop.
