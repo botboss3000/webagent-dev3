@@ -4554,14 +4554,89 @@ class Broker:
             pass
 
     def steward_tick(self):
-        """Once a minute: record the installer and timer events left in the spool folder, then age out old events."""
+        """Once a minute: record the installer and timer events left in the spool folder, age out old events, then
+        check the detector rules and update incidents."""
         if getattr(self,"events",None)is None:return 0
         def owner(detail):
             tree=detail.get("tree")
             return self.event_owner(self.work.get(tree)if isinstance(tree,str)else None)
         count=self.events.ingest(self.event_spool,resolve=owner)
         self.events.prune()
+        self.steward_detect()
         return count
+
+    def steward_policy(self):
+        """Detector thresholds: the scheduler JSON steward section over the built-in defaults."""
+        policy=CONFIG.get("scheduler",{}).get("steward")
+        return {**scheduler_module.ownership.STEWARD_DEFAULTS,**(policy if isinstance(policy,dict)else{})}
+
+    def steward_job(self,job,now):
+        """The parts of a job the detector reads, with its task's owning session and how long it has shown no progress."""
+        owner=self.event_owner(self.work.get(job.get("ownership_id")))
+        return {"job_id":job["job_id"],"task":owner.get("task")or job.get("task_id"),"session_name":owner.get("session_name"),
+                "session_id":owner.get("session_id")or job.get("workspace"),"status":job.get("status"),"phase":job.get("phase"),
+                "waiting_reason":job.get("waiting_reason"),"queued_since":job.get("queued_at")or job.get("created_at"),
+                "revoked":bool(job.get("revoked")),"revoked_at":job.get("revoked_at")or job.get("status_updated_at"),
+                "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now)}
+
+    _detect_lock=threading.Lock()
+    # Checks the steward detector rules against open jobs and recent events and updates incidents.
+    def steward_detect(self,now=None):
+        """Run the detector once (each minute and after an app-reported event); never raises. Returns ids opened or reopened."""
+        if getattr(self,"events",None)is None:return []
+        own=scheduler_module.ownership
+        try:
+            with self._detect_lock:
+                now=time.time()if now is None else now
+                with self.lock:
+                    live={i.get("task_id")for k,i in self.work.items()if i.get("task_id")and self.scheduler.live(k)}
+                    busy=(self.active is not None or getattr(self,"active_ui",None)is not None
+                          or any(j.get("status")=="running"for j in self.jobs.values()))
+                    jobs=[self.steward_job(j,now)for j in self.jobs.values()
+                          if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)]
+                policy=self.steward_policy()
+                found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
+                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
+                return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
+        except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
+            return []
+
+    STEWARD_ACTIONS={"note_owner","record"}
+    def steward_action(self,trusted,workspace,args):
+        """An administrator (the Steward agent) records what it did about an incident; note_owner also posts a board note on
+        the blocked task, or on target_task_id. Every call logs a steward_action event naming the incident."""
+        if not self.administrator(trusted):raise PermissionError("Administrator steward action required")
+        if set(args)-{"incident_id","action","reason","target_task_id"}:
+            raise ValueError("steward_action takes incident_id, action, reason and optional target_task_id")
+        if args.get("action")not in self.STEWARD_ACTIONS:raise ValueError("action is note_owner or record")
+        reason=args.get("reason")
+        if not isinstance(reason,str)or not 1<=len(reason.strip())<=500:raise ValueError("reason is 1 to 500 characters")
+        reason=reason.strip();incident_id=args.get("incident_id")
+        if type(incident_id)is not int or incident_id<1:raise ValueError("incident_id is an incident number from broker_incidents")
+        if "target_task_id"in args and(not isinstance(args["target_task_id"],str)or not 1<=len(args["target_task_id"])<=80):
+            raise ValueError("target_task_id is a task label")
+        if getattr(self,"events",None)is None:raise ValueError("Steward event log unavailable")
+        incident=self.events.incident(incident_id)
+        if incident is None:raise ValueError("Unknown incident")
+        target=args.get("target_task_id",incident["task"]);note_id=None
+        if args["action"]=="note_owner":
+            if not target:raise ValueError("note_owner needs an incident with a task, or target_task_id")
+            with self.lock:known=any(i.get("task_id")==target for i in self.work.values())
+            if not known:raise ValueError("Unknown target task")
+            note=self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":target,
+                "text":("Broker steward, incident %d (%s): %s"%(incident_id,incident["rule"],reason))[:1000]})
+            note_id=note.get("id")if isinstance(note,dict)else None
+        event=self.log_event("steward_action",detail={"incident_id":incident_id,"rule":incident["rule"],"action":args["action"],
+            "reason":reason,"target_task":target,"note_id":note_id},task=incident["task"],session_name=session_name(trusted),session_id=workspace)
+        self.events.note_action(incident_id,"%s: %s"%(args["action"],reason[:300]),workspace,event)
+        return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{})}
+
+    def steward_card(self):
+        """The Builds page Steward card data, or None without an event log."""
+        if getattr(self,"events",None)is None:return None
+        try:return self.events.steward_card()
+        except Exception:  # noqa: BLE001 - the card is advisory
+            return None
 
     STEWARD_APP_KINDS={"approval_opened","approval_decided","turn_needs_input","provider_error_stop"}
     def steward_request(self,name,trusted,workspace,args):
@@ -4574,6 +4649,13 @@ class Broker:
             if self.events is None:raise ValueError("Steward event log unavailable")
             return self.events.read(since=args.get("since"),kind=args.get("kind"),task=args.get("task_id"),job=args.get("job_id"),
                                     session_id=args.get("session_id"),limit=args.get("limit",50),offset=args.get("offset",0))
+        if name=="broker_incidents":
+            if not self.administrator(trusted):raise PermissionError("Administrator incident read required")
+            if set(args)-{"state","since","limit","offset"}:raise ValueError("broker_incidents takes state, since, limit and offset")
+            if self.events is None:raise ValueError("Steward event log unavailable")
+            return self.events.incidents(state=args.get("state","open"),since=args.get("since"),limit=args.get("limit",50),
+                                         offset=args.get("offset",0))
+        if name=="steward_action":return self.steward_action(trusted,workspace,args)
         if set(args)-{"kind","detail"}or args.get("kind")not in self.STEWARD_APP_KINDS:
             raise ValueError("steward_event takes kind ("+", ".join(sorted(self.STEWARD_APP_KINDS))+") and optional detail")
         detail=args.get("detail",{})
@@ -4584,6 +4666,7 @@ class Broker:
         item=max(owned,key=lambda i:i.get("last_activity_at")or 0)if owned else None
         event=self.log_event(args["kind"],item=item,detail={**detail,"open_tasks":[i.get("task_id")for i in owned][:10]},
                              session_name=session_name(trusted),session_id=workspace)
+        if event is not None:self.steward_detect()
         return {"recorded":event is not None,**({"id":event}if event is not None else{})}
 
     @staticmethod
@@ -9177,8 +9260,8 @@ class Broker:
             raise ValueError("arguments must be an object")
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
-        # Steward event log requests work while drained: they neither start nor change build work.
-        if name in {"broker_events","steward_event"}:return self.steward_request(name,trusted,workspace,args)
+        # Steward requests work while drained: they neither start nor change build work.
+        if name in {"broker_events","steward_event","broker_incidents","steward_action"}:return self.steward_request(name,trusted,workspace,args)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         # The normalized recursive call carries legacy task_id and cannot create/select again.
@@ -9426,7 +9509,8 @@ class Broker:
                         "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
                         "queue_hold": self._queue_hold(serving=True), "parked": self._parked_views(), "now": time.time(),
                         "containers": containers, "synchronization": self._sync_report(live, live, ()),
-                        "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot()}
+                        "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot(),
+                        "steward":self.steward_card()}
                 self._dashboard_cache = (time.monotonic(), value)
                 return copy.deepcopy(value)
             if name == "v3_build_result":

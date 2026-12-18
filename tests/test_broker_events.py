@@ -1,5 +1,5 @@
 """Broker steward event log: storage, job transitions, the root spool, and the board and claim writers."""
-import importlib.util,json,os,tempfile,types,unittest,unittest.mock
+import importlib.util,json,os,tempfile,threading,types,unittest,unittest.mock
 from pathlib import Path
 SERVICE=Path(__file__).parents[1]/"build-service"
 def load(name):
@@ -144,5 +144,152 @@ class SchedulerWriterTests(unittest.TestCase):
             ("claim_requested","task-beta"),("claim_waited","task-beta"),("claim_released","task-alpha")])
         self.assertEqual(self.logged[3][2]["holders"][0]["task_id"],"task-alpha")
         self.assertEqual(self.logged[4][2],{"via":"release_scopes","scopes":["module:workspace"],"count":1})
+
+def ev(at,kind,task=None,session="s1",detail=None,name="Chat"):
+    return (at,kind,task,name,session,None,json.dumps(detail or {}))
+
+class DetectorTests(unittest.TestCase):
+    N=100000.0
+    def detect(self,jobs=(),events=(),beats=(),live=("t1",),busy=False):
+        return {f["key"]:f for f in ownership.detect(self.N,{},list(jobs),list(events),list(beats),set(live),busy)}
+    def test_job_rules_fire_only_past_their_thresholds(self):
+        n=self.N
+        jobs=[{"job_id":"j1","task":"t1","status":"queued","waiting_reason":"queue held by uncertain release x","queued_since":n-301},
+              {"job_id":"j2","task":"t2","status":"queued","queued_since":n-181},
+              {"job_id":"j3","task":"t3","status":"running","revoked":True,"revoke_reason":"lease expired","revoked_at":n},
+              {"job_id":"j4","task":"t4","status":"running","idle_seconds":901,"phase":"building_api"},
+              {"job_id":"j5","task":"t5","status":"queued","waiting_reason":"held","queued_since":n-299},
+              {"job_id":"j6","task":"t6","status":"running","idle_seconds":899}]
+        found=self.detect(jobs)
+        self.assertEqual(sorted(found),["queued_idle:t2","revoked_not_terminal:t3","stage_stalled:t4","wait_other:t1"])
+        self.assertEqual(found["wait_other:t1"]["since"],n-301)
+        self.assertEqual(self.detect(jobs[1:2],busy=True),{})
+    def test_claim_waits_clear_on_grant_and_skip_closed_tasks(self):
+        n=self.N
+        events=[ev(n-400,"claim_waited","t1",detail={"holders":[{"task_id":"t9","session":"Other"}]}),
+                ev(n-400,"claim_waited","t2"),ev(n-10,"claim_granted","t2"),ev(n-400,"claim_waited","t3")]
+        found=self.detect(events=events,live=("t1","t2"))
+        self.assertEqual(sorted(found),["wait_other:t1"])
+        self.assertIn("t9 (session Other)",found["wait_other:t1"]["summary"])
+    def test_session_rules_need_an_open_task_and_clear_on_later_activity(self):
+        n=self.N
+        events=[ev(n-400,"turn_needs_input","t2",session="s2"),ev(n-400,"turn_needs_input","t3",session="s4"),
+                ev(n-301,"turn_needs_input","t1",session="s1"),ev(n-100,"job_created","t2",session="s2"),
+                ev(n-5,"provider_error_stop","t1",session="s3")]
+        found=self.detect(events=events,live=("t1","t2"))
+        self.assertEqual(sorted(found),["needs_input:t1","provider_error:t1"])
+        self.assertTrue(all(f["waiting_on_user"]for f in found.values()))
+        self.assertEqual(found["provider_error:t1"]["session_id"],"s3")
+    def test_approvals_clear_by_card_id_and_installs_by_a_later_success(self):
+        n=self.N
+        events=[ev(n-700,"approval_opened","t1",detail={"approval_id":"a2"}),ev(n-650,"approval_decided","t1",detail={"approval_id":"a2"}),
+                ev(n-601,"approval_opened","t1",detail={"approval_id":"a1"}),
+                ev(n-50,"install_refused","t1",detail={"tree":"a"*64,"reason":"merge conflict"}),
+                ev(n-40,"install_refused","t2",detail={"tree":"b"*64,"reason":"queue busy"}),
+                ev(n-30,"install_done","t2",detail={"tree":"b"*64})]
+        found=self.detect(events=events,live=("t1","t2"))
+        self.assertEqual(sorted(found),["approval_waiting:t1","install_refused:t1"])
+        self.assertEqual((found["approval_waiting:t1"]["detail"]["approval_id"],found["approval_waiting:t1"]["since"]),("a1",n-601))
+        self.assertIn("merge conflict",found["install_refused:t1"]["summary"])
+    def test_a_timer_is_missed_after_two_periods_and_cleared_by_a_newer_beat(self):
+        n=self.N
+        beats=[ev(n-1801,"timer_heartbeat",detail={"timer":"docker-disk-guard","period_seconds":900}),
+               ev(n-1000,"timer_heartbeat",detail={"timer":"v3-artifact-prune"})]
+        found=self.detect(beats=beats)
+        self.assertEqual(sorted(found),["timer_missed:docker-disk-guard"])
+        self.assertEqual(found["timer_missed:docker-disk-guard"]["timer"],"docker-disk-guard")
+        beats.append(ev(n-100,"timer_heartbeat",detail={"timer":"docker-disk-guard","period_seconds":900}))
+        self.assertEqual(self.detect(beats=beats),{})
+
+class IncidentTests(unittest.TestCase):
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
+        self.now=[1000.0]
+        self.log=ownership.EventLog(Path(self.dir.name)/"events.sqlite",clock=lambda:self.now[0])
+    def test_incidents_open_update_close_and_reopen_with_a_repeat(self):
+        f={"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","session_name":"Chat","session_id":"s1","detail":{}}
+        opened=self.log.sync_incidents([f]);self.assertEqual(len(opened),1)
+        self.now[0]=1060;self.assertEqual(self.log.sync_incidents([{**f,"summary":"still"}]),[])
+        page=self.log.incidents()
+        self.assertEqual((len(page["incidents"]),page["incidents"][0]["summary"],page["incidents"][0]["waited_seconds"]),(1,"still",160))
+        self.now[0]=1100;self.log.sync_incidents([])
+        closed=self.log.incidents("closed")["incidents"][0]
+        self.assertEqual((closed["state"],closed["waited_seconds"]),("closed",200))
+        self.now[0]=2000;self.assertEqual(self.log.sync_incidents([f]),opened)
+        again=self.log.incident(opened[0]);self.assertEqual((again["state"],again["repeats"]),("open",1))
+        self.now[0]=2000+2*86400;self.log.sync_incidents([])
+        self.now[0]+=86401;fresh=self.log.sync_incidents([f])
+        self.assertNotEqual(fresh,opened)
+        self.assertEqual(self.log.incidents()["summary"]["repeats_by_rule"],{"wait_other":1})
+    def test_the_card_counts_waits_and_user_items_and_keeps_the_stewards_action(self):
+        self.log.sync_incidents([{"rule":"needs_input","key":"needs_input:t1","since":400.0,"summary":"asks","task":"t1","waiting_on_user":True,"detail":{}},
+                                 {"rule":"timer_missed","key":"timer_missed:x","since":900.0,"summary":"late","timer":"x","detail":{}}])
+        card=self.log.steward_card()
+        self.assertEqual(card["summary"],{"open":2,"longest_wait_seconds":600,"runs_active":0,"waiting_on_user":1})
+        self.assertEqual(([i["rule"]for i in card["open"]],card["recent_closed"],card["repeats"]),(["needs_input","timer_missed"],[],{}))
+        first=card["open"][0]["id"]
+        self.log.note_action(first,"note_owner: asked","steward-session",7)
+        self.assertEqual(self.log.incident(first)["steward_session_id"],"steward-session")
+        for bad in ({"state":"x"},{"limit":0},{"limit":101},{"offset":-1},{"since":"x"}):
+            with self.subTest(bad),self.assertRaises(ValueError):self.log.incidents(**bad)
+    def test_prune_drops_closed_incidents_past_retention(self):
+        self.log.sync_incidents([{"rule":"timer_missed","key":"timer_missed:x","since":900.0,"summary":"late","timer":"x","detail":{}}])
+        self.log.sync_incidents([])
+        self.now[0]=1000+31*86400;self.log.prune()
+        self.assertEqual(self.log.incidents("all")["incidents"],[])
+
+config=load("config")
+class StewardConfigTests(unittest.TestCase):
+    def setUp(self):
+        # The service accounts do not exist on a test runner; give each name its own stand-in account.
+        uids={}
+        def account(name):return types.SimpleNamespace(pw_name=name,pw_uid=uids.setdefault(name,2300+len(uids)),pw_gid=2300,pw_dir="/srv/build-home")
+        patcher=unittest.mock.patch.object(config.pwd,"getpwnam",side_effect=account);patcher.start();self.addCleanup(patcher.stop)
+    def test_steward_thresholds_default_merge_per_key_and_are_bounded(self):
+        self.assertEqual(config.validate(config.defaults())["scheduler"]["steward"],ownership.STEWARD_DEFAULTS)
+        tuned=config.validate({**config.defaults(),"scheduler":{"steward":{"wait_other_seconds":600}}})["scheduler"]["steward"]
+        self.assertEqual(tuned,{**ownership.STEWARD_DEFAULTS,"wait_other_seconds":600})
+        for bad in ({"wait_other_seconds":5},{"max_runs":True},{"made_up":1},[]):
+            with self.subTest(bad),self.assertRaises(ValueError):config.validate({**config.defaults(),"scheduler":{"steward":bad}})
+
+host=load("host")
+class StewardBrokerTests(unittest.TestCase):
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
+        self.now=[1000.0];self.board=[]
+        b=types.SimpleNamespace(events=ownership.EventLog(Path(self.dir.name)/"events.sqlite",clock=lambda:self.now[0]),
+            lock=threading.Lock(),_detect_lock=threading.Lock(),jobs={},active=None,active_ui=None,
+            work={"k"*64:{"task_id":"t1","key":"k"*64,"provenance":{"session_name":"Chat","session_id":"s1"}}},
+            administrator=host.Broker.administrator,event_owner=host.Broker.event_owner,STEWARD_ACTIONS=host.Broker.STEWARD_ACTIONS,
+            scheduler=types.SimpleNamespace(live=lambda key:True,board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
+        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action"):
+            setattr(b,name,getattr(host.Broker,name).__get__(b))
+        self.b=b
+    def test_detection_opens_an_incident_for_a_job_queued_while_idle_and_closes_it_when_it_ends(self):
+        self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"queued","phase":"queued","created_at":700.0}
+        opened=self.b.steward_detect(now=1000.0)
+        incident=self.b.events.incident(opened[0])
+        self.assertEqual((incident["rule"],incident["task"],incident["task_session"],incident["task_session_id"],incident["waited_seconds"]),
+                         ("queued_idle","t1","Chat","s1",300))
+        self.b.jobs["j1"]["status"]="completed";self.b.steward_detect(now=1060.0)
+        self.assertEqual(self.b.events.incident(opened[0])["state"],"closed")
+    def test_a_steward_action_needs_an_administrator_notes_the_owner_and_is_logged(self):
+        self.b.events.sync_incidents([{"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","detail":{}}])
+        admin={"administrator":True,"session_name":"Steward"}
+        with self.assertRaises(PermissionError):self.b.steward_action({},"w",{"incident_id":1,"action":"record","reason":"x"})
+        for bad in ({"incident_id":1,"action":"cancel","reason":"x"},{"incident_id":1,"action":"record","reason":" "},
+                    {"incident_id":"1","action":"record","reason":"x"},{"incident_id":9,"action":"record","reason":"x"},
+                    {"incident_id":1,"action":"record","reason":"x","extra":1},
+                    {"incident_id":1,"action":"note_owner","reason":"x","target_task_id":"nobody"}):
+            with self.subTest(bad),self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",bad)
+        self.assertEqual(self.board,[])
+        result=self.b.steward_action(admin,"steward-ws",{"incident_id":1,"action":"note_owner","reason":"Release the claim"})
+        self.assertEqual((result["recorded"],result["note_id"]),(True,"n1"))
+        self.assertEqual((self.board[0]["to_task"],self.board[0]["author"]),("t1","broker"))
+        self.assertIn("incident 1 (wait_other): Release the claim",self.board[0]["text"])
+        event=self.b.events.read(kind="steward_action")["events"][0]
+        self.assertEqual((event["id"],event["task"],event["session_id"],event["session_name"],event["detail"]["incident_id"]),
+                         (result["event_id"],"t1","steward-ws","Steward",1))
+        self.assertEqual(self.b.events.incident(1)["steward_action"],"note_owner: Release the claim")
 
 if __name__=="__main__":unittest.main()

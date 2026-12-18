@@ -69,5 +69,19 @@
     "sidekick": true,
     "server_cpus": 4,
     "server_memory_bytes": 10737418240
+  },
+  "steward": {
+    "wait_other_seconds": 300,
+    "queued_idle_seconds": 180,
+    "revoked_not_terminal_seconds": 0,
+    "needs_input_seconds": 300,
+    "approval_waiting_seconds": 600,
+    "install_refused_seconds": 0,
+    "timer_missed_periods": 2,
+    "timer_default_period_seconds": 86400,
+    "provider_error_seconds": 0,
+    "reopen_window_seconds": 86400,
+    "max_runs": 1,
+    "retry_seconds": 600
   }
 }

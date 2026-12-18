@@ -1791,6 +1791,45 @@ Reading: `broker_events` (administrators only; `since`, `kind`, `task_id`, `job_
 drained. Not logged yet: keepalive-type units other than the two cleanup timers, and the
 supply-chain scan timer.
 
+### Steward detector and incidents
+
+`Broker.steward_detect` checks the steward rules once a minute (after the spool ingest in
+`steward_tick`) and after each recorded app `steward_event`, never under the broker lock
+for longer than copying the open jobs and live tasks. The rules (`ownership.detect`) read
+queued, running and revoked jobs plus the last two days of events (seven for timer
+heartbeats). Thresholds are the scheduler JSON `steward` section
+(`scheduler-defaults.json`; an installation may override single keys, each bounded in
+`config.STEWARD_LIMITS`):
+
+| Rule | Fires when | Key (default) |
+| --- | --- | --- |
+| `wait_other` | a queued job has a `waiting_reason` (a queue hold), or a live task's `claim_waited` has no later grant or release | `wait_other_seconds` (300) |
+| `queued_idle` | a job is queued while nothing builds or runs | `queued_idle_seconds` (180) |
+| `revoked_not_terminal` | a revoked job is not finished | `revoked_not_terminal_seconds` (0) |
+| `needs_input` | a session with a live task ended its turn needing input and has done nothing since | `needs_input_seconds` (300) |
+| `approval_waiting` | an `approval_opened` has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` (600) |
+| `install_refused` | a tree's last install event is a refusal and its task is live | `install_refused_seconds` (0) |
+| `stage_stalled` | a running job has shown no progress for `STALL_SECONDS` (900, the monitor's rule) | none |
+| `timer_missed` | a timer's last heartbeat is older than the periods times its `period_seconds` (else `timer_default_period_seconds`, 86400) | `timer_missed_periods` (2) |
+| `provider_error` | a session with a live task stopped on a provider error and has done nothing since | `provider_error_seconds` (0) |
+
+Build-slot and compile-token waits are never flagged. Incidents live in the same
+`events.sqlite` (`incidents` table), keyed by rule plus task (or timer, or session for an
+approval without a task): a finding for an open key updates it, one for a key closed within
+`reopen_window_seconds` (86400) reopens it and counts a repeat, otherwise a new incident
+opens; an open incident with no finding closes. Closed incidents are deleted with the
+events after 30 days. `max_runs` and `retry_seconds` are read by steward runs (step 3, not
+built yet); until then `runs_active` is 0.
+
+Requests (administrators only, both work while drained): `broker_incidents` (`state`
+open, closed or all, `since`, `limit` 1-100, `offset`) returns `incidents` and a `summary`
+(`open`, `longest_wait_seconds`, `runs_active`, `waiting_on_user`, `repeats_by_rule`);
+`steward_action` (`incident_id`, `action` `note_owner` or `record`, `reason` 1-500,
+optional `target_task_id`) records what the steward did on the incident and logs a
+`steward_action` event; `note_owner` also posts a board note on the incident's task (or the
+target task). The Builds dashboard (`v3_build_dashboard`) carries the Steward card as
+`steward`: `summary`, `open`, `recent_closed` (last 24 hours) and `repeats` per rule.
+
 
 ### Task-partitioned review storage
 

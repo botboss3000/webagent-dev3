@@ -705,6 +705,13 @@ class EventLog:
             CREATE INDEX IF NOT EXISTS events_at ON events(at);
             CREATE INDEX IF NOT EXISTS events_kind ON events(kind,at);
             CREATE INDEX IF NOT EXISTS events_task ON events(task,at);
+            CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY,key TEXT NOT NULL,rule TEXT NOT NULL,task TEXT,
+              session_name TEXT,session_id TEXT,timer TEXT,state TEXT NOT NULL,since REAL NOT NULL,opened_at REAL NOT NULL,
+              updated_at REAL NOT NULL,closed_at REAL,repeats INTEGER NOT NULL DEFAULT 0,summary TEXT NOT NULL,
+              waiting_on_user INTEGER NOT NULL DEFAULT 0,detail TEXT NOT NULL,action TEXT,action_at REAL,
+              action_session_id TEXT,action_event INTEGER);
+            CREATE INDEX IF NOT EXISTS incidents_key ON incidents(key,state);
+            CREATE INDEX IF NOT EXISTS incidents_state ON incidents(state,updated_at);
             """)
     def connect(self):
         """One bounded-wait connection per call; callers on several threads never share one."""
@@ -714,8 +721,7 @@ class EventLog:
         """Append one event and return its id; an unknown kind or a storage failure records nothing and returns None."""
         try:
             if kind not in EVENT_KINDS:return None
-            text=json.dumps(detail if detail is not None else {},sort_keys=True,separators=(",",":"),default=str)
-            if len(text)>EVENT_DETAIL_BYTES:text=json.dumps({"truncated":True,"head":text[:EVENT_DETAIL_BYTES-200]})
+            text=detail_text(detail)
             names=[None if v is None else str(v)[:200]for v in (task,session_name,session_id,job)]
             when=at if isinstance(at,(int,float))and not isinstance(at,bool)else self.clock()
             with self.connect()as db:
@@ -745,7 +751,9 @@ class EventLog:
         if now-self.last_prune<every:return 0
         self.last_prune=now
         try:
-            with self.connect()as db:return db.execute("DELETE FROM events WHERE at<?",(now-self.retention,)).rowcount
+            with self.connect()as db:
+                db.execute("DELETE FROM incidents WHERE state='closed' AND closed_at<?",(now-self.retention,))
+                return db.execute("DELETE FROM events WHERE at<?",(now-self.retention,)).rowcount
         except sqlite3.Error:return 0
     def ingest(self,folder,resolve=None,limit=500):
         """Record, then delete, the event files root-run scripts left in folder; an unreadable or unknown file is dropped.
@@ -770,3 +778,196 @@ class EventLog:
             try:path.unlink()
             except OSError:pass
         return count
+    def recent(self,since,kinds=None,limit=50000):
+        """Events since a time, oldest first, as (at, kind, task, session_name, session_id, job, detail JSON text) tuples;
+        only the newest `limit` when there are more."""
+        sql="SELECT at,kind,task,session_name,session_id,job,detail FROM events WHERE at>=?";values=[since]
+        if kinds:
+            sql+=" AND kind IN (%s)"%",".join("?"*len(kinds));values+=list(kinds)
+        with self.connect()as db:rows=db.execute(sql+" ORDER BY id DESC LIMIT ?",[*values,limit]).fetchall()
+        return [tuple(row)for row in reversed(rows)]
+    def sync_incidents(self,found,now=None,reopen_window=86400):
+        """Match detector findings to incidents by key: an open incident of the key is updated, one closed within
+        reopen_window reopens and counts a repeat, otherwise a new one opens; open incidents with no finding close.
+        Returns the ids opened or reopened."""
+        now=self.clock()if now is None else now;started=[]
+        with self.connect()as db:
+            current={row["key"]:row for row in db.execute("SELECT * FROM incidents WHERE state='open'")}
+            for f in found:
+                values=(f.get("task"),f.get("session_name"),f.get("session_id"),f.get("timer"),str(f["summary"])[:500],
+                        int(bool(f.get("waiting_on_user"))),detail_text(f.get("detail")))
+                row=current.pop(f["key"],None)
+                if row is not None:
+                    db.execute("UPDATE incidents SET task=?,session_name=?,session_id=?,timer=?,summary=?,waiting_on_user=?,detail=?,"
+                               "updated_at=? WHERE id=?",(*values,now,row["id"]));continue
+                since=f.get("since")if isinstance(f.get("since"),(int,float))else now
+                last=db.execute("SELECT id FROM incidents WHERE key=? AND state='closed' AND closed_at>=? ORDER BY closed_at DESC LIMIT 1",
+                                (f["key"],now-reopen_window)).fetchone()
+                if last is not None:
+                    db.execute("UPDATE incidents SET state='open',closed_at=NULL,repeats=repeats+1,since=?,task=?,session_name=?,"
+                               "session_id=?,timer=?,summary=?,waiting_on_user=?,detail=?,updated_at=?,action=NULL,action_at=NULL,"
+                               "action_session_id=NULL,action_event=NULL WHERE id=?",(since,*values,now,last["id"]))
+                    started.append(last["id"])
+                else:
+                    started.append(db.execute("INSERT INTO incidents(key,rule,task,session_name,session_id,timer,summary,waiting_on_user,"
+                        "detail,state,since,opened_at,updated_at)VALUES(?,?,?,?,?,?,?,?,?,'open',?,?,?)",(f["key"],f["rule"],*values,since,now,now)).lastrowid)
+            for row in current.values():
+                db.execute("UPDATE incidents SET state='closed',closed_at=?,updated_at=? WHERE id=?",(now,now,row["id"]))
+        return started
+    def incident(self,incident_id):
+        """One incident's view, or None."""
+        with self.connect()as db:row=db.execute("SELECT * FROM incidents WHERE id=?",(incident_id,)).fetchone()
+        return None if row is None else incident_view(row,self.clock())
+    def note_action(self,incident_id,text,session_id,event_id):
+        """Record on an incident what the steward last did, from which session and under which event."""
+        try:
+            with self.connect()as db:
+                db.execute("UPDATE incidents SET action=?,action_at=?,action_session_id=?,action_event=? WHERE id=?",
+                           (str(text)[:500],self.clock(),session_id,event_id,incident_id))
+        except sqlite3.Error:pass
+    def incidents(self,state="open",since=None,limit=50,offset=0):
+        """A page of incidents (open ones longest-waiting first, others newest first) and the Steward card's counts."""
+        if state not in {"open","closed","all"}:raise ValueError("state is open, closed or all")
+        if not isinstance(limit,int)or isinstance(limit,bool)or not 1<=limit<=100:raise ValueError("limit is 1 to 100")
+        if not isinstance(offset,int)or isinstance(offset,bool)or offset<0:raise ValueError("offset is 0 or more")
+        if since is not None and(not isinstance(since,(int,float))or isinstance(since,bool)):raise ValueError("since is a Unix time in seconds")
+        now=self.clock();where=[];values=[]
+        if state!="all":where.append("state=?");values.append(state)
+        if since is not None:where.append("updated_at>=?");values.append(float(since))
+        order="since ASC,id"if state=="open"else"updated_at DESC,id DESC"
+        with self.connect()as db:
+            rows=db.execute("SELECT * FROM incidents"+(" WHERE "+" AND ".join(where)if where else"")+" ORDER BY "+order+" LIMIT ? OFFSET ?",
+                            [*values,limit+1,offset]).fetchall()
+            waiting=db.execute("SELECT since,waiting_on_user FROM incidents WHERE state='open'").fetchall()
+            repeats={r[0]:r[1]for r in db.execute("SELECT rule,SUM(repeats)FROM incidents GROUP BY rule HAVING SUM(repeats)>0")}
+        more=len(rows)>limit
+        # Steward runs start with step 3 (docs/broker-steward.md); until then none can be active.
+        summary={"open":len(waiting),"longest_wait_seconds":round(max([now-r[0]for r in waiting],default=0)),"runs_active":0,
+                 "waiting_on_user":sum(1 for r in waiting if r[1]),"repeats_by_rule":repeats}
+        return {"incidents":[incident_view(r,now)for r in rows[:limit]],"next_offset":offset+limit if more else None,
+                "has_more":more,"summary":summary}
+    def steward_card(self,shown=50):
+        """The Builds page Steward card: counts, open incidents, incidents closed in the last 24 hours, repeats per rule."""
+        opened=self.incidents("open",limit=100);closed=self.incidents("closed",since=self.clock()-86400,limit=100)
+        counts=opened["summary"]
+        return {"summary":{k:counts[k]for k in ("open","longest_wait_seconds","runs_active","waiting_on_user")},
+                "open":opened["incidents"][:shown],"recent_closed":closed["incidents"][:shown],"repeats":counts["repeats_by_rule"]}
+
+def detail_text(value):
+    """An event or incident detail as compact JSON, replaced by a truncation marker past EVENT_DETAIL_BYTES."""
+    text=json.dumps(value if value is not None else {},sort_keys=True,separators=(",",":"),default=str)
+    return text if len(text)<=EVENT_DETAIL_BYTES else json.dumps({"truncated":True,"head":text[:EVENT_DETAIL_BYTES-200]})
+
+def load_detail(text):
+    """A stored detail as a dict; anything unreadable is empty."""
+    try:value=json.loads(text)
+    except (TypeError,ValueError):return {}
+    return value if isinstance(value,dict)else {}
+
+# Broker steward detector (docs/broker-steward.md "Detector"). Thresholds: build-service/scheduler-defaults.json -> steward;
+# these are the same defaults, used for any key the installed configuration leaves out.
+STEWARD_DEFAULTS={"wait_other_seconds":300,"queued_idle_seconds":180,"revoked_not_terminal_seconds":0,"needs_input_seconds":300,
+    "approval_waiting_seconds":600,"install_refused_seconds":0,"timer_missed_periods":2,"timer_default_period_seconds":86400,
+    "provider_error_seconds":0,"reopen_window_seconds":86400,"max_runs":1,"retry_seconds":600}
+# How far back the detector reads events; a wait older than this drops out of view.
+STEWARD_SCAN_SECONDS=2*86400
+RULE_TITLES={"wait_other":"Waiting on something other than the build slot","queued_idle":"Queued while the broker is idle",
+    "revoked_not_terminal":"Revoked job not finished","needs_input":"Session waiting for an answer",
+    "approval_waiting":"Approval card waiting","install_refused":"Broker install refused","stage_stalled":"Stage stalled",
+    "timer_missed":"Timer heartbeat missed","provider_error":"Run stopped on a provider error"}
+# Detail fields that name one approval card, tried in order; without one, a decision clears all of that session's cards.
+APPROVAL_IDS=("approval_id","card_id","request_id","action_id","call_id","id")
+# Events that show a session acted again, ending its wait for an answer or its provider-error stop.
+SESSION_ACTIVITY={"job_created","claim_requested","approval_opened","approval_decided","turn_needs_input","provider_error_stop"}
+DETAIL_KINDS={"claim_waited","approval_opened","approval_decided","turn_needs_input","provider_error_stop",
+    "install_requested","install_refused","install_merged","install_done"}
+
+def incident_view(row,now):
+    """An incident row as the broker_incidents and Builds card shape; waited_seconds runs to now while it is open."""
+    end=row["closed_at"]or now
+    return {"id":row["id"],"key":row["key"],"rule":row["rule"],"title":RULE_TITLES.get(row["rule"],row["rule"]),"task":row["task"],
+            "task_session":row["session_name"],"task_session_id":row["session_id"],"timer":row["timer"],"state":row["state"],
+            "since":row["since"],"opened_at":row["opened_at"],"updated_at":row["updated_at"],"closed_at":row["closed_at"],
+            "waited_seconds":round(max(0,end-row["since"])),"repeats":row["repeats"],"summary":row["summary"],"cause":row["summary"],
+            "waiting_on_user":bool(row["waiting_on_user"]),"detail":load_detail(row["detail"]),"steward_action":row["action"],
+            "steward_action_at":row["action_at"],"steward_session_id":row["action_session_id"],"fix_task":None,"fix_commit":None}
+
+# Checks the steward's nine rules against open jobs and recent events and returns what is blocked now.
+def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900):
+    """Findings: dicts of rule, key (rule plus task, session or timer), since, summary, owner names, detail and
+    waiting_on_user. jobs are the broker's queued, running or revoked jobs; events and heartbeats are EventLog.recent
+    rows; live_tasks the labels of open tasks; busy whether any build or check runs."""
+    p={**STEWARD_DEFAULTS,**(policy or {})};found={}
+    def add(rule,ident,since,summary,threshold,task=None,session_name=None,session_id=None,timer=None,detail=None,user=False):
+        if now-since<threshold:return
+        key=rule+":"+str(ident)
+        if key in found:
+            entry=found[key];entry["since"]=min(entry["since"],since)
+            more=entry["detail"].setdefault("more",[])
+            if len(more)<10:more.append(summary[:300])
+            return
+        found[key]={"rule":rule,"key":key,"since":since,"summary":summary[:500],"task":task,"session_name":session_name,
+                    "session_id":session_id,"timer":timer,"detail":dict(detail or {}),"waiting_on_user":user}
+    for job in jobs:
+        who={"task":job.get("task"),"session_name":job.get("session_name"),"session_id":job.get("session_id")}
+        ident=job.get("task")or job["job_id"];status=job.get("status")
+        base={"job":job["job_id"],"status":status,"phase":job.get("phase")}
+        if job.get("revoked")and status not in TERMINAL_JOB:
+            add("revoked_not_terminal",ident,job.get("revoked_at")or now,"Job %s was revoked (%s) but is still %s"%(
+                job["job_id"],job.get("revoke_reason")or"no reason given",status),p["revoked_not_terminal_seconds"],
+                detail={**base,"reason":job.get("revoke_reason")},**who)
+        elif status=="queued"and job.get("waiting_reason"):
+            add("wait_other",ident,job.get("queued_since")or now,"Job %s waits: %s"%(job["job_id"],str(job["waiting_reason"])[:300]),
+                p["wait_other_seconds"],detail={**base,"waiting_reason":job["waiting_reason"]},**who)
+        elif status=="queued"and not busy:
+            add("queued_idle",ident,job.get("queued_since")or now,"Job %s is queued while the broker runs nothing"%job["job_id"],
+                p["queued_idle_seconds"],detail=base,**who)
+        elif status=="running"and(job.get("idle_seconds")or 0)>stall_seconds:
+            add("stage_stalled",ident,now-job["idle_seconds"],"Job %s shows no progress in %s for %d minutes"%(
+                job["job_id"],job.get("phase"),job["idle_seconds"]//60),0,detail=base,**who)
+    claims={};needs={};errors={};approvals={};installs={}
+    for at,kind,task,name,sid,_job,text in events:
+        detail=load_detail(text)if kind in DETAIL_KINDS else {}
+        if kind=="claim_waited"and task:claims.setdefault(task,(at,name,sid,detail))
+        elif kind in {"claim_granted","claim_released"}and task:claims.pop(task,None)
+        if sid and kind in SESSION_ACTIVITY:
+            if kind!="turn_needs_input":needs.pop(sid,None)
+            else:needs.setdefault(sid,(at,task,name,detail))
+            if kind!="provider_error_stop":errors.pop(sid,None)
+            else:errors.setdefault(sid,(at,task,name,detail))
+        if kind in {"approval_opened","approval_decided"}and sid:
+            ident=next((str(detail[k])for k in APPROVAL_IDS if detail.get(k)is not None),None)
+            if kind=="approval_opened":approvals.setdefault((sid,ident),(at,task,name,detail))
+            else:
+                for key in [k for k in approvals if k[0]==sid and(ident is None or k[1]in(ident,None))]:approvals.pop(key)
+        if kind.startswith("install_")and isinstance(detail.get("tree"),str):installs[detail["tree"]]=(kind,at,task,name,sid,detail)
+    for task,(at,name,sid,detail) in claims.items():
+        if task not in live_tasks:continue
+        holders=", ".join("%s (session %s)"%(h.get("task_id"),h.get("session")or"unknown")
+                          for h in(detail.get("holders")or[])[:5]if isinstance(h,dict))or"unnamed holders"
+        add("wait_other",task,at,"Task %s waits for claims held by %s"%(task,holders),p["wait_other_seconds"],
+            task=task,session_name=name,session_id=sid,detail={"claim":detail})
+    for rule,pending,seconds,text in (("needs_input",needs,p["needs_input_seconds"],"ended its turn waiting for an answer"),
+                                      ("provider_error",errors,p["provider_error_seconds"],"stopped on a provider error")):
+        for sid,(at,task,name,detail) in pending.items():
+            if not task or task not in live_tasks:continue
+            add(rule,task,at,"Session %s (task %s) %s"%(name or sid,task,text),seconds,task=task,session_name=name,
+                session_id=sid,detail=detail,user=True)
+    for (sid,_ident),(at,task,name,detail) in approvals.items():
+        add("approval_waiting",task or"session:"+sid,at,"An approval card waits in session %s%s"%(name or sid," (task %s)"%task if task else""),
+            p["approval_waiting_seconds"],task=task,session_name=name,session_id=sid,detail=detail,user=True)
+    for tree,(kind,at,task,name,sid,detail) in installs.items():
+        if kind!="install_refused"or(task and task not in live_tasks):continue
+        add("install_refused",task or tree[:16],at,"Broker install of %s was refused: %s"%(task or tree[:12],str(detail.get("reason")or"no reason given")[:300]),
+            p["install_refused_seconds"],task=task,session_name=name,session_id=sid,detail=detail)
+    beats={}
+    for at,kind,_task,_name,_sid,_job,text in heartbeats:
+        detail=load_detail(text)
+        if kind=="timer_heartbeat"and isinstance(detail.get("timer"),str):beats[detail["timer"]]=(at,detail)
+    for timer,(at,detail) in beats.items():
+        period=detail.get("period_seconds")
+        if type(period)is not int or period<=0:period=p["timer_default_period_seconds"]
+        if now-at>p["timer_missed_periods"]*period:
+            add("timer_missed",timer,at+period,"Timer %s last reported %d minutes ago; it runs every %d minutes"%(timer,(now-at)//60,period//60),
+                0,timer=timer,detail={"last_at":at,"period_seconds":period})
+    return list(found.values())

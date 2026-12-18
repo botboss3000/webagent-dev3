@@ -84,6 +84,11 @@ def resource_policy(policy):
 def resource_policy_digest(policy):
  import hashlib
  return hashlib.sha256(json.dumps(resource_policy(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+# Allowed range of each broker steward detector threshold. Config: build-service/scheduler-defaults.json -> steward.
+STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400),"revoked_not_terminal_seconds":(0,86400),
+ "needs_input_seconds":(60,86400),"approval_waiting_seconds":(60,86400),"install_refused_seconds":(0,86400),
+ "timer_missed_periods":(1,10),"timer_default_period_seconds":(60,7*86400),"provider_error_seconds":(0,86400),
+ "reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
 def scheduler_defaults():
  """Load reviewed source defaults; protected installation overrides remain the operator authority."""
  path=Path(__file__).with_name("scheduler-defaults.json")
@@ -101,7 +106,7 @@ def validate(value):
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -183,6 +188,14 @@ def validate(value):
      or type(release.get("server_cpus",4))is not int or not 1<=release.get("server_cpus",4)<=64
      or type(release.get("server_memory_bytes",10*1024**3))is not int or not 2*1024**3<=release.get("server_memory_bytes",10*1024**3)<=256*1024**3):
   raise ValueError("Invalid production release policy")
+ # Broker steward detector thresholds (docs/broker-steward.md "Detector"); an installation may override single keys.
+ steward=policy.get("steward",{})
+ if not isinstance(steward,dict):raise ValueError("Invalid steward policy")
+ steward={**scheduler_defaults().get("steward",{}),**steward}
+ if set(steward)-set(STEWARD_LIMITS):raise ValueError("Invalid steward policy: unknown key")
+ for key,(low,high) in STEWARD_LIMITS.items():
+  if key in steward and(type(steward[key])is not int or not low<=steward[key]<=high):raise ValueError("Invalid steward policy: "+key)
+ policy["steward"]=steward
  v["scheduler"]=policy
  # Legacy installations retain their prior budget until an explicit operator reconfiguration.
  v.setdefault("api_pids_limit",256)
