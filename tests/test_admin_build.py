@@ -699,9 +699,15 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("completed", terminal["status"])
         dashboard = {"user_id": "admin", "administrator": True, "session_id": "00000000-0000-0000-0000-000000000000",
                      "lease_until": time.time() + 30, "access_fingerprint": "a" * 64}
+        # The owning task's provenance names the session on each dashboard job.
+        self.broker.work["owner-task"] = {"task_id": "owner-task", "job_id": job_id, "status": "open",
+                                          "provenance": {"origin": "webagent", "session_name": "Owner chat", "session_id": "sid-owner"}}
         view = self.call("v3_build_dashboard", trusted=dashboard,
                          workspace=dashboard["session_id"])
+        self.broker.work.pop("owner-task")
         self.assertEqual(job_id, view["jobs"][0]["job_id"])
+        self.assertEqual("Owner chat", view["jobs"][0]["session_name"])
+        self.assertEqual("sid-owner", view["jobs"][0]["session_id"])
         self.assertEqual("passed", view["jobs"][0]["rust_tests"]["status"])
         self.broker.jobs[job_id].pop("rust_tests")
         legacy = self.call("v3_build_dashboard", trusted=dashboard,

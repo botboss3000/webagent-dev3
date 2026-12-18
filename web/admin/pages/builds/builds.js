@@ -907,8 +907,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     meta.className = 'tp-meta';
     meta.textContent = (group.task_id || main.job_id) + ' · ' + ownerText;
     titles.append(name, meta);
-    const sessionName = origin.session || '';
-    const sessionId = origin.sessionId || '';
+    const sessionName = main.session_name || origin.session || '';
+    const sessionId = main.session_id || origin.sessionId || '';
     if (sessionName || sessionId) {
       const sessionLine = document.createElement('span');
       sessionLine.className = 'tp-meta tp-session';

@@ -9717,6 +9717,10 @@ class Broker:
                         summary = "Shared build · " + (summary or job["job_id"])
                     view["summary"] = summary
                     view["origin"] = scheduler_module.operator_origin(job["user_id"], summary)
+                    # The owning session's name and ID from the task's provenance, for the card's session link.
+                    owner_item = tasks.get(job["job_id"]) or self.work.get(job.get("ownership_id")) or {}
+                    view["session_name"] = task_session(owner_item)
+                    view["session_id"] = (owner_item.get("provenance") or {}).get("session_id")
                     view["started_at"] = job.get("started_at")
                     view["finished_at"] = job.get("finished_at")
                     view["phase_history"] = job.get("phase_history", [])[-32:]

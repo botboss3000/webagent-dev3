@@ -43,7 +43,7 @@ const server=http.createServer(async(req,res)=>{
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[{job_id:'job-skip-1',task_id:'task-skip',operation:'deploy',status:'completed',phase:'finished',created_at:1,started_at:1,finished_at:2,
-  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs']}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
+  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs'],session_name:'Owner chat',session_id:'sess-owner-1'}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
@@ -187,6 +187,10 @@ try{
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-card.task-panel'));
    // A stage with no auditor leaves no mark on the task card, even from an older job that carries one.
    assert.equal(await page.locator('#tab-builds .tp-audit-skipped').count(),0);
+   // The card names its owning session from the job's session fields and links to it.
+   const sessionLink=await page.evaluate(()=>{const a=document.querySelector('#tab-builds .build-card.task-panel .tp-session-link');
+    return a?{text:a.textContent,href:a.getAttribute('href')}:null;});
+   assert.deepEqual(sessionLink,{text:'Owner chat',href:'/app?session_id=sess-owner-1'});
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // Choosing an agent without the matching ability warns beside that choice.
