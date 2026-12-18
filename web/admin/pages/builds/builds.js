@@ -3,6 +3,7 @@ import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
+import {stewardCard} from './steward.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
@@ -323,6 +324,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers);
   const hold = queueHoldBanner(() => { void load(); });
   const parked = parkedPanel(() => { void load(); });
+  const steward = stewardCard();
   // Auditors: the four auditor assignments live in config/system/build-audit.json.
   const auditorRoles = [
     ['prebuild', 'Pre-build auditor', 'Audits the request and intent before the build runs.', 'prebuild_audit'],
@@ -476,7 +478,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     setAuditorWarning('second', lines);
   }
-  panel.append(toolbar, hold.root, parked.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
+  panel.append(toolbar, hold.root, parked.root, steward.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
 
   // Draws the scheduler mode, free memory, reserve, pressure and disk use as small tiles at the top.
   function renderResources() {
@@ -1004,6 +1006,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     scheduler.update(snapshot);
     hold.update(snapshot);
     parked.update(snapshot);
+    steward.update(snapshot);
     renderResources();
     // Keep the disclosure node intact so polling never resets its open state.
     leftoverList.replaceChildren();

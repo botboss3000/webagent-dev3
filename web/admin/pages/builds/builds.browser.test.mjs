@@ -30,12 +30,18 @@ const models={
 };
 let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
 let digest='digest-1';
+// The Steward card's data: one open incident, one waiting on the user, one closed, and repeats.
+const steward={summary:{open:2,longest_wait_seconds:3900,runs_active:1,waiting_on_user:1},
+ open:[{id:'i-a',rule:'stage_stalled',title:'Compile stage silent for 40 min with a long title that must wrap on a phone',task:'very-long-task-label-for-wrapping-checks',task_session:'Build chat',waited_seconds:3900,waiting_on_user:false,steward_action:'Nudged the owner',steward_session_id:'st-1'},
+  {id:'i-b',rule:'approval_waiting',title:'Approval card open',task:'task-b',task_session:'Other chat',waited_seconds:120,waiting_on_user:true,steward_action:null,steward_session_id:null}],
+ recent_closed:[{id:'i-c',rule:'queued_idle',title:'Idle queue',task:'task-c',waited_seconds:600,cause:'stale claim',fix_task:'fix-claims',fix_commit:'abcdef0123456789'}],
+ repeats:{queued_idle:3,stage_stalled:1}};
 const puts=[];
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
- if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null});return;}
+ if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
@@ -98,7 +104,8 @@ const auditStyle=page=>page.evaluate(()=>{
  const rows=[...document.querySelectorAll('#tab-builds .build-auditors .cfr-row')];
  const selects=[...document.querySelectorAll('#tab-builds .build-auditors select')];
  const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary');
- const box=element=>{const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+ // Each control is scrolled into view first, so cards above it (the Steward card) never push it off screen.
+ const box=element=>{element.scrollIntoView({block:'center'});const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
   hit:(()=>{const x=r.left+r.width/2,y=r.top+r.height/2;const found=document.elementFromPoint(x,y);return found===element||element.contains(found);})()};};
  const warning=[...document.querySelectorAll('#tab-builds .build-auditor-warning')].find(w=>!w.hidden);
  const offenders=[...document.querySelectorAll('#tab-builds *')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+0.5||r.left<-0.5);})
@@ -151,6 +158,21 @@ try{
    assert.ok(style.warning.color&&style.warning.color!=='rgba(0, 0, 0, 0)'&&style.warning.color!=='transparent','the warning has a painted colour');
    assert.equal(style.warning.left>=-0.5&&style.warning.right<=style.innerWidth+0.5,true,'the warning wraps inside the viewport');
    assert.ok(style.fg,'the design tokens are loaded');
+   // The Steward card shows near the top: waiting-on-user first, a chat link, the closed fix and repeats.
+   const card=await page.evaluate(()=>{const c=document.querySelector('#tab-builds .build-steward');const r=c.getBoundingClientRect();
+    const rows=[...c.querySelectorAll('tbody tr')];const td=rows[0]?.querySelector('td');
+    return {hidden:c.hidden,text:c.innerText,first:rows[0]?.dataset.incident,firstWaiting:rows[0]?.classList.contains('is-waiting-user'),
+     href:c.querySelector('a')?.getAttribute('href'),left:r.left,right:r.right,display:td?getComputedStyle(td).display:''};});
+   assert.equal(card.hidden,false);
+   assert.equal(card.first,'i-b');
+   assert.equal(card.firstWaiting,true);
+   assert.equal(card.href,'/app?session=st-1');
+   assert.match(card.text,/2 open · longest wait 1h 5m · 1 steward run active/);
+   assert.match(card.text,/stale claim/);
+   assert.match(card.text,/abcdef01/);
+   assert.match(card.text,/Queued but idle ×3/);
+   assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5,true,'the steward card stays inside the viewport');
+   assert.equal(card.display,mobile?'block':'table-cell','phone stacks rows; desktop keeps a table');
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // Choosing an agent without the matching ability warns beside that choice.

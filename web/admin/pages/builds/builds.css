@@ -404,6 +404,32 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .build-parked button:disabled{opacity:.6;cursor:default}
 #tab-builds .build-parked p{margin:4px 0;color:var(--fg-2)}
 #tab-builds .build-parked p:empty{display:none}
+/* The Steward card: broker steward incidents as tables on desktop, stacked rows on a phone. */
+#tab-builds .build-steward{margin:12px 0;padding:14px 16px;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev)}
+#tab-builds .build-steward h3{margin:0 0 6px;font-size:1rem;color:var(--fg-1)}
+#tab-builds .build-steward p{margin:4px 0;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .build-steward-table{width:100%;border-collapse:collapse;margin:10px 0 0;font-size:.9rem}
+#tab-builds .build-steward-table caption{text-align:left;font-weight:600;color:var(--fg-1);padding:0 0 4px}
+#tab-builds .build-steward-table th{text-align:left;font-weight:500;color:var(--fg-3);padding:4px 8px;border-bottom:var(--border-width) solid var(--border-soft)}
+#tab-builds .build-steward-table td{vertical-align:top;padding:6px 8px;color:var(--fg-2);border-top:var(--border-width) solid var(--border-soft);overflow-wrap:anywhere}
+#tab-builds .build-steward-table strong{color:var(--fg-1)}
+#tab-builds .build-steward-sub{display:block;color:var(--fg-3);font-size:.85em}
+#tab-builds .build-steward-flag{display:inline-block;margin-top:2px;padding:0 6px;border:var(--border-width) solid var(--warning);border-radius:var(--r-md);color:var(--warning);font-size:.8em}
+#tab-builds .build-steward-table tr.is-waiting-user td{background:color-mix(in srgb,var(--warning) 10%,transparent)}
+#tab-builds .build-steward-table tr.is-waiting-user td:first-child{box-shadow:inset 3px 0 0 var(--warning)}
+#tab-builds .build-steward a{color:var(--accent)}
+#tab-builds .build-steward a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .build-steward-repeats{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;padding:0}
+#tab-builds .build-steward-repeats li{padding:2px 8px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);color:var(--fg-2);font-size:.85rem}
+#tab-builds .build-steward-repeats li.is-recurring{border-color:var(--warning);color:var(--fg-1)}
+@media (max-width:640px){
+ #tab-builds .build-steward-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ #tab-builds .build-steward-table,#tab-builds .build-steward-table tbody,#tab-builds .build-steward-table tr,#tab-builds .build-steward-table td{display:block;width:100%}
+ #tab-builds .build-steward-table caption{display:block}
+ #tab-builds .build-steward-table tr{padding:6px 0;border-top:var(--border-width) solid var(--border-soft)}
+ #tab-builds .build-steward-table td{border-top:0;padding:2px 8px}
+ #tab-builds .build-steward-table td::before{content:attr(data-label);display:block;color:var(--fg-3);font-size:.8em}
+}
 #tab-builds .build-auditors{max-width:750px;margin:18px auto 0}
 #tab-builds .build-auditors-title{margin:0 0 8px;font-size:.95rem}
 #tab-builds .build-auditors .ac-list{width:100%}
