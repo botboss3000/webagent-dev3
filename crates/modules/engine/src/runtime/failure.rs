@@ -182,6 +182,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         state.retries = 0;
         run["attempt"] = json!(0);
         run["usage_resets"] = json!(usage_resets + 1);
+        // The resumed call compacts first when over the trigger (run.rs), so the fresh
+        // bridge session starts from the folded context.
+        run["usage_resume"] = json!(true);
         action = NextAction::Retry;
     }
     let wait = if let (true, Some(wait)) = (usage_reset, usage_wait) {
@@ -639,6 +642,7 @@ pub fn role_model_failure(
         "auto_resumes",
         "offline_resumes",
         "usage_resets",
+        "usage_resume",
         "retry_rows",
         "_activity_items",
     ] {
@@ -1032,6 +1036,7 @@ mod tests {
         model_failure(&mut run, &error).unwrap();
         assert_eq!(run["status"], "queued");
         assert_eq!(run["usage_resets"], 1);
+        assert_eq!(run["usage_resume"], true);
         let item = &run["_activity_items"][0]["item"];
         assert_eq!(item["usage_reset"], true);
         assert_eq!(item["auto_resume"], true);

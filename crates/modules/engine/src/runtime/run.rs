@@ -5407,6 +5407,22 @@ impl<
                     }
                     continue;
                 }
+                // USAGE-LIMIT RESUME: the first call after a usage-limit wait holds for a
+                // summary the trigger started, so the fresh bridge session starts from the
+                // folded context instead of restarting again when the fold lands.
+                if run["usage_resume"] == true {
+                    run["usage_resume"] = Value::Null;
+                    if let Some(mut finished) = background_compaction::running(&sid) {
+                        run["phase"] = json!("compacting");
+                        app.save(&mut run).await?;
+                        drop(_guard);
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Ok(()),
+                            _ = finished.wait_for(|done| *done) => {}
+                        }
+                        continue;
+                    }
+                }
                 // COMPACTION-ONLY RUN: `/compact` on an idle chat makes
                 // no model call. It waits for its summary, applies it on the next pass and
                 // ends with a short reply. Messages sent meanwhile wait for it unless the
@@ -5566,7 +5582,10 @@ impl<
                 )
                 .with_history(
                     lineage["cache_key"].as_str(),
-                    json!({"revision":lineage["history_revision"].as_u64().unwrap_or(0),
+                    // Each usage-limit wait raises the revision for good, so the bridge starts
+                    // one fresh harness session for the resumed call and keeps it after.
+                    json!({"revision":lineage["history_revision"].as_u64().unwrap_or(0)
+                            + lineage["usage_resumes"].as_u64().unwrap_or(0),
                         "fork_of":lineage["forked_from"]["session_id"],
                         "fold":lineage["compaction_segments"].as_array()
                             .and_then(|entries| entries.last())

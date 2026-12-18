@@ -55,6 +55,32 @@ pub struct RunLease {
 
 const UNCERTAIN_NOTE: &str = "May have partly run; check before retrying";
 
+/// Which usage-limit wait of which run a save records (`run:wait`), or none before any wait.
+fn usage_resume_mark(run: &Value) -> Option<String> {
+    let waits = run["usage_resets"].as_u64().filter(|waits| *waits > 0)?;
+    Some(format!("{}:{waits}", run["id"].as_str()?))
+}
+
+#[cfg(test)]
+mod usage_resume_tests {
+    use serde_json::json;
+
+    /// Each wait of a run gets its own mark, so it counts once however often the run is saved.
+    #[test]
+    fn each_usage_wait_of_a_run_has_one_mark() {
+        assert_eq!(super::usage_resume_mark(&json!({"id":"r"})), None);
+        assert_eq!(super::usage_resume_mark(&json!({"id":"r","usage_resets":0})), None);
+        assert_eq!(
+            super::usage_resume_mark(&json!({"id":"r","usage_resets":1})).as_deref(),
+            Some("r:1")
+        );
+        assert_eq!(
+            super::usage_resume_mark(&json!({"id":"r","usage_resets":2})).as_deref(),
+            Some("r:2")
+        );
+    }
+}
+
 /// The session flag a settled run leaves: the closing status after a normal finish,
 /// `error` or `stopped` otherwise. Live and approval states return `None`; the session
 /// lists read those from the run itself.
@@ -231,6 +257,7 @@ impl<
             .bind(index_status(run)).bind(run["updated_at"].as_i64().unwrap_or(0)).execute(&mut **tx)).await?;
             crate::send_future(self.sync_run_notice(tx, run, notice_possible)).await?;
             crate::send_future(self.sync_session_flag(tx, run)).await?;
+            crate::send_future(self.sync_usage_resume(tx, run)).await?;
             // Session totals advance in the same transaction as the run. Re-saving
             // a run contributes only its delta, so retries and recovery cannot double-count.
             let new_usage = crate::send_future(self.usage.stage_run_usage_in(tx, run)).await?;
@@ -371,6 +398,42 @@ impl<
                 sqlx::query("UPDATE docs SET value=? WHERE key=?")
                     .bind(self.records.encode_user_record(&session)?)
                     .bind(&key)
+                    .execute(&mut **tx),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+
+    /// Count a usage-limit wait on the session once, so the bridge history revision it raises
+    /// makes the resumed call, and every later one, use one fresh harness session.
+    fn sync_usage_resume<'s, 'tx>(
+        &'s self,
+        tx: &'s mut sqlx::Transaction<'tx, sqlx::Sqlite>,
+        run: &'s Value,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 's + use<'s, 'tx, R, H, Q, N, U>
+    where
+        'tx: 's,
+    {
+        async move {
+            let Some(mark) = usage_resume_mark(run) else {
+                return Ok(());
+            };
+            let sid = run["session_id"].as_str().unwrap_or("");
+            let Some(mut session) =
+                crate::send_future(self.records.session_record_in(&mut **tx, sid)).await?
+            else {
+                return Ok(());
+            };
+            if session["usage_resume_mark"] == mark {
+                return Ok(());
+            }
+            session["usage_resumes"] = json!(session["usage_resumes"].as_u64().unwrap_or(0) + 1);
+            session["usage_resume_mark"] = json!(mark);
+            crate::send_future(
+                sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                    .bind(self.records.encode_user_record(&session)?)
+                    .bind(format!("session:{sid}"))
                     .execute(&mut **tx),
             )
             .await?;
