@@ -3,9 +3,9 @@
   "docs": "agent-c134b1e904b6c6be901d3a49edff2097",
   "enabled": {
     "docs": true,
-    "postbuild": true,
-    "prebuild": true,
-    "second": true
+    "postbuild": false,
+    "prebuild": false,
+    "second": false
   },
   "postbuild": "agent-d0bb402f0a541baf385b618a4689840f",
   "prebuild": "agent-b45439f9ccad494a2f5a6f40249cc524",
