@@ -1056,6 +1056,14 @@ status `parked` and phase `parked_for_audit`, keeps its built images and its tas
 the slot serves other queued work. Merged batches and hot UI releases cannot park; they poll the
 gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) for at most `park_after_minutes`.
 
+The audit store (`audit.sqlite`) holds one SQLite connection that every broker thread shares,
+so `Broker.audit` returns it wrapped in `LockedAudit`: each store call runs under one lock
+(`_audit_lock`). The gate's poll runs on a job thread outside the broker lock, and before the
+wrapper it could meet a request thread on the same connection. That race is the likely cause
+of a release failing with "bad parameter or other API misuse" at admission, or with "unknown
+audit" after a hot or host-only release had installed its prepared assets, which left the
+release uncertain and holding the queue.
+
 `_resume_parked` runs from `_start_next` and from a timer thread (`_parked_watch`, every
 `PARK_WATCH_SECONDS`, started by `_watch_parked` only while a release is parked). Once the gate
 is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"`: before other
@@ -1273,7 +1281,9 @@ can now do that itself as an administrator: `build_work action=reconcile` with
 `{job_id, reconcile: "adopt", reason}` verifies the release already serving and promotes
 its exact checked source (or accepts it as the queue base while the checkout still
 conflicts), and `{job_id, reconcile: "mark_not_installed", reason}` closes a hot UI
-release whose assets never went live. Both are bounded to a release whose effects
+release whose assets never went live, or a host-only broker release (`host_service_deploy`)
+whose assets are not the active snapshot when the running broker started before the job was
+created (`broker_started_at`, so no broker install took effect after it). Both are bounded to a release whose effects
 started and to an idle queue; they never rebuild, restore or roll back, so backend
 recovery and a checkout the caller does not own stay with the local operator. Another
 session's release can be reconciled by any administrator only with that call's bounded
@@ -1290,7 +1300,7 @@ cannot start, and whose `detail=phases` row shows the reason), carry the same de
 `maintenance` `status` returns it as `held_by` with `serving`: whether that release's
 images are the ones running now (the adopt check, read-only). A hot UI release interrupted in `checking_ui` is adoptable too when its asset
 snapshot is the active one and its changed files are served as recorded. `serving: true` means
-`adopt`; for a hot UI release with `serving: false`, `mark_not_installed`. The Builds
+`adopt`; for a hot UI or host-only release with `serving: false`, `mark_not_installed`. The Builds
 page gets the same block as `queue_hold` in `v3_build_dashboard` (plus `hot` and the count
 of `waiting` jobs, and each queued job's `waiting_reason`), and its reconcile button calls
 `v3_build_reconcile` `{job_id, reconcile, reason, request_id}`, which applies the same

@@ -845,9 +845,11 @@ class HostWithoutAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             broker = object.__new__(host.Broker)
             broker._audit = None
+            broker._audit_lock = threading.RLock()
             broker.work_dir = Path(folder)
             store = broker.audit
-            self.assertEqual(type(store).__name__, "AuditStore")
+            self.assertEqual(type(store).__name__, "LockedAudit")
+            self.assertEqual(type(store._store).__name__, "AuditStore")
             self.assertIs(store, broker.audit)
             store.close()
 

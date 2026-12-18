@@ -68,6 +68,27 @@ def audit_sibling():
         _audit_module = scheduler_module.sibling("audit")
     return _audit_module
 
+
+class LockedAudit:
+    """Run every audit store call under one lock, because the store shares one SQLite connection between threads.
+
+    The pre-deploy audit gate polls the store from a job thread while request threads use it too; two threads
+    on one connection can raise SQLite misuse errors and read wrong or missing rows."""
+
+    def __init__(self, store, lock):
+        self._store = store
+        self._lock = lock
+
+    def __getattr__(self, name):
+        value = getattr(self._store, name)
+        if not callable(value):
+            return value
+
+        def locked(*args, **kwargs):
+            with self._lock:
+                return value(*args, **kwargs)
+        return locked
+
 SOURCE = Path(CONFIG["checkout_root"])
 
 STATE = Path(CONFIG["state_root"])
@@ -4346,7 +4367,9 @@ class Broker:
     def audit(self):
         """The audit store, opened on first use so the broker starts before audit.py is installed."""
         if self._audit is None:
-            self._audit = audit_sibling().AuditStore(self.work_dir / "audit.sqlite")
+            with self._audit_lock:
+                if self._audit is None:
+                    self._audit = LockedAudit(audit_sibling().AuditStore(self.work_dir / "audit.sqlite"), self._audit_lock)
         return self._audit
 
     def __init__(self, state=STATE, runner=None, recover=True):
@@ -4402,6 +4425,9 @@ class Broker:
             self.events=None
             print("Steward event log unavailable: "+type(error).__name__,flush=True)
         self._audit = None
+        self._audit_lock = threading.RLock()
+        # mark_not_installed compares it with a host-only release's creation time.
+        self.broker_started_at = time.time()
         self.resources=resource_module.Resources(self.state,self.runner,CONFIG.get("scheduler",{}))
         self.runner.resources=self.resources
         self.runner.retention_enabled=CONFIG.get("scheduler",{}).get("task_aware_cleanup",False)
@@ -5760,6 +5786,8 @@ class Broker:
         choices = "reconcile=adopt if its release is serving"
         if job.get("operation") in HOT_OPERATIONS:
             choices += ", or reconcile=mark_not_installed if its UI assets never went live"
+        elif job.get("operation") == "host_service_deploy":
+            choices += ", or reconcile=mark_not_installed if the running broker started before it"
         return ValueError("Reconcile uncertain publication first: release job %s ended uncertain; call build_work "
                           "action=reconcile job_id=%s with %s" % (job["job_id"], job["job_id"], choices))
 
@@ -7177,25 +7205,36 @@ class Broker:
                           % ", ".join(owners or running or ["unknown"]))
 
     def _mark_not_installed(self, job_id):
-        """Close an uncertain hot UI release whose assets never went live, so the queue resumes.
+        """Close an uncertain release that never went live, so the queue resumes.
 
-        Only when the active asset snapshot is not this release and every path it changed is
-        still served exactly as the active snapshot holds it; never replays or rolls back."""
+        A hot UI release qualifies when the active asset snapshot is not this release and every
+        path it changed is still served exactly as the active snapshot holds it. A host-only broker
+        release qualifies when its assets are not the active snapshot and the running broker
+        started before the job was created, so no broker install took effect after it. Never
+        replays or rolls back."""
         job = self.jobs.get(job_id) if isinstance(job_id, str) else None
         if self.active is not None or self.active_ui is not None:
             raise self._queue_busy_error()
         if not job:
             raise ValueError("Unknown broker job")
+        host_only = job.get("operation") == "host_service_deploy"
         if (not job.get("isolated") or job["status"] != "uncertain"
-                or job["operation"] not in HOT_OPERATIONS or job.get("operator_adopted_at")):
-            raise ValueError("only an uncertain hot UI release can be marked not installed")
+                or (job["operation"] not in HOT_OPERATIONS and not host_only) or job.get("operator_adopted_at")):
+            raise ValueError("only an uncertain hot UI or host-only broker release can be marked not installed")
         if self.runner.current_asset_id() == job["job_id"]:
             raise ValueError("release assets are active; adopt it instead")
-        # Raises when any changed path is served differently from the active snapshot.
-        self.runner.verify_ui(job.get("changed_paths", ()))
-        job.update(status="failed", operator_not_installed_at=time.time(),
-                   reason="operator confirmed not installed: active assets and served files "
-                          "are the previous release")
+        if host_only:
+            started = getattr(self, "broker_started_at", None)
+            if started is None or started >= float(job.get("created_at") or 0):
+                raise ValueError("the running broker started after this release was created, so it may run this "
+                                 "release's code; the local operator must reconcile it")
+            reason = ("not installed: the running broker started before this host-only release, "
+                      "and its assets are not the active snapshot")
+        else:
+            # Raises when any changed path is served differently from the active snapshot.
+            self.runner.verify_ui(job.get("changed_paths", ()))
+            reason = "operator confirmed not installed: active assets and served files are the previous release"
+        job.update(status="failed", operator_not_installed_at=time.time(), reason=reason)
         self._save(job)
         self._start_next()
         return {"job_id": job["job_id"], "status": job["status"], "not_installed": True}
@@ -7322,6 +7361,9 @@ class Broker:
             raise ValueError("uncertain release does not match healthy runtime, so adopt cannot accept it: "
                              + ("its UI assets are not the ones served; use reconcile=mark_not_installed"
                                 if job.get("hot_assets") else
+                                "a host-only broker release is not adopted; use reconcile=mark_not_installed "
+                                "when the running broker started before it"
+                                if job.get("operation") == "host_service_deploy" else
                                 "its images are not the ones running; backend recovery stays with the local "
                                 "operator, so tell the user"))
         folder = self.state / job["job_id"]

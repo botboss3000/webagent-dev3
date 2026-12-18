@@ -259,6 +259,54 @@ class StewardConfigTests(unittest.TestCase):
             with self.subTest(bad),self.assertRaises(ValueError):config.validate({**config.defaults(),"scheduler":{"steward":bad}})
 
 host=load("host")
+class AuditLockAndNotInstalledTests(unittest.TestCase):
+    def test_audit_store_calls_never_overlap_between_threads(self):
+        state={"inside":0,"overlap":False,"calls":0}
+        class Store:
+            path="audit.sqlite"
+            def snapshot(self,audit_id):
+                state["inside"]+=1
+                if state["inside"]>1:state["overlap"]=True
+                for _ in range(2000):pass
+                state["inside"]-=1;state["calls"]+=1
+                return {"id":audit_id}
+        audit=host.LockedAudit(Store(),threading.RLock())
+        threads=[threading.Thread(target=lambda:[audit.snapshot("a")for _ in range(50)])for _ in range(4)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        self.assertEqual((state["overlap"],state["calls"],audit.path),(False,200,"audit.sqlite"))
+    def test_the_broker_opens_its_audit_store_once_behind_the_lock(self):
+        b=host.Broker.__new__(host.Broker)
+        b._audit=None;b._audit_lock=threading.RLock();b.work_dir=Path("/state")
+        opened=[]
+        store=types.SimpleNamespace(AuditStore=lambda path:opened.append(path)or types.SimpleNamespace(snapshot=lambda a:{"id":a}))
+        with unittest.mock.patch.object(host,"audit_sibling",lambda:store):
+            self.assertIsInstance(b.audit,host.LockedAudit)
+            self.assertIs(b.audit,b.audit)
+            self.assertEqual(b.audit.snapshot("a"),{"id":"a"})
+        self.assertEqual(opened,[Path("/state")/"audit.sqlite"])
+    def not_installed_broker(self,started):
+        saved,kicks=[],[]
+        b=types.SimpleNamespace(active=None,active_ui=None,broker_started_at=started,
+            jobs={"j1":{"job_id":"j1","isolated":True,"status":"uncertain","operation":"host_service_deploy","created_at":1000.0,
+                        "phase":"installing_prepared_assets","effects_started":True}},
+            runner=types.SimpleNamespace(current_asset_id=lambda:"older",verify_ui=lambda paths:None),
+            _save=saved.append,_start_next=lambda:kicks.append(1),_queue_busy_error=lambda:ValueError("busy"))
+        return b,saved,kicks
+    def test_not_installed_closes_a_host_only_release_the_running_broker_predates(self):
+        b,saved,kicks=self.not_installed_broker(900.0)
+        result=host.Broker._mark_not_installed(b,"j1")
+        self.assertEqual((result,b.jobs["j1"]["status"],len(saved),kicks),
+                         ({"job_id":"j1","status":"failed","not_installed":True},"failed",1,[1]))
+        self.assertIn("running broker started before this host-only release",b.jobs["j1"]["reason"])
+    def test_not_installed_refuses_a_host_only_release_the_running_broker_may_run(self):
+        b,saved,kicks=self.not_installed_broker(1100.0)
+        with self.assertRaises(ValueError):host.Broker._mark_not_installed(b,"j1")
+        b.broker_started_at=900.0;b.runner.current_asset_id=lambda:"j1"
+        with self.assertRaises(ValueError):host.Broker._mark_not_installed(b,"j1")
+        b.runner.current_asset_id=lambda:"older";b.jobs["j1"]["operation"]="build_deploy"
+        with self.assertRaises(ValueError):host.Broker._mark_not_installed(b,"j1")
+        self.assertEqual((b.jobs["j1"]["status"],saved,kicks),("uncertain",[],[]))
 class StewardBrokerTests(unittest.TestCase):
     def setUp(self):
         self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
