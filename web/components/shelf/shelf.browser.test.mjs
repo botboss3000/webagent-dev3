@@ -351,3 +351,67 @@ test('shared shelf is immediate under reduced motion and rejects unsupported sid
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('shared shelf slides up from the bottom edge, lifted clear of a bar pinned there, and back down', async () => {
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const { server, origin } = await startServer();
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ['--no-sandbox'],
+  });
+  try {
+    const { context, page, errors } = await openPage(browser, origin);
+    await page.evaluate(() => {
+      const panel = document.createElement('section');
+      panel.id = 'panel-bottom';
+      panel.style.cssText = 'height: 240px; bottom: 60px; --shelf-lift: 60px; background: rgb(42, 58, 80);';
+      const shelf = window.__createShelf({ side: 'bottom', panel, home: { panel: { parent: document.body, next: null } } });
+      window.__shelf = shelf;
+      window.__panel = panel;
+      window.__cancels = 0;
+      panel.addEventListener('transitioncancel', () => { window.__cancels += 1; });
+      // Put in the page and opened at once, as a pop-up is on its first use: the open still
+      // slides up rather than jumping, though the panel had no position before it was marked.
+      document.body.append(panel);
+      shelf.open();
+    });
+    const midway = await page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(getComputedStyle(window.__panel).transform), 60)));
+    assert.notEqual(midway, 'none', 'a persistent bottom shelf that was hidden slides up instead of appearing at once');
+    await page.waitForFunction(() => window.__shelfRuns.some((run) => run.id === 'panel-bottom' && run.property === 'transform'));
+    await page.waitForFunction(() => getComputedStyle(window.__panel).transform === 'none');
+    const opened = await page.evaluate(() => {
+      const box = window.__panel.getBoundingClientRect();
+      return { side: window.__panel.dataset.shelfSide, bottom: box.bottom, left: box.left, right: box.right, height: innerHeight, width: innerWidth };
+    });
+    assert.equal(opened.side, 'bottom');
+    assert.ok(Math.abs(opened.bottom - (opened.height - 60)) <= 1, 'it rests above the 60 px bar');
+    assert.ok(opened.left <= 1 && Math.abs(opened.right - opened.width) <= 1, 'it spans the width');
+    assert.equal(await page.evaluate(() => window.__cancels), 0, 'the opening slide is not cut short');
+
+    await page.evaluate(() => { window.__after = 0; window.__shelf.close({ after: () => { window.__after += 1; } }); });
+    // Midway the panel is still moving down; the closed position is fully below the screen.
+    await page.waitForFunction(() => window.__after === 1);
+    const closed = await page.evaluate(() => ({
+      classes: [...window.__panel.classList],
+      parent: window.__panel.parentElement === document.body,
+      isOpen: window.__shelf.isOpen(),
+    }));
+    assert.equal(closed.parent, true, 'a persistent bottom shelf goes back to its home');
+    assert.equal(closed.classes.includes('shelf'), false, 'and drops its shelf classes');
+    assert.equal(closed.isOpen, false);
+    const hidden = await page.evaluate(() => {
+      const panel = window.__panel;
+      panel.classList.add('shelf');
+      panel.dataset.shelfSide = 'bottom';
+      panel.style.transition = 'none';
+      return panel.getBoundingClientRect().top >= innerHeight - 1;
+    });
+    assert.equal(hidden, true, 'closed, the lifted panel sits wholly below the screen');
+    assert.deepEqual(errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

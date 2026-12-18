@@ -1,0 +1,319 @@
+// Browser fixture: Identity → Chat designer against a stubbed chat-config/web API. It runs the real
+// designer.js, its option model, the sample chat and the save shelf in Chromium at phone and desktop
+// width: a part's popover opens from the part list and from a press on the sample, Common holds one
+// value until a layout's box splits the row, every edit stays a draft until Save sends one patch with
+// its loaded revision, a recipe lays its look over the draft, and a 409 keeps the draft until Reload.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('../../../../..',import.meta.url).pathname);
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css'];
+const LOOKS={looks:[{id:'night',label:'Night',patch:{composer:{common:{surface:{style:'glass'}}}}}]};
+const server=http.createServer(async(req,res)=>{
+ try{
+  const u=new URL(req.url,'http://localhost').pathname;
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<main id="host" style="padding:12px"></main>');return;}
+  if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
+  if(u==='/config/web/looks.json'){res.setHeader('content-type','application/json');res.end(JSON.stringify(LOOKS));return;}
+  const file=path.resolve(root,'.'+u);
+  if(!file.startsWith(root+'/web/'))throw Error('outside');
+  res.setHeader('content-type',file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/javascript');res.end(await fs.readFile(file));
+ }catch{res.statusCode=404;res.end('missing');}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ for(const touch of [true,false]){
+  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
+  const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/');
+  await page.evaluate(async()=>{
+   const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
+   const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
+   const layers=v=>Object.fromEntries(['common','desktop','mobile','widget'].map(l=>[l,structuredClone(v)]));
+   const base={'bubble.user':{user:{surface:{fill:'tint_strong',radius_px:18}}},composer:{surface:{style:'flat'},idle:{rows:{'2':{left:['chat-options'],center:['input'],right:['send']}}}},
+    header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:[]},{left:[],center:[],right:[]}]}};
+   const merge=(t,p)=>{if(p===undefined)return t;if(p===null||typeof p!=='object'||Array.isArray(p))return p;const out={...(t&&typeof t==='object'&&!Array.isArray(t)?t:{})};for(const [k,v] of Object.entries(p)){if(v===null)delete out[k];else out[k]=merge(out[k],v);}return out;};
+   const state={web:{revision:2,overlay:{}},calls:[]};
+   window.stub=state;
+   const webView=()=>structuredClone({overlay:state.web.overlay,revision:state.web.revision,warnings:[],
+    inherited:{components:Object.fromEntries(Object.entries(base).map(([n,t])=>[n,layers(t)])),styles:{}},
+    effective:{components:Object.fromEntries(Object.entries(base).map(([n,t])=>[n,Object.fromEntries(['common','desktop','mobile','widget'].map(l=>[l,merge(merge(t,state.web.overlay[n]?.common),l==='common'?undefined:state.web.overlay[n]?.[l])]))])),styles:{}}});
+   const request=async(url,method='GET',body)=>{
+    await new Promise(r=>setTimeout(r,10));
+    if(!url.endsWith('/chat-config/web'))throw Object.assign(Error('Unscoped route '+url),{status:404});
+    if(method==='GET')return webView();
+    state.calls.push({method,body:structuredClone(body)});
+    if(body.expected_revision!==state.web.revision)throw Object.assign(Error('changed'),{status:409});
+    state.web.overlay=merge(state.web.overlay,body.patch);state.web.revision++;
+    return webView();
+   };
+   const host=document.querySelector('#host');
+   const register=createSubpageList(host,{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
+   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true});
+   register.present();register.open('chat-designer');
+  });
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const shelf=page.locator('[data-chat-designer] .save-shelf');
+  const pop=page.locator('.cd-pop');
+  // The popover closes first: on a phone its sheet covers the page, as a dialog does.
+  const save=async()=>{if(await pop.isVisible()){await page.keyboard.press('Escape');await wait(320);}await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
+  const openPart=async title=>{const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
+   await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
+  const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
+  const block=id=>pop.locator(`[data-option="${id}"]`);
+
+  await page.waitForSelector('.cd-host .bubble-user',{timeout:15000});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+  // The sample is the real chat: agent Markdown renders through the chat's own message parts.
+  await page.waitForSelector('.cd-host .bubble-agent h2',{timeout:8000});
+  assert.equal(await page.locator('.cd-host .bubble-agent table').count()>0,true,'Markdown tables render');
+  assert.equal(await page.locator('.cd-host .bubble-agent pre code').count()>0,true,'Markdown code blocks render');
+  // No Preview label, and no card, frame or corners around the sample.
+  assert.equal(await page.locator('.cd-host .chat-preview-badge').count(),0,'no Preview label');
+  for(const sel of ['.cd-canvas','.cd-device']){
+   const look=await page.locator(sel).evaluate(n=>{const c=getComputedStyle(n);return [c.backgroundColor,c.borderTopLeftRadius,c.borderTopWidth];});
+   assert.deepEqual(look,['rgba(0, 0, 0, 0)','0px','0px'],sel+' is see-through and square');
+  }
+
+  // The part list opens a part's popover; a phone gets a bottom sheet.
+  await openPart('Your messages');
+  assert.equal(await pop.getAttribute('data-part'),'bubble-user');
+  assert.equal(await pop.evaluate(n=>n.classList.contains('is-sheet')),touch,'a sheet on a phone only');
+  // On a phone the sheet is the app's shared shelf from the bottom edge, sliding up as it opens;
+  // wider, a plain pop-up.
+  if(touch){
+   await page.keyboard.press('Escape');await wait(320);
+   const slid=await page.evaluate(()=>new Promise(resolve=>{const pop=document.querySelector('.cd-pop');const seen=[];
+    const tick=()=>{seen.push(pop.getBoundingClientRect().top);if(seen.length<12)requestAnimationFrame(tick);else resolve(seen);};
+    const select=document.querySelector('.cd-part-select');select.value=[...select.options].find(o=>o.textContent.includes('Your messages')).value;
+    select.dispatchEvent(new Event('change'));requestAnimationFrame(tick);}));
+   assert.ok(slid[0]>slid[slid.length-1]+40,'the sheet slides up as it opens: '+slid.map(Math.round).join(' '));
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
+  }
+  assert.deepEqual(await pop.evaluate(n=>[n.classList.contains('shelf'),n.dataset.shelfSide||'',n.classList.contains('is-open')]),touch?[true,'bottom',true]:[false,'',false],'the phone sheet is the shared shelf');
+
+  // Every option starts as one Common row; ticking Mobile splits it into two rows.
+  const fill=block('bubble.user:user.surface.fill');
+  assert.equal(await fill.locator('.cd-row').count(),1);
+  await fill.locator('.cd-row').first().locator('input[data-layer="mobile"]').check();await wait(150);
+  assert.equal(await fill.locator('.cd-row').count(),2,'Mobile gets its own row');
+  await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');await wait(150);
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  assert.equal(await page.evaluate(()=>stub.calls.length),0,'an edit sends nothing');
+  await save();
+  assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{mobile:{user:{surface:{fill:'accent'}}}}},expected_revision:2});
+
+  // Ticking Common on the Mobile row makes its value everyone's: Common takes it, Mobile's own goes.
+  await openPart('Your messages');
+  assert.equal(await fill.locator('.cd-row').count(),2,'the saved split shows as its own row');
+  await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();await wait(150);
+  assert.equal(await fill.locator('.cd-row').count(),1);
+  await page.keyboard.press('Escape');await wait(320);
+  assert.equal(await pop.isHidden(),true,'Escape closes the popover');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
+
+  // The parts drop-down sits over the sample; a pick lights the part and opens its options.
+  assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
+  await openPart('Message box button: Send');await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control');
+  const lit=await page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
+   const e=document.querySelector('.cd-host footer.composer [data-composer-control="send"]').getBoundingClientRect();return {hidden:c.hidden,dx:Math.abs(o.left-e.left),dy:Math.abs(o.top-e.top),value:document.querySelector('.cd-part-select').value};});
+  assert.ok(!lit.hidden&&lit.dx<2&&lit.dy<2,'the picked part is lit '+JSON.stringify(lit));
+  assert.equal(lit.value,'composer-control|send','the drop-down shows the picked part');
+  await page.keyboard.press('Escape');await wait(320);
+  assert.equal(await page.locator('.cd-part-select').inputValue(),'','closing clears the drop-down');
+  // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
+  // the header and the message box, and the message is scrolled into that room.
+  assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
+  const message=page.locator('.cd-host .bubble-user').last();
+  await message.scrollIntoViewIfNeeded();await message.click();await pop.waitFor();await wait(900);
+  const glow=await page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
+   const head=document.querySelector('.cd-host .chat-panel-head').getBoundingClientRect();const foot=document.querySelector('.cd-host footer.composer').getBoundingClientRect();
+   const els=document.querySelectorAll('.cd-host .bubble-user');const m=els[els.length-1].getBoundingClientRect();
+   return {hidden:clip.hidden,animation:getComputedStyle(document.querySelector('.cd-outline.is-picked')).animationName,
+    clipTop:c.top,clipBottom:c.bottom,head:head.bottom,foot:foot.top,top:m.top,bottom:m.bottom};});
+  assert.equal(glow.hidden,false,'the picked message glows');
+  assert.equal(glow.animation,'cd-hue, cd-glow');
+  assert.ok(glow.clipTop>=glow.head-1&&glow.clipBottom<=glow.foot+1,'the glow stays off the header and message box '+JSON.stringify(glow));
+  assert.ok(glow.top>=glow.clipTop-1&&glow.bottom<=glow.clipBottom+1,'the picked message shows whole '+JSON.stringify(glow));
+  await page.keyboard.press('Escape');await wait(320);
+  assert.equal(await page.locator('.cd-clip').isHidden(),true,'closing takes the glow away');
+
+  const composer=page.locator('.cd-host .composer-surface, .cd-host footer.composer').first();
+  await composer.scrollIntoViewIfNeeded();
+  const box=await composer.boundingBox();
+  await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await pop.waitFor();
+  assert.equal(await pop.getAttribute('data-part'),'composer');
+  await page.keyboard.press('Escape');await wait(320);
+  // The first press on a control in the footer or header picks the whole bar; the next picks the control.
+  const send=page.locator('.cd-host footer.composer [data-composer-control="send"]').first();
+  const sendBox=await send.boundingBox();
+  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);await pop.waitFor();await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'composer','the first press picks the whole footer');
+  // (A phone's sheet can sit over the stubbed footer here, so the second press goes to the control itself.)
+  await send.dispatchEvent('click');await wait(300);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control','the second press picks the control');
+  await page.keyboard.press('Escape');await wait(320);
+  const headControl=page.locator('.cd-host .chat-panel-head [data-chat-control]').first();
+  await headControl.scrollIntoViewIfNeeded();const headBox=await headControl.boundingBox();
+  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);await pop.waitFor();await wait(900);
+  assert.equal(await pop.getAttribute('data-part'),'header','the first press picks the whole header');
+  await headControl.dispatchEvent('click');await wait(300);
+  assert.equal(await pop.getAttribute('data-part'),'header-control','the second press picks the header control');
+  await page.keyboard.press('Escape');await wait(320);
+
+  // A recipe lays its look over the draft.
+  await page.locator('.cd-recipe[data-look="night"]').click();await wait(150);
+  await save();
+  assert.deepEqual((await lastCall()).body.patch,{composer:{common:{surface:{style:'glass'}}}});
+
+  // Each part starts with its templates: App look, then the looks that paint it, cut to that part.
+  await openPart('Message box');
+  assert.deepEqual(await pop.locator('.cd-template').allTextContents(),['App look','Basil & Ember','Brightwater Tutoring','Manager console',
+   'Halftone Paper Co.','Marlow Hair Studio','Fernhill Animal Clinic','Juniper Hale','Night']);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'Night','the saved look reads as its template');
+  await pop.locator('.cd-template[data-template="default"]').click();await wait(150);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'App look');
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'App look clears the part');
+  if(touch){
+   await wait(300);
+   // The sheet sits above the save shelf, so Save stays in reach while it is open.
+   const reach=await shelf.getByRole('button',{name:'Save',exact:true}).evaluate(b=>{const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;});
+   assert.equal(reach,true,'Save is not under the sheet');
+   assert.equal(await pop.getAttribute('data-snap'),'low');
+   const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
+   assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
+   // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
+   const swipe=async dy=>{const g=await pop.locator('.cd-grip').boundingBox();const x=g.x+g.width/2,y=g.y+g.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();await wait(350);};
+   await swipe(-320);assert.equal(await pop.getAttribute('data-snap'),'tall');
+   await swipe(300);assert.equal(await pop.getAttribute('data-snap'),'low');
+   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
+   await swipe(400);await wait(300);assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
+   assert.equal(await pop.evaluate(n=>n.classList.contains('shelf')),false,'the shelf lets it go once it is down');
+  }else{
+   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
+   await page.keyboard.press('Escape');await wait(320);
+  }
+  assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
+
+  // Another tab saves first: a 409 shows the banner, and the draft stays until Reload.
+  await page.evaluate(()=>{stub.web.revision+=5;});
+  await page.locator('.cd-recipe[data-look="default"]').click();await wait(150);
+  await save();
+  assert.equal(await page.locator('.cd-banner').isVisible(),true);
+  await page.locator('.cd-banner button',{hasText:'Reload'}).click();await wait(400);
+  await save();
+  assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{common:null},composer:{common:null}},expected_revision:10},'Default clears the agent look; saving works again after reload');
+  // The Profile page's whole-chat templates sit above the sample; one pick replaces the draft and
+  // redraws the sample before Save, and every value it sets shows in the parts' pop-ups.
+  const tiles=page.locator('.cd-chat-template');
+  assert.equal(await tiles.count(),8,'WebAgent default and the seven saved templates');
+  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'default');
+  const userBubble=page.locator('.cd-host .bubble-user').first();
+  const before=await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft);
+  const callsBefore=await page.evaluate(()=>stub.calls.length);
+  await page.locator('.cd-chat-template[data-chat-template="basil-ember"]').click();await wait(900);
+  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'basil-ember');
+  assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
+  assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
+  await openPart('Your messages');
+  assert.equal(await block('bubble.user:user.surface.padding_px').locator('input').first().inputValue(),'10 14');
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').getAttribute('data-template'),'template:basil-ember');
+  await block('bubble.user:user.surface.padding_px').locator('input').first().fill('6 20');
+  await block('bubble.user:user.surface.padding_px').locator('input').first().press('Enter');await wait(200);
+  assert.equal(await pop.locator('.cd-template[aria-checked="true"]').count(),0,'an edit leaves the template');
+  assert.equal(await pop.locator('.cd-template-custom').textContent(),'Custom');
+  assert.match(await page.locator('.cd-chat-template-note').textContent(),/Custom: Basil & Ember with your changes/);
+  await save();
+  const sent=(await lastCall()).body.patch;
+  assert.deepEqual(sent['bubble.user'].common.user.surface.padding_px,[6,20]);
+  assert.ok(sent.header&&sent.composer&&sent.controls,'the template\'s other parts go in the same save');
+  // Back to the app's look, saved, so the footer's layout starts from the app's rows.
+  await page.locator('.cd-chat-template[data-chat-template="default"]').click();await wait(150);
+  await save();
+  await openPart('Message box');
+  // The footer has a Design and a Content mode. Content turns the sample's footer into its grid: a
+  // cell takes a control, a placed control opens its own options, and Back steps out again.
+  assert.deepEqual(await pop.locator('.cd-mode').evaluateAll(n=>n.map(e=>e.textContent+':'+e.getAttribute('aria-checked'))),['Design:true','Content:false']);
+  assert.equal(await pop.locator('[data-option="composer:idle.rows"]').count(),0,'Design leaves the row lists to Content');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  const board=page.locator('.cd-board');
+  assert.equal(await board.isVisible(),true,'the grid shows in the sample');
+  assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'0','the footer gives way to its grid');
+  const chips=key=>board.locator(`.cd-cell[data-cell="${key}"] .cd-chip[data-control]`).evaluateAll(n=>n.map(e=>e.dataset.control));
+  assert.deepEqual(await chips('bar:2:right'),['send']);
+  assert.equal(await board.locator('.cd-zone[data-zone="bar"] > .cd-zone-label').textContent(),'Composer');
+  const heights=await page.evaluate(()=>{const h=s=>document.querySelector(s).getBoundingClientRect();
+   return {grid:h('.cd-board .cd-bar-grid'),left:h('.cd-board .cd-zone[data-zone="left"] > .cd-cell:last-child'),right:h('.cd-board .cd-zone[data-zone="right"] > .cd-cell:last-child')};});
+  for (const side of ['left','right']) assert.ok(Math.abs(heights[side].bottom-heights.grid.bottom)<2&&heights[side].top<=heights.grid.top+1,
+   'the '+side+' column spans the composer rows '+JSON.stringify(heights));
+  await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();await wait(150);
+  assert.equal(await pop.locator('.cd-cell-title').textContent(),'Composer, row 2, right');
+  await pop.locator('.cd-add-control[data-control="attach"]').click();await wait(200);
+  assert.deepEqual(await chips('bar:2:right'),['send','attach'],'a control goes in the picked cell');
+  await pop.locator('.cd-add-control[data-control="chat-options"]').click();await wait(200);
+  assert.deepEqual([await chips('bar:2:left'),await chips('bar:2:right')],[[],['send','attach','chat-options']],'a placed control moves');
+  await pop.locator('.cd-placed-row[data-control="chat-options"] button',{hasText:'Remove'}).click();await wait(200);
+  assert.deepEqual(await chips('bar:2:right'),['send','attach']);
+  await board.locator('.cd-chip[data-control="attach"]').click();await wait(200);
+  assert.equal(await pop.getAttribute('data-part'),'composer-control','a placed control opens its own options');
+  assert.equal(await pop.getAttribute('aria-label'),'Attach');
+  assert.equal(await page.locator('.cd-clip').isVisible(),true,'the picked control glows');
+  await pop.locator('.cd-back').click();await wait(200);
+  assert.equal(await pop.getAttribute('data-mode'),'content','Back from a control returns to the grid');
+  await pop.locator('.cd-back').click();await wait(350);
+  assert.equal(await pop.getAttribute('data-mode'),'design','Back from the grid shows the sample as it is');
+  assert.equal(await board.isHidden(),true);
+  assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'1');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.composer.common.idle.rows,{'2':{left:[],right:['send','attach']}});
+  // The header has the same two modes, with its three rows of three cells.
+  await openPart('Header');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  assert.equal(await board.locator('.cd-cell').count(),9);
+  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await wait(150);
+  await pop.locator('.cd-add-control[data-control="agent-name"]').click();await wait(200);
+  assert.deepEqual(await chips('bar:1:center'),['agent-name']);
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
+  await openPart('Header');
+  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  // Press, hold and drag moves a control: here the title, from the right to the left of row 1.
+  const dragTo=async(id,key,before)=>{await wait(400);await board.locator(`.cd-chip[data-control="${id}"]`).scrollIntoViewIfNeeded();await wait(300);const from=await board.locator(`.cd-chip[data-control="${id}"]`).boundingBox();
+   const to=await board.locator(before?`.cd-chip[data-control="${before}"]`:`.cd-cell[data-cell="${key}"]`).boundingBox();
+   await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+   await page.mouse.move(from.x+from.width/2+8,from.y+from.height/2,{steps:3});await page.mouse.move(to.x+4,to.y+to.height/2,{steps:6});
+   assert.equal(await page.locator('.cd-chip-ghost').count(),1,'the control lifts while it is dragged');
+   await page.mouse.up();await wait(250);};
+  await dragTo('session-title','bar:1:left');
+  assert.equal(await page.locator('.cd-chip-ghost').count(),0);
+  assert.deepEqual([await chips('bar:1:left'),await chips('bar:1:right')],[['session-title'],[]],'a dragged control moves to the cell it is dropped on');
+  await dragTo('agent-name','bar:1:left','session-title');
+  assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  // A picked part moves with a drag, which sets its margin, and resizes with Ctrl and the wheel.
+  await page.keyboard.press('Escape');await wait(300);
+  await openPart('Header');await wait(500);
+  const head=await page.locator('.cd-host .chat-panel-head').boundingBox();
+  await page.mouse.move(head.x+head.width/2,head.y+head.height/2);await page.mouse.down();
+  await page.mouse.move(head.x+head.width/2+20,head.y+head.height/2+15,{steps:6});
+  assert.match(await page.locator('.cd-gesture-tip').textContent(),/^Margin \d+ \d+ \d+ \d+ px$/,'the drag shows the margin it sets');
+  await page.mouse.up();await wait(400);
+  assert.equal(await page.locator('.cd-gesture-tip').isHidden(),true);
+  assert.equal(await pop.getAttribute('data-part'),'header','letting go picks nothing else');
+  await page.mouse.move(head.x+head.width/2,head.y+head.height/2);
+  await page.keyboard.down('Control');await page.mouse.wheel(0,-80);await page.keyboard.up('Control');await wait(700);
+  await save();
+  const band=(await lastCall()).body.patch.header.common;
+  assert.ok(Array.isArray(band.band.surface.margin_px)&&band.band.surface.margin_px[0]>=15&&band.band.surface.margin_px[3]>=20,'the drag writes the margin');
+  assert.equal(typeof band.title.size_px,'number','the wheel writes the title size');
+  assert.deepEqual(errors,[]);
+  await context.close();
+ }
+}finally{await browser?.close();server.close();}

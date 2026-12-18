@@ -11,6 +11,14 @@ export async function loadTemplates() {
   return (await response.json()).templates.map(t => [t.id, t.name + ' — ' + t.description]);
 }
 
+/** Every saved template whole, for the Chat designer: {id, name, description, overlay}. */
+export async function loadTemplateOverlays() {
+  const response = await fetch(new URL('index.json', templatesUrl));
+  if (!response.ok) throw Error('Templates unavailable');
+  const {templates} = await response.json();
+  return Promise.all(templates.map(async ({id, name, description}) => ({id, name, description, overlay: await templateOverlay(id)})));
+}
+
 async function templateOverlay(template) {
   const response = await fetch(new URL(encodeURIComponent(template) + '.json', templatesUrl));
   if (!response.ok) throw Error('Template unavailable');

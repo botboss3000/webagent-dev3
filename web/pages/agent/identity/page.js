@@ -7,6 +7,7 @@ import { renderVoiceOutput } from './voice.js';
 import { renderManager } from './manager.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderAppearance } from './appearance.js';
+import { renderChatDesigner } from './chat-designer/designer.js';
 import { renderLifecycle } from './lifecycle.js';
 import { builtInTemplates, loadTemplates, replaceAgentTemplate } from '../../new-agent/templates.js';
 import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
@@ -21,6 +22,7 @@ function announceIdentity(agentId, agent) {
 
 const ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  'chat-designer': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="m9 9 2 2 4-4"/>',
   'member-access': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 5.2a3.5 3.5 0 0 1 0 6.6"/><path d="M18.5 20a6.5 6.5 0 0 0-2.2-4.9"/>',
   'website-chat-widget': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
   'shared-conversations': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/>',
@@ -36,6 +38,7 @@ const ICONS = {
 
 const HINTS = {
   profile: 'Name, description and how the agent introduces itself.',
+  'chat-designer': 'Click any part of a sample chat to change its look, with a theme every part inherits.',
   'member-access': 'Who can join, conversation privacy and member levels.',
   'website-chat-widget': 'Embed this agent on your own website.',
   'shared-conversations': 'Inviting others and letting people ask for help.',
@@ -250,6 +253,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderClosing(stage, agent, persist);
   renderVoiceOutput(stage, agent, persist);
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();
