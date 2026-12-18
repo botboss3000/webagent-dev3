@@ -23,7 +23,9 @@ and its unblock actions, (4) fix-the-cause tasks and incident history.
 
 ## 1. Event log
 
-In progress (not released, broker task `broker-steward-event-log`).
+Current (broker task `broker-steward-event-log`, commit `633c2bd5`). The app-side writers and
+the Host Admin tools are in progress (not released, broker task
+`steward-app-tools-and-writers`).
 
 `build-jobs/coordination/events.sqlite`, owned by the broker's service account (mode 0600,
 WAL). Append-only: rows are never updated; rows older than 30 days are deleted hourly.
@@ -75,33 +77,41 @@ keepalive-type units other than the two cleanup timers, and the supply-chain sca
 `limit` 1-200 (default 50), `offset`. Returns newest-first `events`
 (`id, at, kind, task, session_name, session_id, job, detail`), `next_offset`, `has_more` and
 `retention_days`. Works while the broker is drained. The Host Admin tool of the same name
-calls it.
+will call it (in progress, not released, broker task `steward-app-tools-and-writers`).
 
 ## 2. Detector and incidents
 
-Planned.
+Current (broker task `broker-steward-detector`, commit `5a82edff`).
 
-The detector runs on each new event and once a minute. Thresholds live in the scheduler JSON
-config's `steward` section (`build-service/scheduler-defaults.json`).
+`Broker.steward_detect` runs the rules (`ownership.detect`) once a minute, after the spool
+ingest beside `stall_watch`, and after each recorded app `steward_event`. It holds the broker
+lock only to copy the open jobs and live tasks. The rules read queued, running and revoked jobs
+plus the last two days of events (seven for timer heartbeats). Thresholds live in the
+scheduler JSON config's `steward` section (`build-service/scheduler-defaults.json`); an
+installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 
 | Rule id | Opens when | Config key (`steward.`) | Default |
 | --- | --- | --- | --- |
-| `wait_other` | A job waits on anything other than the build slot or the Rust compile token | `wait_other_seconds` | 300 (> 5 min) |
+| `wait_other` | A queued job has a `waiting_reason` (a queue hold), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits never count | `wait_other_seconds` | 300 (> 5 min) |
 | `queued_idle` | A job stays queued while the broker is not busy | `queued_idle_seconds` | 180 (> 3 min) |
 | `revoked_not_terminal` | A job is revoked or its lease expired but it is not terminal | `revoked_not_terminal_seconds` | 0 (immediately) |
-| `needs_input` | A session owning an open task waits on its user with no reply | `needs_input_seconds` | 300 (> 5 min) |
-| `approval_waiting` | An approval card waits undecided | `approval_waiting_seconds` | 600 (> 10 min) |
-| `install_refused` | A broker install is refused | `install_refused_seconds` | 0 (immediately) |
-| `stage_stalled` | A stage passes its p95 with no progress | none: the monitor's `stall_watch` rule and its settings | `stall_watch` |
-| `timer_missed` | A timer's heartbeat is missing | `timer_missed_periods` | 2 periods |
-| `provider_error` | A run stops on a provider error while its session owns an open task | `provider_error_seconds` | 0 (immediately) |
+| `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
+| `approval_waiting` | An `approval_opened` has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
+| `install_refused` | A tree's last install event is a refusal and its task is live | `install_refused_seconds` | 0 (immediately) |
+| `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule) | none | 900 s |
+| `timer_missed` | A timer's last heartbeat is older than this many periods of its `period_seconds` (else `timer_default_period_seconds`) | `timer_missed_periods` | 2 periods |
+| `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
 
-Other `steward` keys: `reopen_window_seconds` (86400; a closed incident recurring within it
-reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
+"Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
+provider-error event from that session. Other `steward` keys: `timer_default_period_seconds`
+(86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
+recurring within it reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
 
-An incident is keyed by rule and task (or timer). An event with the key of an open incident
-adds to it instead of opening another. An incident closes when its condition clears. A closed
-incident that recurs within 24 hours reopens and counts a repeat.
+Incidents live in the `incidents` table of `events.sqlite`, keyed by rule and task (or timer,
+or session for an approval with no task). A finding with the key of an open incident updates
+it instead of opening another. An open incident with no finding closes. A closed incident that
+recurs within `reopen_window_seconds` reopens and counts a repeat; otherwise a new incident
+opens. Closed incidents are deleted with the events after 30 days.
 
 `broker_incidents` (administrators only): `state` open, closed or all (default open), `since`,
 `limit` 1-100, `offset`. Returns `incidents` (`id, key, rule, task, timer, state, opened_at,
@@ -124,8 +134,9 @@ incidents, and `repeats` per rule. The card shows:
 - items waiting on the user, highlighted;
 - a repeat counter per rule.
 
-Rows stack at phone width and form a table on desktop. Until the detector ships, the
-dashboard has no `steward` key and the card stays hidden.
+Rows stack at phone width and form a table on desktop. The dashboard has carried the
+`steward` key since the detector release (commit `5a82edff`); `runs_active` reads 0 until
+steward runs exist (section 4).
 
 ## 4. The steward agent
 
@@ -199,7 +210,10 @@ and stopped timers have no approval cards.
 
 Every steward act calls `steward_action` (`incident_id`, `action` `note_owner` or `record`,
 `reason` 1-500, optional `target_task_id`), which logs a `steward_action` event with the
-incident id; `note_owner` also posts the board note. Planned.
+incident id and records the action on the incident; `note_owner` also posts a board note
+(author `broker`) on the incident's task or the target task. The broker request is current
+(commit `5a82edff`, administrators only); the Host Admin tool that calls it is in progress
+(not released, broker task `steward-app-tools-and-writers`).
 
 ## Open decisions
 
