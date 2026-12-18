@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Continue after tool calls interrupted by a user message.
+---
+
 # Continue after user-message-interrupted tool calls
 
 ## Status

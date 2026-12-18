@@ -63,11 +63,15 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
   files under `docs/` (`build-service/docs_index.py`); never edit it by hand. A
   document's entry takes its title from front matter or the first heading, and its
   `status` and `summary` from front matter (`status` and `summary` at the top of the
-  file). When a change edits a doc, update its front matter in the same patch. New
+  file). An optional flat `covers:` key lists the code paths a doc describes
+  (comma-separated globs, `*` crosses `/`); after a release that changes a covered path
+  the broker launches the docs reviewer for that doc (`docs/build-audit.md` "Docs
+  reviewer launches"). When a change edits a doc, update its front matter in the same patch. New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
-  `issue_reporting`), not to new files under `docs/improvements/`;
-  `docs/improvements/README.md` (the legacy backlog's table) stays hand-maintained,
-  so make an edit to it the task's last step.
+  `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
+  legacy backlog the tracker replaced; when a task moves one of its topics into the
+  tracker or closes it, delete the topic file and its row in
+  `docs/improvements/README.md` in the same patch.
 - Always keep `docs/` current for back-end design and strategy. A change to how
   something works behind the UI (what fills a model call, limits and compaction,
   which model serves each kind of call, run limits, policies, storage, recovery,

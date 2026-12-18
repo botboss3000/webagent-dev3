@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Phone edge-swipe browser test fails though the feature works.
+---
+
 # Shell edge-swipe browser test fails
 
 ## 1. "phone edge swipes switch between the main page and the chat, kept in the address"

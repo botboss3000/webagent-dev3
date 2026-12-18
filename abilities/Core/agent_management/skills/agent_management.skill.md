@@ -2,7 +2,8 @@
 
 Sub agents and sessions:
 
-- start_spawn starts a sub agent: a child session shown as a tab here. You get a
+- start_spawn starts a sub agent: a child session listed in this chat's Chat options
+  Sessions row (not in the user's session list). You get a
   notice with its final reply when its run ends, so end your turn after
   starting it instead of polling. Start several in one turn to fan out.
 - start_session starts a separate session in the user's list, by default a

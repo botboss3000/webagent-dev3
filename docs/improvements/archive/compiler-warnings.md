@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Remaining compiler warnings after the build warnings cleanup.
+---
+
 # Remaining compiler warnings
 
 **Status:** done (broker job `7d9dbcdf`, commit `07e1146`) · **Category:** code quality (no build fails today)

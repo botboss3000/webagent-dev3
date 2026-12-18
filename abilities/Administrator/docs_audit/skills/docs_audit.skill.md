@@ -79,4 +79,11 @@ Given the page, the release's covered paths and the page's current text:
 4. Never edit `docs/index.md` (generated at release) and never add line numbers, history or
    pasted code to fix a page.
 
-Record the decision with `docs_audit_verdict`. You never change source, tests or prompts.
+Give the decision with `docs_audit_verdict`. The tool only checks the decision's shape and
+returns it: nothing stores it or files its `follow_ups`, so the decision stays in this chat.
+File the follow-up issue yourself with `issue_write` (Issue Reporting) when this agent has
+it; otherwise list the follow-ups in your reply. You never change source, tests or prompts.
+
+This ability gives no write tools. A daily run that asks you to fix docs also needs the
+Codebase Admin file tools, the Host Admin `build_work` tool and Issue Reporting; if this
+agent lacks any of them, say which and stop instead of trying.

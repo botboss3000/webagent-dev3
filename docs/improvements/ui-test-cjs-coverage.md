@@ -1,3 +1,8 @@
+---
+status: proposed
+summary: Legacy backlog. Targeted ui_test checks miss a changed module's .test.cjs and dependent tests.
+---
+
 # Targeted ui_test checks miss a changed module's .test.cjs and dependent tests
 
 Status: proposed · Lane: broker (Python) + build_work hints · Found: 2026-12 session 18730e5f

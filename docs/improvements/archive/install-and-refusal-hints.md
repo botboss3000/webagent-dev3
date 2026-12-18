@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, resolved. Broker install, stale-tree and refusal hints.
+---
+
 # Broker install, stale-tree and refusal hints
 
 **Archived 2026-12-10.** All items resolved: most on 2026-12-09 (broker tasks `refusal-hints`, `path-hint`); item 7 by `check=python_test` (`5728d00`) and the zero-match test filter failure, item 1 by install lineage (both broker task `test-advice-lineage`).

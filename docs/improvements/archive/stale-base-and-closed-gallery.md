@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Stale task base and the closed Components page.
+---
+
 # Stale task base and the closed Components page
 
 Found 2026-12-06 in session "First User Bubble Positioning" while building the Allow site

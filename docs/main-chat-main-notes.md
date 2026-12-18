@@ -199,8 +199,9 @@ metadata. Rename and pin state do not change its identity; an ordinary chat name
 Main Chat remains ordinary. No engine or authorization behavior changed.
 
 The server's session list (`GET /api/v3/sessions`, `crates/modules/chat/host/api/sessions.rs`)
-orders the same way: Main Chat, pins, then the most recently active. It returns every row, or
-one page with `limit` (1–100) and `offset` plus `next_offset` (null on the last page), and
+orders the same way: Main Chat, pins, then the most recently active. It leaves out sub-agent
+sessions (rows with a `parent_session_id`; their parent chat's Chat options Sessions row opens
+them) and returns every other row, or one page with `limit` (1–100) and `offset` plus `next_offset` (null on the last page), and
 `agent` narrows it to one agent's sessions. Agent access is decided once per agent, not per row.
 The plain session facts (`session_index`) choose which session records are decrypted, so archived
 and deleted records are skipped, and each row's run status and message check are one statement

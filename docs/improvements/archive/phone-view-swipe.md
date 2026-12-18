@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Phone view swipe between the main page and the chat.
+---
+
 # Phone view swipe between the main page and the chat (archived)
 
 Found 2026-12-07 in session "Mobile Swipe Navigation and URLs" after release job

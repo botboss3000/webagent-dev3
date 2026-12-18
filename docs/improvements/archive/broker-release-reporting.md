@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Broker release and check reporting.
+---
+
 # Broker release and check reporting
 
 Found 2026-12-06 in session "Present chat panel updates" while releasing small UI

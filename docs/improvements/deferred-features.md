@@ -1,3 +1,8 @@
+---
+status: deferred
+summary: Legacy backlog. Per-tool publish hints; unused web module finder.
+---
+
 # Deferred features
 
 **Status:** deferred (not defects; build only when the user picks one up) ·

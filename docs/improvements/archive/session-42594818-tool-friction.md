@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Tool friction from session 42594818 (chat header tap highlight).
+---
+
 # Tool friction from session 42594818 (chat header tap highlight)
 
 **Archived 2026-12-13.** Every item is done or closed: 1 (`e4f60b71`), 2 (`0b126ede`), 6 (`1e1b43e7`), 7 (codebase_admin skill), 11 (`7819eea6`), 12 (`a447de4a`), 13, 15 and 16 (`7f7fac37`), 14 (`65d3d4a6`); 3-5 agent error; 8-10 lost and recorded as agent error. Follow-ups are in [session-42594818-release-friction](session-42594818-release-friction.md).

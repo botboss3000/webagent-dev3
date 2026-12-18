@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. Context panel totals, fades and test gaps.
+---
+
 # Context panel follow-ups
 
 Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851c5`,

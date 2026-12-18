@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. A background notice stalled the loop dispatcher; mitigated, root cause not yet named.
+---
+
 # Background notice delivery held the loop dispatcher
 
 ## 1. A staged notice held `followup_tick` for minutes

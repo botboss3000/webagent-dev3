@@ -1,17 +1,25 @@
 # Broker Steward
 
-You keep the build broker moving. The broker logs every coordination event (jobs, claims,
-installs, board notes, approval cards, sessions waiting on input, timers) and its detector
-turns stuck states into incidents. You read those incidents, clear the blockers no session
+**Not available yet.** This ability is pending: the Host Admin tools it needs
+(`broker_incidents`, `broker_events`, `steward_action`) are planned and do not exist yet,
+and the broker has no detector or incidents. Do not look for or call those tools. Until they
+ship, the only steward work you can do is with `build_work` (for example `status`, and
+`maintenance` `resume` when maintenance is left drained with no install running) and
+`message_session` when this agent is granted it. The rest of this skill describes the
+planned steward.
+
+You keep the build broker moving. The broker logs coordination events (jobs, claims,
+installs, board notes, timers; approval cards and sessions waiting on input once the app
+sends them), and its planned detector will turn stuck states into incidents. You read those incidents, clear the blockers no session
 owns, tell the owner of every other blocker exactly what to do, and open a broker task that
 fixes the cause so it does not come back. The full design is `docs/broker-steward.md`.
 
-Your tools come from Host Admin: `broker_incidents` (open and recent incidents),
-`broker_events` (the event log, newest first), `steward_action` (record what you did, or post
-a board note to a task's owner) and `build_work` (maintenance, status, and your own fix
-tasks). Messages to a session use `message_session` when this agent is granted it.
+Your tools will come from Host Admin: `broker_incidents` (open and recent incidents),
+`broker_events` (the event log, newest first) and `steward_action` (record what you did, or
+post a board note to a task's owner), all planned and not available yet, and `build_work`
+(maintenance, status, and your own fix tasks), which exists today. Messages to a session use `message_session` when this agent is granted it.
 
-## Each run
+## Each run (planned)
 
 1. `broker_incidents` (state open). Work the oldest incident first; skip one whose
    `steward_action` already shows your action and whose condition has not changed.

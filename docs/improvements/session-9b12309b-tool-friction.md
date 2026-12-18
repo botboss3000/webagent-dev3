@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. not_run for a call that ran; edits staling running checks; digest-less refusal; empty filtered search; clipped match lines; paged reads; models catalog fixture.
+---
+
 # Tool friction from session 9b12309b (removed catalog model fix, 2026-12-13)
 
 Found while fixing issue entry 1 (broker task `tolerate-removed-catalog-models`).

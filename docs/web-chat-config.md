@@ -420,6 +420,22 @@ popover treats a press in that list as inside (it stays open; Escape closes only
 options and the Components page's surface playground use it; other control panels may move
 onto it as they are touched.
 
+### Session sections and the Sessions switcher
+
+Chat options also lists what the open session has beyond its messages, one row per section
+that has items: **Sessions**, **Tasks**, **Issues tracker**, **Builds**, **Artifacts**,
+**Actions** and **Main Notes** (`mountDetails` in `web/chat/session/details.js`; each row opens
+its section in its own popover).
+
+**Sessions** is a switcher for the chat's family. It reads the open session's tree
+(`GET /api/v3/sessions/{id}/tree`), walks up to the root and lists **Main session** (the root),
+each sub-agent below it (**Sub-agent 1**, 2, ...) and the root's build audit chats
+(`GET /api/v3/sessions/{id}/audit-launches`, labelled Pre-build, Post-build or Second audit with
+their launch state). One tap opens that session; the open one is marked current. The row's
+count is the sub-agents plus audit chats, and it shows "No other sessions." when there are
+none. This is the way to open a sub-agent session: the session list (`GET /api/v3/sessions`)
+leaves sub-agent sessions out.
+
 ### The Chat configurator page
 
 The look and behaviour of an agent's chats are edited on **Agents → the agent → Identity → Chat

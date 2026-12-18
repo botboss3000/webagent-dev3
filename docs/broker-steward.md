@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward card, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards.
+summary: Broker steward design. The broker's append-only coordination event log is built (the app does not send its events yet); the detector and incidents, the Builds page Steward card and the steward agent's tools are not built yet.
 ---
 
 # Broker steward
@@ -21,9 +21,15 @@ waits behind it with nothing to say why. The steward makes every wait visible an
 Build order: (1) event log and writers, (2) detector, incidents and card, (3) steward agent
 and its unblock actions, (4) fix-the-cause tasks and incident history.
 
+Where it stands: the broker side of step 1 is current. The app does not send its events
+yet. Steps 2-4 are not built: there is no detector, no `broker_incidents` or
+`steward_action` request, no Steward card and no steward tools. The `broker_steward`
+ability exists with readiness `pending` and no tools.
+
 ## 1. Event log
 
-In progress (not released, broker task `broker-steward-event-log`).
+Current on the broker side. App events are planned: the broker accepts them, but the app
+does not send them yet.
 
 `build-jobs/coordination/events.sqlite`, owned by the broker's service account (mode 0600,
 WAL). Append-only: rows are never updated; rows older than 30 days are deleted hourly.
@@ -52,8 +58,8 @@ modules it already lists. Writing the log never fails the operation that logged 
 | `maintenance_drain`, `maintenance_resume`, `broker_restart` | The broker |
 | `install_requested`, `install_refused` (every holder, no truncation), `install_merged`, `install_done` | `lifecycle.py`, through the spool |
 | `timer_heartbeat` | `docker_retention.py` (docker-disk-guard, every 15 min) and `artifact_prune.py`, through the spool |
-| `approval_opened`, `approval_decided` (who, how long), `turn_needs_input`, `provider_error_stop` | The app, through the `steward_event` request |
-| `steward_action` | The `steward_action` request, with the incident id |
+| `approval_opened`, `approval_decided` (who, how long), `turn_needs_input`, `provider_error_stop` | The app, through the `steward_event` request (planned: the app does not send it yet) |
+| `steward_action` | The `steward_action` request, with the incident id (planned: the request does not exist yet) |
 
 **Spool.** Root-run scripts never open the SQLite file: a root-owned journal would lock the
 broker out. Each writes one JSON file into `coordination/events-spool/` (created by the
@@ -62,20 +68,23 @@ giving it the folder's owner. Once a minute, beside `stall_watch`, the broker re
 deletes the spool files; unknown kinds, bad files and links are dropped unrecorded.
 Installer events start with the install after the one that ships them.
 
-**App events.** `steward_event` is open to any app caller. The broker names the session from
-the caller's trusted identity (never from the request) and attaches its open task. Turn and
-provider-error events from a session owning no open task are dropped. Detail is at most 4 KB.
+**App events.** The broker accepts `steward_event` from any app caller. It names the session
+from the caller's trusted identity (never from the request) and attaches its open task. Turn
+and provider-error events from a session owning no open task are dropped. Detail is at most
+4 KB. Nothing in the app sends `steward_event` yet, so these kinds never appear in the log.
 
-**Not logged yet:** notes posted straight to the board service while the broker is down,
-keepalive-type units other than the two cleanup timers, and the supply-chain scan timer.
+**Not logged yet:** app events (above), notes posted straight to the board service while the
+broker is down, keepalive-type units other than the two cleanup timers, and the
+supply-chain scan timer.
 
 ### Reading
 
 `broker_events` (administrators only): `since`, `kind`, `task_id`, `job_id`, `session_id`,
 `limit` 1-200 (default 50), `offset`. Returns newest-first `events`
 (`id, at, kind, task, session_name, session_id, job, detail`), `next_offset`, `has_more` and
-`retention_days`. Works while the broker is drained. The Host Admin tool of the same name
-calls it.
+`retention_days`. Works while the broker is drained. Planned: a Host Admin tool of the same
+name will call it. Today only the broker request exists; no app tool, Builds page view or
+`buildctl` command reads the log.
 
 ## 2. Detector and incidents
 
@@ -110,7 +119,7 @@ longest_wait_seconds, runs_active, waiting_on_user, repeats_by_rule`).
 
 ## 3. Steward card on the Builds page
 
-In progress (not released, broker task `steward-builds-card`).
+Not built yet. The build dashboard has no `steward` key and the Builds page has no card.
 
 The Builds page reads a `steward` key from the build dashboard: `summary` (`open`,
 `longest_wait_seconds`, `runs_active`, `waiting_on_user`), `open` and `recent_closed`
@@ -129,8 +138,9 @@ dashboard has no `steward` key and the card stays hidden.
 
 ## 4. The steward agent
 
-Planned (agent and ability scaffold in broker task `broker-steward-ability-docs`; unblock
-actions not built).
+Planned. The `broker_steward` ability and its skill exist, with readiness `pending` and no
+tools. The Host Admin tools `broker_events`, `broker_incidents` and `steward_action` and the
+unblock actions are not built yet.
 
 An in-app Administrator agent with the `broker_steward` ability (its primary skill) and the
 Host Admin tools `broker_events`, `broker_incidents`, `steward_action` and `build_work`. Its

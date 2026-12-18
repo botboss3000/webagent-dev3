@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Six broker workflow gaps, all fixed and released.
+---
+
 # Broker workflow gaps (archived)
 
 **Archived 2026-12-06.** All six gaps are fixed and released; completion notes are

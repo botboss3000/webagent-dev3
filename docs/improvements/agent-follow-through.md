@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. Investigating refusals; dropped specs; unchecked unavailable results; UI bugs diagnosed without the focus trace; new tests not run on published source.
+---
+
 # Agent follow-through: investigate before "blocked", record before "expected"
 
 Behaviour gaps found reviewing session `4eb24b9d-0349-458f-8b7f-50cddbbe0b84`

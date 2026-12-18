@@ -721,8 +721,8 @@ can shrink it without placing the entire prefix in one summary request.
 Each fold replaces the previous checkpoint plus aged history with one summary. Public
 chat and tool history remain intact. A durable, hash-only background job removes
 reasoning from the aged private interactions and completed-run recovery snapshots;
-the recent verbatim tail is unchanged. Summary generation uses the run's separately pinned System role and its own
-backup chain. It never falls back to Standard. The summary token target is a prompt allowance, not exact tokenizer
+the recent verbatim tail is unchanged. Summary generation uses the run's separately pinned Compaction model (else the
+System default, else the Modes default; see `docs/model-assignment.md`) and its own backup chain. The summary token target is a prompt allowance, not exact tokenizer
 measurement; configured reserve and validation limits remain hard byte constraints.
 
 Loop-runtime schema 2 removes the duplicate summary reserve. Schema 1 data is migrated
@@ -976,8 +976,9 @@ listed so they can be restored or deleted.
 
 After the first successful assistant turn, the Rust loop makes a separate,
 tool-free title call using only the first user input (up to 600 characters),
-or attachment text and names for an attachment-only message. It uses the first
-message's pinned System role and configured backups only. With no System role,
+or attachment text and names for an attachment-only message. It uses the agent's
+Session naming model (else the System default, else the Modes default; see
+`docs/model-assignment.md`) and its configured backups only. When none resolves,
 the placeholder remains. The title call never inserts chat messages or context.
 
 Encrypted naming state is transactional with message admission and terminal

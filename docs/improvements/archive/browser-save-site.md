@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, built. Browser site saving with save_site and per-user request_site.
+---
+
 # Browser site saving: `save_site` and per-user `request_site`
 
 Proposed 2026-12-07 in session "Mobile Swipe Navigation and URLs" by the user (an

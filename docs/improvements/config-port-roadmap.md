@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Legacy ui/ settings still read by web/.
+---
+
 # Config port roadmap: legacy `ui/` settings → `web/`
 
 Status: open · Started 2026-12-07

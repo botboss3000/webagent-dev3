@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. The loop hangs on its process-wide gate until the watchdog restarts it.
+---
+
 # Loop process hangs on its process-wide gate
 
 Found 2026-12-13 in session `42594818` ("improvements"): a queued tool call sat

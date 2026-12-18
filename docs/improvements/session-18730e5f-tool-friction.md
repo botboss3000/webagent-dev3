@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Ambiguous publish refusal; wrong write hints; 20 KB load_skill; no search over a stored result.
+---
+
 # Session 18730e5f tool friction
 
 Status: proposed · Found: 2026-12-13 session 18730e5f

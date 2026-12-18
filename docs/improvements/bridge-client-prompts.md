@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. One system prompt per bridge client.
+---
+
 # A system prompt in the bridge tailored to each client
 
 ## Status

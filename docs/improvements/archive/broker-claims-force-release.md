@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, resolved. An orphaned broker task kept its claims; take_over and admin abandon fixed it.
+---
+
 # Broker Claims Force Release
 
 ## Status

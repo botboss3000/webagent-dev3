@@ -207,8 +207,8 @@ Compaction model, pinned at admission (`compaction_selection_plan`, with its own
 and `compaction_failover_state`). A self-summary keeps the chat's effort; a Compaction
 call uses its row's default effort, else the provider's. Assignment of the Compaction
 model is in [model-assignment.md](model-assignment.md). When Compaction and all its backups
-fail, the run pauses naming Compaction. With no usable Compaction model (none appointed
-and the Default model cannot stand in) the running model writes every fold
+fail, the run pauses naming Compaction. With no usable Compaction model (none appointed,
+and neither the System default nor the Modes default can stand in) the running model writes every fold
 (`CompactionCall::of_or_running`), except the optional fold when the cache was lost, which
 is skipped. Each fold's source is bounded by the agent's summary input limit
 (`max_source_bytes`, 4 MB by default); a larger history folds its oldest part first and the

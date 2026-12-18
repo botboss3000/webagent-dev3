@@ -1,3 +1,8 @@
+---
+status: planned
+summary: Roadmap, not scheduled. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site.
+---
+
 # Advanced widget: acting on the host site (roadmap)
 
 Status: roadmap, not scheduled (2026-12-11, session "Chat UI configuration restructuring").

@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, done. Tool refusals read as may or may not have taken effect.
+---
+
 # Tool refusals read as "may or may not have taken effect"
 
 ## 1. `improvement_write` argument mistakes become `outcome_unknown`

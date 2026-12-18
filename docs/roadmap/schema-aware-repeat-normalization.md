@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Roadmap. Make the repeat guard treat calls its tool's schema sees as one call as duplicates. Step 1 (schema-free canonicalization) is built; step 2 (schema-aware) is not started.
+---
+
 # Schema-aware normalization of repeat-guard identity
 
 Status: proposed (step 1, schema-free canonicalization, is implemented in task

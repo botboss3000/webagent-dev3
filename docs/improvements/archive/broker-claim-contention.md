@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, resolved. Checks blocked by shared build claim scopes.
+---
+
 # Broker claim contention: checks blocked by shared build scopes
 
 Found 2026-12-07 in session "Adapt Chat Panel Width Config" (broker task

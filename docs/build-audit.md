@@ -21,7 +21,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
 | 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
 | 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | In progress: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Current (live run passed 2026-12-16; fixes in tasks audit-brief-diff, abandon-no-effect and audit-evidence-digest); 8.6 tests review and 8.7 performance tracker Current (released in tasks audit-tracker-broker and audit-tracker-app) |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | Current: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Current (live run passed 2026-12-16; fixes in tasks audit-brief-diff, abandon-no-effect and audit-evidence-digest); 8.6 tests review and 8.7 performance tracker Current (released in tasks audit-tracker-broker and audit-tracker-app) |
 
 ## Revise verdicts, repeat audits and ask cards
 
@@ -114,9 +114,9 @@ job, `Broker._last_released_task`); abandoned or failed tasks do not move that p
 chat with no released task uses every message (`messages_since` in
 `build-service/audit.py`). Each raw message's send time is its `at` field, in seconds or
 milliseconds, which `intent_record` copies from the chat row's `created_at`; a message
-without one is kept. The app attaching each message's `label` is In progress (not
-released, follow-up Rust task after `audit-cited-requests-broker`); until it ships, cited
-labels are refused and finish without `requests` uses the fallback. The
+without one is kept. The app attaches each counted message's `label` and message `id`
+(`intent_record` in `crates/modules/administration/host/src/tools.rs`), so cited labels
+work end to end. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
 before build admission. Later versions are amendments:
 
@@ -157,7 +157,9 @@ The pre-build verdict holds only for the inputs it judged: the broker stores the
 digest when the build starts, and a later release job with different inputs (a reopened
 and changed task) sends a passed audit back to `revising` and the pre-build auditor runs
 again on the final revision. A rebase onto other releases' changes at deploy time leaves
-the builder's own diff unchanged and does not re-audit; a same-lines conflict fails the job.
+the builder's own diff unchanged; for a release that was not parked it does not re-audit,
+and a same-lines conflict fails the job. A resumed parked release whose rebase changes its
+inputs goes back to the pre-build auditor (see "Parked releases").
 
 Each criterion gets at most three fix rounds. After a fourth `not met`, the broker opens
 one audit card for that criterion. A builder may rebut once with evidence: on low tier
@@ -419,26 +421,27 @@ Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
 ### 8.1 Auditor assignments — Current
 
 The live setting `config/system/build-audit.json` holds the assigned agent id for each
-of the three auditor roles: `prebuild`, `postbuild` and `second`. An empty string means
-that role is unassigned; with all three empty the audit pipeline is off and builds
-behave as before. Its descriptors live in `config/system/build-audit.settings.json`
-(`build_audit.prebuild`, `build_audit.postbuild`, `build_audit.second`, type
-`agent_id`). The file saves through the admin configuration API
+of the four auditor roles: `prebuild`, `postbuild`, `second` and `docs`. An empty string
+means that role is unassigned; with the pre-build role unassigned the audit pipeline is
+off and builds behave as before. The docs role only drives docs reviewer launches (see
+"Docs reviewer launches"). Its descriptors live in `config/system/build-audit.settings.json`
+(`build_audit.prebuild`, `build_audit.postbuild`, `build_audit.second`, `build_audit.docs`,
+type `agent_id`). The file saves through the admin configuration API
 (`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
 is `crates/modules/configuration/src/build_audit.rs`.
 
-Administrator → Builds shows an **Auditors** section with three dropdowns (Pre-build
-auditor, Post-build auditor, Second auditor (high tier)), each listing **None** and the
+Administrator → Builds shows an **Auditors** section with four dropdowns (Pre-build
+auditor, Post-build auditor, Second auditor (high tier), Docs auditor), each listing **None** and the
 signed-in user's current agents (`GET /api/v3/models/agents`). A warning beside a choice names a missing ability
 (`prebuild_audit` for the pre-build role, `postbuild_audit` for the post-build and
-second roles); the second auditor also warns when its model family matches the
+second roles, `docs_audit` for the docs role); the second auditor also warns when its model family matches the
 post-build auditor's model family. The page reads each auditor's model from its roster
 (`GET /api/v3/models/agents/{id}/model-draft`): the model for the `auto` chat mode, else
-the Default. The app watcher records the model the auditor chat actually runs on: the
+the Modes default. The app watcher records the model the auditor chat actually runs on: the
 roster's model for the new chat's execution mode, resolved as message admission resolves
 it (`audit_watch.rs` `auditor_model`). The model family is derived from the model id as the
 first segment of the model name after any provider prefix (`gpt-6.3-astra` → `gpt`,
-`claude-opus-5-5` → `claude`). Warnings do not block saving. The page saves all three
+`claude-opus-5-5` → `claude`). Warnings do not block saving. The page saves all four
 roles together in one digest-fenced request. Browser coverage lives in
 `web/admin/pages/builds/builds.browser.test.mjs` (desktop and phone widths, dark and
 light themes).
@@ -649,6 +652,19 @@ pointers as one follow-up issue. A daily timer queues one more launch that asks 
 fix open docs follow-up issues in a docs-only release. Launches use their own queue, not the
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
 The app starts the reviewer's chat from that queue.
+
+Limits:
+
+- Only pages with `covers` front matter trigger a launch; today only this page has it.
+- `docs_audit_verdict` checks the decision's shape and returns it. Nothing stores or
+  forwards it, so the verdict lives only in the reviewer's chat, and its `follow_ups` are
+  not filed by themselves: the reviewer files the follow-up issue with `issue_write`, which
+  needs the Issue Reporting ability.
+- The `docs_audit` ability itself is read-only. The daily run asks the reviewer to edit docs,
+  release them and resolve issues, which also needs the Codebase Admin file tools, the Host
+  Admin `build_work` tool and Issue Reporting on the docs agent. Nothing checks for them.
+- The reviewer runs on whatever model its agent's roster gives it. `DOCS_AUDITOR_MODEL`
+  (Haiku 5.5 at low effort) is the recommended model; nothing applies it.
 
 ## Where the code is
 

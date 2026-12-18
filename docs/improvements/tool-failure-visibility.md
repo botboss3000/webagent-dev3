@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Hidden native tool errors; check=crate for ability crates.
+---
+
 # Tool failure visibility
 
 Found in session 3a2ceb73 (2026-12-11) while releasing the `read_session`

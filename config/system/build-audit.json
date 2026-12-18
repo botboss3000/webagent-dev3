@@ -1,5 +1,5 @@
 {
-  "_instructions": "Build audit auditor assignments. Each value is an agent id, or an empty string when that role is unassigned. When all four roles are empty the audit pipeline is off and builds behave as before. Pre-build auditor needs prebuild_audit; post-build and second auditors need postbuild_audit; the docs auditor needs docs_audit and starts on Haiku 5.5 at low effort.",
+  "_instructions": "Build audit auditor assignments. Each value is an agent id, or an empty string when that role is unassigned. When the prebuild role is empty the audit pipeline is off and builds behave as before. Pre-build auditor needs prebuild_audit; post-build and second auditors need postbuild_audit; the docs auditor needs docs_audit, and Haiku 5.5 at low effort is the recommended model for it (nothing applies it; the agent's own model is used).",
   "docs": "agent-c134b1e904b6c6be901d3a49edff2097",
   "postbuild": "agent-d0bb402f0a541baf385b618a4689840f",
   "prebuild": "agent-b45439f9ccad494a2f5a6f40249cc524",

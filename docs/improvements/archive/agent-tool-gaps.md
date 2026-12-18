@@ -1,3 +1,8 @@
+---
+status: done
+summary: Archived, closed. Agent tool gaps found 2026-12-06 (request_credential _action not reproduced; the rest fixed).
+---
+
 # Agent tool gaps
 
 Found 2026-12-06 in session "Present chat panel updates" (chat focus and scroll

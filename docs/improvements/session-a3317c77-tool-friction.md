@@ -1,3 +1,8 @@
+---
+status: open
+summary: Legacy backlog. Search timeouts and empty searches, broker sync and notice gaps, file-tool and browser guidance, ui_test load errors.
+---
+
 # Session a3317c77 tool friction
 
 Found while locating agent archive/delete callers in `web/` (2026-12-12).

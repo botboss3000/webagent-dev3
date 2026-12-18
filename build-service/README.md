@@ -69,7 +69,8 @@ the live checkout or containers by hand. All commands below run **on the server*
 4. `inputs --task TASK` gives the digest; `apply TASK --patch PATCH --expected DIGEST --request-id TASK-apply-N`.
    Apply again with a new patch from the same workcopy for later edits.
    The reply lists the claims the edit took (`module:` scopes). Ordinary code claims
-   are advisory (see "Code claims are advisory"); only `module:workspace` blocks other writers.
+   are advisory (see "Code claims are advisory"); only `module:workspace`, the `execution:*`
+   tokens and unrecognised claim tokens block other writers.
    **Queued applies.** When another task holds the files, the apply is refused with
    the blockers and `queued_patch` (your request ID, paths and `fit`): the broker
    stores the patch on your waiting task. Apply again with the same request ID,
@@ -112,7 +113,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    these tests. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does.
-   Every check stops at `timeout_seconds` (default 600, at most 600) with `fixed build task
+   Every check stops at `timeout_seconds` (default and at most 600, except an unfiltered
+   `check=test`, which gets the release suite's limit of 3600) with `fixed build task
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
@@ -1790,16 +1792,18 @@ Writers:
   the folder's owner. The broker records and deletes the files each minute, beside
   `stall_watch`. Install events start with the install after the one that ships them,
   because `broker_install` runs the previously installed `lifecycle.py`.
-- The app: `steward_event` (any app caller; kinds `approval_opened`, `approval_decided`,
-  `turn_needs_input`, `provider_error_stop`; detail at most 4 KB). The broker names the
-  caller's session from its trusted identity and attaches its open task; turn and
-  provider-error events from a session that owns no open task are dropped.
+- The app (planned): the broker accepts `steward_event` from any app caller (kinds
+  `approval_opened`, `approval_decided`, `turn_needs_input`, `provider_error_stop`; detail
+  at most 4 KB). It names the caller's session from its trusted identity and attaches its
+  open task; turn and provider-error events from a session that owns no open task are
+  dropped. The app does not send `steward_event` yet, so no app events are logged today.
 
 Reading: `broker_events` (administrators only; `since`, `kind`, `task_id`, `job_id`,
 `session_id`, `limit` 1-200 default 50, `offset`) returns newest-first `events`,
 `next_offset`, `has_more` and `retention_days`. Both requests work while the broker is
-drained. Not logged yet: keepalive-type units other than the two cleanup timers, and the
-supply-chain scan timer.
+drained. There is no Host Admin tool, Builds page view or `buildctl` command for
+`broker_events` yet; only the broker request exists. Not logged yet: app events (see above),
+keepalive-type units other than the two cleanup timers, and the supply-chain scan timer.
 
 
 ### Task-partitioned review storage
@@ -1868,9 +1872,10 @@ checked patch leaves them, so a crate registered by the same patch reserves its
 own module scope at the first apply. When Cargo metadata is missing, invalid or
 cannot be reconstructed, the owner comes from the source layout instead
 (`crates/modules/<name>/`, component crates, `crates/<name>/`, `src/`), never from
-a global fence. Shared build files (`Cargo.toml`, `Cargo.lock`, `build.rs`,
-`Dockerfile`, ...) and unknown top-level paths reserve `module:workspace`, which
-conflicts only with other `module:workspace` claims. Compiler attestations decide
+a global fence. Only the shared build files in `WORKSPACE_FILES` (`Cargo.toml`,
+`Cargo.lock`, `build.rs`, `Dockerfile`, ...) and binary files reserve `module:workspace`,
+which conflicts only with other `module:workspace` claims; any other text path holds the
+advisory `module:asset:<path>` claim (see "Code claims are advisory"). Compiler attestations decide
 the release lane, not write claims. No path derives `module:engine` any more,
 and a stored legacy `module:engine` claim or request is an ordinary token that
 conflicts only with itself; acquisition always derives scopes from the paths being
@@ -1887,10 +1892,11 @@ For each future module separation record: actual Cargo root and scope, dependenc
 contracts/consumers, independent-edit and contract-conflict tests, legacy overlap,
 and the release/commit proving the installed classifier recognizes the boundary.
 
-Unsplit backend application source uses General (`module:general`); exact UI,
-asset, ability, broker and service reservations retain their established rules.
-Shared workspace/build files and unknown paths use `module:workspace`; there is
-no global source fence. Cargo ownership does not replace
+Unsplit backend application source uses General (`module:general`). These module
+claims, like the UI, asset, ability, broker and service claims, are advisory: they are
+shown for coordination but never block (see "Code claims are advisory"). Only the shared
+build files and binary files use the exclusive `module:workspace`; there is no global
+source fence. Cargo ownership does not replace
 explicit runtime/IPC component contracts or deployment lifecycle coordination.
 
 ## Build leases and revocation
@@ -1932,7 +1938,10 @@ on each other. At release
 `release.candidate` merges every file both the draft and live source changed three-way on the
 task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
 overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its
-draft. Live files (`live-files.json`) merge the same way, but their live side is the
+draft. `Cargo.toml` and `Cargo.lock` keep their exclusive `module:workspace` claim but merge
+as text like any other file; nothing regenerates the lock, an overlapping edit raises
+`SourceConflict`, `new_cargo_crates` refuses unpinned crates at edit time, and the build's
+`--locked` compile refuses a broken lock. Live files (`live-files.json`) merge the same way, but their live side is the
 checkout's current bytes (`checkout=`, passed by admission, `_remerge_open_drafts` and
 `_rebase_after_ui`), since the release snapshot keeps stale bytes for files the app saves in
 place; a caller without `checkout` lets the task's bytes win. A merged draft whose base moved is built and tested as the merged candidate by the

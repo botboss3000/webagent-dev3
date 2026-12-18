@@ -1,3 +1,8 @@
+---
+status: wip
+summary: Legacy backlog, partly done. Friction review for non-admins and related gaps.
+---
+
 # Friction review follow-ups
 
 ## 1. Agents working for non-administrators submit friction for administrator review
