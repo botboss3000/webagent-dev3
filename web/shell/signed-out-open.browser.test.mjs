@@ -78,13 +78,33 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
     // At phone width the sidebar is a drawer: the visitor opens it to reach the sign-in form.
     if (viewport.name === 'phone') await page.click('#sidebar-button');
-    // The sign-in form is the shared config form with each heading stacked above its field.
+    // The sign-in form is the shared config form: stacked rows directly on the account panel, no list frame, no row hover and no unsaved-changes note.
     const form = page.locator('#account-panel .account-sign-in');
+    assert.equal(await form.locator('.cfr-stage').count(), 1, 'the rows sit directly on the sign-in stage');
+    assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Sign in heading above the fields');
+    const buttons = await form.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll('.cfr-form-bar .ac-btn-primary, .account-sign-in-toggle')].map((button) => {
+        const rect = button.getBoundingClientRect();
+        return {
+          text: button.textContent,
+          inside: rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5,
+          padding: getComputedStyle(button).paddingLeft,
+        };
+      });
+    });
+    assert.deepEqual(buttons.map((button) => button.text), ['Sign in', 'Create an account'], 'the two buttons sit below the fields');
+    assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
+    assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
+    assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
     assert.equal(await form.locator('.cfr-row.cfr-stacked').count(), 3, 'three stacked rows');
+    assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'row hover is off');
     const inputs = form.locator('.cfr-row:not([hidden]) input');
     await inputs.nth(0).fill('someone');
     await inputs.nth(1).fill('wrong-password');
     assert.equal(await inputs.nth(1).getAttribute('type'), 'password');
+    assert.equal(await form.locator('.cfr-form-state').textContent(), '', 'no unsaved-changes note');
+    assert.equal(await form.locator('.cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Sign in is ready after typing');
     // A sign-in warns first that this browser's guest chats stay behind; nothing is sent yet.
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'typing sends nothing');
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
@@ -93,6 +113,16 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
     await form.getByText('Incorrect username or password').waitFor();
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the second click signs in');
+    // Create account shares the same plain form and rows.
+    await form.locator('.account-sign-in-toggle').click();
+    assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Create account');
+    assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Create account heading above the fields');
+    assert.equal(await form.locator('.cfr-stage').count(), 1, 'Create account keeps the plain stage');
+    assert.equal(await form.locator('.ac-list').count(), 0, 'Create account has no bordered list');
+    assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'Create account rows have no hover');
+    assert.equal(await form.locator('.cfr-row:not([hidden])').count(), 3, 'Create account shows the display-name row');
+    await form.locator('.account-sign-in-toggle').click();
+    assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Sign in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
     if (viewport.name === 'phone') { await page.close(); return; }
     const field = page.locator('#chat-panel .composer-input').first();

@@ -5,7 +5,7 @@
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
-const ROLE_TITLES = {standard: 'Default', compaction: 'Compaction', session_naming: 'Session naming', decision: 'Critical tool guard',
+const ROLE_TITLES = {standard: 'Modes default', system_default: 'System default', compaction: 'Compaction', session_naming: 'Session naming', decision: 'Critical tool guard',
   admission: 'Message admission', manager: 'Manager', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
 // Per-model roster settings, keyed by entry ID.
 const PER_MODEL = [['efforts', 'effort'], ['aliases', 'aliases'], ['compaction', 'compaction limits']];
@@ -46,8 +46,8 @@ export function draftChanges(view, name, entry = () => null) {
     const now = d.roles?.[role], before = p.roles?.[role];
     if (same(now, before)) continue;
     const title = ROLE_TITLES[role] || role;
-    // An empty slot other than the Default uses the Default model.
-    const unset = role === 'standard' ? 'none' : 'Default model';
+    // An empty default is none; an empty slot uses a default model.
+    const unset = role === 'standard' || role === 'system_default' ? 'none' : 'default model';
     const label = now?.entry_id !== before?.entry_id
       ? title + ' model: ' + (before ? name(before.entry_id) : unset) + ' → ' + (now ? name(now.entry_id) : unset)
       : title + ' role settings changed';
@@ -111,10 +111,10 @@ export function draftedEntries(view) {
 }
 
 /** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup. */
-export function mountDraftShelf(host, draft, {onSaved, onChanged}) {
+export function mountDraftShelf(host, draft, {onChanged}) {
   const shelf = mountSaveShelf(host, {
     leavePrompt: 'This agent has unsaved model changes. They stay as a draft. Leave the page?',
-    onSave: async () => { await draft.publish(); await onChanged(); onSaved?.(); },
+    onSave: async () => { await draft.publish(); await onChanged(); },
     onReset: async () => { await draft.discard(); await onChanged(); },
   });
   function update() {

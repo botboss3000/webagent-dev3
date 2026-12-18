@@ -11,6 +11,12 @@ use webagent_administration::find_ranking::Ranking;
 use webagent_administration::tools::{authority_name, renews};
 use webagent_host_core::digest;
 
+/// A hint belongs only on a refusal whose own text carries the phrase: a successful
+/// read or write may quote the same words without having been refused.
+fn refused_with(reply: &Value, phrase: &str) -> bool {
+    reply["status"] != "success" && reply.to_string().contains(phrase)
+}
+
 /// One Administrator tool call in a run.
 pub struct Call<'a> {
     pub sid: &'a str,
@@ -56,13 +62,15 @@ pub async fn execute(
                 let mut reply = broker_call(host, sid, run_id, name, &draft, cancel).await?;
                 // A refused claim stays queued; say how to be woken when it is granted.
                 // A scratch file written as source finds no broker work: name the sandbox.
-                if reply.to_string().contains("No current broker work") {
+                // Only a refusal gets these hints: a successful read or write may contain
+                // either phrase in its own text without being refused.
+                if refused_with(&reply, "No current broker work") {
                     reply["next"] = json!(
                         "This path is app source, which needs broker work. For a scratch \
                         file of your own, call the tool again with root: sandbox."
                     );
                 }
-                if reply.to_string().contains("ownership_conflict") {
+                if refused_with(&reply, "ownership_conflict") {
                     reply["next"] = json!(
                         "Your task is now queued for these files behind the \
                         blockers named here. Call build_work wait with your broker_id and end \
@@ -160,6 +168,14 @@ pub async fn execute(
                         Err(error) => board_direct(host, args).await.or(Err(error)),
                         reply => reply,
                     }
+                }
+                // The audit freezes the user's own words, read server side before admission.
+                Some("finish") => {
+                    let intent = host.session_intent(sid).await?;
+                    if !intent.is_null() {
+                        request["intent"] = intent;
+                    }
+                    broker_call(host, sid, run_id, name, &request, cancel).await
                 }
                 _ => broker_call(host, sid, run_id, name, &request, cancel).await,
             }
@@ -818,4 +834,145 @@ pub(crate) async fn board_call(request: &Value) -> Result<Value> {
         anyhow::Ok(serde_json::from_str::<Value>(&line)?)
     };
     tokio::time::timeout(Duration::from_secs(5), exchange).await?
+}
+
+/// The raw user messages and task list the build broker freezes as an audit's intent.
+/// `labels` maps a chat message id to its task-list request label (`u7`), which a finish
+/// cites to name the requests it delivers.
+pub fn intent_record(
+    rows: &[Value],
+    task_list: Option<Value>,
+    labels: &std::collections::HashMap<String, String>,
+) -> Value {
+    let raw_messages: Vec<Value> = rows
+        .iter()
+        .filter(|row| row["role"] == "user")
+        // Operator steering, other agents' messages and background notices, and text after a
+        // Stop are stored as role user with a message_kind; only the user's own words count.
+        .filter(|row| {
+            row["message_kind"]
+                .as_str()
+                .is_none_or(|kind| kind == "user")
+        })
+        .filter_map(|row| {
+            let text = match &row["content"] {
+                Value::String(text) => text.clone(),
+                Value::Object(map) => map
+                    .get("text")
+                    .or_else(|| map.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => String::new(),
+            };
+            (!text.trim().is_empty() && !text.starts_with("[Page event] ")).then(|| {
+                let mut message = json!({"role": "user", "text": text});
+                // The send time lets the broker drop requests from the session's earlier task.
+                if row["created_at"].is_number() {
+                    message["at"] = row["created_at"].clone();
+                }
+                let id = row["id"].as_str().unwrap_or_default();
+                if let Some(label) = labels.get(id) {
+                    message["id"] = json!(id);
+                    message["label"] = json!(label);
+                }
+                message
+            })
+        })
+        .collect();
+    let list = task_list
+        .and_then(|document| document["list"].as_object().cloned().map(Value::Object))
+        .unwrap_or_else(|| json!({}));
+    json!({"raw_messages": raw_messages, "task_list": list})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broker_hints_require_a_refusal_whose_text_carries_the_phrase() {
+        let success = json!({"status":"success","output":{"text":"No current broker work"}});
+        assert!(!refused_with(&success, "No current broker work"));
+        let refused =
+            json!({"status":"failed","output":"No current broker work; start with begin"});
+        assert!(refused_with(&refused, "No current broker work"));
+        let conflict = json!({"status":"failed","output":{"kind":"ownership_conflict"}});
+        assert!(refused_with(&conflict, "ownership_conflict"));
+    }
+
+    use std::collections::HashMap;
+
+    #[test]
+    fn intent_record_keeps_only_the_users_words_and_the_task_list() {
+        let rows = vec![
+            json!({"role":"user","content":"Fix the docs"}),
+            json!({"role":"assistant","content":"Working on it"}),
+            json!({"role":"user","content":{"text":"Also update the index"}}),
+            json!({"role":"user","content":"   "}),
+        ];
+        let record = intent_record(
+            &rows,
+            Some(json!({"session_id":"s","list":{"sections":[{"id":"s1","title":"Fix docs"}]}})),
+            &HashMap::new(),
+        );
+        assert_eq!(
+            record["raw_messages"],
+            json!([
+                {"role":"user","text":"Fix the docs"},
+                {"role":"user","text":"Also update the index"}
+            ])
+        );
+        assert_eq!(record["task_list"]["sections"][0]["id"], "s1");
+        assert_eq!(
+            intent_record(&rows, None, &HashMap::new())["task_list"],
+            json!({})
+        );
+    }
+
+    #[test]
+    fn intent_record_leaves_out_operator_agent_notice_and_page_event_messages() {
+        let rows = vec![
+            json!({"role":"user","content":"Fix the docs"}),
+            json!({"role":"user","message_kind":"operator","content":"Operator: keep going"}),
+            json!({"role":"user","message_kind":"agent_message","content":"Broker check ended"}),
+            json!({"role":"user","message_kind":"after_stop","content":"late text"}),
+            json!({"role":"user","content":"[Page event] clicked buy"}),
+        ];
+        assert_eq!(
+            intent_record(&rows, None, &HashMap::new())["raw_messages"],
+            json!([{"role":"user","text":"Fix the docs"}])
+        );
+    }
+
+    #[test]
+    fn intent_record_sends_each_messages_send_time() {
+        let rows = vec![
+            json!({"role":"user","content":"Revoke builds","created_at":1_699_999_000}),
+            json!({"role":"user","content":"Update the docs","created_at":1_700_000_100}),
+        ];
+        assert_eq!(
+            intent_record(&rows, None, &HashMap::new())["raw_messages"],
+            json!([
+                {"role":"user","text":"Revoke builds","at":1_699_999_000},
+                {"role":"user","text":"Update the docs","at":1_700_000_100}
+            ])
+        );
+    }
+
+    #[test]
+    fn intent_record_names_each_counted_request_by_its_label_and_message_id() {
+        let rows = vec![
+            json!({"id":"user:r1","role":"user","content":"Revoke builds"}),
+            json!({"id":"user:r2","role":"user","content":"Update the docs"}),
+        ];
+        let labels = HashMap::from([("user:r2".to_owned(), "u2".to_owned())]);
+        assert_eq!(
+            intent_record(&rows, None, &labels)["raw_messages"],
+            json!([
+                {"role":"user","text":"Revoke builds"},
+                {"role":"user","text":"Update the docs","id":"user:r2","label":"u2"}
+            ])
+        );
+    }
 }

@@ -1,3 +1,8 @@
+---
+status: living (cite security-spec IDs)
+summary: Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer, broker startup readiness wait
+---
+
 # Host administrator specification
 
 Scope: what in-app agents and operators can do to the development host `ar-server`
@@ -85,7 +90,7 @@ inside a live allow window (HOSTACT-1).
 | `unit_restart` | no | best effort | only units in the host profile |
 | `container_restart` | no | best effort | only containers in the host profile |
 | `packages_upgrade` | yes | best effort | `apt-get update` + `upgrade -y`; saves `dpkg-query` package list first |
-| `broker_install` | yes | exact | supervised: drains, installs, health-tests, reverts itself on failure (BUILD-7) |
+| `broker_install` | yes | exact | supervised: drains, installs, health-tests, reverts itself on failure (BUILD-7). After the drain it waits for running jobs and production releases to end and never kills them; queued jobs do not hold it and stay queued across the restart. Past `scheduler.install_drain_seconds` in `build-service.json` (default 600) it keeps waiting and logs `broker_install_waiting` once with the jobs; the result's `drain` block (also logged as `broker_install_drained`) gives the seconds waited, the jobs, the cap and `past_cap`. The health test fails only when a receipt is lost or a completed, failed, cancelled or stale receipt changes; receipts of queued or running jobs may change |
 | `supervisor_update` | yes | exact | replaces the helper; old copy returns if the new one is silent for 30 s |
 | `files_grant`, `terminal_grant` | passphrase always | exact (revoke) | File Manager only; agents and SSH cannot request them (FILES-2); see section 3a |
 
@@ -100,6 +105,33 @@ agents: decisions belong to the human administrator.
 Profile: root-owned `/etc/webagent/host-profile.json` (`window_openers`, `approvers`, `units`,
 `containers`, `operator_account`, `allow_max_seconds`, `terminal_drop_groups`). Log:
 `/var/lib/webagent-host/log.jsonl`.
+
+Broker startup readiness (`broker_install` health test and every broker start): the supervisor
+(`build-service/install.py` `_supervisor`) forks the broker and probes `build.sock` every 0.1 s
+until the broker's accept loop answers. It waits up to `scheduler.startup_ready_seconds`: default
+90 in `build-service/scheduler-defaults.json`; the installation JSON may set a whole number from
+10 to 900, and `config.validate` refuses anything else. Startup time grows with the number of job
+receipts, because the broker parses every receipt and runs its recovery passes before it accepts
+connections. A broker that exits first fails with "broker exited during startup"; one that never
+answers fails with "broker did not become ready within N seconds (scheduler
+startup_ready_seconds)". In both cases the supervisor sends SIGTERM to the broker's process group,
+waits up to 10 s, then SIGKILLs it and publishes `ready.json` as `{"ready": false}`; the broker's
+stderr is in `broker-error.log` under the runtime root. During `broker_install` that failure fails
+the health test, so the helper restores the previous release.
+
+Stale-tree guard (`broker_install` and `lifecycle.py install --install-tree`): `lifecycle.py`
+`install_conflict` refuses a tree that would revert installed broker bytes that are not in its
+base, not in git history and not carried forward from a recorded install. Each install records its
+tree hash in `install-lineage.json` under the install root. The guard looks that tree up in the
+broker task list (`coordination/items.json`): bytes from a task now `closed` or `abandoned` were
+never committed and are dead, so the install replaces them and logs them under `replaced` in its
+new record. Bytes from a task still open are three-way merged (`git merge-file`) into a separate
+root-owned copy at `merged/<tree hash>` under the install root, which is installed instead of the
+task tree (the tree is never changed); the record lists them under `replaced` with `merged: true`.
+Only a file that does not merge cleanly refuses: the refusal lists every such holder first
+(`file=task ID (status)`), then says each clears when its task's finish is admitted, or to begin a
+fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check and reports `install_conflict` before an
+install is requested. `allow_stale_tree` remains the override for a deliberate rollback.
 
 ## 3a. File Manager outside the checkout (humans only)
 
@@ -250,4 +282,4 @@ operator with root reverts with Git); no service reverts `/etc` automatically.
 Changes to host control cite these IDs in their broker task summary and update this file and
 the security spec in the same patch (security spec section 5).
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

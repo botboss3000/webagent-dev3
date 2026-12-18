@@ -86,17 +86,9 @@ export async function renderAbilities(host, request, options) {
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
   const rerender = next => renderAbilities(host, request, { ...options, ...next });
-  const abilities = structuredClone(data.abilities || []);
-  const selectedLevel=data.capability_levels?.levels?.[levelId];
-  if(selectedLevel&&levelId!=='operator'){
-    const mode=(map,key,fallback)=>map?.[key]||map?.['*']||fallback;
-    for(const ability of abilities){
-      ability.visibility=mode(selectedLevel.ability_exposure,ability.id,ability.visibility);
-      if(ability.skill_visibility!=='core')ability.skill_visibility=mode(selectedLevel.skill_exposure,ability.id,ability.skill_visibility);
-      for(const skill of ability.selectable_skills||[])skill.mode=mode(selectedLevel.skill_exposure,ability.id+':'+skill.skill_id,skill.mode);
-      for(const tool of ability.tools||[])tool.visibility=mode(selectedLevel.tool_exposure,tool.name,tool.visibility||'on_request');
-    }
-  }
+  // The selected level's view is the server's resolved availability: saved overrides,
+  // manifest role defaults and ceilings above it are already applied there.
+  const abilities = structuredClone(effective.abilities || []);
   const slots = slotsResult.slots || [];
   const groups = new Map();
   for (const ability of abilities) {
@@ -278,7 +270,7 @@ export async function renderAbilities(host, request, options) {
     input.disabled = true;
     _markSaving(control);
     try {
-      if (levelId !== 'operator') {
+      if (levelId !== 'operator' || kind === 'ability') {
         const level = structuredClone(data.capability_levels.levels[levelId]);
         const key = kind === 'ability' ? 'ability_exposure' : kind === 'tool' ? 'tool_exposure' : 'skill_exposure';
         const id = kind === 'tool' ? toolName : kind === 'skill' && toolName && toolName !== 'core' ? ability.id + ':' + toolName : ability.id;

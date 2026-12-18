@@ -1,5 +1,5 @@
-// Artifacts chip: a header session-tab chip for what the agent produced in this chat (the
-// agreed plan first). Artifacts are kept with the session (its session_artifacts rows) and
+// Artifacts chip: a header session-tab chip for what the agent produced in this chat. Plans
+// are shown in the Tasks panel's Plan tab (tasks-chip.js), not here. Artifacts are kept with the session (its session_artifacts rows) and
 // arrive with the session snapshot; the chip lists them as expand-list rows, and opening a
 // row builds its read-only card under it. A UI element card (kind ui_element) also runs the
 // agent's saved element in a sandboxed frame (artifact-element.js), only once its row opens.
@@ -12,10 +12,10 @@ const KINDS = {plan: 'Plan', ui_element: 'Element'};
 const ICONS = {plan: 'ClipboardList', ui_element: 'AppWindow'};
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
-/** The session's artifacts that can be shown, newest first. */
+/** The session's artifacts that can be shown, newest first; plans belong to the Plan tab. */
 export function artifactRows(items) {
   return (Array.isArray(items) ? items : [])
-    .filter(row => typeof row?.id === 'string' && row.id)
+    .filter(row => typeof row?.id === 'string' && row.id && row.kind !== 'plan')
     .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
 }
 

@@ -43,9 +43,8 @@ pub(crate) async fn member(app: &App, name: &str, tier: &str) -> String {
     id
 }
 
-/// An agent `owner` creates. Levels allow every ability unless one is switched off; its
-/// Operator level saves one setting for the Plus-only `github` (always loaded), which a
-/// downgrade must keep.
+/// An agent `owner` creates. Every capability level enables the Free `web_access` ability
+/// and the Plus-only `github`, so tier checks apply to owners and members alike.
 pub(crate) async fn owned_agent(app: &App, owner: &str) -> String {
     let Json(created) = crate::agents_api::create_agent(
         State(app.clone()),
@@ -59,15 +58,20 @@ pub(crate) async fn owned_agent(app: &App, owner: &str) -> String {
     .await
     .unwrap();
     let agent = created["id"].as_str().unwrap().to_owned();
-    let levels = app.store.capability_levels(&agent).await.unwrap();
-    let mut level = levels.levels["operator"].clone();
-    level
-        .ability_exposure
-        .insert("github".into(), Exposure::Loaded);
-    app.store
-        .save_capability_level(&agent, level, levels.revision)
-        .await
-        .unwrap();
+    let mut levels = app.store.capability_levels(&agent).await.unwrap();
+    for id in ["operator", "member", "visitor"] {
+        let mut level = levels.levels[id].clone();
+        for ability in ["web_access", "github"] {
+            level
+                .ability_exposure
+                .insert(ability.into(), Exposure::Loaded);
+        }
+        levels = app
+            .store
+            .save_capability_level(&agent, level, levels.revision)
+            .await
+            .unwrap();
+    }
     agent
 }
 
@@ -208,8 +212,8 @@ async fn a_plus_owner_gets_free_and_plus_abilities_and_a_downgrade_pauses_them_o
     let live = app.store.live_access(&owner, &agent).await.unwrap();
     assert_ne!(live.ability_permission("web_access"), Permission::Off);
     assert_eq!(live.ability_permission("github"), Permission::Off);
-    // Paused, not removed: still shown with the tier reason, and every setting and record kept.
-    assert!(live.ability_offered("github"));
+    // Paused, not removed: hidden from the agent, every setting and record kept.
+    assert!(!live.ability_offered("github"));
     let levels = app.store.capability_levels(&agent).await.unwrap();
     assert_eq!(
         levels.levels["operator"].ability_exposure.get("github"),

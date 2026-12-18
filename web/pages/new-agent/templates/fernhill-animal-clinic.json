@@ -1,0 +1,411 @@
+{
+ "description": "Dogs, cats and small pets",
+ "name": "Fernhill Animal Clinic",
+ "overlay": {
+  "appearance": {
+   "common": {
+    "appearance": {
+     "misc": {
+      "color": {
+       "dark": "#0b2422",
+       "light": "#d9f2ef"
+      },
+      "shape": {
+       "border": "none",
+       "radius_px": 20
+      }
+     },
+     "theme": {
+      "accent": {
+       "dark": "#3cc1ba",
+       "light": "#0e8a85"
+      },
+      "font": {
+       "family": "nunito"
+      }
+     }
+    }
+   }
+  },
+  "bubble.agent": {
+   "common": {
+    "agent": {
+     "edge_px": 14,
+     "max_width_pct": 86,
+     "surface": {
+      "border_width_px": 0,
+      "fill": {
+       "dark": "#16393a",
+       "light": "#e9f7f5"
+      },
+      "padding_px": [
+       10,
+       14
+      ],
+      "radius_px": 20,
+      "style": "flat"
+     },
+     "tail_at": "top",
+     "tail_corner_px": 6,
+     "text": {
+      "line_height": 1.42,
+      "size_px": 15
+     }
+    },
+    "gap_px": 10
+   }
+  },
+  "bubble.user": {
+   "common": {
+    "user": {
+     "edge_px": 14,
+     "max_width_pct": 86,
+     "surface": {
+      "border_width_px": 0,
+      "fill": {
+       "dark": "#2a7f86",
+       "light": "#0f3b43"
+      },
+      "ink": {
+       "dark": "#ffffff",
+       "light": "#ffffff"
+      },
+      "padding_px": [
+       10,
+       14
+      ],
+      "radius_px": 20,
+      "style": "flat"
+     },
+     "tail_at": "top",
+     "tail_corner_px": 6,
+     "text": {
+      "line_height": 1.42,
+      "size_px": 15
+     }
+    }
+   }
+  },
+  "chips": {
+   "common": {
+    "chips": {
+     "surface": {
+      "fill": {
+       "dark": "#173b3a",
+       "light": "#e9f7f5"
+      },
+      "ink": {
+       "dark": "#e9f7f5",
+       "light": "#0f3b43"
+      }
+     },
+     "weight": 700
+    }
+   }
+  },
+  "composer": {
+   "common": {
+    "bar_shape": "docked",
+    "compact": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [
+        "attach"
+       ],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "divider": {
+     "inset_px": 0,
+     "surface": {
+      "border_style": "solid",
+      "border_tone": {
+       "dark": "#24403f",
+       "light": "#e3efee"
+      },
+      "border_width_px": 1
+     }
+    },
+    "idle": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [
+        "attach"
+       ],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "primary": {
+     "rows": {
+      "1": {
+       "center": [
+        "input"
+       ],
+       "left": [
+        "attach"
+       ],
+       "right": [
+        "stop",
+        "send"
+       ]
+      },
+      "2": {
+       "center": [],
+       "left": [],
+       "right": []
+      },
+      "3": {
+       "center": [],
+       "left": [],
+       "right": []
+      }
+     }
+    },
+    "surface": {
+     "border_width_px": 0,
+     "elevation": 0,
+     "fill": {
+      "dark": "#0b2422",
+      "light": "#d9f2ef"
+     },
+     "margin_px": 0,
+     "padding_px": [
+      10,
+      12
+     ],
+     "style": "flat"
+    }
+   }
+  },
+  "controls": {
+   "common": {
+    "controls": {
+     "attach": {
+      "content": "text",
+      "text": "Photo"
+     },
+     "send": {
+      "icon": "plane",
+      "surface": {
+       "fill": {
+        "dark": "#0b7a75",
+        "light": "#0b7a75"
+       },
+       "ink": {
+        "dark": "#ffffff",
+        "light": "#ffffff"
+       },
+       "radius_px": 14
+      }
+     }
+    }
+   }
+  },
+  "frame": {
+   "desktop": {
+    "surface": {
+     "border_width_px": 0,
+     "fill": {
+      "dark": "#0b2422",
+      "light": "#d9f2ef"
+     },
+     "margin_px": [
+      16,
+      20,
+      28,
+      8
+     ],
+     "radius_px": 26,
+     "shadows": [
+      {
+       "blur_px": 60,
+       "colour": {
+        "dark": "rgba(0, 0, 0, 0.6)",
+        "light": "rgba(15, 59, 67, 0.45)"
+       },
+       "spread_px": -28,
+       "x_px": 0,
+       "y_px": 30
+      }
+     ]
+    }
+   },
+   "mobile": {
+    "surface": {
+     "border_width_px": 0,
+     "fill": {
+      "dark": "#0b2422",
+      "light": "#d9f2ef"
+     },
+     "margin_px": 0,
+     "radius_px": 26,
+     "shadows": []
+    }
+   },
+   "widget": {
+    "surface": {
+     "border_width_px": 0,
+     "fill": {
+      "dark": "#0b2422",
+      "light": "#d9f2ef"
+     },
+     "margin_px": 0,
+     "radius_px": 26,
+     "shadows": [
+      {
+       "blur_px": 60,
+       "colour": {
+        "dark": "rgba(0, 0, 0, 0.6)",
+        "light": "rgba(15, 59, 67, 0.45)"
+       },
+       "spread_px": -28,
+       "x_px": 0,
+       "y_px": 30
+      }
+     ]
+    }
+   }
+  },
+  "header": {
+   "common": {
+    "band": {
+     "surface": {
+      "fill": {
+       "dark": "#0b6e6a",
+       "light": "#0b7a75"
+      },
+      "ink": {
+       "dark": "#ffffff",
+       "light": "#ffffff"
+      },
+      "padding_px": 6
+     }
+    },
+    "buttons": {
+     "style": "plain"
+    },
+    "controls": {
+     "agent-avatar": {
+      "corners": "circle",
+      "size_px": 36
+     },
+     "agent-name": {
+      "dot": true,
+      "subtitle": "Here to help"
+     }
+    },
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ],
+    "title": {
+     "weight": 800
+    }
+   },
+   "mobile": {
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "sidebar",
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ]
+   },
+   "widget": {
+    "rows": [
+     {
+      "center": [],
+      "left": [
+       "window-grip",
+       "agent-avatar",
+       "agent-name"
+      ],
+      "right": [
+       "session-shelf",
+       "window-minimize",
+       "window-close"
+      ]
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     },
+     {
+      "center": [],
+      "left": [],
+      "right": []
+     }
+    ]
+   }
+  }
+ }
+}

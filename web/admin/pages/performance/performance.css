@@ -1,0 +1,18 @@
+/* Performance tracker page. Theme-safe: design-system variables only. */
+.pt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.pt-window { flex: 0 1 200px; min-width: 0; }
+.pt-section { margin: 16px 0; min-width: 0; }
+.pt-title { margin: 0 0 4px; font-size: 14px; }
+.pt-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 8px 0; }
+.pt-tile {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px;
+  border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-1);
+}
+.pt-tile-value { font-size: 20px; font-weight: 600; color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.pt-tile-label { font-size: 11px; color: var(--fg-3); overflow-wrap: anywhere; }
+.pt-th { padding: 6px 8px; font-weight: 600; color: var(--fg-2); white-space: nowrap; }
+.pt-summary-text {
+  margin: 8px 0; padding: 12px 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-1); color: var(--fg-1);
+}
+.pt-link { font-size: 12px; color: var(--brand); }

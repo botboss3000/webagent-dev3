@@ -58,3 +58,21 @@ class ResourceBudgetTests(unittest.TestCase):
   self.assertEqual(result["services"],["api"])
   self.assertEqual(result["changed_fields"],["api_pids_limit"])
   self.assertFalse(result["compile_required"])
+
+class StartupReadinessTests(unittest.TestCase):
+ def setUp(self):
+  path=Path(__file__).resolve().parents[1]/"build-service/install.py"
+  spec=importlib.util.spec_from_file_location("readiness_installer",path);self.installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.installer)
+  self.config=self.installer._config_module
+ def test_supervisor_waits_ninety_seconds_by_default_and_follows_the_scheduler_setting(self):
+  """A slow-loading broker must not be killed after the old fixed 10 seconds."""
+  self.assertEqual(self.config.scheduler_defaults()["startup_ready_seconds"],90)
+  self.assertEqual(self.installer.startup_ready_seconds({"scheduler":self.config.scheduler_defaults()}),90)
+  self.assertEqual(self.installer.startup_ready_seconds({"scheduler":{"startup_ready_seconds":240}}),240)
+  self.assertEqual(self.installer.startup_ready_seconds({}),90)
+  source=Path(self.installer.__file__).read_text()
+  self.assertNotIn("raise RuntimeError(\"broker did not become ready\")",source)
+  self.assertIn("did not become ready within \" + str(ready_seconds)",source)
+ def test_startup_readiness_wait_is_bounded(self):
+  for bad in (9,901,"90",90.5,True):
+   with self.assertRaises(ValueError,msg=repr(bad)):self.config.validate({**self.config.defaults(),"scheduler":{"startup_ready_seconds":bad}})

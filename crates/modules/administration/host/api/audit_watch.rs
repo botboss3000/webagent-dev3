@@ -1,0 +1,769 @@
+#![cfg(all(unix, feature = "administrator"))]
+//! App-side build-audit bridge: starts the auditor chats the build broker asks for,
+//! acknowledges them with the agent's model and delivers open audit cards into builder
+//! chats. The broker records verdicts through the audit tools themselves.
+use crate::tools::administrator::Host;
+use crate::{App, State};
+use axum::http::StatusCode;
+use axum::Json;
+use serde_json::{json, Value};
+use std::time::Duration;
+use webagent_administration::dashboard::DASHBOARD_SESSION;
+
+/// Polls the broker for pending auditor launches every 5 seconds until the app stops.
+pub(crate) async fn watch(app: App) {
+    loop {
+        if app.stop.is_cancelled() {
+            break;
+        }
+        if let Err(error) = tick(&app).await {
+            tracing::error!(%error, "Build audit watch failed");
+        }
+        tokio::select! {
+            () = app.stop.cancelled() => break,
+            () = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
+    }
+}
+
+/// One poll: reads pending launches as an administrator and starts each one.
+async fn tick(app: &App) -> anyhow::Result<()> {
+    let admin = crate::api::host_admin::watch_administrator(app).await?;
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&admin).await?;
+    let page = webagent_administration_host::dashboard::audit(
+        &Host(&caller),
+        json!({"action": "pending"}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    for launch in page["launches"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = start_launch(&caller, &launch).await {
+            // The launch stays pending; the next poll retries it (session and message
+            // creation are receipt-idempotent, so a retry never starts a second chat).
+            tracing::error!(%error, "Build audit launch deferred");
+        }
+    }
+    for card in page["cards"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = deliver_card(app, &card).await {
+            // The card stays open on the broker; the next poll retries its delivery.
+            tracing::error!(%error, "Build audit card delivery deferred");
+        }
+    }
+    for item in page["feedback"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = file_feedback(&caller, &item).await {
+            // The occurrence stays pending on the broker; the next poll files it again.
+            tracing::error!(%error, "Build audit feedback filing deferred");
+        }
+    }
+    for verdict in page["verdicts"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = deliver_verdict(&caller, &verdict).await {
+            // The verdict stays undelivered on the broker; the next poll retries it (the
+            // message is receipt-idempotent, so a retry never posts it twice).
+            tracing::error!(%error, "Build audit verdict delivery deferred");
+        }
+    }
+    for open in page["open_audits"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = forward_later_messages(&caller, app, &open).await {
+            // The messages stay in the chat; the next poll sends them again and the broker drops repeats.
+            tracing::error!(%error, "Build audit later messages deferred");
+        }
+    }
+    // Docs reviewer launches have their own broker queue; a poll failure never stops the audit work above.
+    match webagent_administration_host::dashboard::audit(
+        &Host(&caller),
+        json!({"action": "docs_pending"}),
+    )
+    .await
+    {
+        Ok(docs) => {
+            for launch in docs["launches"].as_array().cloned().unwrap_or_default() {
+                if let Err(error) = start_docs_launch(&caller, &launch).await {
+                    // The launch stays pending; the next poll retries it (session and message
+                    // creation are receipt-idempotent, so a retry never starts a second chat).
+                    tracing::error!(%error, "Docs review launch deferred");
+                }
+            }
+        }
+        Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
+    }
+    Ok(())
+}
+
+/// Sends the user's newest messages in an open audit's builder chat to the broker, which keeps
+/// those sent after the intent froze as later messages and re-runs an auditor waiting on the user.
+async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow::Result<()> {
+    let audit_id = open["audit_id"].as_str().unwrap_or_default();
+    let sid = open["session_id"].as_str().unwrap_or_default().to_owned();
+    let owner = open["user_id"].as_str().unwrap_or_default();
+    if audit_id.is_empty() || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Open build audit is missing its chat or owner");
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    let (mut rows, _) = builder.store.chat_snapshot(&sid).await?;
+    // message_kind (operator, agent_message, after_stop) lives in message metadata.
+    crate::shared_projection::messages(&builder, &mut rows).await?;
+    let request = later_messages_request(audit_id, &rows);
+    if request["messages"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    webagent_administration_host::dashboard::audit(&Host(admin), request)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The broker request carrying a builder chat's 20 newest user messages; operator, agent,
+/// notice and page-event messages are left out as they are for the frozen intent.
+fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
+    let record = webagent_administration_host::tools::intent_record(
+        rows,
+        None,
+        &std::collections::HashMap::new(),
+    );
+    let messages = record["raw_messages"].as_array().cloned().unwrap_or_default();
+    let newest = &messages[messages.len().saturating_sub(20)..];
+    json!({"action": "later_messages", "audit_id": audit_id, "messages": newest})
+}
+
+/// The chat title and first message for one docs review launch, or none without an id or message.
+fn docs_chat(launch: &Value) -> Option<(String, String)> {
+    let id = launch["id"].as_str().filter(|id| component_id(id))?;
+    let text = launch["message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())?;
+    Some((format!("Docs review {id}"), text.to_owned()))
+}
+
+/// Starts the docs reviewer's chat for one launch, then acknowledges it with the agent's model.
+async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let (title, text) = docs_chat(launch)
+        .ok_or_else(|| anyhow::anyhow!("Docs launch is missing its id or message"))?;
+    let id = launch["id"].as_str().unwrap_or_default();
+    let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
+    let created = crate::api::chat_sessions::create_session(
+        State(app.clone()),
+        Json(json!({
+            "client_request_id": format!("docs-launch-{id}"),
+            "title": title,
+            "agent_id": agent_id,
+        })),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let sid = created.0["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Docs review session creation returned no id"))?
+        .to_owned();
+    crate::api::message_admission::send_message(
+        app.clone(),
+        sid.clone(),
+        json!({"text": text, "client_message_id": format!("docs-message-{id}")}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let model = auditor_model(app, &agent_id, Some(&sid)).await?;
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "docs_ack", "launch_id": id, "session_id": sid, "model": model}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// Posts one post-build or second-auditor verdict into its builder chat as a notice from
+/// the audit, then tells the broker it was delivered.
+async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
+    let id = verdict["id"].as_str().unwrap_or_default();
+    let sid = verdict["session_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let owner = verdict["user_id"].as_str().unwrap_or_default();
+    if !component_id(id) || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Build audit verdict is missing its session or owner");
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    crate::api::message_admission::send_message(
+        builder,
+        sid,
+        json!({"text": verdict_note(verdict), "client_message_id": format!("audit-verdict-{id}")}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "verdict_delivered", "verdict_id": id}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The notice a builder reads when a post-build or second-auditor verdict arrives: the
+/// verdict, its unmet findings and, unless it passed, what to do next.
+fn verdict_note(verdict: &Value) -> String {
+    let review = if verdict["stage"] == "second" {
+        "Second-auditor review"
+    } else {
+        "Post-build review"
+    };
+    let result = verdict["verdict"].as_str().unwrap_or("unknown");
+    let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
+    let next = match result {
+        "pass" => "No action needed; the review is finished.",
+        "revise" => "Fix the findings below in a new broker task, check it and release it.",
+        "ask" => "An audit card asks the user; wait for their answer before changing anything.",
+        "stop" => "Stop work on this change and tell the user why the auditor stopped it.",
+        _ => "Read the audit snapshot for what to do next.",
+    };
+    let mut note = format!(
+        "[From the build auditor, not the user. Build audit {audit_id}: {review} verdict: {result}. {next}"
+    );
+    if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
+        note.push_str(&format!(" Findings: {}", summary.trim()));
+    }
+    note.push(']');
+    note
+}
+
+/// Files one pending audit-feedback occurrence in the Issues tracker as the watching
+/// administrator: a new grouped Issue (`submit`) or an occurrence on the linked one, then
+/// tells the broker which entry it went to.
+async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
+    use webagent_issue_reporting as issues;
+    let occurrence_id = item["occurrence_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Audit feedback has no occurrence id"))?;
+    let args: issues::WriteArgs = serde_json::from_value(item["issue_request"].clone())?;
+    if let Some(reason) = issues::check_write(&args) {
+        anyhow::bail!("Audit feedback request refused: {reason}");
+    }
+    let tracker = issues::Issues::open(&app.store.root).await?;
+    let user = app.store.current_user_id();
+    let entry = if args.action == "occurrence" {
+        let entry = args.entry.unwrap_or_default();
+        tracker
+            .occurrence(
+                entry,
+                args.note.as_deref().unwrap_or(""),
+                args.error_signature.as_deref().unwrap_or(""),
+                "",
+                user,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No Issue is numbered {entry}"))?;
+        entry
+    } else {
+        let filed = tracker
+            .submit(&args, "", user)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Audit feedback Issue was not filed"))?;
+        filed["entry"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("Filed Issue returned no entry number"))?
+    };
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "feedback_filed", "occurrence_id": occurrence_id, "issue_entry": entry}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// Delivers one open audit card into its builder chat as a server-built `audit_card`
+/// component; a card whose delivery fails stays in the broker's list and is retried.
+async fn deliver_card(app: &App, card: &Value) -> anyhow::Result<()> {
+    let id = card["id"].as_str().unwrap_or_default().to_owned();
+    let sid = card["session_id"].as_str().unwrap_or_default().to_owned();
+    let owner = card["user_id"].as_str().unwrap_or_default();
+    if !component_id(&id) || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Build audit card is missing its session or owner");
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    if builder.store.base_component(&sid, &id).await?.is_some() {
+        return Ok(());
+    }
+    let (_, after_seq) = builder.store.chat_snapshot(&sid).await?;
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    // The auditor chat for the card's stage, from the audit snapshot's launch sessions (none before the broker records it).
+    let snapshot = webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "snapshot", "audit_id": card["audit_id"]}),
+    )
+    .await
+    .ok();
+    // A failed lookup only drops the link; the card the audit waits on is still delivered.
+    let auditor_sid = snapshot
+        .as_ref()
+        .and_then(|snapshot| auditor_session(snapshot, card["stage"].as_str().unwrap_or_default()));
+    let document = json!({
+        "schema_version": 1, "revision": 1, "kind": "component", "id": &id,
+        "session_id": &sid, "updated_by_run": "audit", "created_at": created_at,
+        "after_seq": after_seq, "origin": {"run_id": null, "call_id": null},
+        "artifact": card_spec(card, auditor_sid.as_deref()),
+    });
+    builder
+        .store
+        .put(&format!("base_component:{sid}:{id}"), &document)
+        .await?;
+    builder.store.base_component_changed(&sid, &id, 1).await?;
+    Ok(())
+}
+
+/// Sends one audit card's answer to the build broker as the signed-in user and returns
+/// the broker's `{card, audit}` outcome.
+pub(crate) async fn answer_card(
+    app: &App,
+    sid: &str,
+    card: &Value,
+    answer: &Value,
+) -> anyhow::Result<Value> {
+    let request = answer_request(card, answer)?;
+    let user = app.store.current_user_id();
+    let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
+    let identity = webagent_administration_host::trusted(user, sid, &fingerprint, false);
+    let response = crate::tools::execute_host_trusted(
+        "v3_build_audit",
+        &request,
+        sid,
+        &app.build_socket,
+        Some(identity),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await?;
+    if response["status"] != "success" {
+        anyhow::bail!(
+            "Broker refused the audit card answer: {}",
+            response["output"].as_str().unwrap_or("unknown refusal")
+        );
+    }
+    Ok(response["output"].clone())
+}
+
+/// The broker request carrying one audit card's answer, refused when the card does not
+/// answer through the build audit broker.
+fn answer_request(card: &Value, answer: &Value) -> anyhow::Result<Value> {
+    let action = &card["server_action"];
+    let card_id = action["card_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Audit card has no card id"))?;
+    if action["tool"] != "v3_build_audit" || action["action"] != "answer_card" {
+        anyhow::bail!("Audit card does not answer through the build audit broker");
+    }
+    Ok(json!({"action": "answer_card", "card_id": card_id, "answer": answer}))
+}
+
+/// The note the builder reads with its next message after an audit card is answered:
+/// the outcome and which criteria are still held, never the auditor's question.
+pub(crate) fn answer_note(output: &Value) -> String {
+    let outcome = &output["card"]["outcome"];
+    let chosen = outcome["choice"]
+        .as_str()
+        .filter(|choice| !choice.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            outcome["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "answered".to_owned());
+    let state = output["audit"]["state"].as_str().unwrap_or("unknown");
+    let held: Vec<&str> = output["audit"]["held_criteria"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let held = if held.is_empty() {
+        "none".to_owned()
+    } else {
+        held.join(", ")
+    };
+    format!("[Audit card answered: {chosen}. Build audit state: {state}. Held criteria: {held}.]")
+}
+
+/// The owner's view of one builder chat's auditor launches: role, auditor chat, status and verdict word. Findings and auditor wording never leave the broker.
+pub(crate) async fn session_launches_api(
+    app: App,
+    sid: String,
+    embedded: bool,
+) -> Result<Value, StatusCode> {
+    let owner = app
+        .chat_access
+        .as_ref()
+        .is_some_and(|access| access.is_owner());
+    if !owner || embedded || !session_id(&sid) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut audits: Vec<String> = Vec::new();
+    for fact in app.store.session_facts().await.unwrap_or_default() {
+        if fact.parent_id.as_deref() != Some(sid.as_str()) {
+            continue;
+        }
+        let record = app.store.session_record(&fact.id).await.ok().flatten();
+        let audit = record.as_ref().and_then(|record| {
+            (record["audit_builder_session_id"] == sid.as_str())
+                .then(|| record["audit_id"].as_str())?
+        });
+        if let Some(audit) = audit.filter(|audit| !audits.iter().any(|seen| seen == audit)) {
+            audits.push(audit.to_owned());
+        }
+    }
+    if audits.is_empty() {
+        return Ok(json!({"launches": []}));
+    }
+    let admin = crate::api::host_admin::watch_administrator(&app)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut reader = app.clone();
+    reader.store = app
+        .store
+        .for_user(&admin)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut launches = Vec::new();
+    for audit_id in audits {
+        let snapshot = webagent_administration_host::dashboard::audit(
+            &Host(&reader),
+            json!({"action": "snapshot", "audit_id": audit_id}),
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        // A forged audit id on someone's own chat never exposes another builder's audit.
+        if snapshot["session_id"] == sid.as_str() {
+            launches.extend(launch_rows(&snapshot));
+        }
+    }
+    Ok(json!({"launches": launches}))
+}
+
+/// The auditor launch rows of one audit snapshot: role, auditor chat, status and, once finished, the verdict word.
+fn launch_rows(snapshot: &Value) -> Vec<Value> {
+    snapshot["launch_sessions"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["session_id"].is_string())
+                .map(|row| {
+                    let key = match row["role"].as_str() {
+                        Some("prebuild") => "prebuild_verdict",
+                        Some("postbuild") => "postbuild_verdict",
+                        _ => "second_verdict",
+                    };
+                    let found = &snapshot[key];
+                    let word = found.as_str().or_else(|| found["verdict"].as_str());
+                    let verdict = if row["status"] == "finished" {
+                        word
+                    } else {
+                        None
+                    };
+                    json!({"role": row["role"], "session_id": row["session_id"],
+                        "status": row["status"], "verdict": verdict})
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `id` fits a chat component id.
+fn component_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether `sid` fits a session id.
+fn session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 128
+        && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The newest auditor chat of the role that raised a card at this stage, if the broker recorded one.
+fn auditor_session(snapshot: &Value, stage: &str) -> Option<String> {
+    let role = match stage {
+        "pre" => "prebuild",
+        "post" => "postbuild",
+        _ => "second",
+    };
+    snapshot["launch_sessions"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|row| row["role"] == role)
+        .and_then(|row| row["session_id"].as_str())
+        .filter(|sid| session_id(sid))
+        .map(str::to_owned)
+}
+
+/// The chat component for one audit card: visibly from the auditor, tied to one criterion,
+/// one to four choices plus free text, and answered back through the broker.
+fn card_spec(card: &Value, auditor_sid: Option<&str>) -> Value {
+    let id = card["id"].as_str().unwrap_or_default();
+    let criterion = card["criterion"].as_str().unwrap_or_default();
+    let choices: Vec<Value> = card["choices"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|choice| choice.is_string())
+                .take(4)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "id": id,
+        "type": "audit_card",
+        "title": format!("Audit card — {criterion}"),
+        "placement": "inline",
+        "authority": "user_reply",
+        "data": {"from": "auditor", "audit_id": card["audit_id"], "criterion": criterion,
+            "stage": card["stage"], "prompt": card["question"], "choices": choices,
+            "auditor_session_id": auditor_sid},
+        "server_action": {"tool": "v3_build_audit", "action": "answer_card", "card_id": id},
+        "lifecycle": {},
+    })
+}
+
+/// The model the auditor's chat runs on: the agent roster's model for the chat's execution
+/// mode (or the Default without a chat), resolved as message admission resolves it.
+pub(crate) async fn auditor_model(
+    app: &App,
+    agent_id: &str,
+    sid: Option<&str>,
+) -> anyhow::Result<String> {
+    let catalog = app.store.agent_model_catalog(agent_id).await?;
+    let mode = match sid {
+        Some(sid) => app
+            .engine()
+            .session_mode(sid)
+            .await
+            .ok()
+            .and_then(|mode| mode["execution_mode"].as_str().map(str::to_owned)),
+        None => None,
+    };
+    let plan = catalog.resolve_mode(agent_id, mode.as_deref())?;
+    plan.candidates
+        .first()
+        .map(|candidate| candidate.upstream_model.clone())
+        .ok_or_else(|| anyhow::anyhow!("Auditor agent has no usable text model"))
+}
+
+/// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
+/// registration, then acknowledges the launch with the broker.
+async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let id = launch["id"].as_str().unwrap_or_default().to_owned();
+    let kind = launch["kind"].as_str().unwrap_or("launch");
+    let role = launch["role"].as_str().unwrap_or("auditor");
+    let audit_id = launch["audit_id"].as_str().unwrap_or_default();
+    let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
+    let mut session_id = Value::Null;
+    if kind == "launch" {
+        let created = crate::api::chat_sessions::create_session(
+            State(app.clone()),
+            Json(json!({
+                "client_request_id": format!("audit-launch-{id}"),
+                "title": format!("Build audit {role} {audit_id}"),
+                "agent_id": agent_id,
+                "audit_builder_session_id": launch["builder_session_id"],
+                "audit_id": audit_id,
+            })),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+        let sid = created.0["id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Auditor session creation returned no id"))?
+            .to_owned();
+        crate::api::message_admission::send_message(
+            app.clone(),
+            sid.clone(),
+            json!({
+                "text": launch["message"].as_str().unwrap_or_default(),
+                "client_message_id": format!("audit-message-{id}"),
+            }),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+        session_id = json!(sid);
+    }
+    let model_name = auditor_model(app, &agent_id, session_id.as_str()).await?;
+    let family = model_family(&model_name);
+    let request = json!({
+        "action": "ack",
+        "launch_id": id,
+        "session_id": session_id,
+        "model": model_name,
+        "family": family,
+        "agent_id": agent_id,
+    });
+    let user = app.store.current_user_id();
+    let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
+    let identity =
+        webagent_administration_host::trusted(user, DASHBOARD_SESSION, &fingerprint, true);
+    let response = crate::tools::execute_host_trusted(
+        "v3_build_audit",
+        &request,
+        DASHBOARD_SESSION,
+        &app.build_socket,
+        Some(identity),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await?;
+    if response["status"] != "success" {
+        anyhow::bail!(
+            "Broker refused the build audit acknowledgement: {}",
+            response["output"].as_str().unwrap_or("unknown refusal")
+        );
+    }
+    Ok(())
+}
+
+/// The model family a display model id belongs to: the first word of its short name.
+fn model_family(model: &str) -> String {
+    let short = model.rsplit('/').next().unwrap_or(model);
+    let short = short.split(':').next().unwrap_or(short);
+    short
+        .split(|c| c == '.' || c == '_' || c == '-')
+        .next()
+        .unwrap_or(short)
+        .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        auditor_session, card_spec, component_id, later_messages_request, launch_rows,
+        model_family, session_id, verdict_note,
+    };
+    use serde_json::{Value, json};
+
+    #[test]
+    fn later_messages_carry_only_the_users_newest_words_with_their_send_time() {
+        let mut rows: Vec<Value> = (0..25)
+            .map(|n| json!({"role":"user","content":format!("m{n}"),"created_at":1_700_000_000 + n}))
+            .collect();
+        rows.push(json!({"role":"user","message_kind":"operator","content":"steer","created_at":1_800_000_000}));
+        rows.push(json!({"role":"assistant","content":"reply","created_at":1_800_000_001}));
+        let request = later_messages_request("aud-1", &rows);
+        assert_eq!(request["action"], "later_messages");
+        assert_eq!(request["audit_id"], "aud-1");
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 20);
+        assert_eq!(messages[0]["text"], "m5");
+        assert_eq!(messages[19], json!({"role":"user","text":"m24","at":1_700_000_024}));
+    }
+
+    #[test]
+    fn an_audit_card_spec_is_from_the_auditor_and_answers_through_the_broker() {
+        let card = json!({"id":"card-abc123","audit_id":"audit-1","session_id":"s-1",
+            "criterion":"guide","stage":"pre",
+            "question":"Maximum fix rounds reached; decide how to continue.",
+            "choices":["Proceed on best guess","Stop this change"]});
+        let spec = card_spec(&card, Some("aud-s"));
+        assert_eq!(spec["data"]["auditor_session_id"], "aud-s");
+        assert!(card_spec(&card, None)["data"]["auditor_session_id"].is_null());
+        assert_eq!(spec["id"], "card-abc123");
+        assert_eq!(spec["type"], "audit_card");
+        assert_eq!(spec["authority"], "user_reply");
+        assert_eq!(spec["title"], "Audit card — guide");
+        assert_eq!(spec["data"]["from"], "auditor");
+        assert_eq!(spec["data"]["criterion"], "guide");
+        assert_eq!(spec["data"]["prompt"], card["question"]);
+        assert_eq!(spec["data"]["choices"], card["choices"]);
+        assert_eq!(spec["server_action"]["tool"], "v3_build_audit");
+        assert_eq!(spec["server_action"]["action"], "answer_card");
+        assert_eq!(spec["server_action"]["card_id"], "card-abc123");
+        assert!(component_id("card-abc123") && !component_id("bad id") && !component_id(""));
+        assert!(session_id("s-1") && !session_id("s 1") && !session_id(""));
+    }
+
+    #[test]
+    fn the_card_links_the_newest_auditor_chat_of_its_stage() {
+        let snapshot = json!({"launch_sessions": [
+            {"role": "prebuild", "session_id": "old"},
+            {"role": "prebuild", "session_id": "new"},
+            {"role": "postbuild", "session_id": "post"}]});
+        assert_eq!(auditor_session(&snapshot, "pre").as_deref(), Some("new"));
+        assert_eq!(auditor_session(&snapshot, "post").as_deref(), Some("post"));
+        assert_eq!(auditor_session(&snapshot, "second"), None);
+        let bad = json!({"launch_sessions": [{"role": "prebuild", "session_id": "bad id"}]});
+        assert_eq!(auditor_session(&bad, "pre"), None);
+    }
+
+    #[test]
+    fn launch_rows_carry_role_status_and_verdict_but_no_findings() {
+        let snapshot = json!({"prebuild_verdict": "pass", "postbuild_verdict": null,
+            "findings": ["secret wording"],
+            "launch_sessions": [
+                {"role": "prebuild", "session_id": "a", "status": "finished"},
+                {"role": "postbuild", "session_id": "b", "status": "launched"},
+                {"role": "postbuild", "session_id": null, "status": "pending"}]});
+        let rows = launch_rows(&snapshot);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0],
+            json!({"role": "prebuild", "session_id": "a", "status": "finished", "verdict": "pass"})
+        );
+        assert!(rows[1]["verdict"].is_null());
+        assert!(!json!(rows).to_string().contains("secret"));
+    }
+
+    #[test]
+    fn a_post_build_verdict_note_names_the_verdict_and_next_step() {
+        let pass = verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "pass"}));
+        assert!(pass.starts_with("[From the build auditor, not the user."));
+        assert!(pass.contains("aud-1") && pass.contains("Post-build review verdict: pass"));
+        assert!(!pass.contains("Findings"));
+        let revise = verdict_note(&json!({"audit_id": "aud-2", "stage": "second",
+            "verdict": "revise", "summary": "C1 not met: add a test"}));
+        assert!(revise.contains("Second-auditor review verdict: revise"));
+        assert!(revise.contains("Fix the findings") && revise.contains("C1 not met: add a test"));
+    }
+
+    #[test]
+    fn model_family_uses_the_first_word_of_the_short_model_name() {
+        assert_eq!(model_family("openai/gpt-5.1:latest"), "gpt");
+        assert_eq!(model_family("anthropic/claude-sonnet-4"), "claude");
+        assert_eq!(model_family("deepseek-v3.2"), "deepseek");
+        assert_eq!(model_family(""), "");
+    }
+}
+
+#[cfg(test)]
+mod docs_launch_tests {
+    use super::docs_chat;
+    use serde_json::json;
+
+    #[test]
+    fn docs_launch_chat_needs_an_id_and_a_message() {
+        let launch = json!({"id": "docs-1a2b", "message": "  Review these docs.  "});
+        assert_eq!(
+            docs_chat(&launch),
+            Some((
+                "Docs review docs-1a2b".to_owned(),
+                "Review these docs.".to_owned()
+            ))
+        );
+        assert_eq!(
+            docs_chat(&json!({"id": "docs-1a2b", "message": "  "})),
+            None
+        );
+        assert_eq!(docs_chat(&json!({"id": "bad id!", "message": "x"})), None);
+        assert_eq!(docs_chat(&json!({"message": "x"})), None);
+    }
+}

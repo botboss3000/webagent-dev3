@@ -1,3 +1,8 @@
+---
+status: living
+summary: Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace
+---
+
 # Chat transcript scrolling
 
 How the web chat transcript moves: where a sent message lands, how the view follows a

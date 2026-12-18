@@ -1,3 +1,8 @@
+---
+status: historical rule
+summary: v3/ + ui/ virtual archive-prefix rule
+---
+
 # Independent V3 development root
 
 V3 source lives at `/home/ar/webagent-dev3/code` (mounted at `/code`); runtime storage
@@ -23,4 +28,4 @@ fixed-allowlist manual build snapshots. Keep runtime and workspace paths out
 of source snapshots. Existing historical receipt paths are rebased during the
 move; candidate archive bytes and input digests are preserved.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

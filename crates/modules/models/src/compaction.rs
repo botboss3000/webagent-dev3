@@ -392,8 +392,12 @@ pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemKind {
-    /// Neither a Compaction model nor a Default text model is appointed.
+    /// Neither a Compaction model nor a default text model is appointed.
     CompactionMissing,
+    /// No text model of the roster is the Modes default.
+    ModesDefaultMissing,
+    /// No text model of the roster is the System default.
+    SystemDefaultMissing,
     /// A model's window is unknown and its row leaves the ceiling blank.
     WindowUnknown,
     /// Fixed context, verbatim tail, summary and output do not fit a model's ceiling.
@@ -442,15 +446,14 @@ fn roster_limits<'a>(
 }
 
 /// The Compaction appointment and its backups, in order, that are text models of the roster.
-/// An empty Compaction slot uses the Default model and its backups.
+/// An empty Compaction slot uses the System default (else the Modes default) and its backups.
 fn compaction_candidates<'a>(
     roster: &'a AgentModels,
     windows: &'a BTreeMap<String, ModelWindow>,
 ) -> Vec<&'a str> {
-    let Some(appointment) = roster
-        .roles
-        .get(&ModelRole::Compaction)
-        .or_else(|| roster.roles.get(&ModelRole::Standard))
+    let Some(appointment) = std::iter::once(ModelRole::Compaction)
+        .chain(ModelRole::Compaction.defaults().iter().copied())
+        .find_map(|role| roster.roles.get(&role))
     else {
         return Vec::new();
     };
@@ -483,14 +486,36 @@ pub fn publish_problems(
     let reserve = settings
         .summary_reserve_tokens
         .unwrap_or(defaults.summary_reserve_tokens);
-    // A Compaction model, or a Default text model standing in for it, writes every fold the
+    // Both defaults must name a text model of the roster.
+    for (role, kind, text) in [
+        (
+            ModelRole::Standard,
+            ProblemKind::ModesDefaultMissing,
+            "Assign a Modes default: modes without their own model run on it.",
+        ),
+        (
+            ModelRole::SystemDefault,
+            ProblemKind::SystemDefaultMissing,
+            "Assign a System default: system tasks without their own model run on it.",
+        ),
+    ] {
+        let assigned = draft
+            .roster
+            .roles
+            .get(&role)
+            .is_some_and(|a| windows.contains_key(&a.entry_id));
+        if !assigned {
+            problems.push(Problem::new(kind, None, text.into()));
+        }
+    }
+    // A Compaction model, or a default text model standing in for it, writes every fold the
     // running model may not write itself.
     let candidates = compaction_candidates(&draft.roster, windows);
     if candidates.is_empty() {
         problems.push(Problem::new(
             ProblemKind::CompactionMissing,
             None,
-            "Choose a Default text model or a Compaction model: one writes every summary the \
+            "Choose a System default or a Compaction model: one writes every summary the \
              running model may not write itself."
                 .into(),
         ));
@@ -615,7 +640,10 @@ mod tests {
 
     /// A 1M primary with a 200k backup and a 2M third model; `compaction` names the Compaction model if any.
     fn draft(compaction: Option<&str>) -> (ModelDraft, BTreeMap<String, ModelWindow>) {
-        let mut roles = BTreeMap::from([(ModelRole::Standard, RoleAssignment::new("big"))]);
+        let mut roles = BTreeMap::from([
+            (ModelRole::Standard, RoleAssignment::new("big")),
+            (ModelRole::SystemDefault, RoleAssignment::new("big")),
+        ]);
         if let Some(id) = compaction {
             roles.insert(ModelRole::Compaction, RoleAssignment::new(id));
         }
@@ -785,16 +813,32 @@ mod tests {
         // An empty Compaction slot uses the Default text model.
         let (mut missing, windows) = draft(None);
         assert!(publish_problems(&missing, &windows, &DEFAULTS, 10_000).is_empty());
-        // Without a usable Default either, the warning stays.
+        // Without usable defaults every warning stays.
         missing.roster.roles.clear();
+        let all = [
+            (ProblemKind::ModesDefaultMissing, None),
+            (ProblemKind::SystemDefaultMissing, None),
+            (ProblemKind::CompactionMissing, None),
+        ];
         let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
-        assert_eq!(kinds(&problems), [(ProblemKind::CompactionMissing, None)]);
+        assert_eq!(kinds(&problems), all);
         missing
             .roster
             .roles
             .insert(ModelRole::Standard, RoleAssignment::new("gone"));
         let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
-        assert_eq!(kinds(&problems), [(ProblemKind::CompactionMissing, None)]);
+        assert_eq!(kinds(&problems), all);
+        // An existing agent with only a Modes default: compaction runs, publish still asks
+        // for a System default.
+        missing
+            .roster
+            .roles
+            .insert(ModelRole::Standard, RoleAssignment::new("big"));
+        let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
+        assert_eq!(
+            kinds(&problems),
+            [(ProblemKind::SystemDefaultMissing, None)]
+        );
         // A 200k Compaction model need not hold the 2M model's ceiling.
         let (small, windows) = draft(Some("small"));
         assert!(publish_problems(&small, &windows, &DEFAULTS, 10_000).is_empty());

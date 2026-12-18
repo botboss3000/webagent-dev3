@@ -1,0 +1,79 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+// Saving the agent Model page's draft must not raise the old "Model changes saved" notice.
+const root=path.resolve(new URL('../../../../',import.meta.url).pathname);
+const server=http.createServer(async(req,res)=>{
+ try{
+  const u=new URL(req.url,'http://localhost').pathname;
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
+  if(u.startsWith('/config/')){res.setHeader('content-type','application/json');res.end('{}');return;}
+  if(u.startsWith('/api/v3/')){res.statusCode=404;res.setHeader('content-type','application/json');res.end('{"detail":"stub"}');return;}
+  const file=path.resolve(root,'.'+u);
+  if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
+  res.setHeader('content-type',file.endsWith('.css')?'text/css':'text/javascript');res.end(await fs.readFile(file));
+ }catch{res.statusCode=404;res.end('missing');}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ for(const touch of [false,true]){
+  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1200,height:900}});
+  const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/');
+  await page.evaluate(async()=>{
+   const state={revision:2,publishCalls:0,
+    draft:{roster:{agent_id:'one',entry_ids:['m1'],roles:{standard:{entry_id:'m1'},compaction:{entry_id:'m1'}},efforts:{},aliases:{},compaction:{}},compaction:{}},
+    published:{roster:{agent_id:'one',entry_ids:['m1'],roles:{standard:{entry_id:'m1'}},efforts:{},aliases:{},compaction:{}},compaction:{}}};
+   window.stub=state;
+   const clone=v=>structuredClone(v);
+   const catalog=()=>({can_manage:true,caller_id:'u1',agent_owner_id:'u1',
+    catalog:{entries:{m1:{id:'m1',owner_id:'u1',connection_id:'c1',upstream_model:'deepseek-flash',display_name:'Fixture model',capabilities:['text','decision'],allowed_agents:['one'],revision:1}},
+     connections:{c1:{id:'c1',owner_id:'u1',transport:'deepseek',credential_ref:'provider_credential:x',allowed_agents:['one'],revision:1,revoked:false}},
+     agent_models:{one:clone(state.published.roster)},platform_sources:{}},adoptions:{}});
+   const defaults={trigger_percent:70,tail_percent:20,tail_floor_tokens:1000,tail_tokens:20000,summary_tokens:4000,max_summary_tokens:16000,merge_percent:60,merge_tokens:40000,min_fold_tokens:1000,max_source_tokens:100000,tool_result_preview_tokens:2000};
+   const drift=()=>({revision:state.revision,draft:clone(state.draft),published:clone(state.published),stale:false,problems:[],
+    models:{m1:{name:'Fixture model',context_tokens:128000,max_output_tokens:8192,limits:{output_tokens:4096,trigger_tokens:100000}}},
+    defaults,pending_keys:[],fixed_tokens:0});
+   const request=async(url,method='GET',body)=>{
+    const [path]=url.split('?');
+    if(method==='GET'&&path==='/models/agents/one/identity')return {member_access:{},execution_modes:[]};
+    if(method==='GET'&&path==='/agents/one/embed')return {config:{enabled:false}};
+    if(method==='GET'&&path==='/models/catalog')return catalog();
+    if(method==='GET'&&path==='/models/agents/one/model-draft')return drift();
+    if(method==='GET'&&path==='/models/providers')return {providers:[{provider:'deepseek',name:'DeepSeek',base_url:'https://api.deepseek.com',validated:true,efforts:[],models:[]}]};
+    if(method==='GET'&&path==='/models/connections/c1')return {connected:true,account_email:'',authorization:null};
+    if(method==='GET'&&path==='/models/me/catalog')return {entries:[],available_platform_models:[],selected_platform_ids:[],aliases:{},revision:1,default_entry_id:null};
+    if(method==='GET'&&path==='/models/agents/one/credentials')return {credentials:[]};
+    if(method==='GET'&&path==='/models/bridge/clients')return {clients:[]};
+    if(method==='POST'&&path==='/models/agents/one/model-draft/publish'){
+     if(body.revision!==state.revision)throw Object.assign(Error('changed'),{status:409});
+     state.publishCalls++;state.published=clone(state.draft);state.revision++;return drift();
+    }
+    if(method==='PUT'&&path==='/models/agents/one/model-draft'){
+     if(body.revision!==state.revision)throw Object.assign(Error('changed'),{status:409});
+     state.draft=clone(body.draft);state.revision++;return drift();
+    }
+    throw Object.assign(Error('Unstubbed route '+method+' '+url),{status:404});
+   };
+   const {mountSelectionTable}=await import('/web/pages/agent/model/page.js');
+   await mountSelectionTable(document.getElementById('host'),{request,agentId:'one',onAssignment:async()=>{}});
+  });
+  const shelf=page.locator('.save-shelf');
+  await page.waitForSelector('.save-shelf:not([hidden])');
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'the draft change is offered for saving');
+  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  await page.waitForFunction(()=>window.stub.publishCalls===1);
+  await new Promise(r=>setTimeout(r,600));
+  assert.equal(await page.locator('[data-notification-key="model-published"]').count(),0,'no model-published notification after Save');
+  assert.equal(await page.getByText('Model changes saved',{exact:false}).count(),0,'no "Model changes saved" toast');
+  assert.equal(await shelf.isHidden(),true,'the saved draft leaves nothing to save');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no sideways scroll');
+  assert.deepEqual(errors,[]);
+  await context.close();
+ }
+}finally{await browser?.close();server.close();}
+console.log('agent model save: no model-published toast, desktop and phone pass');

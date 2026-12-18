@@ -58,23 +58,30 @@ function startServer(admin, missing = []) {
       return send(200, JSON.stringify({ agents: [{ id: 'fixture-agent', name: 'Fixture Agent', avatar_color: '#4338CA', owned: true }] }));
     }
     // The shell reads its geometry from here; the fixture serves it so the measured
-    // values come from config, not from CSS fallbacks.
+    // values come from config, not from CSS fallbacks. The default agent's mobile frame
+    // differs from the app's so a per-agent card geometry is exercised (tighter corners,
+    // heavier accent border).
     if (url.pathname === '/config/web/chat/chat-shell.json') {
-      return send(
-        200,
-        JSON.stringify({
-          version: 1,
-          common: {
-            surface: { background: 'transparent', border: 'none', radius: '0', shadow: 'none' },
-            column: { width: 400, unit: 'px', min_width_px: 250, draggable: true },
-            divider: { hit_width_px: 14, grip_width_px: 2, grip_height_px: 36, grip_height_active_px: 56 },
-            breakpoints: { mobile_px: 800, column_clamp_px: 514 },
-          },
-          desktop: { chat_is: 'column', narrow_follows_mobile: false },
-          mobile: { chat_is: 'page', narrow_follows_mobile: true },
-          widget: { chat_is: 'embed', narrow_follows_mobile: false },
-        }),
-      );
+      const shell = {
+        version: 1,
+        common: {
+          surface: { background: 'transparent', border: 'none', radius: '0', shadow: 'none' },
+          column: { width: 400, unit: 'px', min_width_px: 250, draggable: true },
+          divider: { hit_width_px: 14, grip_width_px: 2, grip_height_px: 36, grip_height_active_px: 56 },
+          breakpoints: { mobile_px: 800, column_clamp_px: 514 },
+        },
+        desktop: { chat_is: 'column', narrow_follows_mobile: false },
+        mobile: {
+          chat_is: 'page',
+          narrow_follows_mobile: true,
+          surface: { style: 'plain', radius_px: 33, border: 'line' },
+        },
+        widget: { chat_is: 'embed', narrow_follows_mobile: false },
+      };
+      if (url.searchParams.get('agent') === 'shared_default') {
+        shell.mobile.surface = { ...shell.mobile.surface, radius_px: 27, border_width_px: 2, border_tone: 'accent' };
+      }
+      return send(200, JSON.stringify(shell));
     }
     // Chat header placement: the sidebar control in the mobile block only.
     if (url.pathname === '/config/web/chat/chat-header.json') {
@@ -621,15 +628,86 @@ for (const viewport of VIEWPORTS) {
         } else {
           // Phone: the sidebar is a drawer over the stage.
           assert.equal(await page.locator('#sidebar-button').isVisible(), true, 'sidebar button shows at phone width');
+          // Watch the shared shelf's transitions: the drawer and the backdrop must move, even
+          // though opening moves them into the content card first.
+          await page.evaluate(() => {
+            window.__sidebarRuns = [];
+            document.getElementById('sidebar').addEventListener('transitionrun', (event) => window.__sidebarRuns.push('sidebar:' + event.propertyName));
+            document.getElementById('sidebar-backdrop').addEventListener('transitionrun', (event) => window.__sidebarRuns.push('backdrop:' + event.propertyName));
+          });
           await page.click('#sidebar-button');
           assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), true);
+          await page.waitForFunction(() => window.__sidebarRuns.includes('sidebar:transform') && window.__sidebarRuns.includes('backdrop:opacity'));
           // The drawer slides in, so wait for the transform to settle before measuring.
           await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('#sidebar')).transform === 'none');
           const drawer = await page.$eval('#sidebar', (node) => node.getBoundingClientRect().x);
           assert.ok(drawer >= 0, `drawer slides into view (x=${drawer})`);
-          // Click the backdrop to the right of the open drawer, not through the sidebar.
+          // The drawer moves inside the content panel and is clipped by its 25 px corners; it
+          // writes no radius or inset of its own.
+          const contentDrawer = await page.evaluate(() => {
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            const content = document.getElementById('content');
+            const panel = getComputedStyle(content);
+            const drawerStyle = getComputedStyle(sidebar);
+            return {
+              sidebarParent: sidebar.parentElement?.id,
+              backdropParent: backdrop.parentElement?.id,
+              sidebarContained: sidebar.classList.contains('is-contained'),
+              backdropContained: backdrop.classList.contains('is-contained'),
+              panelRadius: panel.borderTopLeftRadius,
+              panelOverflow: panel.overflow,
+              panelPosition: panel.position,
+              sidebarPosition: drawerStyle.position,
+              sidebarRadius: drawerStyle.borderTopLeftRadius,
+              sidebarInlineRadius: sidebar.style.borderTopLeftRadius,
+              sidebarShelf: sidebar.classList.contains('shelf'),
+              sidebarSide: sidebar.dataset.shelfSide,
+              sidebarTransition: drawerStyle.transitionDuration,
+              backdropPosition: getComputedStyle(backdrop).position,
+              backdropShelf: backdrop.classList.contains('shelf-backdrop'),
+              backdropTransition: getComputedStyle(backdrop).transitionDuration,
+            };
+          });
+          assert.deepEqual(contentDrawer, {
+            sidebarParent: 'content',
+            backdropParent: 'content',
+            sidebarContained: true,
+            backdropContained: true,
+            panelRadius: '25px',
+            panelOverflow: 'clip',
+            panelPosition: 'relative',
+            sidebarPosition: 'absolute',
+            sidebarRadius: '0px',
+            sidebarInlineRadius: '',
+            sidebarShelf: true,
+            sidebarSide: 'left',
+            sidebarTransition: '0.2s',
+            backdropPosition: 'absolute',
+            backdropShelf: true,
+            backdropTransition: '0.2s',
+          }, 'the content panel contains and clips its drawer');
+          // Click the backdrop to the right of the open drawer, not through the sidebar, and
+          // watch the drawer slide back out while the backdrop fades.
+          await page.evaluate(() => { window.__sidebarRuns = []; });
           await page.click('#sidebar-backdrop', { position: { x: viewport.width - 20, y: 300 } });
           assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false);
+          await page.waitForFunction(() => window.__sidebarRuns.includes('sidebar:transform') && window.__sidebarRuns.includes('backdrop:opacity'));
+          // The closed drawer returns to its own place once the slide-out finishes, without the
+          // shared shelf classes.
+          await page.waitForFunction(() => {
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            return sidebar.parentElement?.classList.contains('app')
+              && !sidebar.classList.contains('shelf')
+              && !sidebar.classList.contains('is-contained')
+              && !sidebar.hasAttribute('data-shelf-side')
+              && backdrop.parentElement === document.body
+              && !backdrop.classList.contains('shelf-backdrop')
+              && !backdrop.classList.contains('is-contained');
+          });
+          assert.equal(await page.evaluate(() => document.getElementById('sidebar').nextElementSibling?.classList.contains('shell-body')), true, 'the sidebar returns before the shell stage');
 
           // The header's chat icon switches to the chat page and back to the panel.
           assert.equal(await page.locator('#chat-button').isVisible(), true, 'chat button shows on a phone');
@@ -693,15 +771,61 @@ for (const viewport of VIEWPORTS) {
           assert.equal(headRow.space, '4px', `header controls take space_px ${JSON.stringify(headRow)}`);
           assert.ok(headRow.hit >= 44, `header touch target reaches hit_px ${JSON.stringify(headRow)}`);
 
+          // The chat's sidebar drawer opens inside the shown agent's card: its 27 px corners,
+          // 2 px accent border and clip frame the drawer, following the agent's config.
+          await page.evaluate(() => { window.__sidebarRuns = []; });
+          await page.click('#chat-view .chat-panel-head .sidebar-button');
+          assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), true);
+          await page.waitForFunction(() => window.__sidebarRuns.includes('sidebar:transform') && window.__sidebarRuns.includes('backdrop:opacity'));
+          await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('#sidebar')).transform === 'none');
+          const chatDrawer = await page.evaluate(() => {
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            const card = document.querySelector('#chat-view .chat-surface');
+            const cardStyle = getComputedStyle(card);
+            const drawerStyle = getComputedStyle(sidebar);
+            return {
+              sidebarInCard: sidebar.parentElement === card,
+              backdropInCard: backdrop.parentElement === card,
+              sidebarContained: sidebar.classList.contains('is-contained'),
+              backdropContained: backdrop.classList.contains('is-contained'),
+              cardRadius: cardStyle.borderTopLeftRadius,
+              cardBorderWidth: cardStyle.borderTopWidth,
+              cardBorderStyle: cardStyle.borderTopStyle,
+              cardOverflow: cardStyle.overflow,
+              sidebarPosition: drawerStyle.position,
+              sidebarRadius: drawerStyle.borderTopLeftRadius,
+              sidebarInlineRadius: sidebar.style.borderTopLeftRadius,
+              sidebarShelf: sidebar.classList.contains('shelf'),
+              sidebarSide: sidebar.dataset.shelfSide,
+              sidebarWidth: sidebar.getBoundingClientRect().width,
+              cardWidth: card.getBoundingClientRect().width,
+            };
+          });
+          assert.equal(chatDrawer.sidebarInCard, true, 'the chat drawer is contained by the chat card');
+          assert.equal(chatDrawer.backdropInCard, true, 'the chat backdrop is contained by the chat card');
+          assert.equal(chatDrawer.sidebarContained, true);
+          assert.equal(chatDrawer.backdropContained, true);
+          assert.equal(chatDrawer.cardRadius, '27px', 'the card takes the default agent mobile frame radius');
+          assert.equal(chatDrawer.cardBorderWidth, '2px', 'the card takes the agent border width');
+          assert.equal(chatDrawer.cardBorderStyle, 'solid');
+          assert.equal(chatDrawer.cardOverflow, 'clip');
+          assert.equal(chatDrawer.sidebarPosition, 'absolute');
+          assert.equal(chatDrawer.sidebarRadius, '0px');
+          assert.equal(chatDrawer.sidebarInlineRadius, '');
+          assert.equal(chatDrawer.sidebarShelf, true, 'the chat drawer is the shared shelf');
+          assert.equal(chatDrawer.sidebarSide, 'left');
+          assert.ok(chatDrawer.sidebarWidth <= chatDrawer.cardWidth, `the drawer stays inside the card ${JSON.stringify(chatDrawer)}`);
           // The content header is hidden on the chat route, so the way back is the
           // sidebar: open it from the chat header and pick the sessions entry.
-          await page.click('#chat-view .chat-panel-head .sidebar-button');
           await page.click('#sidebar-nav [data-href="#/sessions"]');
           await page.waitForFunction(() => window.location.hash === '#/sessions');
           // The route renders asynchronously, so wait for the header to catch up.
           await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All sessions');
           assert.equal(await page.locator('#page-title').textContent(), 'All sessions', 'and back to the panel');
           assert.equal(await page.locator('#chat-button').getAttribute('aria-pressed'), 'false');
+          await page.waitForFunction(() => document.getElementById('sidebar').parentElement?.classList.contains('app') && !document.getElementById('sidebar').classList.contains('shelf') && !document.getElementById('sidebar').classList.contains('is-contained'));
         }
 
         assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);

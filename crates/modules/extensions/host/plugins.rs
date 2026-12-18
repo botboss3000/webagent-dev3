@@ -520,6 +520,20 @@ impl Host<'_> {
                 .await?
                 .ok_or_else(|| anyhow!("Skill not found")),
             SkillAction::Save | SkillAction::Remove => {
+                let own_name = |name: &str| {
+                    name.strip_prefix("own_").is_some_and(|rest| {
+                        !rest.is_empty()
+                            && rest.len() <= 58
+                            && rest
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    })
+                };
+                if action == SkillAction::Save && !own_name(name()?) {
+                    return Err(anyhow!(
+                        "Own skill names start with own_ and continue with lowercase letters, digits or underscores"
+                    ));
+                }
                 let revision = body["expected_revision"]
                     .as_i64()
                     .ok_or_else(|| anyhow!("Skill revision required"))?;

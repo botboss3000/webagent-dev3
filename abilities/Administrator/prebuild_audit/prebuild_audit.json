@@ -1,0 +1,19 @@
+{
+  "display_name": "Pre-build Audit",
+  "kind": "ability",
+  "description": "Judge the frozen build intent and planned change before deployment with read-only checks only. Validates a per-criterion pre-build verdict and findings for the broker's separate pre-build auditor agent.",
+  "icon": "shield-check",
+  "color": "#e0af68",
+  "order": 19,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "skill_summary": "Judge each frozen intent criterion before deployment and return a structured pre-build verdict.",
+  "owner_tier": [
+    "administrator"
+  ],
+  "tools": [
+    "prebuild_audit_task_view",
+    "prebuild_audit_verdict"
+  ]
+}

@@ -324,7 +324,8 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
 
 /// Re-resolve the agent's Message admission and Compaction slots after a Models-page change.
 /// An appointed role whose resolution fails keeps the pinned plan. A role with no appointment
-/// inherits Default, as it does at admission, and is cleared only when that cannot resolve.
+/// inherits the System default (else the Modes default), as it does at admission, and is
+/// cleared only when that cannot resolve.
 async fn refresh_role_plans(
     app: &App,
     catalog: &model_selection::Catalog,
@@ -633,7 +634,8 @@ mod tests {
     async fn models_page_edits_keep_default_inherited_admission_and_compaction_plans() {
         let (_root, app) = fixture().await;
         let mut catalog = selection_fixture(&app).await;
-        // No Message admission or Compaction appointment: both inherit Default.
+        // No Message admission or Compaction appointment: both inherit a default (here the
+        // Modes default, as the fixture has no System default).
         let roster = catalog.agent_models.get_mut("shared_default").unwrap();
         roster.roles.remove(&model_selection::ModelRole::Admission);
         roster.roles.remove(&model_selection::ModelRole::Compaction);
@@ -663,7 +665,7 @@ mod tests {
                 "{field}"
             );
         }
-        // An unrelated Models-page edit (a new Default) re-resolves the inherited plans.
+        // An unrelated Models-page edit (a new Modes default) re-resolves the inherited plans.
         catalog
             .agent_models
             .get_mut("shared_default")

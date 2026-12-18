@@ -98,6 +98,10 @@ pub struct Section {
     /// Whether an approved plan created it; its progress then also updates the plan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
+    /// The session artifact id of the plan that created it (`plan-2`); absent on sections
+    /// seeded before plans were numbered, which keep the single `plan` artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<String>,
     /// The user requests (`u7`) this section answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<String>,
@@ -241,6 +245,9 @@ pub struct Write {
     /// Set only by the server when an approved plan seeds the section.
     #[serde(skip)]
     pub plan: bool,
+    /// Set only by the server: the artifact id of the plan that seeds the section.
+    #[serde(skip)]
+    pub plan_id: Option<String>,
 }
 
 fn text(value: &str, min: usize, max: usize, what: &str) -> Result<String> {
@@ -405,6 +412,7 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
                 steps: Vec::new(),
                 next_step: 0,
                 plan: write.plan,
+                plan_id: write.plan_id.clone(),
                 requests: Vec::new(),
                 docs: Vec::new(),
             };
@@ -832,7 +840,7 @@ fn outstanding(section: &Section) -> Vec<String> {
 
 /// The write that seeds a user-requested section from an approved plan's checklist.
 #[must_use]
-pub fn plan_section(title: &str, notes: &str, labels: &[String]) -> Write {
+pub fn plan_section(plan_id: &str, title: &str, notes: &str, labels: &[String]) -> Write {
     Write {
         section: SectionWrite {
             title: Some(title.to_owned()),
@@ -848,8 +856,15 @@ pub fn plan_section(title: &str, notes: &str, labels: &[String]) -> Write {
             })
             .collect(),
         plan: true,
+        plan_id: Some(plan_id.to_owned()),
         ..Write::default()
     }
+}
+
+/// The session artifact id of the plan whose checklist `section` keeps current.
+#[must_use]
+pub fn plan_artifact_id(section: &Section) -> &str {
+    section.plan_id.as_deref().unwrap_or("plan")
 }
 
 /// Whether a section's execution has begun: one of its steps has started.
@@ -1783,11 +1798,12 @@ mod tests {
         let labels = vec!["Reproduce".to_owned(), "Patch".to_owned()];
         let (seeded, _) = apply(
             &List::default(),
-            plan_section("Plan", "keep v2", &labels),
+            plan_section("plan-1", "Plan", "keep v2", &labels),
             1,
         )
         .unwrap();
         assert_eq!(seeded.sections[0].origin, Origin::User);
+        assert_eq!(plan_artifact_id(&seeded.sections[0]), "plan-1");
         assert_eq!(seeded.sections[0].notes, "keep v2");
         let (after, _) = apply(
             &seeded,
@@ -1806,6 +1822,30 @@ mod tests {
             plan_checklist(&after.sections[0]),
             "1. [x] Reproduce\n2. [ ] Patch\n3. [ ] Verify"
         );
+    }
+
+    #[test]
+    fn two_plans_keep_their_own_sections_and_older_sections_keep_the_single_plan() {
+        let one = vec!["First".to_owned()];
+        let two = vec!["Second".to_owned()];
+        let (list, _) = apply(&List::default(), plan_section("plan-1", "One", "", &one), 1).unwrap();
+        let (list, _) = apply(&list, plan_section("plan-2", "Two", "", &two), 2).unwrap();
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.1","status":"done"}]})),
+            3,
+        )
+        .unwrap();
+        assert_eq!(plan_artifact_id(&list.sections[0]), "plan-1");
+        assert_eq!(plan_artifact_id(&list.sections[1]), "plan-2");
+        assert_eq!(plan_checklist(&list.sections[0]), "1. [x] First");
+        assert_eq!(plan_checklist(&list.sections[1]), "1. [ ] Second");
+        // A section saved before plans were numbered still reads and syncs to `plan`.
+        let mut old = serde_json::to_value(&list.sections[0]).unwrap();
+        old.as_object_mut().unwrap().remove("plan_id");
+        let old: Section = serde_json::from_value(old).unwrap();
+        assert!(old.plan);
+        assert_eq!(plan_artifact_id(&old), "plan");
     }
 
     #[test]

@@ -62,6 +62,10 @@
       "descriptors": "config/system/capacity.settings.json"
     },
     {
+      "config": "config/system/build-audit.json",
+      "descriptors": "config/system/build-audit.settings.json"
+    },
+    {
       "config": "config/browser/browser-limits.json",
       "descriptors": "config/browser/browser-limits.settings.json"
     },

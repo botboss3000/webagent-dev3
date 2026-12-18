@@ -22,7 +22,7 @@ pub(crate) struct ListArgs {
     #[serde(default)]
     include_available: bool,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LoadArgs {
     #[serde(default)]
@@ -31,17 +31,19 @@ pub(crate) struct LoadArgs {
     kind: String,
     #[serde(default)]
     skill_id: String,
-    /// A tool whose schema the agent is sent; its skill loads as kind `tool`.
+}
+/// The agent's `load_skill` input: one plain skill id, resolved to the single visible skill it names.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SkillArgs {
     #[serde(default)]
-    tool_name: Option<String>,
-    #[serde(default)]
-    expected_catalog_version: Option<String>,
+    skill: String,
 }
 /// Argument types of the skill tools, checked against their tool.json by the root test.
 #[cfg(test)]
 pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("list_skills", ListArgs),
-    webagent_abilities::argument_type!("load_skill", LoadArgs),
+    webagent_abilities::argument_type!("load_skill", SkillArgs),
 ];
 /// Reject paths and accept only bounded catalog identifiers.
 fn valid_id(id: &str) -> bool {
@@ -121,42 +123,41 @@ async fn ranked_skills(query: &str, skills: Vec<Value>) -> (Vec<Value>, &'static
         .collect();
     (rows, by)
 }
-/// `ability_id` alone selects that ability's primary skill (`<ability>/skills/<ability>.skill.md`),
-/// the selector agents reach for first; every other selector is left as given.
-fn primary_by_default(mut args: LoadArgs) -> LoadArgs {
-    if args.tool_name.is_none() && args.kind.is_empty() && args.skill_id.is_empty() {
-        args.kind = "ability".into();
-        args.skill_id = args.ability_id.clone();
-    }
-    args
-}
-
-/// Constrain kind, private scope and optional catalog receipt version before lookup.
+/// Check a resolved selector's kind and ids before any lookup.
 fn validate_load(args: &LoadArgs) -> Result<()> {
-    if let Some(tool) = &args.tool_name {
-        if !valid_id(tool)
-            || !(args.ability_id.is_empty() && args.kind.is_empty() && args.skill_id.is_empty())
-            || args.expected_catalog_version.is_some()
-        {
-            bail!("Pass either tool_name alone or ability_id, kind and skill_id");
-        }
-        return Ok(());
+    if !valid_id(&args.ability_id) {
+        bail!(
+            "Invalid bundled skill selector: ability id `{}` is not a plain id",
+            args.ability_id
+        );
     }
-    if !valid_id(&args.ability_id)
-        || !valid_id(&args.skill_id)
-        || !matches!(
-            args.kind.as_str(),
-            "ability" | "tool" | "selectable" | "own"
-        )
-        || args.kind == "own" && args.ability_id != "base"
-        || args.expected_catalog_version.as_ref().is_some_and(|s| {
-            s.len() != 64
-                || !s
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
-        bail!("Invalid bundled skill selector");
+    if !valid_id(&args.skill_id) {
+        bail!(
+            "Invalid bundled skill selector: skill id `{}` is not a plain id",
+            args.skill_id
+        );
+    }
+    if !matches!(
+        args.kind.as_str(),
+        "ability" | "tool" | "selectable" | "own"
+    ) {
+        bail!(
+            "Invalid bundled skill selector: kind `{}` is not ability, tool, selectable or own",
+            args.kind
+        );
+    }
+    if args.kind == "own" && args.ability_id != "base" {
+        bail!(
+            "Invalid bundled skill selector: an own skill must have ability id `base`, not `{}`",
+            args.ability_id
+        );
+    }
+    Ok(())
+}
+/// Check the agent's plain skill id before it resolves, naming the rule it breaks.
+fn validate_skill_id(id: &str) -> Result<()> {
+    if !valid_id(id) {
+        bail!("Invalid skill id `{id}`: use only lowercase letters, digits and underscores, up to 64 characters, for example skill: \"ui_design\".");
     }
     Ok(())
 }
@@ -309,42 +310,80 @@ fn skill_tool_allowed(current: &View, tool: &str) -> bool {
     )
     .offered()
 }
-/// Resolve a tool name to its skill selector. The tool's schema must be sent to this agent;
-/// `None` when no ability ships a skill for it.
-fn tool_skill(current: &View, tool: &str) -> Result<Option<LoadArgs>> {
+/// Resolve a plain skill id to the one visible skill it names. `None` when it names only an offered tool with no skill; an error when nothing or several match.
+fn resolve_skill(current: &View, id: &str) -> Result<Option<LoadArgs>> {
     // Models sometimes add the `webagent_` prefix some tool lists show; the tool's own name loads.
-    let tool = tool.strip_prefix("webagent_").unwrap_or(tool);
-    let offered = live_tool_decision(
+    let id = id.strip_prefix("webagent_").unwrap_or(id);
+    let mut matches = Vec::new();
+    let tool_offered = live_tool_decision(
         &current.app,
         &current.access,
-        tool,
+        id,
         &current.visibility,
         &current.state,
         &current.loaded,
     )
     .offered();
-    if !offered {
-        bail!("Tool {tool} is unknown, off or not available to this agent");
-    }
-    let owners = current.app.abilities.tool_abilities(
-        tool,
-        &current.visibility,
-        &current.state,
-        &current.loaded,
-    );
-    for ability_id in owners {
-        let query = LoadArgs {
-            ability_id,
-            kind: "tool".into(),
-            skill_id: tool.into(),
-            tool_name: None,
-            expected_catalog_version: None,
-        };
-        if load_asset(current, &query).is_ok() {
-            return Ok(Some(query));
+    if tool_offered {
+        let owners = current.app.abilities.tool_abilities(
+            id,
+            &current.visibility,
+            &current.state,
+            &current.loaded,
+        );
+        for ability_id in owners {
+            let query = LoadArgs {
+                ability_id: ability_id.to_string(),
+                kind: "tool".into(),
+                skill_id: id.into(),
+            };
+            if load_asset(current, &query).is_ok() {
+                matches.push(query);
+                break;
+            }
         }
     }
-    Ok(None)
+    for ability_id in current.app.abilities.ids() {
+        for kind in ["ability", "selectable"] {
+            let query = LoadArgs {
+                ability_id: ability_id.to_string(),
+                kind: kind.into(),
+                skill_id: id.into(),
+            };
+            if load_asset(current, &query).is_ok() {
+                matches.push(query);
+            }
+        }
+    }
+    let own = LoadArgs {
+        ability_id: "base".into(),
+        kind: "own".into(),
+        skill_id: id.into(),
+    };
+    if load_asset(current, &own).is_ok() {
+        matches.push(own);
+    }
+    pick_skill(id, tool_offered, matches)
+}
+/// Choose the one skill a plain id names: a lone offered tool without a skill is `None`; nothing or several matches is an error that says what to do.
+fn pick_skill(
+    id: &str,
+    tool_offered: bool,
+    mut matches: Vec<LoadArgs>,
+) -> Result<Option<LoadArgs>> {
+    match matches.len() {
+        0 if tool_offered => Ok(None),
+        0 => bail!("No visible skill has id `{id}`. Find skill ids with list_skills, or use a tool name from your tool list."),
+        1 => Ok(matches.pop()),
+        count => {
+            let names = matches
+                .iter()
+                .map(|m| format!("{} {} of {}", m.kind, m.skill_id, m.ability_id))
+                .collect::<Vec<_>>()
+                .join("; ");
+            bail!("Skill id `{id}` matches {count} visible skills ({names}). A skill id must name one skill: ask an administrator to rename one.")
+        }
+    }
 }
 /// Read current bundled or own guidance through catalog and private-record authority gates.
 fn load_asset(current: &View, query: &LoadArgs) -> Result<Value> {
@@ -387,21 +426,19 @@ pub(crate) fn apply_selection(run: &mut Value, result: &Value) {
         return;
     };
     let args = run["pending"]["arguments"].clone();
-    let selector = if let Some(raw) = args.as_str() {
-        serde_json::from_str::<LoadArgs>(raw)
-    } else {
-        serde_json::from_value::<LoadArgs>(args)
+    let args = match args.as_str() {
+        Some(raw) => serde_json::from_str::<Value>(raw).unwrap_or(Value::Null),
+        None => args,
     };
-    let Ok(selector) = selector else {
+    let Ok(pending) = serde_json::from_value::<SkillArgs>(args) else {
         return;
     };
-    let same_selector = match &selector.tool_name {
-        Some(tool) => evidence.kind == "tool" && &evidence.skill_id == tool,
-        None => {
-            evidence.ability_id == selector.ability_id
-                && evidence.kind == selector.kind
-                && evidence.skill_id == selector.skill_id
-        }
+    // The receipt must resolve the same plain id the pending call named.
+    let same_selector = evidence.skill_id == pending.skill;
+    let selector = LoadArgs {
+        ability_id: evidence.ability_id.clone(),
+        kind: evidence.kind.clone(),
+        skill_id: evidence.skill_id.clone(),
     };
     if validate_load(&selector).is_err()
         || evidence.activates
@@ -698,28 +735,17 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
                 "ranked_by":ranked_by,"source_kind":"skill_metadata","activates":false})
         }
         "load_skill" => {
-            let query = primary_by_default(
-                serde_json::from_value(args.clone()).context("Invalid skill-load arguments")?,
-            );
-            validate_load(&query)?;
-            if query
-                .expected_catalog_version
-                .as_ref()
-                .is_some_and(|v| v != &current.version)
-            {
-                bail!("Skill catalog changed; list skills again");
-            }
-            let query = match &query.tool_name {
-                Some(tool) => match tool_skill(&current, tool)? {
-                    Some(query) => query,
-                    None => {
-                        return Ok(json!({"status":"no_skill","tool_name":tool,
-                            "message":format!("{tool} has no skill; its schema is complete.")}))
-                    }
-                },
-                None => query,
+            let query: SkillArgs =
+                serde_json::from_value(args.clone()).context("Invalid skill-load arguments")?;
+            validate_skill_id(&query.skill)?;
+            let selector = match resolve_skill(&current, &query.skill)? {
+                Some(selector) => selector,
+                None => {
+                    return Ok(json!({"status":"no_skill","skill":query.skill,
+                        "message":format!("{} has no skill; its schema is complete.", query.skill)}))
+                }
             };
-            let mut skill = load_asset(&current, &query)?;
+            let mut skill = load_asset(&current, &selector)?;
             mark_availability(&mut skill, &current.loaded_skills, &current.loaded);
             skill_acknowledgment(&skill, &current.version)
         }
@@ -770,8 +796,7 @@ mod tests {
     /// Reject mismatched receipts and preserve idempotent content-free identities.
     fn loaded_skill_selectors_are_content_free_idempotent_and_bound_to_pending_call() {
         let result = json!({"status":"success","output":ack_fixture()});
-        let mut run = json!({"pending":{"name":"load_skill","arguments":{
-            "ability_id":"base","kind":"ability","skill_id":"base"}}});
+        let mut run = json!({"pending":{"name":"load_skill","arguments":{"skill":"base"}}});
         apply_selection(&mut run, &result);
         assert_eq!(run["loaded_skills"].as_array().unwrap().len(), 1);
         assert!(!run.to_string().contains("LOAD BODY"));
@@ -782,7 +807,7 @@ mod tests {
         let saved = run.clone();
         apply_selection(&mut run, &result);
         assert_eq!(run, saved);
-        run["pending"]["arguments"]["skill_id"] = json!("different");
+        run["pending"]["arguments"]["skill"] = json!("different");
         let before = run.clone();
         apply_selection(&mut run, &result);
         assert_eq!(run, before);
@@ -800,21 +825,20 @@ mod tests {
         let ack = skill_acknowledgment(&asset, &"a".repeat(64));
         assert_eq!(ack["status"], "loaded");
         assert_eq!(ack["text"], "PRIVATE_SKILL_BODY");
-        let initial = json!({"pending":{"name":"load_skill","arguments":{
-            "ability_id":"base","kind":"ability","skill_id":"base"}}});
+        let initial = json!({"pending":{"name":"load_skill","arguments":{"skill":"base"}}});
         let mut run = initial.clone();
         apply_selection(&mut run, &json!({"status":"success","output":ack}));
         assert_eq!(run["loaded_skills"].as_array().unwrap().len(), 1);
         assert!(!run["loaded_skills"]
             .to_string()
             .contains("PRIVATE_SKILL_BODY"));
-        // A tool name selects the same identity as its explicit kind `tool` selector.
+        // A plain skill id selects the same identity as its resolved tool selector.
         let mut tool_ack = ack.clone();
         tool_ack["ability_id"] = json!("files");
         tool_ack["kind"] = json!("tool");
         tool_ack["skill_id"] = json!("file_read");
         let mut by_name =
-            json!({"pending":{"name":"load_skill","arguments":{"tool_name":"file_read"}}});
+            json!({"pending":{"name":"load_skill","arguments":{"skill":"file_read"}}});
         apply_selection(&mut by_name, &json!({"status":"success","output":tool_ack}));
         assert_eq!(
             by_name["loaded_skills"],
@@ -894,48 +918,69 @@ mod tests {
     }
 
     #[test]
-    fn ability_id_alone_selects_the_primary_skill() {
-        let query = primary_by_default(
-            serde_json::from_value(json!({"ability_id":"sandbox"})).expect("arguments"),
-        );
-        assert_eq!(
-            (query.kind.as_str(), query.skill_id.as_str()),
-            ("ability", "sandbox")
-        );
-        assert!(validate_load(&query).is_ok());
-        let explicit = primary_by_default(
-            serde_json::from_value(
-                json!({"ability_id":"sandbox","kind":"tool","skill_id":"sandbox_file"}),
-            )
-            .expect("arguments"),
-        );
-        assert_eq!(explicit.kind, "tool");
-        let tool = primary_by_default(
-            serde_json::from_value(json!({"tool_name":"sandbox_file"})).expect("arguments"),
-        );
-        assert!(tool.kind.is_empty() && validate_load(&tool).is_ok());
+    fn pick_returns_the_one_match() {
+        let only = LoadArgs {
+            ability_id: "codebase_admin".into(),
+            kind: "selectable".into(),
+            skill_id: "ui_design".into(),
+        };
+        let picked = pick_skill("ui_design", false, vec![only.clone()]).expect("one match");
+        assert_eq!(picked.map(|s| s.skill_id), Some("ui_design".to_string()));
     }
 
     #[test]
-    /// Reject untrusted scope, paths and malformed catalog versions before source lookup.
-    fn selectors_reject_paths_unknown_fields_and_unbounded_versions() {
+    fn pick_returns_none_for_an_offered_tool_without_a_skill() {
+        assert!(pick_skill("file_read", true, Vec::new())
+            .expect("no error")
+            .is_none());
+    }
+
+    #[test]
+    fn pick_reports_an_unknown_id_and_names_list_skills() {
+        let error = pick_skill("nope", false, Vec::new()).expect_err("no match");
+        assert!(error.to_string().contains("No visible skill has id `nope`"));
+        assert!(error.to_string().contains("list_skills"));
+    }
+
+    #[test]
+    fn pick_lists_each_match_when_a_tool_and_an_ability_share_an_id() {
+        let tool = LoadArgs {
+            ability_id: "files".into(),
+            kind: "tool".into(),
+            skill_id: "x".into(),
+        };
+        let ability = LoadArgs {
+            ability_id: "codebase_admin".into(),
+            kind: "ability".into(),
+            skill_id: "x".into(),
+        };
+        let error = pick_skill("x", true, vec![tool, ability]).expect_err("ambiguous");
+        let text = error.to_string();
+        assert!(text.contains("matches 2 visible skills"));
+        assert!(text.contains("tool x of files"));
+        assert!(text.contains("ability x of codebase_admin"));
+    }
+
+    #[test]
+    fn skill_id_rule_is_named_when_it_is_broken() {
+        let error = validate_skill_id("Bad/Id").expect_err("invalid");
+        assert!(error
+            .to_string()
+            .contains("lowercase letters, digits and underscores"));
+    }
+
+    #[test]
+    /// Reject untrusted scope, paths, unknown fields and oversized ids before source lookup.
+    fn selectors_reject_paths_unknown_fields_and_oversized_ids() {
         for skill in ["../secret", "file.skill.md", "/etc/passwd", "", "UPPER"] {
-            assert!(validate_load(&LoadArgs {
-                ability_id: "base".into(),
-                kind: "selectable".into(),
-                skill_id: skill.into(),
-                tool_name: None,
-                expected_catalog_version: None
-            })
-            .is_err());
+            assert!(validate_skill_id(skill).is_err());
         }
+        assert!(validate_skill_id(&"a".repeat(65)).is_err());
         for kind in ["custom", "path", ""] {
             assert!(validate_load(&LoadArgs {
                 ability_id: "base".into(),
                 kind: kind.into(),
                 skill_id: "base".into(),
-                tool_name: None,
-                expected_catalog_version: None
             })
             .is_err());
         }
@@ -943,35 +988,49 @@ mod tests {
             ability_id: "foreign".into(),
             kind: "own".into(),
             skill_id: "my_steps".into(),
-            tool_name: None,
-            expected_catalog_version: None
         })
         .is_err());
         assert!(validate_load(&LoadArgs {
             ability_id: "base".into(),
             kind: "own".into(),
             skill_id: "my_steps".into(),
-            tool_name: None,
-            expected_catalog_version: None
         })
         .is_ok());
-        assert!(validate_load(&LoadArgs {
-            ability_id: "base".into(),
-            kind: "ability".into(),
-            skill_id: "base".into(),
-            tool_name: None,
-            expected_catalog_version: Some("a".repeat(65))
-        })
+        assert!(serde_json::from_value::<SkillArgs>(json!({"skill":"ui_design"})).is_ok());
+        assert!(serde_json::from_value::<SkillArgs>(json!({"tool_name":"file_read"})).is_err());
+        assert!(serde_json::from_value::<SkillArgs>(
+            json!({"ability_id":"base","kind":"ability","skill_id":"base"})
+        )
         .is_err());
-        assert!(
-            serde_json::from_value::<LoadArgs>(json!({"ability_id":"base","kind":"ability",
-            "skill_id":"base","session_id":"foreign"}))
-            .is_err()
-        );
         assert!(serde_json::from_value::<ListArgs>(
             json!({"ability_id":"base","user_id":"foreign"})
         )
         .is_err());
+    }
+
+    #[test]
+    /// The load_skill schema offers only `skill` and refuses the old selector arguments.
+    fn load_skill_schema_has_only_skill_and_rejects_old_arguments() {
+        let tool: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../abilities/Core/base/tools/load_skill/load_skill.tool.json"
+        ))
+        .expect("load_skill.tool.json is valid JSON");
+        let parameters = &tool["parameters"];
+        let properties = parameters["properties"]
+            .as_object()
+            .expect("properties object");
+        assert_eq!(properties.keys().collect::<Vec<_>>(), vec!["skill"]);
+        assert_eq!(parameters["required"], json!(["skill"]));
+        assert_eq!(parameters["additionalProperties"], json!(false));
+        for old in [
+            "tool_name",
+            "ability_id",
+            "kind",
+            "skill_id",
+            "expected_catalog_version",
+        ] {
+            assert!(!properties.contains_key(old), "schema still offers {old}");
+        }
     }
     #[tokio::test]
     /// Prevent another caller from discovering private records through a foreign session.
@@ -1051,8 +1110,7 @@ mod tests {
     /// Receipt metadata must not pin an existing identity or disturb stable order.
     #[test]
     fn existing_legacy_skill_selector_is_normalized_without_reordering() {
-        let mut run = json!({"pending":{"name":"load_skill","arguments":{
-            "ability_id":"base","kind":"ability","skill_id":"base"}},
+        let mut run = json!({"pending":{"name":"load_skill","arguments":{"skill":"base"}},
             "loaded_skills":[{"ability_id":"base","kind":"own","skill_id":"earlier"},
                 {"ability_id":"base","kind":"ability","skill_id":"base","sha256":"old","revision":2},
                 {"ability_id":"base","kind":"own","skill_id":"later"}]});

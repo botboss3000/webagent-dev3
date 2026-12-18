@@ -1,3 +1,8 @@
+---
+status: living
+summary: Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings
+---
+
 # Public pages: landing page and search tags
 
 The app serves two public HTML pages without sign-in: the landing page at `/` and the app

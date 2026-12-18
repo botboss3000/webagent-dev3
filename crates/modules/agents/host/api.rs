@@ -440,7 +440,8 @@ async fn identity_put(
             scoped.store = store.clone();
             // Validate the actual judge appointment before accepting an enabled gate: the
             // manager runtime and scheduler review on the Manager role (its own appointment,
-            // else Default), so this checks the same role they resolve.
+            // else the System default, else the Modes default), so this checks the same role
+            // they resolve.
             let mut plan = store
                 .agent_model_catalog(&id)
                 .await?
@@ -2492,7 +2493,8 @@ mod manager_review_model_tests {
     #[tokio::test]
     async fn enabling_review_checks_the_manager_role_it_runs_on() {
         // A Message admission model that cannot serve does not block review: it runs on
-        // Manager, which here inherits the working Default.
+        // Manager, which here inherits the working Modes default (the fixture has no System
+        // default).
         let (_root, app) = broken(ModelRole::Admission).await;
         assert!(enable(&app).await);
         // A Manager model that cannot serve does.

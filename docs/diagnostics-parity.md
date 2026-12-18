@@ -1,3 +1,8 @@
+---
+status: roadmap
+summary: Diagnostics parity roadmap
+---
+
 # V3 diagnostics parity with V2
 
 Scope: fixed account `admin` only. Public-user capture is excluded even as feature
@@ -47,4 +52,4 @@ Browser capture requires browser journeys for stop/reload/lease expiry and gaps.
 All releases use isolated tasks and the protected build broker; health alone does
 not establish recorder parity or correctness of generated reports.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

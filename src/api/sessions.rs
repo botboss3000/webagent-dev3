@@ -431,7 +431,7 @@ pub(crate) async fn session_abilities(State(app): State<App>, Path(id): Path<Str
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
-    let visibility = session_agent_abilities(&app, &id).await?;
+    let mut visibility = session_agent_abilities(&app, &id).await?;
     let state = session_ability_state(&app, &id).await?;
     let mode = session_mode(&app, &id).await?;
     let agent_id = session_agent_id(&app, &id).await?;
@@ -442,6 +442,7 @@ pub(crate) async fn session_abilities(State(app): State<App>, Path(id): Path<Str
         &agent_id,
     )
     .await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     let mut abilities = app.abilities.catalog_with(&visibility, &state);
     abilities.retain_mut(|entry| {
         filter_ability_entry(&app, &access, entry, &visibility, &state, &json!([]))

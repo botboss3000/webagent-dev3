@@ -1,0 +1,18 @@
+{
+  "display_name": "Docs Audit",
+  "kind": "ability",
+  "description": "Judge whether a docs page needed an edit after a build, and whether that edit is necessary and plain. Validates a docs verdict for the broker's docs reviewer agent; read-only checks and no file writes.",
+  "icon": "book-open",
+  "color": "#7aa2f7",
+  "order": 19,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "skill_summary": "Decide whether each covering docs page needed a change, record the decision and file follow-ups for pointers that no longer exist.",
+  "owner_tier": [
+    "administrator"
+  ],
+  "tools": [
+    "docs_audit_verdict"
+  ]
+}

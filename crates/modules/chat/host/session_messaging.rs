@@ -72,12 +72,17 @@ async fn recipient_capabilities(
     is_new: bool,
 ) -> Result<Value> {
     let mode_revision = mode["revision"].as_u64().unwrap_or(0);
-    let visibility = app
+    let mut visibility = app
         .store
         .for_agent(agent)
         .await?
         .agent_abilities_for(agent)
         .await?;
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), agent)
+        .await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     let state = if is_new {
         default_session_abilities()
     } else {

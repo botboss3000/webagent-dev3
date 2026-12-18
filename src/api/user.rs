@@ -310,6 +310,41 @@ async fn session_tree(
         .await
         .into_response()
 }
+/// The owner's auditor launch rows (role, auditor chat, status, verdict) of one builder chat;
+/// the embedded widget's credential gets none.
+async fn session_audit_launches(
+    Extension(app): Extension<App>,
+    identity: Option<Extension<Value>>,
+    Path(path): Path<String>,
+) -> Response {
+    let app = match session_app(app, path.session_id()).await {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_access(&app, false, false) {
+        return error.into_response();
+    }
+    let embedded = identity
+        .as_ref()
+        .is_some_and(|value| value.0["_embed_agent"].is_string());
+    // The build audit lives in the administrator build only; other builds have no auditor chats.
+    #[cfg(all(unix, feature = "administrator"))]
+    match crate::api::audit_watch::session_launches_api(
+        app,
+        path.session_id().to_string(),
+        embedded,
+    )
+    .await
+    {
+        Ok(rows) => axum::Json(rows).into_response(),
+        Err(status) => status.into_response(),
+    }
+    #[cfg(not(all(unix, feature = "administrator")))]
+    {
+        let _ = (app, embedded);
+        axum::Json(serde_json::json!({"launches": []})).into_response()
+    }
+}
 path_arg!(first_message => first_message, String);
 path_arg!(background_task_metadata => background_task_metadata_api, (String,String));
 path_json!(session_undo => undo_session_api, String, crate::store::conversation_history::HistoryRequest);
@@ -1055,6 +1090,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/sessions/{id}/visit", post(visit))
         .route("/sessions/{id}/first-message", get(first_message))
         .route("/sessions/{id}/tree", get(session_tree))
+        .route("/sessions/{id}/audit-launches", get(session_audit_launches))
         .route("/sessions/{id}/messaging-routes", get(messaging_routes))
         .route(
             "/sessions/{id}/messaging-routes/{target}",

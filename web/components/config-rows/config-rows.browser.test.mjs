@@ -93,6 +93,58 @@ try{
   assert.deepEqual(await page.evaluate(()=>formSaves.at(-1)),{flag:true,label:'y'});
   assert.equal(await page.locator('.cfr-form-state').textContent(),'Saved');
 
+  // Form options: hide the dirty note while keeping Saving, Saved and errors; plain rows with no list frame; optional row hover.
+  await page.evaluate(async()=>{
+   const rows=await import('/web/components/config-rows/config-rows.js');
+   const host=document.getElementById('host');host.replaceChildren();
+   window.optionSaves=[];window.optionFail=false;
+   const stage=rows.createConfigList(host,{label:'Plain form',plain:true});
+   const form=rows.createConfigForm(host,{showDirty:false,onSave:async values=>{
+     await new Promise(r=>setTimeout(r,80));
+     if(window.optionFail)throw Error('Server refused');
+     optionSaves.push(values);
+   }});
+   rows.createTextRow(stage,{title:'Plain field',value:'first',key:'plain',form,stacked:true,hover:false});
+   rows.createTextRow(stage,{title:'Hover field',value:'second',key:'hover',form,stacked:true});
+   form.attach();
+  });
+  const plainStyle=await page.evaluate(()=>{
+   const stage=document.querySelector('.cfr-stage');
+   if(!stage)return null;
+   const rows=[...stage.querySelectorAll('.cfr-row')];
+   const s=getComputedStyle(stage), r=getComputedStyle(rows[1]);
+   return {list:document.querySelectorAll('#host .ac-list').length, border:s.borderTopWidth,
+     background:s.backgroundColor, divider:r.borderTopWidth, noHover:stage.querySelectorAll('.cfr-row.cfr-no-hover').length,
+     rows:rows.length, aria:stage.getAttribute('aria-label')};
+  });
+  assert.ok(plainStyle,'createConfigList(plain:true) creates a .cfr-stage');
+  assert.deepEqual(plainStyle,{list:0,border:'0px',background:'rgba(0, 0, 0, 0)',divider:'0px',noHover:1,rows:2,aria:'Plain form'},'plain rows sit directly on the stage');
+  await page.fill('input[aria-label="Plain field"]','changed');
+  assert.equal(await page.locator('#host .cfr-form-state').textContent(),'','the dirty note is hidden');
+  assert.equal(await page.locator('#host .cfr-form-bar .ac-btn-primary').isDisabled(),false,'Save is ready while the dirty note is hidden');
+  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Saving…');
+  await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Saved');
+  assert.deepEqual(await page.evaluate(()=>optionSaves.at(-1)),{plain:'changed',hover:'second'});
+  await page.fill('input[aria-label="Plain field"]','again');
+  await page.evaluate(()=>{window.optionFail=true;});
+  assert.equal(await page.locator('#host .cfr-form-state').textContent(),'','no dirty note before the failing save');
+  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Server refused');
+  assert.equal(await page.locator('#host .cfr-form-state').getAttribute('data-state'),'error','errors still show with the dirty note hidden');
+  assert.equal(await page.locator('#host .cfr-form-bar .ac-btn-primary').isDisabled(),false,'a failed save keeps Save available');
+  for(const light of [false,true]){
+   await page.evaluate(on=>document.body.classList.toggle('light-mode',on),light);
+   const rows=page.locator('.cfr-stage .cfr-row');
+   await page.mouse.move(0,0);await wait(180);
+   await rows.nth(1).hover();await wait(220);
+   assert.notEqual(await rows.nth(1).evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)',`a default row highlights on hover (${light?'light':'dark'})`);
+   await page.mouse.move(0,0);await wait(180);
+   await rows.nth(0).hover();await wait(220);
+   assert.equal(await rows.nth(0).evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)',`a row with hover off stays plain (${light?'light':'dark'})`);
+  }
+  await page.evaluate(()=>document.body.classList.remove('light-mode'));
+
   // A page pushed inside a category page: back and Escape leave one level at a time.
   await page.evaluate(async()=>{
    const {createSubpageList,createSubpage}=await import('/web/components/subpage-list/subpage-list.js');

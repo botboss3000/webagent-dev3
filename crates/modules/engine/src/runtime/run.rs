@@ -1325,6 +1325,12 @@ impl<
             run["closing"] = Value::Null;
             return Ok(true);
         }
+        // A tool error or retry this run gets one reminder to file its cause (docs/issue-reporting.md).
+        if let Some(nudge) = super::build_tasks::issue_nudge(run) {
+            run["task_nudge"] = json!(nudge);
+            run["closing"] = Value::Null;
+            return Ok(true);
+        }
         Ok(false)
     }
 
@@ -2454,6 +2460,10 @@ impl<
         // runs (see docs/tool-policy.md).
         run["task_admin"] = json!(access.principal.administrator());
         run["improvement_settings"] = improvement_settings(&visibility);
+        run["issue_nudge_off"] = json!(
+            !ability_on(&visibility, "issue_reporting", false)
+                || access.principal.role == access::Role::Guest
+        );
         run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
         Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
@@ -2844,6 +2854,7 @@ impl<
                     super::recovery::note_queued_edit(&mut run, &name, &args, &pending_id, &value);
                 }
                 super::build_tasks::note_draft(&mut run, &name, &args, &value);
+                super::build_tasks::note_tool_call(&mut run, &name, &args, &value);
                 if matches!(name.as_str(), "v3_build_work" | "build_work")
                     && value["status"] == "success"
                 {
@@ -2960,10 +2971,11 @@ impl<
                     && args["action"] == "finish"
                 {
                     // The request may have reached the broker before the socket
-                    // closed. Reconcile by task ID; never submit finish again.
+                    // closed. Reconcile by task ID; never submit finish again. Mark that no
+                    // broker reply came, so an open task with no job reads as unreachable.
                     run["pending"]["external_job"] = json!({"kind":"v3_build",
                             "task_id":args["task_id"],"expected_inputs_sha256":args["expected_inputs_sha256"],
-                            "submitted_at":now()});
+                            "submitted_at":now(),"no_reply":true});
                     run["status"] = json!("waiting_external");
                     run["error"] = Value::Null;
                     app.save(&mut run).await?;

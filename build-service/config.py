@@ -95,10 +95,13 @@ def validate(value):
  allowed={"instance","checkout_root","service_account","source_owner","state_root","workspace_root","runtime_root","app_state_root","install_root","service_dir","app_uid","app_gid","worker_uid","worker_gid","api_container","loop_container","gate_container","bind_address","port","public_origin","worker_control","api_pids_limit","scheduler","code_index_ledger_max_bytes"}
  if set(value)-allowed:raise ValueError("Unknown installation field")
  v=dict(value)
+ # install_drain_seconds (how long broker_install waits before it logs what it waits on) is checked on its own below.
+ drain=v["scheduler"].get("install_drain_seconds",600)if isinstance(v.get("scheduler"),dict)else 600
+ if isinstance(v.get("scheduler"),dict):v["scheduler"]={k:x for k,x in v["scheduler"].items()if k!="install_drain_seconds"}
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -125,7 +128,13 @@ def validate(value):
  names=policy.get("secret_env_names",[])
  if not isinstance(names,list)or len(names)>64 or any(not isinstance(n,str)or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",n)for n in names):raise ValueError("Invalid secret environment names")
  if policy["mode"]not in {"observe","enforce"}or type(policy["orphan_after_seconds"])is not int or not 60<=policy["orphan_after_seconds"]<=86400:raise ValueError("Invalid ownership policy")
- if type(policy.get("failure_grace_seconds",1800))is not int or not 300<=policy.get("failure_grace_seconds",1800)<=7200:raise ValueError("Invalid failed-release grace window")
+ # Seconds a broker_install waits for running jobs before it logs what it waits on (host_helper); it keeps waiting after.
+ if type(drain)is not int or not 1<=drain<=86400:raise ValueError("Invalid install drain wait")
+ policy["install_drain_seconds"]=drain
+ # How long a built release may stay parked waiting for the build audit before it expires (host._resume_parked).
+ if type(policy.get("park_after_minutes",15))is not int or not 5<=policy.get("park_after_minutes",15)<=60:raise ValueError("Invalid parked-release limit")
+ # How long the supervisor waits for a starting broker to answer its socket probe (install._supervisor).
+ if type(policy.get("startup_ready_seconds",90))is not int or not 10<=policy.get("startup_ready_seconds",90)<=900:raise ValueError("Invalid broker startup readiness wait")
  if type(policy.get("closeout_grace_seconds",604800))is not int or not 86400<=policy.get("closeout_grace_seconds",604800)<=30*86400:raise ValueError("Invalid failed-closeout grace window")
  # orphan_release_seconds is retired (orphans keep claims until taken over or abandoned); installed configs may still carry it.
  if type(policy.get("note_ttl_seconds",86400))is not int or not 3600<=policy.get("note_ttl_seconds",86400)<=604800:raise ValueError("Invalid blocker note lifetime")

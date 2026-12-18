@@ -1,0 +1,36 @@
+// Chat style templates (templates/index.json): each holds a saved agent's `web` chat overlay
+// (docs/agent-chat-templates.md). Used by the Create agent page and Identity → Profile.
+// "none" and "default" both mean an empty overlay: the agent follows the app's JSON configuration.
+const templatesUrl = new URL('./templates/', import.meta.url);
+export const builtInTemplates = [['none', 'No template'], ['default', 'WebAgent default']];
+
+/** [id, label] pairs of the saved templates, in index order. */
+export async function loadTemplates() {
+  const response = await fetch(new URL('index.json', templatesUrl));
+  if (!response.ok) throw Error('Templates unavailable');
+  return (await response.json()).templates.map(t => [t.id, t.name + ' — ' + t.description]);
+}
+
+async function templateOverlay(template) {
+  const response = await fetch(new URL(encodeURIComponent(template) + '.json', templatesUrl));
+  if (!response.ok) throw Error('Template unavailable');
+  return (await response.json()).overlay;
+}
+
+/** A new agent's overlay is empty at revision 0, so a template is one PATCH. */
+export async function applyTemplateToNewAgent(request, agentId, template) {
+  if (template === 'none' || template === 'default') return;
+  await request(chatPath(agentId), 'PATCH', {patch: await templateOverlay(template), expected_revision: 0});
+}
+
+/** An existing agent's look is replaced: reset the overlay, then PATCH the template onto it. */
+export async function replaceAgentTemplate(request, agentId, template) {
+  const overlay = template === 'none' || template === 'default' ? null : await templateOverlay(template);
+  const current = await request(chatPath(agentId));
+  let revision = current.revision;
+  if (current.overlay && Object.keys(current.overlay).length)
+    revision = (await request(chatPath(agentId), 'DELETE', {expected_revision: revision})).revision;
+  if (overlay) await request(chatPath(agentId), 'PATCH', {patch: overlay, expected_revision: revision});
+}
+
+const chatPath = agentId => '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';

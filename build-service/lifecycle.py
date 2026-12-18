@@ -29,6 +29,25 @@ def installation_entry(folder):
   if candidate.is_symlink():raise PermissionError("Installer entry symlink")
   if candidate.is_file():return candidate
  raise FileNotFoundError("Reviewed lifecycle installer unavailable")
+# Broker steward events (docs/broker-steward.md): root never opens the broker's SQLite (a root-owned journal would lock
+# the broker out), so it leaves one JSON file in <state>/coordination/events-spool that the broker records each minute.
+# Copied in docker_retention.py and artifact_prune.py: each runs standalone, so none imports another.
+def steward_spool(state_root,kind,detail):
+ """Leave one event for the broker's event log, never following a link; best effort, never raises."""
+ fds=[]
+ try:
+  for part in (str(state_root),"coordination","events-spool"):
+   fds.append(os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fds[-1] if fds else None))
+  folder=fds[-1];info=os.fstat(folder);name="%d-%s"%(time.time_ns(),os.urandom(8).hex())
+  fd=os.open("."+name+".tmp",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+  try:
+   if os.geteuid()==0:os.fchown(fd,info.st_uid,info.st_gid)
+   os.write(fd,json.dumps({"kind":kind,"at":time.time(),"detail":detail},default=str).encode())
+  finally:os.close(fd)
+  os.rename("."+name+".tmp",name+".json",src_dir_fd=folder,dst_dir_fd=folder)
+ except Exception:pass
+ finally:
+  for fd in fds:os.close(fd)
 def committed_blobs(checkout,name):
  """Git blob ids build-service/<name> has had in the checkout's history up to HEAD; empty when git fails."""
  out=subprocess.run(["git","-c","safe.directory="+str(checkout),"-C",str(checkout),"log","--format=","--raw","--no-abbrev",
@@ -36,7 +55,7 @@ def committed_blobs(checkout,name):
  return {field for line in out.stdout.splitlines() for field in line.split()[2:4]} if out.returncode==0 else set()
 def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
 LINEAGE="install-lineage.json"
-def record_lineage(install_root,tree,release):
+def record_lineage(install_root,tree,release,replaced=(),files_dir=None):
  """Remember what an install changed against its tree's base, so a later tree that carries those changes is not
  taken for a rollback while the install's own release never committed (its finish failed or was cancelled)."""
  import tarfile
@@ -45,19 +64,24 @@ def record_lineage(install_root,tree,release):
   base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
         if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
  files={}
- for item in sorted((tree/"v3/build-service").iterdir()):
+ for item in sorted(Path(files_dir or tree/"v3/build-service").iterdir()):
   if not item.is_file() or item.is_symlink() or base.get(item.name)==item.read_bytes():continue
   old=set(base.get(item.name,b"").decode("utf-8","replace").splitlines());body=item.read_bytes()
   added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
   files[item.name]={"installed_blob":git_blob(body),"added":added}
  entries=json.loads(path.read_text()) if path.is_file() else []
- entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"files":files}]
+ entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced)}]
  atomic(path,entries)
 def read_lineage(install_root):
  path=Path(install_root)/LINEAGE
  try:return json.loads(path.read_text()) if path.is_file() else []
  except (OSError,ValueError):return []
-def stale_tree(tree,installed,history=lambda name:set(),lineage=()):
+def task_states(state_root):
+ """Each broker task's (task_id, status) by tree hash, read from the broker's task list; empty when unreadable."""
+ try:items=json.loads((Path(state_root)/"coordination/items.json").read_text())
+ except (OSError,ValueError):return {}
+ return {k:(v.get("task_id"),v.get("status")) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
+def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,report=None):
  """Broker files a tree would revert: it differs from the installed release and did not start from it.
 
  A task tree is cut from the checkout at begin (baseline.tar). If another release
@@ -79,10 +103,51 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=()):
   blob=git_blob(current)
   if candidate.read_bytes()!=current and base.get(name)!=current and blob not in history(name):
    # Installed but never committed: the tree moves forward when it carries every line that install added.
-   recorded=next((e["files"][name]for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
+   entry=next((e for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
    lines={l.strip() for l in candidate.read_bytes().decode("utf-8","replace").splitlines()}
-   if recorded is None or any(l not in lines for l in recorded["added"]):stale.append(name)
+   if entry is not None and all(l in lines for l in entry["files"][name]["added"]):continue
+   # The same task reinstalling its own tree supersedes its earlier uncommitted install.
+   if entry is not None and entry.get("tree")==tree.name:continue
+   owner=(tasks or {}).get(entry.get("tree")) if entry else None
+   holder={"file":name,"tree":entry.get("tree") if entry else None,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
+   # Bytes a closed or abandoned task installed and never committed are dead: replace them, never block on them.
+   if owner and owner[1] in ("closed","abandoned"):
+    if report is not None:report.setdefault("replaced",[]).append(holder)
+    continue
+   stale.append(name)
+   if report is not None:report.setdefault("holders",{})[name]=holder
  return stale
+def install_conflict(tree,installed,checkout,install_root,state_root):
+ """What installing a task tree would do to the installed broker: files it would revert, each with its installing task, and dead uncommitted bytes it would replace."""
+ report={}
+ stale=stale_tree(tree,installed,lambda name:committed_blobs(checkout,name),read_lineage(install_root),task_states(state_root),report)
+ return {"stale":[report["holders"][n] for n in stale],"replaced":report.get("replaced",[])}
+def describe_holder(h):
+ """One short holder entry (file, installing task, status) so a truncated refusal still names every holder."""
+ return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+")" if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
+def stale_refusal(installed,stale):
+ """The stale-tree refusal: every holder first, then what clears it."""
+ return ("Tree would revert uncommitted installs: "+"; ".join(describe_holder(h) for h in stale)
+         +". They did not merge cleanly. Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback")
+def merge_holders(tree,installed,stale,dest):
+ """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
+ import tarfile,shutil,tempfile
+ tree,installed,dest=Path(tree),Path(installed),Path(dest)
+ with tarfile.open(tree/"baseline.tar") as archive:
+  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
+        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+ if dest.exists():shutil.rmtree(dest)
+ shutil.copytree(tree/"v3/build-service",dest,symlinks=True)
+ failed=[]
+ for h in stale:
+  name=h["file"];theirs=installed/("bootstrap.py" if name=="install.py" else name)
+  with tempfile.TemporaryDirectory() as scratch:
+   paths=[Path(scratch,n) for n in ("ours","base","theirs")]
+   for p,body in zip(paths,((dest/name).read_bytes(),base.get(name,b""),theirs.read_bytes())):p.write_bytes(body)
+   out=subprocess.run(["git","merge-file","-p",*map(str,paths)],capture_output=True)
+  if out.returncode!=0:failed.append(h);continue
+  (dest/name).write_bytes(out.stdout)
+ return failed
 BOOT_PIN="50-reviewed-broker-release.conf"
 def boot_pin(value,unit_root="/etc/systemd/system"):
  """Plan repointing the boot host's release drop-in at value's release: (unit, drop-in, old, new, boot host), or None when absent.
@@ -149,13 +214,20 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
         "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" nightly-tests\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=9h\n"),
         base+".timer":("[Unit]\nDescription=Run the listed opt-in test groups nightly\n\n[Timer]\nOnCalendar=*-*-* 02:40:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
         "[Install]\nWantedBy=timers.target\n")}
+ # The daily docs reviewer run asks the broker to queue one launch; the app starts the chat.
+ docs=base.replace("opt-in-tests","docs-review")
+ texts[docs+".service"]=("[Unit]\nDescription=Ask the broker to queue the daily docs reviewer run\nAfter=docker.service\n\n"
+  "[Service]\nType=oneshot\nUser="+owner+"\nEnvironment=WEBAGENT_BUILD_CONFIG="+config+"\n"
+  "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" docs-daily\nNice=19\nTimeoutStartSec=10min\n")
+ texts[docs+".timer"]=("[Unit]\nDescription=Queue the daily docs reviewer run\n\n[Timer]\nOnCalendar=*-*-* 05:20:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
+  "[Install]\nWantedBy=timers.target\n")
  changed=False
  for name,text in texts.items():
   unit=Path(unit_root)/name
   if unit.is_symlink():raise PermissionError("Opt-in test unit symlink")
   if not unit.exists() or unit.read_text()!=text:unit.write_text(text);unit.chmod(0o644);changed=True
  if changed:run(["systemctl","daemon-reload"],check=True)
- run(["systemctl","enable","--now",base+".timer"],check=False)
+ for timer in (base,docs):run(["systemctl","enable","--now",timer+".timer"],check=False)
  return {"timer":base+".timer","changed":changed}
 def install(args):
  if os.geteuid()!=0:raise PermissionError("Installation requires root")
@@ -172,21 +244,36 @@ def install(args):
   value={k:v for k,v in cfg.load(args.config).items() if k in value}
   checkout=Path(value["checkout_root"]);install_root=Path(value["install_root"])
  unit_name="webagent-build-"+value["instance"]+".service"
+ steward_spool(value["state_root"],"install_requested",{"tree":args.install_tree})
  if subprocess.run(["systemctl","is-active","--quiet",unit_name]).returncode==0:raise RuntimeError("Drain and stop the service before installing reviewed code")
  for receipt in Path(value["state_root"]).glob("*.json"):
   if receipt.name=="maintenance.json":continue
   job=json.loads(receipt.read_text())
   # Jobs queued behind the drain have not started; isolated ones survive the restart.
-  if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):raise RuntimeError("Build queue must be idle before installation")
+  if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):
+   steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"build queue not idle","job":job.get("job_id"),"status":job.get("status")})
+   raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
+ replaced=[];merged=None;tree_dir=reviewed.parent.parent
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
-   stale=stale_tree(reviewed.parent.parent,installed,lambda name:committed_blobs(checkout,name),read_lineage(value["install_root"]))
-   if stale and not args.allow_stale_tree:
-    raise RuntimeError("Tree would revert the installed broker release ("+installed.name[:8]+") in: "+", ".join(stale)
-                       +"; begin a fresh task from checkout HEAD and re-apply, or pass --allow-stale-tree for a deliberate rollback")
+   conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
+   if conflict["stale"] and not args.allow_stale_tree:
+    # Another open task's uncommitted install merges into a separate root-owned copy instead of blocking; only a text conflict refuses.
+    secure_dirs(Path(value["install_root"])/"merged");merged=Path(value["install_root"])/"merged"/args.install_tree
+    failed=merge_holders(tree_dir,installed,conflict["stale"],merged)
+    if failed:
+     # Every holder is named, untruncated: the steward notes each owner.
+     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"another task's uncommitted install changes the same lines","holders":failed})
+     raise RuntimeError(stale_refusal(installed.name,failed))
+    # The installer reads task trees as the service account's files; give the merged copy the same owner.
+    svc=pwd.getpwnam(value["service_account"])
+    for p in merged.iterdir():
+     if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
+    reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
+    steward_spool(value["state_root"],"install_merged",{"tree":args.install_tree,"holders":conflict["stale"]})
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
@@ -232,14 +319,16 @@ def install(args):
  atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
   installer=module("reviewed_service_installer",installation_entry(source))
-  installer.install(args.install_tree)
+  if merged is None:installer.install(args.install_tree)
+  elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
+  else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
  except BaseException:
   if previous:atomic(config_path,json.loads(previous))
   else:config_path.unlink(missing_ok=True)
   raise
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
-  try:record_lineage(value["install_root"],reviewed.parent.parent,release)
+  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None)
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"
@@ -262,6 +351,7 @@ def install(args):
  board=install_board(value,value["service_dir"])
  nightly=install_nightly_tests(value,value["service_dir"],value.get("source_owner")or owner)
  print(json.dumps({"installed":True,"version":release,"config":str(config_path),"unit":unit_name,"boot_host":boot_host,"board":board,"nightly_tests":nightly}))
+ steward_spool(value["state_root"],"install_done",{"tree":args.install_tree,"version":release})
 def resource_policy(config_path,candidate_path,task_id,dry_run=False):
  """Atomically change only protected CPU/memory policy; reload broker/helper without a restart."""
  if os.geteuid()!=0:raise PermissionError("Memory policy installation requires root")

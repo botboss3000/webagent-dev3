@@ -1,3 +1,8 @@
+---
+status: living
+summary: Native cross-session messaging (steer/now)
+---
+
 # Native session messaging
 
 How a user's own messages, Stop, Undo and Fork behave is in
@@ -206,4 +211,4 @@ stack-baseline-measurement.json, stack-repair-measurement.json and the immutable
 failed-job lineage. Original implementation remains closed; later documentation
 review uses separate activity identities. No push is implied.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

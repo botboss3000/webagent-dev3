@@ -176,18 +176,22 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
                 let deadline =
                     tokio::time::sleep(Duration::from_secs(settings.request_timeout_seconds));
                 tokio::pin!(deadline);
-                let mut authority = tokio::time::interval(Duration::from_secs(1));
-                let result = loop {
-                    tokio::select! {
-                        result=&mut operation=>break result,
-                        _=cancel.cancelled()=>break Err(anyhow!("Naming stopped")),
-                        _=&mut deadline=>break Err(anyhow!("Naming timed out")),
-                        _=authority.tick()=>{
-                            if !permitted(app,session,&run).await {
-                                break Err(anyhow!("Naming authority unavailable"));
-                            }
+                // The per-second authority check runs alongside the call, never pausing it while it
+                // holds the dispatch gate (2026-12-17: a paused naming call locked the account db).
+                let authority = async {
+                    let mut every = tokio::time::interval(Duration::from_secs(1));
+                    loop {
+                        every.tick().await;
+                        if !permitted(app, session, &run).await {
+                            break;
                         }
                     }
+                };
+                let result = tokio::select! {
+                    result = &mut operation => result,
+                    _ = cancel.cancelled() => Err(anyhow!("Naming stopped")),
+                    _ = &mut deadline => Err(anyhow!("Naming timed out")),
+                    _ = authority => Err(anyhow!("Naming authority unavailable")),
                 };
                 cancel.cancel();
                 drain.abort();
@@ -230,6 +234,74 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
     }
     Err(anyhow!("Title generation unavailable"))
 }
+/// Run a leased operation and renew its lease alongside it, so a renewal waiting on a lock the
+/// operation holds never stops the operation from finishing and releasing it (2026-12-17: renewing
+/// inside a select arm paused naming mid-transaction and locked the account database).
+/// None when the lease was lost; an error when a renewal failed.
+async fn under_lease<O, F>(
+    operation: impl std::future::Future<Output = O>,
+    every: Duration,
+    mut renew: impl FnMut() -> F,
+) -> Result<Option<O>>
+where
+    F: std::future::Future<Output = Result<bool>>,
+{
+    let renewing = async {
+        let mut tick = tokio::time::interval(every);
+        loop {
+            tick.tick().await;
+            if !renew().await? {
+                return Ok::<(), anyhow::Error>(());
+            }
+        }
+    };
+    tokio::pin!(operation, renewing);
+    tokio::select! {
+        output = &mut operation => Ok(Some(output)),
+        ended = &mut renewing => ended.map(|()| None),
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::under_lease;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_renewal_waiting_on_the_operations_lock_never_stalls_the_operation() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let held = gate.clone();
+        let operation = async move {
+            let _guard = held.lock().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            7
+        };
+        let renew = || {
+            let gate = gate.clone();
+            async move {
+                let _guard = gate.lock().await;
+                Ok(true)
+            }
+        };
+        let finished = tokio::time::timeout(
+            Duration::from_secs(5),
+            under_lease(operation, Duration::from_millis(20), renew),
+        )
+        .await
+        .expect("operation stalled behind its own lease renewal");
+        assert_eq!(finished.unwrap(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn a_lost_lease_ends_the_operation() {
+        let lost = under_lease(std::future::pending::<()>(), Duration::from_millis(10), || async {
+            Ok(false)
+        });
+        assert_eq!(lost.await.unwrap(), None);
+    }
+}
+
 /// Own and renew one naming lease under session-epoch supervision; finish only its claim and preserve failed writes for recovery.
 async fn work(app: App, sid: String, recovery: bool) -> Result<()> {
     let Some(session) = app.store.naming_claim(&sid, recovery).await? else {
@@ -251,16 +323,15 @@ async fn work(app: App, sid: String, recovery: bool) -> Result<()> {
         .ok_or_else(|| anyhow!("Missing naming claim"))?
         .to_owned();
     let operation = app.session_operation(&sid, app.stop.child_token(), generate(&app, &session));
-    tokio::pin!(operation);
-    let mut renew = tokio::time::interval(Duration::from_secs(10));
-    let result = loop {
-        tokio::select! {
-            result=&mut operation=>break result,
-            _=app.stop.cancelled()=>return Ok(()),
-            _=renew.tick()=>{
-                if !app.store.naming_renew(&sid,&claim).await? {return Ok(());}
-            }
-        }
+    let leased = under_lease(operation, Duration::from_secs(10), || {
+        app.store.naming_renew(&sid, &claim)
+    });
+    let result = tokio::select! {
+        leased = leased => match leased? {
+            Some(result) => result,
+            None => return Ok(()),
+        },
+        _ = app.stop.cancelled() => return Ok(()),
     };
     // Failed writes leave the claim durable for lease recovery.
     app.store
@@ -383,6 +454,10 @@ mod tests {
 
 #[cfg(test)]
 mod acceptance_tests {
+    //! Fallback kept on timeout or failure: configured_call_timeout_exhausts_without_chat_publication,
+    //! settings_snapshot_retry_cap_and_next_job_reload, live_provider_uses_first_user_input_and_retries_blank_without_publishing.
+    //! User-set title never overwritten: invalid_naming_configuration_preserves_terminal_commit_once_and_locked_title,
+    //! pin_edits_keep_naming_but_saving_the_same_title_locks_it.
     use super::*;
     /// Verify the configured naming deadline exhausts a job while preserving its fallback and durable chat rows.
     #[tokio::test]
@@ -421,6 +496,53 @@ mod acceptance_tests {
             "New: Timeout keeps fallback"
         );
         assert_eq!(app.store.chat_snapshot(&sid).await.unwrap(), before);
+        server.abort();
+    }
+    /// While a naming model call is pending, chat message writes to the same account database still succeed promptly.
+    #[tokio::test]
+    async fn a_pending_naming_call_never_blocks_chat_message_writes() {
+        let (root, mut app) = fixture().await;
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = seen.clone();
+        let router = Router::new().route(
+            "/responses",
+            post(move |Json(_): Json<Value>| {
+                let capture = capture.clone();
+                async move {
+                    capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    std::future::pending::<Json<Value>>().await
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        app.provider = provider::Provider::for_test(format!("http://{addr}/responses"));
+        let mut settings = config::defaults().unwrap();
+        settings.request_timeout_seconds = 30;
+        settings.attempts_per_job = 1;
+        settings.max_job_attempts = 1;
+        write_settings(root.path(), &settings);
+        let sid = create(&app, None).await;
+        let mut run = accept(&app, &sid, "Naming stays pending").await;
+        finish(&app, &mut run).await;
+        let naming = tokio::spawn(work(app.clone(), sid.clone(), false));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while seen.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("naming call never reached the model");
+        // The model call is in flight: a new chat and its first message write the same account db.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let other = create(&app, None).await;
+            accept(&app, &other, "Written while naming waits").await;
+        })
+        .await
+        .expect("chat message write blocked by a pending naming call");
+        assert_eq!(saved(&app, &sid).await["title"], "New: Naming stays pending");
+        naming.abort();
         server.abort();
     }
     /// Make the fixture's naming settings invalid (a JSON object that fails validation); returns its path.

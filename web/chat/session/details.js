@@ -9,7 +9,7 @@
 import { createControlPanel } from '../../components/control-popover-panel/control-popover-panel.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
-import { createExpandList } from '../../components/expand-list/expand-list.js';
+import { launchState } from '../panels/audit-launch-rows.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
 import { createArtifactsChip } from '../controls/artifacts-chip.js';
@@ -36,11 +36,14 @@ const make = (tag, className = '', text) => {
   return node;
 };
 
-/** The sub-agent sessions under the open session's root: Main first, then every sub-agent. */
+const AUDIT_ROLES = { prebuild: 'Pre-build audit', postbuild: 'Post-build audit', second: 'Second audit' };
+
+/** The Sessions switcher: the open session's root (Main), its sub-agents and its build audit chats. */
 function createSubagents({ request, sessionId, agentId, host, onChange, openSession }) {
   let items = [];
   let rootId = sessionId;
   let members = [];
+  let audits = [];
   const children = () => {
     const ids = new Set(items.map((item) => item.id));
     const map = new Map();
@@ -73,46 +76,40 @@ function createSubagents({ request, sessionId, agentId, host, onChange, openSess
       rootId = item.id;
     }
     members = below(rootId);
+    // The root's build audit chats; a refused or failed read lists none.
+    try {
+      const body = await request('/sessions/' + encodeURIComponent(rootId) + '/audit-launches');
+      const seen = new Set([rootId, ...members.map((member) => member.id)]);
+      audits = (Array.isArray(body?.launches) ? body.launches : []).filter((row) => row?.session_id && !seen.has(row.session_id) && seen.add(row.session_id));
+    } catch { audits = []; }
     onChange();
   }
+  // One tap on a row switches to that session.
   function draw() {
     const box = make('div', 'sub-chip-menu family-spawn-menu spawn-panel');
-    box.setAttribute('aria-label', 'Sub-agent sessions');
-    if (!members.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No sub-agent sessions.')); return; }
+    box.setAttribute('aria-label', 'Sessions');
+    if (!members.length && !audits.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No other sessions.')); return; }
     const main = items.find((item) => item.id === rootId) || { id: rootId };
-    const people = [[main, 'Main session', -1], ...members.map((member, index) => [member, `Sub-agent ${index + 1}`, index])];
-    // Opening a row loads that session's first message (a sub-agent's starting prompt); pressing it opens the session.
-    const list = createExpandList({
-      label: 'Sub-agent sessions',
-      defaultOpen: () => false,
-      onExpand: async (row, open, slot) => {
-        if (!open) return;
-        slot.replaceChildren(make('p', 'spawn-prompt-status', 'Loading…'));
-        let text = '';
-        try { text = (await request(`/sessions/${encodeURIComponent(row.id)}/first-message`))?.text || ''; } catch (error) {
-          slot.replaceChildren(make('p', 'spawn-prompt-status', error.message));
-          delete slot.dataset.loaded;
-          return;
-        }
-        const link = make('button', 'spawn-prompt', text || 'No message yet');
-        link.type = 'button';
-        link.title = 'Open ' + row.title;
-        link.addEventListener('click', (event) => { event.stopPropagation(); if (row.id !== sessionId) void openSession(row.id); });
-        slot.replaceChildren(link);
-      },
-    });
-    list.update(people.map(([item, label, index]) => ({
-      id: item.id, title: label, lazy: true, status: 'pending', pill: item.id === sessionId ? 'Open' : false,
-      icon: index < 0 ? 'LayoutDashboard' : 'GitBranch', badges: [item.title || (index < 0 ? 'Main chat' : 'New Session')],
-    })));
-    box.append(list.element);
+    const rows = [
+      { id: main.id, label: 'Main session', detail: main.title || 'Main chat' },
+      ...members.map((member, index) => ({ id: member.id, label: `Sub-agent ${index + 1}`, detail: member.title || 'New Session' })),
+      ...audits.map((row) => ({ id: row.session_id, label: AUDIT_ROLES[row.role] || 'Audit', detail: launchState(row) })),
+    ];
+    for (const row of rows) {
+      const button = make('button', 'session-switch-row');
+      button.type = 'button';
+      button.dataset.sessionId = row.id;
+      button.append(make('strong', '', row.label), make('span', '', ' · ' + row.detail));
+      if (row.id === sessionId) button.setAttribute('aria-current', 'true');
+      button.addEventListener('click', () => { if (row.id !== sessionId) void openSession(row.id); });
+      box.append(button);
+    }
     host.replaceChildren(box);
-    window.lucide?.createIcons?.();
   }
   return {
     load,
     async panel() { await load(); draw(); },
-    summary: () => (members.length ? String(members.length) : ''),
+    summary: () => (members.length + audits.length ? String(members.length + audits.length) : ''),
     // The broker list also reads the builds of the open session's own sub-agents.
     family: () => below(sessionId).map((member, index) => ({ id: member.id, label: 'Spawn ' + (index + 1) })),
   };
@@ -142,7 +139,7 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
   void subagents.load();
   return {
     sections: [
-      section('subagents', 'Sub-agents', subagents),
+      section('subagents', 'Sessions', subagents),
       section('tasks', 'Tasks', tasks, () => tasks.has()),
       section('issues', 'Issues tracker', issues, () => issues.has()),
       section('builds', 'Builds', builds),
@@ -153,10 +150,12 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
     update(data) {
       artifacts.set(data.artifacts);
       tasks.set(data.task_list);
+      tasks.setPlans(data.artifacts, data.runs);
     },
     published(item) {
       builds.published(item);
-      if (item?.role === 'assistant') { void actions.refresh(); void issues.refresh(); }
+      // A reply may follow a new sub-agent, so the family list reloads with it.
+      if (item?.role === 'assistant') { void actions.refresh(); void issues.refresh(); void subagents.load(); }
     },
     /** Called when any section changes. */
     watch(fn) { changed = fn || (() => {}); },

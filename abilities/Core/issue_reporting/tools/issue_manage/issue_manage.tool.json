@@ -89,20 +89,20 @@
       },
       "status": {
         "type": "string",
-        "enum": ["resolved", "wontfix", "open", "in_progress", "deferred"],
-        "description": "resolve: resolved (default) or wontfix; set_status: open, in_progress or deferred."
+        "enum": ["resolved", "wontfix", "unverified", "open", "in_progress", "deferred"],
+        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, in_progress, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation."
       },
       "commit": {
         "type": "string",
         "minLength": 1,
         "maxLength": 200,
-        "description": "resolve: commit or release that delivered the fix; verify: the commit the premise was checked against."
+        "description": "resolve or set_status unverified: commit or release that delivered the fix; verify: the commit the premise was checked against."
       },
       "note": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2000,
-        "description": "resolve: the note stored on each entry."
+        "description": "resolve or set_status unverified: the note stored on each entry."
       }
     },
     "required": ["action"],

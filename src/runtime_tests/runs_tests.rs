@@ -1877,6 +1877,8 @@ async fn a_claim_wait_sends_the_refused_edit_and_reports_its_receipt() {
         let (_root, app) = fixture().await;
         let sid = conversation(&app).await;
         activate_codebase(&app, &sid).await;
+        // The wait is a build_work call, the Host Admin ability's tool.
+        grant_host_admin(&app).await;
         if denied {
             set_tool_permission(&app, "file_edit", access::Permission::Off).await;
         }

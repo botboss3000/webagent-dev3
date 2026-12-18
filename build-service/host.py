@@ -57,6 +57,16 @@ ui_policy_module=scheduler_module.sibling("ui_policy")
 ui_publication_module=scheduler_module.sibling("ui_publication")
 packaging_cache_module=scheduler_module.sibling("packaging_cache")
 image_reuse_module=scheduler_module.sibling("image_reuse")
+# Loaded on first use: the install that adds audit.py copies it a release later, so the broker starts without it.
+_audit_module = None
+
+
+def audit_sibling():
+    """Load the build-audit module on first use, so the broker starts before audit.py is installed."""
+    global _audit_module
+    if _audit_module is None:
+        _audit_module = scheduler_module.sibling("audit")
+    return _audit_module
 
 SOURCE = Path(CONFIG["checkout_root"])
 
@@ -445,6 +455,11 @@ MAX_CONTEXT = 128 * 1024 * 1024
 MIN_DEPLOY_FREE = 8 * 1024 * 1024 * 1024
 MIN_SEQUENCE_FREE = 5 * 1024 * 1024 * 1024
 
+# Path of a sibling broker module; a broker run from a file descriptor reads it from the module root.
+def _broker_module_file(name):
+    return _module_root / name if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name(name)
+
+
 _release_file = (_module_root / "release.py"
                  if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name("release.py"))
 _release_spec = importlib.util.spec_from_file_location(
@@ -559,6 +574,15 @@ def task_session(item):
 # Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
 REVIEW_FILE_LINES = 80
 REVIEW_DIFF_BYTES = 6000
+# How often a release that cannot park rechecks the build audit gate while it waits (at most park_after_minutes).
+AUDIT_HOLD_POLL_SECONDS = 10
+# Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
+RESUME_POSITION = "next"
+# One "+5 min" extension of a parked release's deadline, and the longest a release may stay parked in all.
+PARK_EXTENSION_SECONDS = 300
+PARK_MAX_SECONDS = 3600
+# How often the broker checks parked releases for a decided audit or a passed deadline.
+PARK_WATCH_SECONDS = 15
 
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
@@ -792,6 +816,30 @@ def first_diagnostic(data):
     return None
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
 FAILURE_LINE_MARKERS=FAILURE_COMPILE_MARKERS+("panicked at","fatal runtime error","has overflowed its stack")
+PHASE_PROGRESS_NOTES = {
+    "waiting": "Queued", "queued_check": "Queued", "checking_source": "Preparing source",
+    "building_api": "Building API...", "building_loop": "Building loop...",
+    "testing": "Testing...", "frontend_tests": "Testing UI...", "ui_test": "Testing UI...",
+    "compiling": "Building...", "running_tests": "Testing...", "packaging": "Publishing...",
+    "publishing": "Publishing...", "deploying": "Deploying...", "deploy": "Deploying...",
+    "checking_ui": "Checking UI...", "promoting_checkout": "Promoting source...",
+    "finished": "Finished", "checking_checkout": "Checking checkout drift...",
+}
+
+def progress_note(job):
+    """One short line saying what a broker job is doing now, for status and notices."""
+    status=job.get("status")
+    if status in {"completed","failed","cancelled","stale","uncertain","interrupted","needs_decision"}:
+        return {"completed":"Completed","failed":"Failed","cancelled":"Cancelled","stale":"Stale",
+                "uncertain":"Needs reconciliation","interrupted":"Interrupted",
+                "needs_decision":"Waiting for a decision"}.get(status,status.title())
+    if job.get("progress_note"):return job["progress_note"]
+    phase=job.get("phase")or""
+    for prefix in ("compile","build"):
+        if phase.startswith(prefix):return"Building..."
+    if phase.startswith("test")or"test"in phase:return"Testing..."
+    return PHASE_PROGRESS_NOTES.get(phase,"Working...")
+
 def failed_release_reopen(store, item):
     """The reopen instruction for a task closed by a failed release, with its current revision and epoch."""
     try:row=store.get(item["key"])
@@ -855,6 +903,24 @@ def dependency_miss_reason(error,changes):
     # The job keeps only the last 600 characters of a reason; a longer list is cut at its end.
     return text if len(text)<=600 else text[:597]+"..."
 
+def rust_base_verdict_line(result):
+    """The published-base verdict phrase for a failed Rust release test stage."""
+    if not isinstance(result,dict) or result.get("status")!="compared":return""
+    published=result.get("published")or{}
+    commit=published.get("commit")
+    if isinstance(commit,str)and commit:label=commit[:8]
+    elif isinstance(published.get("job_id"),str)and published["job_id"]:label="release "+published["job_id"][:8]
+    elif isinstance(published.get("source_sha256"),str)and published["source_sha256"]:label="base "+published["source_sha256"][:12]
+    else:label="the published base"
+    passed=[str(name)for name in result.get("passed")or[]]
+    failed=[str(name)for name in result.get("failed")or[]]
+    unknown=[str(name)for name in result.get("unknown")or[]]
+    pieces=[]
+    if failed:pieces.append("also fails on published "+label+": pre-existing, not caused by this task: "+", ".join(failed[:5]))
+    if passed:pieces.append("passes on published "+label+": caused by this task: "+", ".join(passed[:5]))
+    if unknown:pieces.append("published-base result unavailable for: "+", ".join(unknown[:5]))
+    return "; ".join(pieces)
+
 def failure_fields(error,limit=5):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
@@ -873,6 +939,23 @@ def failure_fields(error,limit=5):
     for candidate in []if line else text.splitlines():
         if any(marker in candidate for marker in FAILURE_LINE_MARKERS):
             line=candidate.strip()[:500];break
+    if not line:
+        # A fixture that fails while loading (for example SyntaxError) has no failed-test
+        # list: lead with that first error line instead of the loader stack tail.
+        for candidate in text.splitlines():
+            stripped=candidate.strip()
+            if re.match(r"^(SyntaxError|ReferenceError|TypeError|Error):",stripped) or re.search(r"(SyntaxError|ReferenceError|TypeError|Error):",stripped):
+                line=stripped[:800];break
+    if line and "panicked at" in line:
+        # Keep both sides of an assert_eq! (or the next panic message lines) in the line.
+        lines=text.splitlines()
+        for index,candidate in enumerate(lines):
+            if "panicked at" in candidate:
+                block=[candidate.strip()]
+                for following in lines[index+1:index+10]:
+                    if not following.strip()or following.strip().startswith("note:")or following.startswith("test result:"):break
+                    block.append(following.strip())
+                line=" | ".join(block)[:1200];break
     # The executor names the failed tests from the whole output; this text may keep only its end.
     tests=list(getattr(error,"failed_tests",None)or[])
     if tests and kind in {"contract","compile"}:kind="test"
@@ -1161,34 +1244,153 @@ def missing_search_path(source, scope):
     return source_not_found("%s. Nearest existing folder '%s' contains: %s" % (message, shown, listed))
 
 
-def apply_text_edits(before, args):
-    """Apply file_edit's replacements to `before`: one old_text/new_text pair, or `edits`
-    (1 to MAX_TEXT_EDITS {old_text,new_text} pairs), never both. Every old_text is matched
-    against the original text, exactly once, and matched spans may not overlap; any
-    failure rejects the whole call, so the file gets all of the edits or none."""
+def unescaped_once(text):
+    """`text` with one level of backslash escaping removed (\\\\ to \\, \\" to ", \\' to '):
+    the usual mistake when a model copies a line that already holds escapes."""
+    return re.sub(r"\\([\\\"'])", r"\1", text)
+
+
+def loose_span(before, old):
+    """The span of the one run of whole lines in `before` that equals `old` line by line
+    once leading and trailing spaces are ignored, from the first line's first non-space
+    character to the last line's last one; None when there is no such run or several."""
+    want = [line.strip() for line in old.split("\n")]
+    while want and not want[0]:
+        want.pop(0)
+    while want and not want[-1]:
+        want.pop()
+    if not want:
+        return None
+    lines = before.split("\n")
+    starts, at = [], 0
+    for line in lines:
+        starts.append(at)
+        at += len(line) + 1
+    found = [i for i in range(len(lines) - len(want) + 1)
+             if all(lines[i + k].strip() == want[k] for k in range(len(want)))]
+    if len(found) != 1:
+        return None
+    first, last = found[0], found[0] + len(want) - 1
+    return (starts[first] + len(lines[first]) - len(lines[first].lstrip()),
+            starts[last] + len(lines[last].rstrip()))
+
+
+def bigrams(text):
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def closest_line_hint(before, old):
+    """For a zero match: the file line most like old_text's first non-blank line, and how
+    their backslashes differ, so the retry fixes the actual difference."""
+    probe = next((line.strip() for line in old.split("\n") if line.strip()), "")
+    want = bigrams(probe)
+    if len(want) < 3:
+        return ""
+    best, best_score = None, 0.0
+    for number, line in enumerate(before.split("\n"), 1):
+        have = bigrams(line.strip())
+        if have:
+            score = 2 * len(want & have) / (len(want) + len(have))
+            if score > best_score:
+                best, best_score = (number, line), score
+    if best is None or best_score < 0.5:
+        return ""
+    number, line = best
+    hint = " Closest is line %d: %s." % (number, line.strip()[:200])
+    sent, held = probe.count("\\"), line.count("\\")
+    if sent != held:
+        hint += (" That line has %d backslashes where your old_text has %d: copy backslashes "
+                 "exactly as file_read shows them, without escaping them again." % (held, sent))
+    return hint
+
+
+LINE_EDIT_HINT = (" Or replace by line number instead: start_line and end_line with new_text, "
+                  "plus expected_sha256 from your file_read.")
+
+
+def text_edit_span(before, label, old, new, notes):
+    """Where one old_text edit applies: an exact single match, else the same text with one
+    level of escaping removed (new_text unescaped too), else a match that ignores leading
+    and trailing spaces. Zero or several matches refuse with what to do next."""
+    matches = before.count(old)
+    if matches == 1:
+        at = before.index(old)
+        return at, at + len(old), new
+    if matches > 1:
+        raise ValueError("%s must match exactly once but matched %d times; no edit was applied. "
+                         "Add surrounding lines to old_text until it matches only once" % (label, matches))
+    plain = unescaped_once(old)
+    if plain != old and before.count(plain) == 1:
+        at = before.index(plain)
+        notes.append("%s matched after removing one level of backslash escaping; new_text was "
+                     "unescaped the same way" % label)
+        return at, at + len(plain), unescaped_once(new)
+    span = loose_span(before, old)
+    if span is not None:
+        notes.append("%s matched only when leading and trailing spaces were ignored" % label)
+        return span[0], span[1], new
+    raise ValueError("%s must match exactly once but matched 0 times; no edit was applied. "
+                     "Reread the file and copy old_text exactly, including whitespace.%s%s"
+                     % (label, closest_line_hint(before, old), LINE_EDIT_HINT))
+
+
+def line_edit_span(before, label, edit, hashed):
+    """Where one start_line/end_line edit applies: whole lines start_line to end_line
+    (counted from 1, inclusive). new_text replaces them; a final newline is kept when the
+    replaced lines had one. Needs expected_sha256 so the numbers match the file read."""
+    if not hashed:
+        raise ValueError("%s: a line-range edit needs expected_sha256 from the file_read the "
+                         "line numbers came from" % label)
+    first, last, new = edit.get("start_line"), edit.get("end_line"), edit.get("new_text")
+    lines = before.splitlines(True)
+    if (not isinstance(first, int) or not isinstance(last, int) or isinstance(first, bool)
+            or isinstance(last, bool) or not 1 <= first <= last <= len(lines)):
+        raise ValueError("%s: start_line and end_line must be line numbers with 1 <= start_line <= "
+                         "end_line <= %d (the file's line count)" % (label, len(lines)))
+    if not isinstance(new, str):
+        raise ValueError("%s: new_text must be text" % label)
+    start = sum(len(line) for line in lines[:first - 1])
+    end = start + sum(len(line) for line in lines[first - 1:last])
+    if new and not new.endswith("\n") and lines[last - 1].endswith("\n"):
+        new += "\n"
+    return start, end, new
+
+
+def apply_text_edits(before, args, notes=None):
+    """Apply file_edit's replacements to `before`: one edit given at the top level, or
+    `edits` (1 to MAX_TEXT_EDITS edits), never both. An edit is old_text/new_text or
+    start_line/end_line/new_text. Every edit is located in the original text and matched
+    spans may not overlap; any failure rejects the whole call, so the file gets all of the
+    edits or none. Fallback matches used are described in `notes`."""
+    notes = [] if notes is None else notes
+    edit_keys = ("old_text", "new_text", "start_line", "end_line")
     edits = args.get("edits")
     if edits is not None:
-        if args.get("old_text") is not None or args.get("new_text") is not None:
-            raise ValueError("file_edit takes edits or old_text/new_text, not both")
+        if any(args.get(key) is not None for key in edit_keys):
+            raise ValueError("file_edit takes edits or old_text/new_text (or start_line/end_line), not both")
         if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_TEXT_EDITS:
-            raise ValueError("edits must list 1 to %d {old_text,new_text} pairs" % MAX_TEXT_EDITS)
+            raise ValueError("edits must list 1 to %d edits" % MAX_TEXT_EDITS)
     else:
-        edits = [{"old_text": args.get("old_text"), "new_text": args.get("new_text")}]
+        edits = [{key: args.get(key) for key in edit_keys if args.get(key) is not None}]
+    hashed = args.get("expected_sha256") is not None
     spans = []
     for number, edit in enumerate(edits, 1):
-        label = "old_text" if len(edits) == 1 else "edits[%d].old_text" % number
-        if not isinstance(edit, dict) or set(edit) - {"old_text", "new_text"}:
-            raise ValueError("each edit takes only old_text and new_text")
-        old, new = edit.get("old_text"), edit.get("new_text")
-        if not isinstance(old, str) or not old or not isinstance(new, str):
-            raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
-        matches = before.count(old)
-        if matches != 1:
-            raise ValueError("%s must match exactly once but matched %d times; no edit was applied. %s" % (
-                label, matches, "Add surrounding lines to old_text until it matches only once" if matches
-                else "Reread the file and copy old_text exactly, including whitespace"))
-        at = before.index(old)
-        spans.append((at, at + len(old), new, label))
+        single = len(edits) == 1
+        if not isinstance(edit, dict) or set(edit) - set(edit_keys):
+            raise ValueError("each edit takes old_text and new_text, or start_line, end_line and new_text")
+        by_line = edit.get("start_line") is not None or edit.get("end_line") is not None
+        if by_line:
+            if edit.get("old_text") is not None:
+                raise ValueError("an edit takes old_text or start_line/end_line, not both")
+            label = "line edit" if single else "edits[%d]" % number
+            start, end, new = line_edit_span(before, label, edit, hashed)
+        else:
+            old, new = edit.get("old_text"), edit.get("new_text")
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
+            label = "old_text" if single else "edits[%d].old_text" % number
+            start, end, new = text_edit_span(before, label, old, new, notes)
+        spans.append((start, end, new, label))
     spans.sort()
     for (_, end, _, first), (start, _, _, second) in zip(spans, spans[1:]):
         if start < end:
@@ -1729,16 +1931,30 @@ def replace_bytes(path, body, mode, owner=None):
 
 
 def ui_check_summary(result):
-    """One-line ui_test check outcome; a partial or waived pass never reads as a plain full pass."""
+    """One-line ui_test check outcome; requested fixtures lead, and a partial pass never reads as a full gate."""
     if not result:return "No UI fixtures depend on this task's changed paths"
     status={"passed":"UI fixtures passed","passed_with_waivers":"UI fixtures PASSED WITH WAIVERS"}.get(result.get("status","passed"),"UI fixtures "+str(result.get("status")))
     if result.get("partial"):status="PARTIAL run, not a full gate: "+status
-    log=status+": "+", ".join(result["executed_tests"])+("; reused: "+", ".join(result["reused_tests"])if result["reused_tests"]else"")
+    requested=result.get("test_names") or result.get("tests") or result.get("executed_tests") or []
+    if len(requested)>12:requested=list(requested[:12])+[" (+%d more)"%(len(requested)-12)]
+    log=status+": requested "+", ".join(requested)
+    if result.get("file_results"):
+        log+="; files: "+", ".join(test+"="+str(state) for test,state in list(result["file_results"].items())[:16])
+    log+="; executed: "+", ".join(result.get("executed_tests",[]))
+    if result.get("reused_tests"):log+="; reused: "+", ".join(result["reused_tests"][:12])
     if result.get("test_names"):log+="; only tests named: "+" | ".join(result["test_names"])
     # A count, not the list: notices keep only the log's end, and a long skipped list hid the tests that ran.
     if result.get("skipped_tests"):log+="; skipped "+str(len(result["skipped_tests"]))+" other fixtures"
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
+
+def checked_digests(item, current, kind=None):
+    """Input digests whose passing check of this kind counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over for that kind."""
+    carried = item.get("checks_carried") or {}
+    kinds = carried.get("kinds")
+    origin = (carried.get("from_inputs_sha256") if carried.get("inputs_sha256") == current
+              and (kinds is None or kind in kinds) else None)
+    return {current} | ({origin} if origin else set())
 
 def ui_test_advice(jobs, task_id, digest, changed):
     """Advice for a finish that changes web/ files with no full passing ui_test check on its digest."""
@@ -2092,10 +2308,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
-                        last=re.findall(r"(?m)^test (\S+) \.\.\. ",error.log[-MAX_LOG:])
-                        error.args=("fixed build task timeout after %ds%s%s"%(timeout+paused,
+                        # Name the last test started: Rust `test name ... ` or unittest -v `test_x (mod.Class.test_x) ... `.
+                        last=[a or b for a,b in re.findall(r"(?m)^(?:test (\S+)|test\w* \((\S+?)\)) \.\.\. ",error.log[-MAX_LOG:])]
+                        hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
+                              if job and job.get("operation")=="check" and job.get("check_task")=="test"
+                              and not job.get("test_filter") else "")
+                        error.args=("fixed build task timeout after %ds%s%s%s"%(timeout+paused,
                             "; stage "+str(job.get("phase"))if job and job.get("phase")else"",
-                            "; last test reported: "+last[-1]if last else"; no test reported yet"),)
+                            "; last test reported: "+last[-1]if last else"; no test reported yet",hint),)
                         raise error
                     observe("flush")
                     if select.select([proc.stdout], [], [], .2)[0]:
@@ -2841,6 +3061,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         status="not_applicable"if not tests else"passed_with_waivers"if hit else"passed"
         return {"binding":binding,"image":image,"recipe":recipe,"tests":tests,"status":status,
                 "reused":bool(tests)and not pending,"reused_tests":reused,"executed_tests":pending,"fixtures":fixtures,
+                "file_results":{test:row.get("status") for test,row in fixtures.items()},
                 **({"waived":waived}if waived else{}),**({"test_names":names,"partial":True}if names else{}),**({"probe":True,"check_source":"published"}if probe else{})}
 
     def validate_ui(self, job_id, changed, *, root=None, baseline=False):
@@ -3120,6 +3341,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             return self.command([*git, "rev-parse", "HEAD"], timeout=30).strip()
 
     def verify_ui(self, changed=()):
+        # A docs-only release (every changed path a docs/*.md page) changes nothing served, so
+        # the served-UI check is skipped; the release's container health check still runs.
+        if changed and all(name.startswith("v3/docs/") and name.endswith(".md") for name in changed):
+            return
         # Static routes are public and must serve the exact selected bytes (administrator
         # pages excepted, below); the app shell may carry one bounded server-rendered SEO head block.
         # `/app` is the new shell, web/index.html; the old app stays a static file at /ui/index.html.
@@ -4116,6 +4341,14 @@ def terminal_scratch_jobs(jobs, work, now=None, failed_after=86400):
 
 class Broker:
     """Authenticate callers and durably coordinate isolated source, releases, recovery and ownership."""
+
+    @property
+    def audit(self):
+        """The audit store, opened on first use so the broker starts before audit.py is installed."""
+        if self._audit is None:
+            self._audit = audit_sibling().AuditStore(self.work_dir / "audit.sqlite")
+        return self._audit
+
     def __init__(self, state=STATE, runner=None, recover=True):
         self.state = Path(state)
         if self.state.is_symlink():
@@ -4157,6 +4390,18 @@ class Broker:
         self.performance = performance.Performance(self)
         self.production = production.Production(self, self.state, CONFIG["checkout_root"], executor_module.RUST, release)
         self.scheduler=scheduler_module.Scheduler(self,CONFIG)
+        # Steward event log (docs/broker-steward.md); root-run scripts leave their events in the spool folder.
+        self.event_spool=self.work_dir/"events-spool"
+        self._job_seen=None
+        self._event_lock=threading.Lock()
+        try:
+            self.events=scheduler_module.ownership.EventLog(self.work_dir/"events.sqlite")
+            if self.event_spool.is_symlink():raise PermissionError("Event spool symlink")
+            self.event_spool.mkdir(mode=0o700,exist_ok=True)
+        except Exception as error:  # noqa: BLE001 - the broker runs without its event log rather than not at all
+            self.events=None
+            print("Steward event log unavailable: "+type(error).__name__,flush=True)
+        self._audit = None
         self.resources=resource_module.Resources(self.state,self.runner,CONFIG.get("scheduler",{}))
         self.runner.resources=self.resources
         self.runner.retention_enabled=CONFIG.get("scheduler",{}).get("task_aware_cleanup",False)
@@ -4179,6 +4424,9 @@ class Broker:
                 raise ValueError("invalid durable job")
             self.jobs[job["job_id"]] = job
             self.requests[job["request_key"]] = job["job_id"]
+        # Seed what the event log has seen, so a restart logs only the changes recovery makes, not every old job.
+        self._job_seen={job_id:scheduler_module.ownership.job_snapshot(job)for job_id,job in self.jobs.items()}
+        self.log_event("broker_restart",detail={"jobs":len(self.jobs),"queued":sum(j.get("status")=="queued"for j in self.jobs.values())})
         if recover:
             adopted = sorted((job for job in self.jobs.values()
                               if job.get("operator_adopted_at")),
@@ -4193,6 +4441,10 @@ class Broker:
                     self._save(latest)
         if recover:
             for job in self.jobs.values():
+                # A queued job that never started did nothing, so it stays queued across a restart
+                # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
+                if job["status"] == "queued" and not job.get("cancel_request") and scheduler_module.never_started(job):
+                    continue
                 if job["status"] in ("queued", "running") and not (
                         job.get("isolated") and job["status"] == "queued"):
                     # A restart never repeats a build or external mutation.
@@ -4215,6 +4467,7 @@ class Broker:
                     self._mirror_batch(job)
             self.scheduler.migrate_legacy()
             self._start_next()
+            self._watch_parked()
 
     scheduler_entries=staticmethod(lambda blob:release.entries(blob,context_digest))
     scheduler_extract=staticmethod(lambda root,blob:release.extract(root,blob,context_digest))
@@ -4266,6 +4519,72 @@ class Broker:
             os.fsync(directory)
         finally:
             os.close(directory)
+        # Called on the class so a bare broker without the event log (tests, tools) still saves.
+        Broker._job_event(self, job)
+
+    @staticmethod
+    def event_owner(item):
+        """The task label and owning session an event names for a task item; empty without one."""
+        if not item:return {}
+        fields={"task":item.get("task_id"),"session_name":task_session(item),
+                "session_id":(item.get("provenance")or{}).get("session_id")or item.get("workspace")}
+        return {k:v for k,v in fields.items()if v}
+
+    def log_event(self,kind,item=None,job=None,detail=None,**names):
+        """Append one steward event naming the task and its owning session; never raises, returns the event id or None."""
+        if getattr(self,"events",None)is None:return None
+        try:
+            if item is None and job is not None:item=self.work.get(job.get("ownership_id"))
+            fields={**self.event_owner(item),**{k:v for k,v in names.items()if k in {"task","session_name","session_id"}and v}}
+            if job is not None:
+                fields.setdefault("task",job.get("task_id"));fields.setdefault("session_id",job.get("workspace"))
+            return self.events.record(kind,job=job.get("job_id")if job else None,detail=detail,**fields)
+        except Exception:  # noqa: BLE001 - evidence only
+            return None
+
+    def _job_event(self,job):
+        """Log what a saved job changed: created, queued (and behind what), stage start and end, terminal, revoked."""
+        if getattr(self,"_job_seen",None)is None:return
+        try:
+            with self._event_lock:
+                events,current=scheduler_module.ownership.job_events(self._job_seen.get(job["job_id"]),job)
+                self._job_seen[job["job_id"]]=current
+            for kind,detail in events:self.log_event(kind,job=job,detail=detail)
+        except Exception:  # noqa: BLE001 - a save never fails on its event
+            pass
+
+    def steward_tick(self):
+        """Once a minute: record the installer and timer events left in the spool folder, then age out old events."""
+        if getattr(self,"events",None)is None:return 0
+        def owner(detail):
+            tree=detail.get("tree")
+            return self.event_owner(self.work.get(tree)if isinstance(tree,str)else None)
+        count=self.events.ingest(self.event_spool,resolve=owner)
+        self.events.prune()
+        return count
+
+    STEWARD_APP_KINDS={"approval_opened","approval_decided","turn_needs_input","provider_error_stop"}
+    def steward_request(self,name,trusted,workspace,args):
+        """broker_events: administrators page the event log. steward_event: the app reports a chat event of the caller's own
+        session; turn and provider-error events are kept only while that session owns an open task."""
+        if name=="broker_events":
+            if not self.administrator(trusted):raise PermissionError("Administrator event log read required")
+            if set(args)-{"since","kind","task_id","job_id","session_id","limit","offset"}:
+                raise ValueError("broker_events takes since, kind, task_id, job_id, session_id, limit and offset")
+            if self.events is None:raise ValueError("Steward event log unavailable")
+            return self.events.read(since=args.get("since"),kind=args.get("kind"),task=args.get("task_id"),job=args.get("job_id"),
+                                    session_id=args.get("session_id"),limit=args.get("limit",50),offset=args.get("offset",0))
+        if set(args)-{"kind","detail"}or args.get("kind")not in self.STEWARD_APP_KINDS:
+            raise ValueError("steward_event takes kind ("+", ".join(sorted(self.STEWARD_APP_KINDS))+") and optional detail")
+        detail=args.get("detail",{})
+        if not isinstance(detail,dict)or len(canonical(detail))>4096:raise ValueError("steward_event detail is an object of at most 4 KB")
+        with self.lock:
+            owned=[i for k,i in self.work.items()if i.get("workspace")==workspace and i.get("user_id")==trusted["user_id"]and self.scheduler.live(k)]
+        if not owned and args["kind"]in {"turn_needs_input","provider_error_stop"}:return {"recorded":False}
+        item=max(owned,key=lambda i:i.get("last_activity_at")or 0)if owned else None
+        event=self.log_event(args["kind"],item=item,detail={**detail,"open_tasks":[i.get("task_id")for i in owned][:10]},
+                             session_name=session_name(trusted),session_id=workspace)
+        return {"recorded":event is not None,**({"id":event}if event is not None else{})}
 
     @staticmethod
     def _work_content(item):
@@ -4812,6 +5131,17 @@ class Broker:
     def _open_work(self):
         return [item for item in self.work.values() if item["status"] == "open"]
 
+    # When the same chat session's last released task closed, or None; abandoned or failed tasks do not count.
+    def _last_released_task(self, item):
+        session = (item.get("provenance") or {}).get("session_id")
+        if not session:
+            return None
+        return max((other["finished_at"] for other in self.work.values()
+                    if other is not item and other.get("status") == "closed"
+                    and self.jobs.get(other.get("job_id") or "", {}).get("status") == "completed"
+                    and (other.get("provenance") or {}).get("session_id") == session
+                    and isinstance(other.get("finished_at"), (int, float))), default=None)
+
     def _auto_schedule(self, item, trusted, workspace):
         if item.get("job_id") or self._open_work() or (self.active is not None or self.active_ui is not None):
             return item.get("job_id")
@@ -4890,6 +5220,20 @@ class Broker:
                 key = (job.get("finished_at", job["created_at"]), job["job_id"])
                 best = key if best is None or key > best else best
         return best[1] if best else None
+
+    def _published_release_identity(self):
+        """The published release's job ID and commit when known, captured when a release is admitted."""
+        best = None
+        selected = None
+        for job in self.jobs.values():
+            if job.get("isolated") and (job["status"] == "completed" or job.get("operator_adopted_at")):
+                key = (job.get("finished_at", job.get("created_at")), job["job_id"])
+                if best is None or key > best:
+                    best, selected = key, job
+        if selected is None:
+            return {}
+        commit = (selected.get("rebuild_closeout") or {}).get("commit") or selected.get("commit")
+        return {"job_id": selected["job_id"], **({"commit": commit} if commit else {})}
 
     # Queued patches (2026-11-23). A blocked source apply stores its patch on the waiting task. After
     # each release the broker dry-runs it against the new source and leaves a board note on the task
@@ -5023,11 +5367,12 @@ class Broker:
             if folder and folder in folders:
                 hits[path] = ("same_folder", None)
                 continue
-            stems = {name.rsplit("/", 1)[-1], name.rsplit("/", 1)[-1].split(".")[0]}
-            # Build-service source names nearly every app path, so its edits never count as reading one.
-            for source in (s for s in own if not s.startswith("v3/build-service/")):
+            # Only a full path or full filename counts as a reference; a bare name stem matched ordinary words.
+            needles = {name.encode(), name.rsplit("/", 1)[-1].encode()}
+            # Build-service source names nearly every app path and Markdown only mentions files, so neither counts as reading one.
+            for source in (s for s in own if not s.startswith("v3/build-service/") and not s.endswith(".md")):
                 body = task_files[source][1][:262144]
-                if any(len(stem) >= 4 and stem.encode() in body for stem in stems):
+                if any(needle in body for needle in needles):
                     hits[path] = ("referenced_by_task_edit", source.removeprefix("v3/"))
                     break
         if not hits:
@@ -5192,12 +5537,14 @@ class Broker:
         return release.archive(entries, context_digest), sorted(set(changed) | {docs_index.INDEX_PATH})
 
     def _sync_job(self, job, live, candidate, changed):
-        # Recheck at admission and before the first external effect.
+        # Recheck at admission and before the first external effect. docs/index.md never
+        # pauses a release: the broker rewrites it from the candidate's documents.
+        changed = [path for path in changed if path != docs_index.INDEX_PATH]
         report = self._sync_report(live, candidate, changed, base=self._task_base(job))
         job["synchronization"] = report
         # Drift in files this release does not change never pauses it; the report still lists it.
         if report["affected"] and job.get("sync_ack_digest") != report["digest"]:
-            job.update(status="needs_decision", phase="checking_checkout",
+            job.update(status="needs_decision", phase="checking_checkout", synchronization_at=time.time(),
                        reason="Checkout differs from the deployed release in files this release changes; choose synchronize, proceed or cancel")
             self._save(job)
             return False
@@ -5389,22 +5736,56 @@ class Broker:
     def _maintenance_allowed(self,trusted,args):
         state=self._maintenance()
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
+    # Rebuilds a queued check's in-memory call after a broker restart, or cancels it with a reason when it cannot run.
+    def _restore_queued_check(self, job):
+        reason = None
+        try:
+            key = job.get("ownership_id") or hashlib.sha256(canonical([job["user_id"], job["workspace"], job.get("task_id")])).hexdigest()
+            item = self.work.get(key)
+            root = self.work_dir / "trees" / key
+            if job.get("cancel_request") or job.get("revoke_reason"):
+                reason = "check cancelled before it started: " + (job.get("revoke_reason") or "cancel requested")
+            elif not item or item.get("mode") != "isolated" or item.get("status") != "open" or not root.is_dir():
+                reason = "broker restarted before the check started and its task is no longer open; nothing ran"
+            else:
+                blob = release.snapshot(root, TASK_CONTEXT, context_digest)
+                if context_digest(blob)[0] != job.get("inputs_sha256"):
+                    reason = "broker restarted before the check started and the task changed since; nothing ran, run the check again"
+        except Exception as error:
+            reason = "broker restarted before the check started and it could not be rebuilt (%s); nothing ran, run the check again" % scrub(str(error), self.runner.secrets)[:200]
+        if reason:
+            job.update(status="cancelled", phase="finished", reason=reason, finished_at=time.time())
+            self._save(job)
+            return False
+        task = job["check_task"]
+        timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
+        job["revoked"] = False
+        job["lease_until"] = time.time() + (900 if task == "ui_test" else timeout) + 120
+        event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
+        self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
+        self._save(job)
+        return True
+
     def _start_next(self):
         self.scheduler.housekeeping()
         controlled=self.scheduler.mode=="enforce"
         if self.stopping or self._show_queue_hold()or (not controlled and(self.active is not None or self.active_ui is not None)):
             return
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
+        if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release.
         pending = sorted(self.jobs.values(), key=lambda value: (
             value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
+        # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
+        reserved=set()
         for job in pending:
+            if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job):continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
-                if controlled and not self.scheduler.execution_eligible(job,[self.jobs[key]for key in self.active_jobs]):continue
+                if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
                 call=self.check_runs.pop(job["job_id"])
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
@@ -5416,7 +5797,7 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs:continue
-            if controlled and not self.scheduler.execution_eligible(job,[self.jobs[key]for key in self.active_jobs]):continue
+            if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
                 if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},{"task_id":task_id}):continue
@@ -5429,7 +5810,8 @@ class Broker:
                 if resuming:
                     base = (folder / "admitted_base.tar").read_bytes()
                     task = (folder / "candidate.tar").read_bytes()
-                candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
+                candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True,
+                                                       checkout=self._checkout_live())
                 candidate, changed = self._docs_index_candidate(candidate, changed)
                 if not self._sync_job(job, live, candidate, changed):
                     continue
@@ -5505,6 +5887,8 @@ class Broker:
                            finished_at=time.time(), **failure_fields(error))
                 self._record_admission_conflict(job, error)
                 self._save(job)
+        if RESUME_POSITION == "end":
+            self._resume_parked(controlled)
 
     def _record_admission_conflict(self, job, error):
         """Store a structured, truthful conflict report instead of a stale 'synchronized' one."""
@@ -5614,7 +5998,7 @@ class Broker:
                     return self.runner.command(["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
                         "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
                         "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
-                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
+                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
                         "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
                         "--entrypoint", "python3", image, "-B", "-m", "unittest", "-v", *names], timeout=timeout), True
                 except RuntimeError as error:
@@ -5704,10 +6088,10 @@ class Broker:
         expected = args["expected_job_ids"]
         if not isinstance(expected, list) or not 1 <= len(expected) <= 8 or any(not isinstance(value, str) for value in expected):
             raise ValueError("bounded expected job IDs required")
-        if parent["status"] in ("queued", "running", "needs_decision", "preparing_retry") and not parent.get("cancel_request") and sorted(expected) != sorted(affected):
+        if parent["status"] in ("queued", "running", "needs_decision", "preparing_retry", "parked") and not parent.get("cancel_request") and sorted(expected) != sorted(affected):
             raise ValueError("Build batch changed; refresh affected jobs before requesting stop")
         # A merged candidate is one tested unit: cancellation stops all members.
-        if not parent.get("cancel_request") and parent["status"] in ("queued", "running", "needs_decision", "preparing_retry"):
+        if not parent.get("cancel_request") and parent["status"] in ("queued", "running", "needs_decision", "preparing_retry", "parked"):
             parent["cancel_request"] = {"request_id": args["request_id"],
                 "requested_by": trusted["user_id"], "requested_at": time.time(),
                 "affected_job_ids": affected}
@@ -5729,10 +6113,12 @@ class Broker:
                 self._mirror_batch(parent)
                 self._start_next()
         view = self._view(job)
-        view.pop("access_fingerprint", None)
-        return {"job": view, "affected_job_ids": affected,
-                "disposition": "stop_requested" if parent["status"] in ("queued", "running")
-                               else parent["status"]}
+        compact = {key: view[key] for key in ("job_id", "operation", "status", "phase", "progress_note",
+                                               "reason", "cancellation", "failure_line", "failing_tests") if key in view}
+        disposition = ("stop_requested" if parent["status"] in ("queued", "running") else parent["status"])
+        return {"job_id": job["job_id"], "job": compact, "affected_job_ids": affected,
+                "disposition": disposition, "status": compact.get("status"),
+                "next": "Wait for the job's end or notice; inspect build_work status with job_id for detail."}
 
     def _queue_changes(self, job):
         folder = self.state / job["job_id"]
@@ -5801,12 +6187,46 @@ class Broker:
         report["status"] = "conflicts" if conflicts else "checked"
         return report
 
+    def _queue_block(self, job):
+        """Why a queued job is waiting and which jobs are ahead of it."""
+        def order(value):
+            return (value.get("operation") not in HOT_OPERATIONS, value.get("created_at") or 0, value.get("job_id") or "")
+        pending = sorted((value for value in self.jobs.values()
+                          if value.get("status") in {"queued", "running", "needs_decision"}), key=order)
+        position = next((index + 1 for index, value in enumerate(pending) if value is job), 1)
+        ahead = []
+        for other in pending[:position - 1][:8]:
+            same_caller = (other.get("user_id"), other.get("workspace")) == (job.get("user_id"), job.get("workspace"))
+            item = {"job_id": other["job_id"][:8], "operation": other.get("operation"),
+                    "phase": other.get("phase"), "status": other.get("status"),
+                    "running_seconds": int(max(0, time.time() - (other.get("started_at") or other.get("created_at") or time.time())))}
+            if same_caller and other.get("task_id"): item["task_id"] = other["task_id"]
+            ahead.append(item)
+        maintenance = self._maintenance()
+        hold = self._queue_hold()
+        if maintenance.get("drained"):
+            blocker = {"kind": "drain", "detail": "broker maintenance drain"}
+        elif hold is not None:
+            blocker = {"kind": "uncertain_release", "job_id": hold.get("job_id"), "task_id": hold.get("task_id")}
+        elif job.get("waiting_reason"):
+            blocker = {"kind": "waiting_reason", "detail": job["waiting_reason"]}
+        elif any(other.get("status") == "running" and other.get("operation") not in HOT_OPERATIONS
+                 for other in pending[:position - 1]):
+            blocker = {"kind": "release_queue", "detail": "running release build"}
+        elif job.get("operation") in HOT_OPERATIONS and any(
+                other.get("status") in {"queued", "running"} and other is not job for other in pending):
+            blocker = {"kind": "fast_release_queue", "detail": "earlier queued release"}
+        else:
+            blocker = {"kind": "queue_order", "detail": "waiting for an earlier job"}
+        return {"position": position, "total_pending": len(pending), "blocker": blocker,
+                "jobs_ahead": ahead, "progress_note": progress_note(job)}
+
     def _view(self, job, administrator=False, log_cursor=None, detail=None, offset=0):
         live = job.get("execution_observation", {})
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -5833,6 +6253,19 @@ class Broker:
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
+        elif job.get("status") == "completed" and job.get("audit_id"):
+            step = self._audit_evidence_next(job)
+            if step:
+                view["next_step"] = step
+        if job.get("status") == "needs_decision" and isinstance(job.get("synchronization"), dict):
+            # A paused drift report was taken earlier; decide recomputes it and refuses a
+            # stale digest. Name when it was taken instead of presenting it as current.
+            view["paused_decision"] = {
+                "taken_at": job.get("synchronization_at"),
+                "may_be_stale": True,
+                "current_digest_needed": job["synchronization"].get("digest"),
+                "next": "Send build_work action=decide sync_decision=proceed with expected_sync_digest; "
+                        "a stale digest returns the freshly computed report rather than resuming."}
         # Flaky tests stay visible: a test that passed only on its re-run, with how often that happened lately.
         rerun = rerun_report(job, self.jobs.values())
         if rerun:
@@ -5840,6 +6273,9 @@ class Broker:
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
             view["queue_preflight"] = preflight
+        view["progress_note"] = progress_note(job)
+        if job.get("status") == "queued":
+            view["queue"] = self._queue_block(job)
         parent = self.jobs.get(job.get("batch_parent"), job)
         pending = parent["status"] in ("queued", "running", "needs_decision")
         view["cancellation"] = {"available": pending and not parent.get("cancel_request"),
@@ -5989,8 +6425,10 @@ class Broker:
 
     def _lease(self, job):
         if self.scheduler.mode=="enforce"and job.get("ownership_id"):self.scheduler.assert_job(job)
-        if job.get("revoked") or job.get("lease_until", 0) <= time.time():
-            raise PermissionError("host job authorization expired or revoked; no automatic replay")
+        if job.get("revoked"):
+            raise PermissionError("%s; no automatic replay" % job.get("revoke_reason", "host job authorization revoked"))
+        if job.get("lease_until", 0) <= time.time():
+            raise PermissionError("host job authorization expired; no automatic replay")
 
     def _batch_lease(self, job):
         self._lease(job)
@@ -6273,6 +6711,143 @@ class Broker:
             with self.lock:
                 self.scheduler.touch_task({"task_id": job["task_id"]}, trusted, workspace)
 
+    def _draft_notice(self, item, text):
+        """Post one broker notice to a task's chat, skipping text it already received."""
+        try:
+            history = self.scheduler.board.notes(item["task_id"], 200)
+            if history and any(n.get("text") == text for n in history.get("notes", [])):
+                return
+            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": item["task_id"], "text": text[:1000]})
+        except Exception:  # noqa: BLE001 - notice only; the release stands
+            pass
+
+    # Read the checkout so live files merge against the bytes the app actually holds.
+    def _checkout_live(self):
+        try:
+            return self.runner.snapshot()
+        except Exception as error:
+            broker_log("checkout snapshot for live-file merge failed: " + type(error).__name__)
+            return None
+
+    # Re-merge every open draft that changed a released file onto the new release, and notify on conflicts and overlaps.
+    def _remerge_open_drafts(self, job, item, live):
+        released = {p for p in job.get("changed_paths", []) if p.startswith("v3/") and not p.startswith("v3/data/")}
+        drafts = {}
+        checkout = self._checkout_live()
+        for other in list(self.work.values()):
+            if other is item or other.get("status") != "open" or other.get("mode") != "isolated" or not other.get("workspace_path"):
+                continue
+            tree = Path(other["workspace_path"]).parent
+            try:
+                base = (tree / "baseline.tar").read_bytes()
+                draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+                base_files, draft_files = release.entries(base, context_digest), release.entries(draft, context_digest)
+                changed = {p for p in set(base_files) | set(draft_files) if p.startswith("v3/") and not p.startswith("v3/data/")
+                           and not release.inspection_path(p) and base_files.get(p) != draft_files.get(p)}
+                drafts[other["task_id"]] = changed
+                if not changed & released:
+                    continue
+                try:
+                    merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout)
+                except release.SourceConflict as conflict:
+                    lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
+                    self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
+                                       + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.")
+                    continue
+                active = self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}
+                if active:
+                    # A sealed release is not rewritten; it merges again at its own turn.
+                    continue
+                self._swap_draft_base(tree, merged, live)
+                other["base_inputs_sha256"] = context_digest(live)[0]
+                drafts[other["task_id"]] = changed
+                self._carry_checks(other, item, released, changed, draft)
+            except Exception as error:
+                broker_log("draft re-merge failed: " + type(error).__name__)
+        self._save_work()
+        # Two open drafts that change the same file each hear about the other once.
+        for name, paths in drafts.items():
+            for peer, peer_paths in drafts.items():
+                shared = sorted(p.removeprefix("v3/") for p in paths & peer_paths)
+                if peer != name and shared:
+                    target = next(w for w in self.work.values() if w.get("task_id") == name)
+                    self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
+                                       + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
+
+    # Replace a draft tree with its merged files and make the live release its new base.
+    def _swap_draft_base(self, tree, merged, live):
+        temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
+        for folder in (temporary, previous):
+            if folder.exists():
+                shutil.rmtree(folder)
+        release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
+        (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(live, tree))
+        tree.rename(previous)
+        temporary.rename(tree)
+        shutil.rmtree(previous)
+
+    # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
+    def rebase_draft(self, item):
+        tree = Path(item["workspace_path"]).parent
+        try:
+            live = self._current_release_blob()
+            base = (tree / "baseline.tar").read_bytes()
+            plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
+            if plain(base) == plain(live):
+                return {"status": "current"}
+            draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=self._checkout_live())
+        except release.SourceConflict as conflict:
+            files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
+            return {"status": "conflict", "files": files[:20],
+                    "message": "Draft left on its old base: current source changed the same lines in " + ", ".join(files[:10])
+                               + ". Edit those files so they hold the current version plus your change."}
+        except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
+            return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
+        self._swap_draft_base(tree, merged, live)
+        onto = context_digest(live)[0]
+        item["base_inputs_sha256"] = onto
+        item.pop("checks_carried", None)
+        item["rebased"] = {"rebased": True, "rebased_onto": onto,
+                           "check_evidence": "stale: earlier check results ran on a different base; check again"}
+        self._save_work()
+        return {"status": "rebased", "rebased_onto": onto, "check_evidence": "stale"}
+
+    def _carry_checks(self, other, item, released, changed, draft):
+        """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""
+        old = context_digest(draft)[0]
+        new = context_digest(release.snapshot(Path(other["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
+        try:
+            affected = scheduler_module.ownership.remerge_affected(
+                scheduler_module.ownership.Components(other["workspace_path"]), released, changed)
+        except Exception:
+            affected = ["(crate graph unavailable)"]
+        carried = other.get("checks_carried") or {}
+        crates = [c for c in affected if c != "ui"]
+        # Keep the check kinds the landed paths cannot reach: Rust checks when only UI files moved, ui_test when only crates did.
+        kinds = (None if not affected else ["check", "test", "crate", "fmt", "clippy"] if not crates
+                 else ["ui_test"] if "ui" not in affected else [])
+        if kinds is None or kinds:
+            same = carried.get("inputs_sha256") == old
+            origin = carried.get("from_inputs_sha256") if same else old
+            if same and carried.get("kinds") is not None:
+                kinds = [k for k in (kinds or carried["kinds"]) if k in carried["kinds"]]
+            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "release_task": item["task_id"],
+                                       **({"kinds": kinds} if kinds is not None else {})}
+            if not crates and "ui" in affected:
+                self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed UI files. Your earlier "
+                                   "Rust checks still count for finish --if-checked; run check=ui_test on the merged draft before finish.")
+            if kinds is None or "ui_test" in kinds:
+                if not crates:
+                    return
+        else:
+            other.pop("checks_carried", None)
+        if not crates:
+            return
+        names = ", ".join("workspace root" if c == "." else c for c in crates[:6])
+        self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed crates your draft shares or depends on ("
+                           + names + "). Your earlier checks no longer count for finish --if-checked; run check=crate or check=check on the merged draft before finish.")
+
     def _closes_itself(self, job):
         """A rebuild or a finished release is committed and closed by the broker on success, for every caller."""
         return job.get("status") == "completed" and (bool(job.get("rebuild")) or
@@ -6336,6 +6911,7 @@ class Broker:
                     break
             job["rebuild_closeout"] = {"status": "complete" if result.get("state") == "complete" else "partial",
                                        "commit": commit, "claims": result.get("state")}
+            self._remerge_open_drafts(job, item, candidate.read_bytes())
         except Exception as error:
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
         with self.lock:
@@ -6421,7 +6997,9 @@ class Broker:
             self._save(job)
             self._start_next()
             return {"job_id":job["job_id"],"status":job["status"],"operator_adopted":True,
-                    "checkout_promotion":"conflicted","unpromoted_paths":unpromoted,"reason":job["reason"]}
+                    "checkout_promotion":"conflicted","unpromoted_paths":unpromoted,"reason":job["reason"],
+                    "next":"Merge the named paths by hand, then free this task's claims with build_work action=abandon "
+                           "task_id="+str(job.get("task_id"))+"; the serving release is already adopted."}
         after=context_digest(release.snapshot(Path(job["release_root"]),CONTEXT,context_digest))[0]
         if after!=job["inputs_sha256"]:
             raise ValueError("Frozen release root changed; reconciliation incomplete")
@@ -6438,9 +7016,18 @@ class Broker:
 
     # The refusal for reconciling while a release runs: names the running job(s) and the next call.
     def _queue_busy_error(self):
-        running = ", ".join(j for j in (self.active, self.active_ui) if j)
-        return ValueError("release queue must be idle: release job %s is running; build_work action=wait with that job_id, "
-                          "then reconcile again" % running)
+        running = [job_id for job_id in (self.active, self.active_ui) if job_id]
+        owners = []
+        for job_id in running:
+            job = self.jobs.get(job_id) or {}
+            item = self.work.get(job.get("ownership_id")) or next(
+                (task for task in self.work.values() if task.get("job_id") == job_id), {})
+            owners.append("%s (task %s, session \"%s\")" % (
+                job_id, item.get("task_id") or job.get("task_id") or "unknown",
+                task_session(item) or "unknown"))
+        return ValueError("release queue must be idle: release job %s is running; build_work action=wait with that job_id "
+                          "returns at its end, then reconcile again"
+                          % ", ".join(owners or running or ["unknown"]))
 
     def _mark_not_installed(self, job_id):
         """Close an uncertain hot UI release whose assets never went live, so the queue resumes.
@@ -6608,7 +7195,9 @@ class Broker:
             self._save(job)
             self._start_next()
             return {"job_id": job["job_id"], "status": job["status"], "operator_adopted": True,
-                    "checkout_promotion": "conflicted", "unpromoted_paths": unpromoted, "reason": job["reason"]}
+                    "checkout_promotion": "conflicted", "unpromoted_paths": unpromoted, "reason": job["reason"],
+                    "next": "Merge the named paths by hand, then free this task's claims with build_work action=abandon "
+                            "task_id=" + str(job.get("task_id")) + "; the serving release is already adopted."}
         if not self.runner.checkout_matches(candidate, job.get("changed_paths", ())):
             raise ValueError("Activated release effects need reconciliation")
         job.update(status="completed", phase="finished", finished_at=time.time(),
@@ -6697,7 +7286,7 @@ class Broker:
             "file_list": {"task_id", "path", "offset", "limit"},
             "file_read": {"task_id", "path", "offset", "limit"},
             "file_search": {"task_id", "path", "query", "regex", "file_glob", "comments_only", "limit"},
-            "file_edit": {"task_id", "path", "old_text", "new_text", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
+            "file_edit": {"task_id", "path", "old_text", "new_text", "start_line", "end_line", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
             "file_write": {"task_id", "path", "content", "delete", "mode", "expected_inputs_sha256", "request_id"},
         }
         # What only the published-source readers can do; a private draft refuses it when asked for.
@@ -6747,6 +7336,10 @@ class Broker:
                 with source.open("rb") as stream:
                     result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
             result["task_created"] = created
+            if name == "file_read":
+                awareness = self.scheduler.path_awareness([path], trusted, workspace, exclude_key=key)
+                if awareness["held_by"] or awareness["queued"]:
+                    result.update(awareness)
             return result
         if name == "file_search":
             result = call("v3_source_search", {"task_id": task_id, "query": args.get("query"),
@@ -6754,6 +7347,12 @@ class Broker:
             result["workspace_inputs_sha256"] = context_digest(release.snapshot(
                 self.work_dir / "trees" / key, TASK_CONTEXT, context_digest))[0]
             result["task_created"] = created
+            matched = sorted({match.get("path") for match in result.get("matches", []) if match.get("path")})[:16]
+            if not matched and path:
+                matched = [path]
+            awareness = self.scheduler.path_awareness(matched, trusted, workspace, exclude_key=key)
+            if awareness["held_by"] or awareness["queued"]:
+                result.update(awareness)
             return result
         fingerprint = hashlib.sha256(canonical(args)).hexdigest()
         receipt = item.get("applies", {}).get(args["request_id"])
@@ -6785,9 +7384,22 @@ class Broker:
         if not created and expected is None:
             raise ValueError("existing task writes require expected_inputs_sha256 from a task read or review")
         # Providers that require every field send null for unused ones.
+        if "v3/" + path == docs_index.INDEX_PATH:
+            raise ValueError("docs/index.md is regenerated by the broker at release and is never part of a draft; edit the docs' front matter instead")
         delete = name == "file_write" and args.get("delete") is not None
-        if delete and (args["delete"] is not True or args.get("content") is not None or not exists):
+        # Dropping a changed file from a draft restores the live checkout text; delete only removes an unchanged or new file.
+        live_body = release.entries(self.runner.snapshot(), context_digest).get("v3/" + path) if delete else None
+        live_body = live_body[1] if live_body is not None else None
+        restore = delete and live_body is not None and original != live_body
+        if delete and (args["delete"] is not True or args.get("content") is not None or not (exists or restore)):
             raise ValueError("file_write delete requires delete: true, no content and an existing task file")
+        edit_notes = []
+        if restore:
+            if len(live_body) > 1024 * 1024 or b"\0" in live_body:
+                raise ValueError("task edit exceeds text bound")
+            delete = False
+            args = {**args, "content": live_body.decode("utf-8")}
+            edit_notes.append("dropped this file's draft change: restored the live text (delete again to remove the file)")
         if name == "file_edit":
             if not exists:
                 raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
@@ -6796,7 +7408,7 @@ class Broker:
                 raise ValueError(f"file changed since inspection; no edit was applied. Its current sha256 is {digest}: "
                                  "reread the file, make old_text match the current text, then retry with that "
                                  "expected_sha256 and a new request_id (or none)")
-            after = apply_text_edits(before, args)
+            after = apply_text_edits(before, args, edit_notes)
         elif delete:
             after = ""
         else:
@@ -6820,7 +7432,7 @@ class Broker:
             raise ValueError("mode append cannot be combined with delete")
         # Shrink guard: a whole-file replacement that loses most of the file needs an explicit mode.
         guard = "n/a"
-        if name == "file_write" and exists and not delete:
+        if name == "file_write" and exists and not delete and not restore:
             size_before, size_after = len(original), len(after.encode())
             shrink = size_after * 2 < size_before and (size_before - size_after) >= 4096
             if shrink and write_mode != "replace":
@@ -6851,6 +7463,8 @@ class Broker:
         result["workspace_inputs_sha256"] = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         # Compact receipt: machine-checkable before the diff, survives response truncation.
         added, removed = source_patch_text_counts(patch)
+        if edit_notes:
+            result["edit_notes"] = edit_notes
         result["write_receipt"] = {
             "path": path,
             "mode": write_mode or ("delete" if delete else ("create" if not exists else "replace")),
@@ -7022,6 +7636,7 @@ class Broker:
             deployed=self.jobs[item["job_id"]];deployed["write_claim_release"]=current["evidence"]["deployment"];self._save(deployed)
         item.update(ownership_epoch=current["epoch"],ownership_revision=current["revision"])
         item.pop("ownership_inputs_sha256",None);self._save_work()
+        self.scheduler.notify_waiters(item["task_id"],args.get("scopes"),args.get("reason"))
         self.scheduler.write_record(path,{**record,"state":"done","result":result})
         self._start_next()
         return result
@@ -7162,9 +7777,11 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
+        if "paths" in args and action != "begin":
+            raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
             raise ValueError("unsupported build_work argument for action %s: %s" % (action, ", ".join(sorted(map(str, set(args) - allowed)))))
         def call(tool, arguments):
@@ -7350,7 +7967,7 @@ class Broker:
     def host_source_scope(self):
         """Broker modules and their docs/tests that the host-only lane may publish."""
         review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py"}
-        allowed={"v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
+        allowed={"v3/tests/test_broker_events.py","v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
                  "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
                  "v3/build-service/boot_host.py","v3/tests/test_boot_supervisor.py","v3/tests/test_boot_transport.py",
@@ -7720,6 +8337,9 @@ class Broker:
             if task!="check":raise ValueError("Feature profiles apply only to compile checks")
             if not self.resources.enabled:raise PermissionError("Live feature checks require enforced resource admission")
         selected=executor_module.test_filter(args.get("test_filter"))
+        # An unfiltered test check covers the whole suite, so it gets the release suite's
+        # time limit instead of the fixed 10-minute check timeout.
+        if task=="test" and selected is None and timeout<=600:timeout=3600
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
         if selected is not None and task!="test":raise ValueError("Test filters apply only to test checks")
         selection=None
@@ -7780,7 +8400,7 @@ class Broker:
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
-                "operation":"check","check_task":task,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
+                "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+(900 if task=="ui_test"else timeout)+120,"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
@@ -7883,7 +8503,7 @@ class Broker:
                 if job.get("check_source")=="published" and result:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
-                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","probe","check_source")if k in result}
+                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source")if k in result}
             elif task=="python_test":log=self.python_test_check(job,root,job["python_test_selection"],timeout)
             elif self.resources.enabled:
                 if task=="runtime_readability":
@@ -7975,6 +8595,15 @@ class Broker:
                     raise ValueError("Current broker work "+target+": "+failed_release_reopen(self.scheduler.store,current)+" Pass broker_id="+target+".")
                 target=None
             if not target:
+                failed=sorted((i for i in self.work.values()
+                               if i.get("status")=="closed"and i.get("workspace")==workspace
+                               and i.get("user_id")==trusted.get("user_id")and self.scheduler.failed_release(i)),
+                              key=lambda i:i.get("finished_at",0),reverse=True)
+                if failed:
+                    item=failed[0]
+                    raise ValueError("No current broker work, but task "+item["task_id"]+"'s last release failed: "
+                                     +failed_release_reopen(self.scheduler.store,item)
+                                     +" Pass broker_id="+item["task_id"]+".")
                 if not creates:raise ValueError("No current broker work; start with a source operation or broker_id=new")
                 if not rid:raise ValueError("Automatic broker creation requires runtime-generated request_id")
                 # New in-app work is named by the agent: a short outcome slug that is the Broker ID.
@@ -7983,6 +8612,9 @@ class Broker:
                 if not isinstance(label,str)or not re.fullmatch(r"[a-z0-9][a-z0-9-]{6,58}[a-z0-9]",label):raise ValueError("begin requires label: 8-60 lowercase letters, digits and hyphens naming the outcome, e.g. abilities-chart-refresh")
                 if not isinstance(args.get("summary"),str)or not args["summary"].strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
                 if any(item.get("task_id")==label for item in self.work.values()):raise ValueError("Label "+label+" is already used by another broker task; choose another")
+                # Refuse arguments begin does not take before the task exists, so a refused begin leaves no task (#203).
+                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths"})
+                if extra:raise ValueError("begin takes label and summary (optional mode, paths); unsupported: "+", ".join(extra))
                 target=label;selection="created"
             else:selection="selected"if selected else"continued"
             if receipt_key:
@@ -8019,6 +8651,502 @@ class Broker:
         state=json.loads(Path(path).read_bytes())
         if state["requests"].pop(receipt_key,None)is not None:self.scheduler.write_record(Path(path),state)
 
+    def _audit_config(self):
+        """The live auditor assignment setting, or None when the pipeline is off or audit.py is not installed yet."""
+        try:
+            module = audit_sibling()
+        except OSError:
+            return None
+        return module.assignments(SOURCE / "config/system/build-audit.json")
+
+    def _audit_applies(self, item):
+        """Audit in-app builders' tasks while auditors are assigned; local operator tasks are
+        reviewed by their operator and have no app chat to carry audit cards."""
+        return bool(self._audit_config()) and item.get("user_id") not in scheduler_module.LOCAL_OPERATORS
+
+    def _audit_enqueue_register(self, audit_id, role, config=None):
+        config = config if config is not None else self._audit_config() or {}
+        agent = config.get(role)
+        if not agent:
+            return None
+        return self.audit.enqueue_launch(audit_id, role, agent, "", kind="register")
+
+    def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
+        config = self._audit_config() or {}
+        agent = config.get(role)
+        if not agent:
+            return None
+        snap = self.audit.snapshot(audit_id)
+        record = self.audit.intent_record(audit_id)
+        message = audit_sibling().auditor_message(
+            role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
+            changed_paths=list(changed_paths or snap.get("tier_files") or []),
+            evidence=snap.get("evidence"),
+            note=self._audit_diff(audit_id),
+            other_requests=record.get("other_requests") or [],
+            request_source=record.get("request_source") or "finish",
+            later_messages=record.get("later_messages") or [],
+        )
+        # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
+        timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
+        return self.audit.enqueue_launch(
+            audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
+        )
+
+    def _audit_diff(self, audit_id, path=None):
+        """The audited task's diff against its baseline for the auditor brief (each file trimmed to
+        its share), or one file's whole diff with path: auditors cannot open the unreleased tree."""
+        try:
+            item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+            if item is None or not item.get("workspace_path"):
+                return ""
+            folder = Path(item["workspace_path"]).parent
+            baseline = release.entries((folder / "baseline.tar").read_bytes(), context_digest)
+            current = release.entries(release.snapshot(folder, TASK_CONTEXT, context_digest), context_digest)
+            files = []
+            for name in sorted(set(baseline) | set(current)):
+                if not release.source_differs(baseline.get(name), current.get(name)) or release.inspection_path(name):
+                    continue
+                files.append((name, baseline.get(name, (0, b""))[1].decode("utf-8", "replace"),
+                              current.get(name, (0, b""))[1].decode("utf-8", "replace")))
+            return audit_sibling().bounded_diff(files, path=path)
+        except Exception as error:
+            broker_log("audit diff unavailable: " + type(error).__name__)
+            return ""
+
+    def _audit_advance(self, audit_id):
+        """Move a deployed audit toward its post-build and second-auditor launches."""
+        try:
+            snap = self.audit.snapshot(audit_id)
+        except Exception:
+            return
+        state, tier = snap["state"], snap["tier"]
+        config = self._audit_config() or {}
+        roles = {row["role"] for row in snap.get("auditors") or []}
+        evidence = {row["criterion"] for row in snap.get("evidence") or []}
+        criteria = [row["id"] for row in snap.get("criteria") or []]
+        if state == "deployed":
+            if "postbuild" not in roles:
+                self._audit_enqueue_register(audit_id, "postbuild", config)
+            if tier == "high" and "second" not in roles:
+                self._audit_enqueue_register(audit_id, "second", config)
+            ready = bool(criteria) and all(cid in evidence for cid in criteria)
+            ready = ready and "postbuild" in roles and (tier != "high" or "second" in roles)
+            if ready:
+                try:
+                    self.audit.start_postbuild(audit_id)
+                except audit_sibling().AuditError:
+                    return
+                snap = self.audit.snapshot(audit_id)
+                state = snap["state"]
+        if state == "postbuilding":
+            self._audit_enqueue_launch(audit_id, "postbuild")
+        elif state == "second_review":
+            self._audit_enqueue_launch(audit_id, "second")
+
+    def _docs_store(self):
+        """The queue of docs reviewer launches, opened on first use beside the audit database."""
+        if getattr(self, "_docs", None) is None:
+            self._docs = audit_sibling().DocsLaunchStore(self.work_dir / "docs-launches.sqlite")
+        return self._docs
+
+    def _docs_release_launch(self, job):
+        """Queue a docs review for the docs covering a completed release's code paths; it never holds the build."""
+        try:
+            agent = (self._audit_config() or {}).get("docs")
+            if not agent:
+                return
+            module = audit_sibling()
+            paths = [p for p in job.get("changed_paths") or [] if isinstance(p, str)]
+            docs = module.docs_covering(paths, SOURCE / "docs")
+            if docs:
+                message = module.docs_review_message("release", docs, paths, job["job_id"])
+                self._docs_store().enqueue("release", job["job_id"], agent, docs, paths, message)
+        except Exception as error:
+            broker_log("docs review launch failed: " + type(error).__name__)
+
+    def docs_daily_request(self, args, trusted):
+        """Queue the daily docs reviewer run once per request_id (the local operator's timer sends one a day)."""
+        if set(args) - {"action", "request_id"}:
+            raise ValueError("docs_daily takes request_id")
+        if trusted.get("local_caller") is not True:
+            raise PermissionError("The daily docs review requires the local operator")
+        key = args.get("request_id")
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
+            raise ValueError("Stable docs_daily request ID required")
+        agent = (self._audit_config() or {}).get("docs")
+        if not agent:
+            return {"status": "skipped", "reason": "no docs auditor is assigned"}
+        message = audit_sibling().docs_review_message("daily", [], [], key)
+        return {"status": "queued", "launch": self._docs_store().enqueue("daily", key, agent, [], [], message)}
+
+    def _audit_start_job(self, job):
+        """Open the pre-build auditor for an audited job before it builds."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
+            return
+        state = self.audit.snapshot(audit_id)["state"]
+        inputs = job.get("inputs_sha256")
+        if state == "intent_frozen":
+            self.audit.start_build(audit_id, inputs)
+            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+        elif state in ("revising", "building", "prebuild_passed"):
+            # The verdict holds only for the inputs it judged: a job carrying other inputs
+            # (a reopened and changed task) sends the audit back to the pre-build auditor.
+            if self.audit.bind_inputs(audit_id, inputs):
+                self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+        else:
+            raise ValueError("build audit holds this job in state " + state)
+
+    def _audit_evidence_next(self, job):
+        """After an audited release deploys, name each frozen criterion still missing evidence:
+        the post-build auditor starts only once every criterion has the builder's evidence."""
+        try:
+            snap = self.audit.snapshot(job["audit_id"])
+        except Exception:
+            return None
+        if snap["state"] != "deployed":
+            return None
+        done = {row["criterion"] for row in snap.get("evidence") or []}
+        missing = [c for c in snap.get("criteria") or [] if c["id"] not in done]
+        if not missing:
+            return None
+        task = next((i.get("task_id") for i in getattr(self, "work", {}).values()
+                     if i.get("job_id") == job["job_id"]), None) or job.get("task_id") or ""
+        listed = "; ".join(c["id"] + ": " + c["text"][:160] for c in missing[:12])
+        return ("The build audit's post-build auditor starts once you record verification evidence for each "
+                "frozen criterion. Check the deployed result, then for each one call build_work action=evidence "
+                "broker_id " + task + " criterion <id> evidence <what you checked and saw> checks <checks run>. "
+                "Missing: " + listed)
+
+    def _audit_deploy_allowed(self, job, park=False):
+        """Check the pre-build gate before a release changes anything live."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not self._audit_config() or job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
+            return True
+        gate = self.audit.deploy_gate(audit_id)
+        # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
+        # release; the auditor runs alongside the build and usually answers after it compiles.
+        if park and gate.get("decision") == "hold" and not job.get("cancel_request"):
+            # A built release parks instead of holding its build slot while the auditor works.
+            self._park_job(job, gate)
+            return False
+        # Releases that cannot park (merged batches, hot UI) wait at most park_after_minutes, the same one limit.
+        deadline = time.time() + CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
+            with self.lock:
+                job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
+                self._save(job)
+            time.sleep(AUDIT_HOLD_POLL_SECONDS)
+            try:
+                self.audit.sweep_timeouts()
+            except Exception as error:
+                broker_log("audit timeout sweep failed: " + type(error).__name__)
+            gate = self.audit.deploy_gate(audit_id)
+        with self.lock:
+            job["audit_gate"] = gate
+            if gate.get("deploy"):
+                self._save(job)
+                return True
+            job["status"] = "cancelled" if gate.get("cancel_job") else "failed"
+            job["reason"] = (gate.get("reason") or
+                ("build audit stopped this release" if gate.get("cancel_job")
+                 else "build audit holds this release: " + str(gate.get("decision", "hold"))))
+            job["phase"] = "finished"
+            job["finished_at"] = time.time()
+            job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
+            self._save(job)
+            return False
+
+    def _park_job(self, job, gate):
+        """Set aside a built release whose audit has not decided, so its build slot serves other work."""
+        now = time.time()
+        with self.lock:
+            job.update(status="parked", phase="parked_for_audit", parked_at=now, audit_resume=True, audit_gate=gate,
+                       park_expires_at=now + CONFIG["scheduler"].get("park_after_minutes", 15) * 60,
+                       progress_note="Parked until the build audit decides: " + str(gate.get("reason", ""))[:200])
+            job.setdefault("phase_history", []).append({"phase": "parked_for_audit", "at": now})
+            self._save(job)
+        self._watch_parked()
+
+    def _watch_parked(self):
+        """Start the parked-release timer only while a release is parked; it ends once none is left."""
+        with self.lock:
+            if getattr(self, "_parked_watcher", None) is not None and self._parked_watcher.is_alive():
+                return
+            if not any(job.get("status") == "parked" for job in self.jobs.values()):
+                return
+            self._parked_watcher = threading.Thread(target=self._parked_watch, name="parked-releases", daemon=True)
+            self._parked_watcher.start()
+
+    def _resume_parked(self, controlled):
+        """Restart parked releases whose audit decided and fail those past their deadline; False once no slot is free."""
+        parked = sorted((job for job in self.jobs.values() if job.get("status") == "parked"),
+                        key=lambda job: job.get("parked_at", 0))
+        if not parked:
+            return True
+        try:
+            self.audit.sweep_timeouts()
+        except Exception as error:
+            broker_log("audit timeout sweep failed: " + type(error).__name__)
+        for job in parked:
+            gate = self.audit.deploy_gate(job["audit_id"])
+            if gate.get("decision") == "hold":
+                if time.time() < job.get("park_expires_at", 0):
+                    continue
+                now = time.time()
+                minutes = round((job.get("park_expires_at", now) - job.get("parked_at", now)) / 60)
+                # An expired release is not deployed; its build stays on disk and its claims are freed at once.
+                job.update(status="failed", phase="finished", finished_at=now, audit_gate=gate, park_expired=True,
+                           reason="Parked release expired, not deployed: the build audit did not decide within "
+                                  + str(minutes) + " min; its claims are freed, begin or reopen the task to finish again",
+                           progress_note="Parked release expired, not deployed")
+                job.setdefault("phase_history", []).append({"phase": "finished", "at": now})
+                self._save(job)
+                continue
+            if controlled and len(self.active_jobs) >= CONFIG["scheduler"]["max_phases"]:
+                return False
+            if not controlled and (self.active is not None or self.active_ui is not None):
+                return False
+            candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
+            job.update(status="queued", phase="resuming_after_audit")
+            self._save(job)
+            self.active_jobs.add(job["job_id"])
+            self.active = next(iter(self.active_jobs))
+            self.pool.submit(self._run, job, candidate)
+        return True
+
+    def _rebase_resumed(self, job, blob):
+        """Rebase a resumed release onto current source; changed inputs go back to the pre-build audit, and a
+        rebase that touches compiled inputs drops the parked build so the release rebuilds. Returns (blob, proceed)."""
+        base = job.get("base_inputs_sha256")
+        if not base or context_digest(self._current_release_blob())[0] == base:
+            return blob, True
+        try:
+            blob = self._rebase_after_ui(job, blob, tested_runtime=True)
+        except ValueError as error:
+            with self.lock:
+                job.pop("audit_resume", None)
+                job["rebuild_on_resume"] = "Source moved while parked; rebuilding on current source: " + str(error)[:200]
+                job["progress_note"] = "Rebuilding on current source after parking"
+                self._save(job)
+            return blob, True
+        audit_id = job.get("audit_id")
+        if audit_id and self.audit.bind_inputs(audit_id, job["inputs_sha256"]):
+            self._audit_enqueue_launch(audit_id, "prebuild", job.get("changed_paths") or [])
+            job["rebased_on_resume"] = job["inputs_sha256"]
+            self._park_job(job, {"decision": "hold", "reason": "rebased onto current source; the pre-build audit checks the changed inputs"})
+            return blob, False
+        return blob, True
+
+    def _parked_views(self):
+        """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
+        return [{"job_id": job["job_id"], "task_id": job.get("task_id"), "summary": job.get("summary"),
+                 "parked_at": job.get("parked_at"), "park_expires_at": job.get("park_expires_at"),
+                 "extendable": job.get("park_expires_at", 0) < job.get("parked_at", 0) + PARK_MAX_SECONDS,
+                 "reason": str((job.get("audit_gate") or {}).get("reason", ""))[:200]}
+                for job in sorted(self.jobs.values(), key=lambda job: job.get("parked_at", 0))
+                if job.get("status") == "parked"]
+
+    def _extend_park(self, args, trusted, workspace):
+        """Give a parked release five more minutes before it expires, within the longest parking allowed."""
+        if set(args) != {"job_id"} or not isinstance(args["job_id"], str):
+            raise ValueError("extend_park requires job_id")
+        self._incoming_lease(trusted)
+        with self.lock:
+            job = self.jobs.get(args["job_id"])
+            if not job or job.get("status") != "parked":
+                raise ValueError("Job is not parked")
+            if not self.administrator(trusted) and not self._owned(job, trusted, workspace):
+                raise PermissionError("parked release extension denied")
+            limit = job["parked_at"] + PARK_MAX_SECONDS
+            if job["park_expires_at"] >= limit:
+                raise ValueError("This release has reached the longest parking allowed")
+            job["park_expires_at"] = min(max(job["park_expires_at"], time.time()) + PARK_EXTENSION_SECONDS, limit)
+            job.setdefault("park_extensions", []).append({"by": trusted["user_id"], "at": time.time()})
+            self._save(job)
+            return {"job_id": job["job_id"], "status": job["status"], "park_expires_at": job["park_expires_at"]}
+
+    def _parked_watch(self):
+        """Check parked releases on a timer, since nothing else wakes the queue when an audit decides or a deadline passes."""
+        while not self.stopping:
+            time.sleep(PARK_WATCH_SECONDS)
+            try:
+                with self.lock:
+                    if not any(job.get("status") == "parked" for job in self.jobs.values()):
+                        self._parked_watcher = None
+                        return
+                    self._start_next()
+            except Exception as error:
+                broker_log("parked release check failed: " + type(error).__name__)
+
+    def audit_request(self, request, args, trusted, workspace):
+        """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
+        action = args.get("action")
+        if action == "pending":
+            if set(args) - {"action"}:
+                raise ValueError("pending takes no arguments")
+            try:
+                expired = self.audit.sweep_timeouts()
+                launches = self.audit.pending_launches()
+                cards = self.audit.open_cards()
+                feedback = self.audit.pending_feedback()
+                verdicts = self.audit.pending_verdicts()
+                listening = self.audit.open_audit_chats()
+            except OSError:
+                return {"launches": [], "expired": [], "cards": [], "feedback": [], "verdicts": [],
+                        "open_audits": []}
+            owners = {}
+            for item in self.work.values():
+                if item.get("audit_id") and item.get("user_id"):
+                    owners.setdefault(item["audit_id"], item["user_id"])
+            for card in cards:
+                card["user_id"] = owners.get(card["audit_id"])
+            # Post-build verdicts land after the builder's job finished, so the watcher posts them.
+            for verdict in verdicts:
+                verdict["user_id"] = owners.get(verdict["audit_id"])
+            # Open audits whose builder chat the watcher reads for later user messages.
+            open_audits = [{**row, "user_id": owners[row["audit_id"]]} for row in listening
+                           if owners.get(row["audit_id"])]
+            return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback,
+                    "verdicts": verdicts, "open_audits": open_audits}
+        if action == "snapshot":
+            if set(args) - {"action", "audit_id", "task_id"}:
+                raise ValueError("snapshot takes audit_id or task_id")
+            audit_id = args.get("audit_id")
+            if not audit_id and isinstance(args.get("task_id"), str):
+                audit = self.audit.latest_for_task(args["task_id"])
+                if audit is None:
+                    raise ValueError("no audit for that task_id")
+                audit_id = audit["id"]
+            if not isinstance(audit_id, str) or not audit_id:
+                raise ValueError("audit_id or task_id required")
+            snap = self.audit.snapshot(audit_id)
+            if not self.administrator(trusted):
+                owned = any(item.get("audit_id") == audit_id and self._owned(item, trusted, workspace)
+                            for item in self.work.values())
+                if not owned:
+                    raise PermissionError("build audit snapshot denied")
+            return snap
+        if action == "answer_card":
+            if set(args) - {"action", "card_id", "answer"}:
+                raise ValueError("answer_card takes card_id and answer")
+            card_id = args.get("card_id")
+            if not isinstance(card_id, str) or not card_id:
+                raise ValueError("card_id required")
+            card = self.audit.card(card_id)
+            if not self.administrator(trusted):
+                owned = any(item.get("audit_id") == card["audit_id"]
+                            and self._owned(item, trusted, workspace)
+                            for item in self.work.values())
+                if not owned:
+                    raise PermissionError("build audit card answer denied")
+            answered = self.audit.answer_card(card_id, args.get("answer"), trusted.get("user_id"))
+            if answered.get("rejudge"):
+                self._audit_enqueue_launch(card["audit_id"], answered["rejudge"])
+            self._audit_advance(card["audit_id"])
+            return {"card": answered, "audit": self.audit.snapshot(card["audit_id"])}
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator build audit action required")
+        if action == "ack":
+            if set(args) - {"action", "launch_id", "session_id", "model", "family", "agent_id"}:
+                raise ValueError("ack takes launch_id, session_id, model and optional family and agent_id")
+            launch = self.audit.acknowledge_launch(
+                args.get("launch_id"), args.get("session_id"), args.get("model"),
+                args.get("family"), args.get("agent_id"),
+            )
+            self._audit_advance(launch["audit_id"])
+            return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
+        if action == "later_messages":
+            if set(args) - {"action", "audit_id", "messages"}:
+                raise ValueError("later_messages takes audit_id and messages")
+            if not isinstance(args.get("audit_id"), str) or not isinstance(args.get("messages"), list):
+                raise ValueError("later_messages needs an audit_id and a list of messages")
+            result = self.audit.add_later_messages(args["audit_id"], args["messages"])
+            if result["rejudge"]:
+                self._audit_enqueue_launch(args["audit_id"], result["rejudge"])
+            return result
+        if action == "docs_pending":
+            if set(args) - {"action"}:
+                raise ValueError("docs_pending takes no arguments")
+            return {"launches": self._docs_store().pending()}
+        if action == "docs_ack":
+            if set(args) - {"action", "launch_id", "session_id", "model"}:
+                raise ValueError("docs_ack takes launch_id, session_id and model")
+            return {"launch": self._docs_store().acknowledge(
+                args.get("launch_id"), args.get("session_id"), args.get("model"))}
+        if action == "metrics":
+            if set(args) - {"action", "window_days"}:
+                raise ValueError("metrics takes window_days")
+            snapshot = self.audit.metrics(args.get("window_days", 30))
+            # The app's summary picks its writer from the configured auditor agents.
+            snapshot["auditor_agents"] = self._audit_config() or {}
+            return snapshot
+        if action == "summary_record":
+            if set(args) - {"action", "session_id", "agent_id", "window_days", "metrics_digest"}:
+                raise ValueError("summary_record takes session_id, agent_id, window_days and metrics_digest")
+            return {"summary": self.audit.record_summary(args.get("session_id"), args.get("agent_id"),
+                                                         args.get("window_days"), args.get("metrics_digest"))}
+        if action == "feedback_filed":
+            if set(args) - {"action", "occurrence_id", "issue_entry"}:
+                raise ValueError("feedback_filed takes occurrence_id and issue_entry")
+            return {"feedback": self.audit.feedback_filed(args.get("occurrence_id"), args.get("issue_entry"))}
+        if action == "verdict_delivered":
+            if set(args) - {"action", "verdict_id"}:
+                raise ValueError("verdict_delivered takes verdict_id")
+            return {"verdict": self.audit.verdict_delivered(args.get("verdict_id"))}
+        if action == "task_view":
+            # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
+            if set(args) - {"action", "session_id", "path"}:
+                raise ValueError("task_view takes session_id and an optional path")
+            path = args.get("path")
+            if path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 400):
+                raise ValueError("task_view path must be one changed file path")
+            launch = self.audit.launch_for_session(args.get("session_id"))
+            if launch is None:
+                raise PermissionError("task_view is only for a launched auditor session")
+            item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), None)
+            if item is None:
+                raise ValueError("the audited task is no longer open")
+            jobs = sorted((j for j in self.jobs.values() if j.get("task_id") == item.get("task_id")),
+                          key=lambda j: j.get("created_at", 0), reverse=True)[:8]
+            fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
+            return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
+                    "inputs_sha256": item.get("inputs_sha256"),
+                    "jobs": [{key: job.get(key) for key in fields} for job in jobs],
+                    "diff": self._audit_diff(launch["audit_id"], path.strip() if path else None),
+                    "evidence": self.audit.snapshot(launch["audit_id"]).get("evidence") or []}
+        if action == "verdict":
+            if set(args) - {"action", "session_id", "verdict", "findings"}:
+                raise ValueError("verdict takes session_id, verdict and findings")
+            launch = self.audit.launch_for_session(args.get("session_id"))
+            if launch is None:
+                raise ValueError("no launched auditor session with that id")
+            result = self.audit.record_verdict(
+                launch["audit_id"], launch["stage"], launch["agent_id"],
+                args.get("verdict"), args.get("findings"),
+            )
+            self.audit.finish_launches(launch["audit_id"], launch["role"], "finished")
+            try:
+                # Findings that name a root cause become grouped audit-feedback Issues, filed by
+                # the app watcher from `pending`.
+                self.audit.record_verdict_feedback(launch["audit_id"], result.get("findings") or [])
+            except Exception as error:
+                broker_log("audit feedback grouping failed: " + type(error).__name__)
+            snap = self.audit.snapshot(launch["audit_id"])
+            try:
+                self.audit.record_shadow(
+                    launch["audit_id"],
+                    {"paths": snap.get("tier_files") or [], "diff_text": "", "diff_lines": 0, "coverage": 0.0},
+                    args.get("verdict"),
+                )
+            except Exception as error:
+                broker_log("audit shadow control failed: " + type(error).__name__)
+            self._audit_advance(launch["audit_id"])
+            return {"result": result, "audit": self.audit.snapshot(launch["audit_id"])}
+        raise ValueError("unsupported build audit action")
+
     def handle(self, request):
         """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
         result = self._handle(request)
@@ -8036,7 +9164,7 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {"id", "name", "arguments", "workspace", "timeout_seconds", "trusted"}:
             raise ValueError("invalid broker request")
         trusted, workspace, args = request.get("trusted"), request.get("workspace"), request.get("arguments", {})
-        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator"} or not isinstance(trusted.get("administrator", False), bool):
+        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator", "revoke_reason"} or not isinstance(trusted.get("administrator", False), bool):
             raise ValueError("trusted caller required")
         if not isinstance(trusted["user_id"], str) or not 1 <= len(trusted["user_id"]) <= 128 or "\0" in trusted["user_id"]:
             raise ValueError("invalid caller")
@@ -8049,6 +9177,8 @@ class Broker:
             raise ValueError("arguments must be an object")
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
+        # Steward event log requests work while drained: they neither start nor change build work.
+        if name in {"broker_events","steward_event"}:return self.steward_request(name,trusted,workspace,args)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         # The normalized recursive call carries legacy task_id and cannot create/select again.
@@ -8106,6 +9236,7 @@ class Broker:
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
+        if name=="build_work"and args.get("action")=="docs_daily":return self.docs_daily_request(args,trusted)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
             if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:raise ValueError("Unsupported check arguments")
@@ -8119,11 +9250,13 @@ class Broker:
                     fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                     with os.fdopen(fd,"w") as stream:json.dump(state,stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary,self.maintenance_file)
+                    self.log_event("maintenance_drain"if state["drained"]else"maintenance_resume",detail={"task_id":state["task_id"],"local":bool(trusted.get("local_caller"))},
+                                   session_name=session_name(trusted),session_id=trusted["session_id"])
                     if not state["drained"]:
                         self._start_next()
                 return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
-            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
+            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.
             task_work=name in {"build_work","v3_build_work","v3_cargo_task","v3_source_prepare","v3_source_apply","v3_source_apply_prepared","file_edit","file_write"}and args.get("action")not in {"reconcile_release","reload_resource_policy","reload_memory_policy"}
             if name not in read_names and args.get("action") not in read_actions and not task_work and not self._maintenance_allowed(trusted,args):raise PermissionError("Build service drained; new work disabled")
@@ -8133,6 +9266,8 @@ class Broker:
                 if not self.administrator(trusted):raise PermissionError("Administrator scheduler denied")
                 self._incoming_lease(trusted)
                 return self.scheduler.handle(args,trusted,workspace)
+            if name == "v3_build_audit":
+                return self.audit_request(request, args, trusted, workspace)
             if name == "build_work":
                 return self.unified_build(request, args)
             if name in ("file_list", "file_read", "file_search", "file_edit", "file_write"):
@@ -8175,6 +9310,8 @@ class Broker:
                         or workspace != LOCAL_WORKSPACE or set(args) != {"job_id"}):
                     raise PermissionError("local release reconciliation required")
                 return self._mark_not_installed(args["job_id"])
+            if name == "v3_build_extend_park":
+                return self._extend_park(args, trusted, workspace)
             if name == "v3_build_cancel":
                 return self._cancel_job(args, trusted, workspace)
             if name == "v3_build_reconcile":
@@ -8287,7 +9424,7 @@ class Broker:
                 value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                         "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                         "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
-                        "queue_hold": self._queue_hold(serving=True),
+                        "queue_hold": self._queue_hold(serving=True), "parked": self._parked_views(), "now": time.time(),
                         "containers": containers, "synchronization": self._sync_report(live, live, ()),
                         "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot()}
                 self._dashboard_cache = (time.monotonic(), value)
@@ -8320,8 +9457,12 @@ class Broker:
                 # entry under its own fingerprint. That lease is not build authority, so it
                 # neither revokes nor renews the session's build jobs, and a build renewal
                 # leaves a running operation's entry alone; only an explicit revoke ends it.
-                operation = bool(incoming) and any(
-                    job.get("workspace") == workspace and job["access_fingerprint"] == incoming[1]
+                # A revoke names why, and the job's failure shows it.
+                reason = trusted.get("revoke_reason")
+                reason = reason[:120] if isinstance(reason, str) and reason.startswith("revoked: ") else "revoked: host job authorization withdrawn"
+                presented = incoming[1] if incoming else trusted.get("access_fingerprint")
+                operation = any(
+                    job.get("workspace") == workspace and job["access_fingerprint"] == presented
                     for job in self.workspace_leases.values())
                 updated = self.performance.leases(trusted, workspace, incoming)
                 for job in list(self.workspace_leases.values()):
@@ -8331,7 +9472,8 @@ class Broker:
                         if job["lease_until"] > time.time() and job["access_fingerprint"] == incoming[1] and not job.get("revoked"):
                             job["lease_until"] = incoming[0]
                             updated += 1
-                    else:
+                    elif not operation or job["access_fingerprint"] == presented:
+                        # A cancelled workspace operation ends only its own entry.
                         job["revoked"] = True
                         updated += 1
                 if operation:
@@ -8348,6 +9490,7 @@ class Broker:
                             continue
                         if job.get("access_fingerprint") != fingerprint:
                             job["revoked"] = True
+                            job["revoke_reason"] = "revoked: build permission changed"
                             self._save(job)
                             updated += 1
                             continue
@@ -8359,6 +9502,7 @@ class Broker:
                         job["lease_until"] = max(job["lease_until"], deadline) if job.get("effects_started") or job.get("isolated") else deadline
                     else:
                         job["revoked"] = True
+                        job["revoke_reason"] = reason
                     self._save(job)
                     updated += 1
                 return {"updated": updated}
@@ -8716,7 +9860,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
@@ -8770,15 +9914,63 @@ class Broker:
                                          scopes=ownership.get("scopes", []),
                                          claims=[{"scope": scope, "releasable": releasable}
                                                  for scope in ownership.get("scopes", [])])
+                        if latest is not None:
+                            value["progress_note"] = progress_note(latest)
+                            if latest.get("failure_line"): value["failure_line"] = latest["failure_line"]
+                            if latest.get("failing_tests"): value["failing_tests"] = latest["failing_tests"]
+                            if latest.get("status") == "queued":
+                                value["queue"] = self._queue_block(latest)
+                        value["deployed"] = promoted
+                        if self.scheduler.failed_release(i):
+                            value["next_step"] = failed_release_reopen(self.scheduler.store, i)
                         return value
+                    def brief_status(value):
+                        keys = ("task_id", "status", "state", "summary", "inputs_sha256", "job_id",
+                                "last_check_job_id", "mode", "workspace_path", "promoted", "deployed",
+                                "progress_note", "failure_line", "failing_tests", "next_step", "workspace_inputs_sha256")
+                        row = {key: value[key] for key in keys if key in value}
+                        if row.get("summary"): row["summary"] = str(row["summary"])[:120]
+                        if value.get("synchronization") is not None:
+                            sync = value["synchronization"]
+                            row["synchronization"] = ({key: sync.get(key) for key in ("status", "digest", "guidance", "total", "affected", "promotion_conflicts") if key in sync}
+                                                      if isinstance(sync, dict) else sync)
+                        if value.get("queue"): row["queue"] = value["queue"]
+                        return row
                     # Digest only the rows returned; a tree digest walks the whole task tree.
-                    own = [status_row(i) for i in (rows if selected else rows[-20:])]
+                    if selected is not None:
+                        own = [status_row(i) for i in (rows or [])]
+                        for value in own:
+                            if len(canonical(value)) > 3500:
+                                value["release_attempts"] = [
+                                    ({key: attempt.get(key) for key in ("job_id", "status", "phase", "promoted", "effects_started", "reason") if key in attempt}
+                                     | ({"reason": str(attempt.get("reason", ""))[:240]} if attempt.get("reason") else {}))
+                                    for attempt in (value.get("release_attempts") or [])[-3:]]
+                                if isinstance(value.get("synchronization"), dict):
+                                    sync = dict(value["synchronization"])
+                                    if isinstance(sync.get("files"), list):
+                                        sync["files_total"] = len(sync["files"])
+                                        sync["files"] = sync["files"][:3]
+                                    value["synchronization"] = sync
+                    else:
+                        own = [brief_status(status_row(i)) for i in rows[-10:]]
                     return {"open_count": len(self._open_work()), "own": own,
+                            "total_own": len(rows), "truncated": selected is None and len(rows) > len(own),
                             "busy": self.active is not None or self.active_ui is not None}
-                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over"):
+                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over", "evidence"):
                     raise ValueError("unsupported work action")
                 if action == "release_claims":
                     return self.unified_build(request, args)
+                if action == "evidence":
+                    task_id = args.get("task_id")
+                    key, item = self._task_lookup(task_id, trusted, workspace)
+                    if not item:
+                        raise ValueError("task_id not registered in this session")
+                    audit_id = item.get("audit_id")
+                    if not audit_id:
+                        raise ValueError("this task has no build audit")
+                    result = self.audit.submit_evidence(audit_id, args.get("criterion"), args.get("evidence"), args.get("checks"))
+                    self._audit_advance(audit_id)
+                    return {"task_id": task_id, "evidence": result, "audit": self.audit.snapshot(audit_id)}
                 task_id = args.get("task_id")
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                     raise ValueError("bounded stable task_id required")
@@ -8869,8 +10061,20 @@ class Broker:
                             base_behind = self._base_behind_report(live, base, task, plan["changed_paths"])
                         except (ValueError, OSError):
                             base_behind = None
+                        # Broker installs: report up front which installed files this tree would revert (and whose they are).
+                        install_conflict = None
+                        if plan.get("broker_install_required") and CONFIG.get("install_root"):
+                            try:
+                                import importlib.util
+                                spec = importlib.util.spec_from_file_location("lifecycle_conflict", _broker_module_file("lifecycle.py"))
+                                lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
+                                install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
+                                                                              CONFIG["checkout_root"], CONFIG["install_root"], self.state)
+                            except Exception as error:
+                                install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
+                                **({"install_conflict": install_conflict} if install_conflict and any(install_conflict.values()) else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
@@ -8893,7 +10097,11 @@ class Broker:
                         deadline, fingerprint = self._incoming_lease(trusted)
                         if job.get("revoked") or job.get("access_fingerprint") != fingerprint:
                             raise PermissionError("Deployment authorization changed")
-                        job.update(status="queued", phase="waiting", sync_ack_digest=report["digest"], lease_until=deadline, synchronization=report, sync_resume=True)
+                        # The proceed path needs the same four-hour host lease as a normal finish;
+                        # an app caller's short incoming lease otherwise expires mid-release.
+                        job.update(status="queued", phase="waiting", sync_ack_digest=report["digest"],
+                                   lease_until=max(deadline, time.time() + 4 * 3600),
+                                   synchronization=report, sync_resume=True)
                     else:
                         raise ValueError("Choose synchronize, proceed or cancel")
                     self._save(job)
@@ -8904,8 +10112,14 @@ class Broker:
                 if action == "begin":
                     if set(args) not in (
                             {"action", "task_id", "summary"},
-                            {"action", "task_id", "summary", "mode"}):
+                            {"action", "task_id", "summary", "mode"},
+                            {"action", "task_id", "summary", "paths"},
+                            {"action", "task_id", "summary", "mode", "paths"}):
                         raise ValueError("begin requires task_id and summary")
+                    intended = args.get("paths")
+                    if intended is not None and (not isinstance(intended, list) or not 1 <= len(intended) <= 128
+                                                 or any(not isinstance(p, str) or not p or len(p) > 240 for p in intended)):
+                        raise ValueError("begin paths takes 1 to 128 source paths")
                     mode = args.get("mode", "shared")
                     if mode not in ("shared", "isolated"):
                         raise ValueError("unsupported source work mode")
@@ -8923,10 +10137,13 @@ class Broker:
                         # A repeated begin also carries the current digest the next write expects.
                         digest = (context_digest(release.snapshot(Path(item["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
                                   if item.get("workspace_path") and item["status"] == "open" else None)
+                        holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=item["key"])
+                                   if intended else {})
                         return {"task_id": task_id, "status": item["status"],
                                 "open_count": len(self._open_work()),
                                 "workspace_path": item.get("workspace_path"),
-                                "workspace_inputs_sha256": digest}
+                                "workspace_inputs_sha256": digest,
+                                **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                     if mode == "shared" and (self.active is not None or self.active_ui is not None):
                         raise ValueError("build or deployment active; wait before beginning new work")
                     if len(self.work) >= 1000:
@@ -8963,12 +10180,26 @@ class Broker:
                             os.close(directory)
                         item["workspace_path"] = str(folder / "v3")
                         item["base_inputs_sha256"] = context_digest(blob)[0]
+                    if not item.get("audit_id") and self._audit_applies(item):
+                        created = self.audit.create_audit(
+                            task_id, workspace, None, tuple(args.get("paths") or ()),
+                            str(item.get("summary") or "")[:500],
+                        )
+                        item["audit_id"] = created["id"]
                     self.work[key] = item
                     self._save_work()
                     self.scheduler.ensure(item,trusted,workspace)
+                    holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=key)
+                               if intended else {})
+                    audit_view = None
+                    if item.get("audit_id"):
+                        snap = self.audit.snapshot(item["audit_id"])
+                        audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
                             "workspace_path": item.get("workspace_path"),
-                            "workspace_inputs_sha256": item.get("base_inputs_sha256")}
+                            "workspace_inputs_sha256": item.get("base_inputs_sha256"),
+                            **({"audit": audit_view} if audit_view else {}),
+                            **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                 reason = None
                 if action in ("abandon", "suspend", "take_over") and ("task_key" in args or "reason" in args or (action == "take_over" and self.administrator(trusted))):
                     # Administrators act on any task by task_id + reason; task_key is an optional exact disambiguator.
@@ -9050,6 +10281,7 @@ class Broker:
                     item["ownership_epoch"] = ownership["epoch"]
                     item.pop("suspended_by", None)
                     self._save_work()
+                    rebase = self.rebase_draft(item) if item.get("workspace_path") else None
                     # Reconcile task base against current source; report conflicts but keep the draft/claims.
                     sync = None
                     folder = self.work_dir / "trees" / item["key"]
@@ -9078,7 +10310,7 @@ class Broker:
                               "generation": ownership.get("generation"),
                               "scopes": ownership.get("scopes", []), "requested": ownership.get("requested", []),
                               "workspace_path": item.get("workspace_path"), "draft_preserved": True,
-                              "base_reconciliation": sync}
+                              "base_reconciliation": sync, "rebase": rebase}
                     if warning:
                         result["warning"] = warning
                     if sync and sync.get("status") == "conflict":
@@ -9086,6 +10318,8 @@ class Broker:
                         result["message"] = "Ownership taken over and draft preserved, but the task base conflicts with current source. Re-apply the conflicted changes onto current source before check/finish, or abandon."
                     else:
                         result["message"] = "Ownership taken over. Draft, claims and workspace preserved; heartbeat renewed."
+                    if rebase and rebase.get("status") == "conflict":
+                        result["message"] += " " + rebase["message"]
                     return result
                 if action == "suspend":
                     # Free the claims and queued requests but keep the task open with its edits;
@@ -9102,6 +10336,8 @@ class Broker:
                     if reason is not None:
                         item["suspended_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self._save_work()
+                    self.scheduler.notify_waiters(item["task_id"],before["scopes"],
+                        "Task suspended by its owner" if reason is None else "Task suspended by administrator: "+reason)
                     return {"task_id": task_id, "status": "open", "suspended": True,
                             "released_scopes": len(before["scopes"]), "cleared_requests": len(before["requested"])}
                 if action == "abandon":
@@ -9147,17 +10383,29 @@ class Broker:
                             self.scheduler.store.retire(item["key"], "Task abandoned by its owner" if reason is None
                                                       else "Task abandoned by administrator: " + reason, abandon=True)
                             released = {"scopes": before["scopes"], "requested": before["requested"]}
+                            self.scheduler.notify_waiters(item["task_id"],before["scopes"],
+                                "Task abandoned by its owner" if reason is None else "Task abandoned by administrator: " + reason)
                     return {"task_id": task_id, "status": "abandoned", "open_count": len(self._open_work()),
                             "previous_state": previous_state,
                             "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
                             "released_scope_list": released["scopes"][:40],
                             "draft_preserved": bool(item.get("workspace_path"))}
                 # summary is refused: the begin summary is the release note.
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                # intent is the server-supplied user intent the audit freezes before admission.
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent", "requests", "part"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
                                      + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
                                      " the begin summary is the release note")
+                if "if_checked" in args and args["if_checked"] is not True:
+                    raise ValueError("if_checked must be true when sent")
+                # requests cites the u labels of the user messages this task delivers; part names its stage.
+                cites = args.get("requests")
+                if cites is not None and (not isinstance(cites, list) or not 1 <= len(cites) <= 16 or not all(
+                        isinstance(label, str) and re.fullmatch(r"u[1-9][0-9]{0,5}", label) for label in cites)):
+                    raise ValueError("requests must be 1-16 request labels like u7, the user messages this task delivers")
+                if args.get("part") is not None and (not isinstance(args["part"], str) or len(args["part"]) > 200):
+                    raise ValueError("part must be text of at most 200 characters naming this task's stage, e.g. 'R2 of 3: the expiry notice'")
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
@@ -9175,6 +10423,11 @@ class Broker:
                     # Repeat finish is idempotent, but it must not read as a success when the
                     # latest release failed or is still running: report the job's own truth.
                     job = self.jobs.get(job_id, {})
+                    if job.get("status") == "needs_decision":
+                        return {"task_id": task_id, "status": "needs_decision", "job_id": job_id,
+                                "synchronization": job.get("synchronization"), "promoted": False,
+                                "next": "The release is paused before any effect. Use build_work action=decide "
+                                        "with sync_decision and expected_sync_digest from this report; finish does not resume it."}
                     return {"task_id": task_id, "status": "closed", "job_id": job_id,
                             "job_status": job.get("status"), "promoted": self._job_promoted(job),
                             "open_count": len(self._open_work()),
@@ -9186,6 +10439,36 @@ class Broker:
                     current, _ = context_digest(task_blob)
                     if current != expected:
                         raise ValueError("stale work inputs")
+                    check_evidence = None
+                    if args.get("if_checked"):
+                        check_job = self.jobs.get(item.get("last_check_job_id") or "")
+                        def refused(detail, next_step):
+                            raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
+                        if not check_job:
+                            refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
+                        if check_job.get("status") != "completed":
+                            refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
+                                    "Wait for it or fix it, then run the check again for these inputs.")
+                        if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
+                            refused("the latest check ran on different inputs (" + str(check_job.get("inputs_sha256") or "none")[:12] + ").",
+                                    "Run check again on these inputs, then finish --if-checked.")
+                        if check_job.get("check_source") == "published" or check_job.get("probe"):
+                            refused("a published-source probe check is never release evidence.", "Run check on the task draft.")
+                        task_kind = check_job.get("check_task")
+                        if task_kind == "test":
+                            if (check_job.get("rust_tests") or {}).get("status") != "passed":
+                                refused("the latest check=test did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
+                        elif task_kind == "ui_test":
+                            ui = check_job.get("ui_test_result") or {}
+                            if ui.get("partial") or ui.get("probe"):
+                                refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
+                            if ui.get("status") not in {"passed", "passed_with_waivers"}:
+                                refused("the latest check=ui_test did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
+                        else:
+                            refused(str(task_kind or "this") + " check is not full suite evidence.", "Run check=test or a full check=ui_test, then finish --if-checked.")
+                        check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
+                                          "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
+                                          "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
@@ -9260,6 +10543,36 @@ class Broker:
                     self._require_expected_plan(args,plan)
                     ui_only,plugin_only,index_only,host_only=plan["ui_only"],plan["plugin_only"],plan["index_only"],plan["host_only"]
                     lease_until, fingerprint = self._incoming_lease(trusted)
+                    # A local operator task carries no audit, even one opened before audits skipped it.
+                    audit_id = item.get("audit_id") if self._audit_applies(item) else None
+                    config = self._audit_config() if self._audit_applies(item) else None
+                    if not audit_id and config:
+                        created = self.audit.create_audit(task_id, workspace, None, tuple(current_changed), str(item.get("summary") or "")[:500])
+                        audit_id = created["id"]
+                        item["audit_id"] = audit_id
+                        self._save_work()
+                    if audit_id and config:
+                        snap = self.audit.snapshot(audit_id)
+                        if snap["state"] == "intent_draft":
+                            self.audit.recompute_tier(audit_id, current_changed)
+                            intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
+                            raw = [m for m in (intent.get("raw_messages") or [])
+                                   if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
+                            # The task's criteria are the requests the finish cites, else those its task list
+                            # cites, else only the newest; other recent requests go to the auditor as context.
+                            task_list = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
+                            try:
+                                cited, labels, others, source = audit_sibling().select_requests(
+                                    raw, args.get("requests") or [], task_list, self._last_released_task(item))
+                            except audit_sibling().AuditError as error:
+                                raise ValueError(str(error))
+                            if not cited:
+                                raise ValueError(audit_sibling().NO_CRITERIA)
+                            self.audit.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "",
+                                                       others, source)
+                            record = self.audit.intent_record(audit_id)
+                            criteria = audit_sibling().intent_criteria(record.get("raw_messages") or [], record.get("part"))
+                            self.audit.freeze_intent(audit_id, criteria, "broker", "Frozen from server-side raw user messages and task list before build admission")
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id
                     private.mkdir(mode=0o700)
@@ -9270,10 +10583,12 @@ class Broker:
                            "user_id": trusted["user_id"], "workspace": workspace,
                            "administrator": trusted.get("administrator") is True,
                            "publication_policy_version":1 if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)else 0, "operation": plan["operation"], "task_id":task_id, "isolated": True, "inputs_sha256": current,
+                           **({'audit_id': audit_id} if audit_id else {}),
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",
                            "lease_until": max(lease_until, time.time() + 4 * 3600),
-                           "access_fingerprint": fingerprint, "revoked": False}
+                           "access_fingerprint": fingerprint, "revoked": False,
+                           "base_release": self._published_release_identity()}
                     if decision == "proceed":
                         job["sync_ack_digest"] = report["digest"]
                     job["synchronization"] = report
@@ -9289,6 +10604,20 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    if check_evidence is not None:job["check_evidence"]=check_evidence
+                    # A queued patch is an edit finish has not applied. Name it before closing so it is
+                    # never dropped silently; keep it on the closed record for recovery.
+                    queued_finish = item.get("queued_patch")
+                    queued_notice = None
+                    if queued_finish:
+                        queued_notice = {"request_id": queued_finish.get("request_id"),
+                                         "paths": list(queued_finish.get("paths") or []),
+                                         "fits": (queued_finish.get("fit") or {}).get("fits"),
+                                         "warning": "This task still had a queued patch when finish closed it. "
+                                                    "The patch was not applied; send it again on a new task or apply it "
+                                                    "to that task's draft. Its paths are listed here."}
+                        item["dropped_queued_patch"] = {**queued_notice, "dropped_at": time.time(),
+                                                        "job_id": job_id}
                     self._save(job)
                     self.jobs[job_id] = job
                     item.update(status="closed", inputs_sha256=current, job_id=job_id,
@@ -9304,7 +10633,8 @@ class Broker:
                     advice=" ".join(a for a in(ui_test_advice(list(self.jobs.values()),task_id,current,current_changed),test_advice)if a)
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
-                            "inputs_sha256": current, **({"advice": advice} if advice else {})}
+                            "inputs_sha256": current, **({"advice": advice} if advice else {}),
+                            **({"queued_patch": queued_notice} if queued_notice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")
                 current, _ = context_digest(self.runner.snapshot())
@@ -9358,7 +10688,9 @@ class Broker:
                         cache.clear()
                     value = job_progress(job, self._stage_baselines[1], time.time())
                     cache[job["job_id"]] = (time.monotonic(), copy.deepcopy(value))
+                value["progress_note"] = progress_note(job)
                 if job.get("status") == "queued":
+                    value["queue"] = self._queue_block(job)
                     # Who this job waits behind: task, owning session (session= in its summary) and phase.
                     items = {item.get("task_id"): item for item in self.work.values()}
                     def session(task_id):
@@ -9475,6 +10807,7 @@ class Broker:
         with self.lock:
             self._batch_lease(job)
             job["phase"] = phase
+            job["progress_note"] = progress_note({**job, "phase": phase, "progress_note": None})
             job.setdefault("phase_history", []).append({"phase": phase, "at": time.time()})
             job["phase_history"] = job["phase_history"][-32:]
             self._save(job)
@@ -9494,11 +10827,13 @@ class Broker:
         folder = self.state / job["job_id"]
         merged = live
         changed = set()
+        checkout = self._checkout_live()
         for part in (job, *(self.jobs[key] for key in job.get("batch_members", []))):
             part_dir = self.state / part["job_id"]
             merged, paths = release.candidate(
                 (part_dir / "base.tar").read_bytes(),
-                (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy")
+                (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy",
+                checkout=checkout)
             changed.update(paths)
         merged, indexed = self._docs_index_candidate(merged, sorted(changed))
         changed.update(indexed)
@@ -9598,6 +10933,8 @@ class Broker:
             raise ValueError("Independent engine replacement requires live mode; publish a coordinated core release")
         if self._has_unresolved_release(job["job_id"]):
             raise ValueError("uncertain release must be reconciled before UI switch")
+        if not self._audit_deploy_allowed(job):
+            return
         if not job.get("prepared_publication"):
             blob = self._rebase_after_ui(job, blob)
         with self.lock:
@@ -9651,6 +10988,12 @@ class Broker:
             job.setdefault("phase_history", []).append(
                 {"phase": "finished", "at": job["finished_at"]})
             self._save(job)
+        if job.get("status") == "completed" and job.get("audit_id"):
+            try:
+                self.audit.mark_deployed(job["audit_id"], job["job_id"])
+                self._audit_advance(job["audit_id"])
+            except Exception as error:
+                broker_log("audit deploy record failed: " + type(error).__name__)
         if self._closes_itself(job):
             self._rebuild_closeout(job)
 
@@ -9724,6 +11067,12 @@ class Broker:
                 job["status"] = "running"
                 job["started_at"] = time.time()
                 self._save(job)
+            if job.get("audit_resume"):
+                blob, proceed = self._rebase_resumed(job, blob)
+                if not proceed:
+                    return
+            if not job.get("audit_resume"):
+                self._audit_start_job(job)
             if job["operation"]=="host_service_deploy":
                 # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
                 authority={"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}
@@ -9739,7 +11088,8 @@ class Broker:
             if job["operation"] in HOT_OPERATIONS and self.runner.ui_hot_swappable():
                 self._run_ui_hot(job, blob)
                 return
-            if job["operation"] in ("build", "build_deploy"):
+            # A release resumed after parking keeps the images it built before it parked.
+            if job["operation"] in ("build", "build_deploy") and not job.get("audit_resume"):
                 if job.get("isolated") and job["operation"]=="build_deploy" and not job.get("packaging_resume"):
                     previous=sorted((prior for prior in self.jobs.values()
                         if prior["job_id"]!=job["job_id"] and prior.get("task_id")==job.get("task_id")
@@ -9793,6 +11143,8 @@ class Broker:
                     job["plugin_artifacts"]=self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"]))
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
+                    return
                 if self.ui_publication.enabled(job):
                     admitted=self.ui_publication.admit(job,blob,tested_runtime=job["operation"]=="build_deploy")
                     if admitted is None:return
@@ -9960,6 +11312,14 @@ class Broker:
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
+            if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                self._docs_release_launch(job)
+            if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+                try:
+                    self.audit.mark_deployed(job["audit_id"], job["job_id"])
+                    self._audit_advance(job["audit_id"])
+                except Exception as error:
+                    broker_log("audit deploy record failed: " + type(error).__name__)
             if self._closes_itself(job):
                 self._rebuild_closeout(job)
         except Exception as error:
@@ -9972,6 +11332,10 @@ class Broker:
                 job["reason"] = scrub(str(error), self.runner.secrets)
                 job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
                            for key, value in failure_fields(error).items()})
+                base_line = scrub(rust_base_verdict_line(job.get("rust_test_base")), self.runner.secrets)
+                if base_line:
+                    current = job.get("failure_line") or ""
+                    job["failure_line"] = (base_line + (" | " + current if current else ""))[:1600]
                 if getattr(error, "log", None):
                     job["log"] = scrub(job.get("log", "") + error.log, self.runner.secrets)[-MAX_LOG:]
                 job["finished_at"] = time.time()
@@ -10200,6 +11564,9 @@ class Broker:
                 # here would make it fail on its first lease check after the restart.
                 if job["status"] == "queued" and job.get("isolated") and not job.get("effects_started"):
                     continue
+                # A queued check that never started is rebuilt after the restart (_restore_queued_check).
+                if job["status"] == "queued" and job.get("operation") == "check" and scheduler_module.never_started(job):
+                    continue
                 if job["status"] in ("queued", "running"):
                     job["revoked"] = True
                     self._save(job)
@@ -10359,6 +11726,10 @@ def main():
                         print("Live file edits committed as " + commit[:12], flush=True)
                 except Exception:
                     print("Live file commit deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "steward_tick", broker.steward_tick)
+                except Exception:
+                    print("Steward event spool deferred", flush=True)
                 try:
                     await asyncio.to_thread(call_labelled, "stall_watch", broker.stall_watch)
                 except Exception:

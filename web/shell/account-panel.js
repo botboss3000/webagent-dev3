@@ -93,15 +93,13 @@ function feedbackForm(onDone) {
    reloads, and a sign-in first warns that this browser's guest chats stay on the guest account. */
 function sidebarSignIn() {
   const box = element('div', 'account-sign-in');
-  const title = element('span', 'account-panel-label', 'Sign in');
-  box.append(title);
-  const list = createConfigList(box, { label: 'Sign in' });
+  const list = createConfigList(box, { label: 'Sign in', plain: true });
   let register = false;
   // The shared config form: its one button signs in (or creates the account) with the rows' values.
-  const form = createConfigForm(box, { saveLabel: 'Sign in', onSave: submit });
-  const username = createTextRow(list, { title: 'Username', stacked: true, key: 'username', form });
-  const name = createTextRow(list, { title: 'Display name', stacked: true, key: 'display_name', form });
-  const password = createTextRow(list, { title: 'Password', stacked: true, key: 'password', form });
+  const form = createConfigForm(box, { saveLabel: 'Sign in', showDirty: false, onSave: submit });
+  const username = createTextRow(list, { title: 'Username', stacked: true, hover: false, key: 'username', form });
+  const name = createTextRow(list, { title: 'Display name', stacked: true, hover: false, key: 'display_name', form });
+  const password = createTextRow(list, { title: 'Password', stacked: true, hover: false, key: 'password', form });
   username.control.autocomplete = 'username';
   name.control.autocomplete = 'name';
   name.row.hidden = true;
@@ -118,7 +116,7 @@ function sidebarSignIn() {
   box.append(toggle);
   toggle.addEventListener('click', () => {
     register = !register;
-    title.textContent = register ? 'Create account' : 'Sign in';
+    list.setAttribute('aria-label', register ? 'Create account' : 'Sign in');
     save.textContent = register ? 'Create account' : 'Sign in';
     toggle.textContent = register ? 'Back to sign in' : 'Create an account';
     name.row.hidden = !register;

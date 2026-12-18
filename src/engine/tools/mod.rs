@@ -249,6 +249,10 @@ pub(crate) fn tool_defaults(name: &str, rungs: &[String]) -> Option<webagent_acc
 /// tools by their `owner_tier`, and built-in roles by their `role_access`; once per process.
 pub(crate) fn install_tool_defaults() {
     webagent_access::capabilities::install_tool_defaults(tool_defaults);
+    webagent_access::capabilities::install_ability_defaults(
+        webagent_abilities::ability_access::default_for,
+        webagent_abilities::ability_access::default_map,
+    );
     webagent_access::install_tier_access(
         webagent_abilities::ability_access::ability_allows,
         tool_tiers,

@@ -389,3 +389,24 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .build-hold-confirm input{font:inherit;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg);color:var(--fg-1)}
 #tab-builds .build-hold-buttons{display:flex;flex-wrap:wrap;gap:8px}
 @media (max-width:600px){#tab-builds .build-hold-buttons{flex-direction:column}#tab-builds .build-hold button{width:100%}}
+/* The Waiting releases panel: parked releases, each with a countdown and a +5 min button. */
+#tab-builds .build-parked{margin:12px 0;padding:14px 16px;border:var(--border-width) solid var(--warning);border-radius:var(--r-lg);background:color-mix(in srgb,var(--warning) 8%,var(--bg-elev))}
+#tab-builds .build-parked h3{margin:0 0 6px;font-size:1rem;color:var(--warning)}
+#tab-builds .build-parked ul{list-style:none;margin:0;padding:0}
+#tab-builds .build-parked li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 0;border-top:var(--border-width) solid var(--border-soft)}
+#tab-builds .build-parked li:first-child{border-top:0}
+#tab-builds .build-parked strong{flex:1 1 60%;color:var(--fg-1);overflow-wrap:anywhere}
+#tab-builds .build-parked li>span{flex:0 1 100%;order:1;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .build-parked .build-parked-left{order:0;flex:0 0 auto;color:var(--fg-1);font-variant-numeric:tabular-nums}
+#tab-builds .build-parked button{font:inherit;min-height:40px;padding:8px 14px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .build-parked button:hover{background:var(--accent-soft)}
+#tab-builds .build-parked button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .build-parked button:disabled{opacity:.6;cursor:default}
+#tab-builds .build-parked p{margin:4px 0;color:var(--fg-2)}
+#tab-builds .build-parked p:empty{display:none}
+#tab-builds .build-auditors{max-width:750px;margin:18px auto 0}
+#tab-builds .build-auditors-title{margin:0 0 8px;font-size:.95rem}
+#tab-builds .build-auditors .ac-list{width:100%}
+#tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
+#tab-builds .build-auditors .ac-config-control{flex:0 1 auto;max-width:100%;min-width:0}
+#tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}

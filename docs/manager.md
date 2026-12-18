@@ -1,3 +1,8 @@
+---
+status: product
+summary: Manager review states, claims, scheduler
+---
+
 # V3 session manager — incoming-message gate
 
 This is an independent V3 implementation. No V2 manager prompts, configuration,
@@ -6,7 +11,8 @@ contracts, or runtime code are imported.
 The agent Identity page has Review incoming messages and Acceptance criteria.
 Agent owners and delegated administrators edit these through the existing
 revision-fenced Identity API. Review defaults off. Enabling requires nonempty
-criteria and an authorized Manager model (its own appointment, else Default), the role
+criteria and an authorized Manager model (its own appointment, else the System default,
+else the Modes default), the role
 the manager runtime and scheduler review on. Review applies to
 visitors; the agent's owner and members skip it unless Also review staff
 (`review_staff`) is on. Existing permissions,
@@ -62,4 +68,4 @@ No new database file or runtime-data source snapshot is introduced.
 Future publication and tool gates should get separate modules under
 src/manager/gates with explicit event, evidence and effect contracts.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

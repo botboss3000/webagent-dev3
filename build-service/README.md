@@ -62,8 +62,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    line and kind of match, never printed). Build test fixtures without credential-shaped literals.
 4. `inputs --task TASK` gives the digest; `apply TASK --patch PATCH --expected DIGEST --request-id TASK-apply-N`.
    Apply again with a new patch from the same workcopy for later edits.
-   The reply lists the claims the edit took (`module:` scopes); broad ones such
-   as `module:broker` or `module:workspace` block other writers.
+   The reply lists the claims the edit took (`module:` scopes). Ordinary code claims
+   are advisory (see "Code claims are advisory"); only `module:workspace` blocks other writers.
    **Queued applies.** When another task holds the files, the apply is refused with
    the blockers and `queued_patch` (your request ID, paths and `fit`): the broker
    stores the patch on your waiting task. Apply again with the same request ID,
@@ -106,9 +106,32 @@ the live checkout or containers by hand. All commands below run **on the server*
    these tests. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does.
+   Every check stops at `timeout_seconds` (default 600, at most 600) with `fixed build task
+   timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
+   test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
+   `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
+   `python_test` runs `unittest -v` with `PYTHONUNBUFFERED=1`, so each test's name reaches the
+   log as it starts. Issue #195 (four full `tests/test_admin_build.py` checks stopping at 600 s
+   with `no test reported yet`): the wording came from the message matching only Rust lines.
+   The 600 s runs themselves were not reproduced: the same file through `build_work check
+   python_test`, in this container, passed 143 tests in about 12 s of check time (job 256b3914),
+   and with `tests/test_engine_components.py` 183 tests in about 12 s (job 50b9b484). What
+   shipped for #195 is only the message and unbuffered output above; the 600 s stops are not
+   fixed: their cause is unknown and the limit is unchanged. Planned: find the cause when one
+   recurs, which `last test reported` now makes visible by naming the test that never finished.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
+   The Host Admin `broker_install` waits after its drain for running jobs and production releases to end and never
+   kills them; queued jobs do not hold it, and a queued job that never started stays queued across
+   the restart (one with a cancel request is cancelled). A queued check's call lives only in
+   memory, so after the restart `_start_next` rebuilds it from the task's draft with a fresh lease
+   and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end
+   notice) when it was revoked by a permission change, its task is no longer open, or the draft
+   changed since it was queued. Past `scheduler.install_drain_seconds`
+   (default 600, 1–86400) it keeps waiting and logs `broker_install_waiting` once; its result's
+   `drain` block gives the wait, the jobs, the cap and `past_cap`. The health test fails only on a
+   lost receipt or a changed completed, failed, cancelled or stale one.
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.
@@ -290,6 +313,24 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
   administrator alert. The timer is written by the installer, which is the previous release's
   code, so it appears from the second install after this change.
 
+### Docs reviewer launches
+
+The docs reviewer (the agent in `config/system/build-audit.json` key `docs`) runs outside the
+audit state machine and never holds or blocks a build. Launches sit in their own queue,
+`docs-launches.sqlite` beside `audit.sqlite`, one row per release job or day.
+
+- **After a release:** when a deploying job completes (audited or not), the broker lists the
+  docs pages whose `covers` front matter matches the release's changed code paths. Docs paths
+  never match. With matches it queues one `release` launch whose message asks the reviewer to
+  report stale or missing text and broken file and symbol pointers as one follow-up issue.
+- **Daily:** `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
+  beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
+  That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
+  day. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
+- **Delivery:** the app's audit watcher polls `docs_pending`, starts the agent's chat and
+  acknowledges it with `docs_ack`. A launch that fails to start stays pending and is retried.
+  No docs agent assigned means nothing is queued.
+
 ### Worker container (stream D4, off by default)
 
 `scheduler.worker_container` (default `false`) moves the tool worker out of the API container into
@@ -430,6 +471,17 @@ creates only canonical session workspace directories with the fixed worker ident
 Use lifecycle validate, start, stop, status, drain and resume. A source release
 cannot replace the installed service; operators install an exact reviewed tree
 with --install-tree HASH while idle.
+
+Startup readiness: the supervisor (`install._supervisor`) forks the broker, then probes `build.sock` every
+0.1 s until the broker's accept loop answers. It waits up to `scheduler.startup_ready_seconds`
+(default 90 in `scheduler-defaults.json`; the installation JSON may set a whole number of
+seconds from 10 to 900). A broker that exits first fails with "broker exited during startup";
+one that never answers fails with "broker did not become ready within N seconds (scheduler
+startup_ready_seconds)". Either way the supervisor sends SIGTERM, waits up to 10 s, then
+SIGKILLs the process group and publishes `ready.json` as `{"ready":false}`; the broker's
+stderr is in `broker-error.log` under the runtime root. Startup time grows with the number of
+job receipts: `Broker.__init__` parses every `*.json` receipt in the state root and runs its
+recovery passes over all jobs before it accepts connections.
 
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
 job starts except that exact local operator task's. Isolated task work (begin,
@@ -982,6 +1034,38 @@ command: `restrict,from="<server>",command="/usr/bin/python3 -I
 `phase_pids_limit`, 256-16384), the `broker-sidekick-prune` timer (`sidekick_bootstrap.py prune`: compile
 cache cap, old crate stores and images), and the NUC's console dashboard.
 
+## Audit gate and progress notes
+
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the revise verdict; address its findings first". Only the latest revise digest is refused; a different digest reruns the pre-build auditor.
+
+`progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
+
+### Parked releases
+
+A built release whose pre-build audit has not decided when it reaches deploy parks instead of
+holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `host.py`). It gets
+status `parked` and phase `parked_for_audit`, keeps its built images and its task's claims, and
+the slot serves other queued work. Merged batches and hot UI releases cannot park; they poll the
+gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) for at most `park_after_minutes`.
+
+`_resume_parked` runs from `_start_next` and from a timer thread (`_parked_watch`, every
+`PARK_WATCH_SECONDS`, started by `_watch_parked` only while a release is parked). Once the gate
+is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"`: before other
+queued work; `"end"`: after it), skips the build and the audit start, and `_rebase_resumed`
+rebases it onto current source if the live release moved. Changed inputs go back to the
+pre-build auditor and the release parks again; a rebase that would change compiled inputs drops
+the parked build and the release rebuilds. Parked releases survive a broker restart.
+
+`scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
+release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
+(set by `_audit_enqueue_launch`), and how long an ordinary failed release keeps its claims. It
+replaced `failure_grace_seconds` (still accepted in config, ignored) and the old 5-minute hold
+grace. A release still parked at its deadline fails as "Parked release expired, not deployed"
+(`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
+broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds
+`PARK_EXTENSION_SECONDS` (5 min), up to `PARK_MAX_SECONDS` (60 min) after parking. A parked
+release can be cancelled like a queued one.
+
 ## Production releases
 
 `production.py` publishes the app to the public repository `botboss3000/webagent`. Any agent
@@ -1052,6 +1136,24 @@ lines it added; the last 20 installs). When an installed release never committed
 (its finish failed or was cancelled), a later tree counts as moving forward from it
 only if it carries every line that install added; otherwise the file is named as
 stale as before.
+Each record also keeps the installing tree hash, and the guard looks that tree up
+in the broker's task list (`coordination/items.json`). Uncommitted bytes whose
+installing task is now `closed` or `abandoned` are dead: they never block, the
+install replaces them, and the new record lists them under `replaced` (file, tree,
+task, status). Uncommitted bytes of a task that is still open no longer block
+either: the install copies the tree's broker files to `merged/<tree hash>` under the
+install root (root-owned, files handed to the service account), three-way merges each
+holder's installed bytes into that copy with `git merge-file` (base: the tree's
+`baseline.tar`), and installs the copy through `install.py install(tree, merged=...)`;
+the task tree itself is never changed. The release hash and lineage record are taken
+from the merged copy, and the holders are listed under `replaced` with `merged: true`.
+Tradeoff: the merged combination was never tested together; each part was already
+running. Only a holder that does not merge cleanly refuses the install. The refusal
+lists every such holder first, compactly (`file=task ID (status)`, `file=tree HASH`
+or `file=unrecorded`), then says that each clears when its task's finish is admitted,
+or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check
+for a task that needs a broker install and reports it as `install_conflict`
+(`stale` and `replaced` rows), so the conflict shows before an install request.
 
 ## Operator release from any SSH session
 
@@ -1093,8 +1195,8 @@ not task completion, an administrator takeover, or authorization to deploy.
 ## Failed releases, reopen and abandon
 
 A task whose latest release failed, was cancelled or went stale before any
-deployment effect keeps its claims for `scheduler.failure_grace_seconds`
-(default 1800, range 300–7200) so its owner can fix it on the same task. Send
+deployment effect keeps its claims for `scheduler.park_after_minutes`
+(default 15, range 5–60) so its owner can fix it on the same task. Send
 `buildctl schedule` action `reopen` with task_id, request_id and the current
 expected_revision/expected_epoch: the task becomes open again with its tree,
 baseline and held claims, and the failed job is listed under `failed_jobs`.
@@ -1117,7 +1219,7 @@ keeps that release's job folder and task tree (its report lists them under
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is
-orphaned, or `scheduler.failure_grace_seconds` ends, housekeeping frees its claims and records
+orphaned, or `scheduler.park_after_minutes` ends, housekeeping frees its claims and records
 `closeout_waived` with `by: broker`; the task keeps its draft and tree. The reason names the
 release whose commit was never verified, so the served bytes can be checked against it.
 
@@ -1134,6 +1236,17 @@ queued request in one call. An admission-time conflict is recorded the same way
 in `promotion_conflict` and `synchronization`; a failed release that promoted
 nothing is shown by `status` as `promoted: false` and `unpromoted`, never
 `"synchronized"`.
+
+`take_over` and `reopen` rebase the draft onto current source (`rebase_draft` in
+`host.py`, the same merge and tree swap `_remerge_open_drafts` runs after each
+release), even when no release changed the draft's files, so a resumed fix never
+reverts later releases. Their reply carries `rebase`: `current` (already on live
+source), `rebased` (with `rebased_onto`; earlier check results are stale and the
+task's carried checks are dropped, so check again), or `conflict` with the `files`
+whose same lines changed; the draft is then left unchanged on its old base and the
+action still succeeds, so a task is never locked out. The `base_behind_release`
+warning counts a newer file as read only when a non-Markdown, non-`build-service/`
+file the task changed contains its full path or full filename.
 
 `status` accepts the task label or the 64-hex `id` it returns, and that same
 `id` (also shown by `takeover_preview` and `reservations`) is accepted as
@@ -1209,6 +1322,14 @@ records `closeout_waived` (administrator, reason, last closeout result) on the
 task; use it only when the closeout cannot succeed, for example when the
 release's artifact folder was pruned, and name the commit that holds the
 released files in the reason.
+
+Closeout re-verifies every release dependency against live source (`Scheduler.verified`,
+`dependency_moves` in `scheduler.py`). A `docs/` path that a later completed broker release
+(`host_service_deploy`) changed is excused, also when this release changed the same doc (seen
+12-16: both changed `docs/build-audit.md`): such a release changes only broker files and docs,
+and the released bytes are already built, so a doc cannot alter what this release built. Any other moved path still refuses with "Release dependency
+changed; revalidate a current generation", followed by the moved paths, the owner's next step
+(`abandon` on the task retries the closeout) and the administrator fallback above.
 
 Blockers in conflict errors, `reservations` rows and `takeover_preview` carry
 `session`: the owning session's name from `session=<name>` in the task summary
@@ -1609,6 +1730,11 @@ the disk-pressure trigger, never retention or age checks. --apply deletes exact
 eligible IDs without force. Last cleanup results remain in protected metadata.
 No shared Docker cache pruning is supported. Installation uses the normal idle
 broker lifecycle; the host timer remains enabled and runs the protected version.
+The drop-in `/etc/systemd/system/docker-disk-guard.timer.d/calendar.conf` adds
+`OnCalendar=*:0/15` to the host timer, so it fires on a fixed 15-minute calendar and
+not only on its relative `OnBootSec`/`OnUnitActiveSec` triggers: after the 2026-12-07
+reboot the relative-only timer showed "elapsed" with no next run and skipped
+retention for 10 days.
 
 
 Cleanup defaults disabled for staged rollout. The dispatcher defers until the
@@ -1619,6 +1745,51 @@ imports and isolated synthetic job/ownership/retention records; only that privat
 fixture clock advances. It proves expired deletion and queued-image retention,
 then removes its own images through the same eligibility checks. Real release
 metadata and application containers are not changed.
+
+
+### Steward event log
+
+The broker keeps an append-only log of coordination events for the broker steward
+(`docs/broker-steward.md`) in `coordination/events.sqlite` (service account, mode 0600, WAL).
+Each row holds the time, kind, task label, owning session name and id, job, and a JSON
+detail of at most 16 KB (a longer one keeps a bounded head). Rows older than 30 days are
+deleted hourly. The code lives in `ownership.py` (`EventLog`, `job_events`), not a new
+module, because a broker install runs the previously installed installer, which copies only
+the modules it already lists. A failure to write the log never fails the operation that
+logged it; if the file cannot be opened at start the broker runs without it.
+
+Writers:
+
+- Jobs: `Broker._save` compares each saved job with the status, phase, waiting reason and
+  revocation it last logged (seeded at start, so a restart logs only what recovery changes):
+  `job_created`, `job_queued` (with `waiting_reason`), `stage_start`, `stage_end`,
+  `job_terminal`, `job_status` (parked, needs_decision) and `job_revoked`.
+- Claims: the scheduler wraps the claim store's acquire and release calls:
+  `claim_requested`, `claim_granted`, `claim_waited` (each holder's task, session and
+  scopes) and `claim_released`.
+- Board: every note the broker posts or removes through `BoardClient` (`note_posted`,
+  `note_cleared`). Notes posted straight to the board service while the broker is down are
+  not logged.
+- Wait cycles: housekeeping logs `wait_cycle` when a queued task's cycle appears or changes.
+- `maintenance_drain`, `maintenance_resume`, and `broker_restart` at start.
+- Root-run scripts never open the SQLite file (a root-owned journal would lock the broker
+  out). The installer (`lifecycle.py`: `install_requested`, `install_refused` naming every
+  holder, `install_merged`, `install_done`), `docker_retention.py` and `artifact_prune.py`
+  (`timer_heartbeat`) each write one JSON file into `coordination/events-spool/`, which the
+  broker creates; the writer opens each folder without following links and gives the file
+  the folder's owner. The broker records and deletes the files each minute, beside
+  `stall_watch`. Install events start with the install after the one that ships them,
+  because `broker_install` runs the previously installed `lifecycle.py`.
+- The app: `steward_event` (any app caller; kinds `approval_opened`, `approval_decided`,
+  `turn_needs_input`, `provider_error_stop`; detail at most 4 KB). The broker names the
+  caller's session from its trusted identity and attaches its open task; turn and
+  provider-error events from a session that owns no open task are dropped.
+
+Reading: `broker_events` (administrators only; `since`, `kind`, `task_id`, `job_id`,
+`session_id`, `limit` 1-200 default 50, `offset`) returns newest-first `events`,
+`next_offset`, `has_more` and `retention_days`. Both requests work while the broker is
+drained. Not logged yet: keepalive-type units other than the two cleanup timers, and the
+supply-chain scan timer.
 
 
 ### Task-partitioned review storage
@@ -1711,3 +1882,124 @@ asset, ability, broker and service reservations retain their established rules.
 Shared workspace/build files and unknown paths use `module:workspace`; there is
 no global source fence. Cargo ownership does not replace
 explicit runtime/IPC component contracts or deployment lifecycle coordination.
+
+## Build leases and revocation
+
+An admitted job carries a lease and an access fingerprint. The app's lease watcher
+(`renew_jobs`) renews it while the fingerprint is unchanged and revokes it otherwise. For
+`build_work` the fingerprint covers only what decides building: caller, session, agent,
+admission, administrator flag, the build_work permission, the deploy gate, and whether
+Codebase Admin stays active, unsuppressed and loaded. Model choice, other mode settings,
+unrelated policy revisions and other abilities never revoke a build, and a session mode
+change keeps admitted builds.
+
+Every revoke records a `revoke_reason` on the job (`revoked: build permission changed`,
+`revoked: build access refused`, `revoked: session access restricted`, or the default
+`revoked: host job authorization withdrawn`); the job's failure shows it, and an expired
+lease says `host job authorization expired`. A trusted `revoke_reason` is accepted only
+with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
+revokes only its own `workspace_leases` entry, never the session's build jobs.
+
+## Code claims are advisory
+
+Any number of tasks may edit the same source files at once, each in its own draft. Path
+claims and the module claims derived for ordinary code (`path:`, `module:backend:`,
+`module:crate:`, `module:general`, `module:ui:`, `module:web:`, `module:asset:`,
+`module:ability:`, `module:engine-component:`, `module:service:`, `module:broker`; see
+`ADVISORY_PREFIXES`, `advisory` in `ownership.py`) are still recorded and shown on the board and
+in path awareness (`scope_overlap`), but `blockers` uses `blocking_overlap`, so they never make
+an edit or apply wait and cannot form a wait cycle (`wait_cycles` reads the same blockers).
+What stays exclusive: the build slot, the execution tokens (`execution:rust-build`,
+`execution:rust-check`), `module:workspace` and any unrecognised claim token.
+`module:workspace` is held only by the root build and deploy files in `WORKSPACE_FILES`
+(`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
+`compose.yaml`, `deploy.sh`) and binary files (`BINARY_SUFFIXES`) outside the folders with
+their own claims (`source_path` refuses `.git/`, `build-jobs/`, `v2_ref/` and runtime folders
+outright). Every other text path, including new files under
+`tests/`, root Markdown, `.github/`, scripts, non-JSON `config/`, `plugins/` and `services/`,
+holds the advisory `module:asset:<path>` claim, so two sessions adding test files never wait
+on each other. At release
+`release.candidate` merges every file both the draft and live source changed three-way on the
+task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
+overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its
+draft. Live files (`live-files.json`) merge the same way, but their live side is the
+checkout's current bytes (`checkout=`, passed by admission, `_remerge_open_drafts` and
+`_rebase_after_ui`), since the release snapshot keeps stale bytes for files the app saves in
+place; a caller without `checkout` lets the task's bytes win. A merged draft whose base moved is built and tested as the merged candidate by the
+build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
+old base do not stand in for that build.
+
+Queue order (refinement 7): `_start_next` grants these exclusive scopes in one order (hot
+releases first, then oldest first). A queued job that cannot start reserves its scopes
+(`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
+`wait_cycles` is a diagnostic only; nothing breaks cycles.
+
+### Re-merge after each release
+
+After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the
+released source into every open isolated draft that changed a released file, using the same
+`release.candidate` three-way merge. A clean merge rewrites the draft tree and its
+`baseline.tar` to the new source silently (built beside the tree and swapped in by rename;
+inspection snapshots are kept). A same-line conflict leaves the draft untouched and posts one
+board notice to that task naming each path and its base line ranges. A draft whose own release
+is queued or running is not rewritten; it merges again at its own turn. Afterwards every pair
+of open drafts that change the same file each get one overlap notice naming the other task and
+the shared files. Notices go through `_draft_notice`, which skips text the task already
+received; they are information only and never pause a build.
+
+Scoped re-checks: after a clean re-merge, `_carry_checks` keeps the draft's earlier checks
+(`checks_carried`, accepted by `finish --if-checked` through `checked_digests`) for every
+check kind the released paths cannot reach. `remerge_affected` names the crates whose Rust
+checks no longer count (the released and draft crates when one depends on the other), plus
+`ui` when the release changed `web/` or `ui/` files. Only shared build files (`Cargo.toml`,
+`Cargo.lock`, `build.rs`, `Dockerfile`, `.cargo/`) count as the whole workspace; `config/`,
+`abilities/`, plugins, broker files and tests reach no check, and docs never count. So a UI-only
+release keeps the Rust checks (`checks_carried.kinds`) and asks for `check=ui_test`; a crate
+release keeps `ui_test` and sends one notice naming the crates to `check=crate`; both drop
+everything. The broker does not run that check itself:
+checks need a caller's credentials, and a re-merge has none.
+
+## Docs never claim or block
+
+Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except
+`docs/index.md`) and under `abilities/` (`mergeable_doc`) claims no path: it holds only the
+advisory claim `module:advisory:docs` (`ADVISORY_DOCS`), which satisfies the ownership checks
+but never overlaps any scope, itself included, and is ignored in the waiting-queue order. So
+editing a doc or ability skill never waits on, or blocks, another task. At release
+`release.candidate` merges each such file three-way on the task's stored base
+(`merge_lines`, `git merge-file`): edits in different places of one doc both land. A
+same-line conflict raises `SourceConflict`; each conflict row names the overlapping base line
+ranges in `base_lines` (also for other text files), and the task keeps the rest of its draft
+to fix those lines and finish again. `docs/index.md` is never merged: when live changed it,
+live wins and the broker regenerates it (below).
+
+## Release-time docs index
+
+At release the broker regenerates `docs/index.md` from the candidate's documents. The
+candidate starts from the live release plus the task's changes, so docs added by releases
+after the task's base keep their rows. Because the broker writes the index itself, a
+checkout difference in `docs/index.md` alone never pauses a release as `needs_decision`.
+ `docs/index.md` is
+never part of a draft (task writes to it are refused), never listed as drift, and promotion
+always writes the regenerated copy over the checkout's, so a checkout change to it during a
+release never stops promotion or leaves the release `uncertain`.
+
+## Drift judged on content
+
+`release.checkout_drift` lists every checkout file that differs from the deployed release
+(for a held live file, from the task's base). A listed file needs a decision only when the
+release changes it and a line-based three-way merge (`release.merge3`: base, checkout,
+draft) conflicts. A draft that already holds the checkout's text plus its own change, or
+merges cleanly with it, is reported with `merges_cleanly: true` and does not pause; at
+promotion `promote_checkout` writes the merged text instead of stopping.
+
+The report `digest` covers only the files that need a decision and their checkout and draft
+bytes. A `proceed` with the reported digest therefore stays valid while unrelated files or
+the regenerated index change, and the job does not pause again on the same drift.
+
+## Dropping a file from a draft
+
+`file_write` with `delete: true` on a file the draft changed restores the live checkout
+text, dropping the change (the result's `edit_notes` says so). On a file that already
+matches the live text, or that the draft added, it deletes the file as before; to delete a
+changed file, delete it twice.

@@ -249,6 +249,14 @@ pub async fn reconcile(
     broker(host, "v3_build_reconcile", arguments).await
 }
 
+/// Give a parked release five more minutes before it expires (the Builds page's +5 min).
+pub async fn extend_park(host: &dyn AdministrationHost, job_id: &str) -> Result<Value, ApiError> {
+    if !valid_job_id(job_id) {
+        return Err(bad("Invalid build job identifier"));
+    }
+    broker(host, "v3_build_extend_park", json!({"job_id":job_id})).await
+}
+
 /// Suspend or abandon another owner's task; the broker requires the administrator's reason
 /// and refuses while the task has a queued or running job.
 pub async fn task_control(
@@ -271,6 +279,11 @@ pub async fn scheduler(
         .arguments()
         .ok_or_else(|| bad("Invalid scheduler request"))?;
     broker(host, "v3_build_scheduler", arguments).await
+}
+
+/// One build-audit broker call: pending launches, acknowledgements, verdicts and snapshots.
+pub async fn audit(host: &dyn AdministrationHost, arguments: Value) -> Result<Value, ApiError> {
+    broker(host, "v3_build_audit", arguments).await
 }
 
 /// A production-release broker call; the broker's refusal reaches the page as a conflict.

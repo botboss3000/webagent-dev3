@@ -1,9 +1,14 @@
+---
+status: living
+summary: Which model serves each kind of call, backups, pinning, Claude API wire format
+---
+
 # Model assignment
 
 Which model serves each kind of model call, its backups, and when a choice is pinned or
 changed. Limits and compaction for the chosen model are in
 [compaction.md](compaction.md); failure handling in
-[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-10.
+[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-17.
 Paths are relative to the checkout; "sel" is `crates/modules/models/src/selection.rs`.
 
 ## Roster and appointments
@@ -25,7 +30,8 @@ Roles (`ModelRole`) and the capability each needs:
 
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
-| Standard ("Default") | text | Chat calls when no mode or chat pick applies; stand-in for other roles. |
+| Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice, Decision and Dictation. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Message admission, Manager and the critical tool guard. |
 | Compaction | text | Summaries the running model may not write itself. |
 | Admission ("Message admission") | text | Pinned at message admission; status call on bridges that cannot fork. |
 | SessionNaming ("Session naming") | text | Chat titles. |
@@ -35,8 +41,12 @@ Roles (`ModelRole`) and the capability each needs:
 | Voice | voice | Voice conversation lane. |
 | Dictation | transcription | Reserved; no caller resolves it yet, and dictation runs on the local recognizer. |
 
-Exactly one model is the Default; the Model page makes the first model added the Default.
-There is no System, Premium or Vision role any more. When a saved roster loads,
+One model holds each default; the first text model added to an empty roster holds both
+(`default_first_model`). On the Model page a default is never unchecked, only moved by
+marking another model, and a model holding a default cannot be removed while another text
+model could take it. Publish is refused while either default does not name a text model of
+the roster (`ModesDefaultMissing`, `SystemDefaultMissing` in `publish_problems`). The
+retired `system` role below is unrelated to the System default. When a saved roster loads,
 `roles_without_retired` drops `premium` and `vision`, and a saved `system` appointment fills
 Session naming, Message admission and Manager where those have none. Role-level
 `backup_entry_ids` and `limits` are ignored. The run fields `system_selection_plan` and
@@ -44,8 +54,12 @@ Session naming, Message admission and Manager where those have none. Role-level
 
 ## Resolution
 
-- `resolve_role(agent, role)`: the role's own appointment; else the Default, only if the
-  Default model has the role's capability; else the error "<role> model required".
+- `resolve_role(agent, role)`: the role's own appointment; else the first of
+  `ModelRole::defaults` whose model has the role's capability; else the error "<role> model
+  required". System slots (Compaction, Session naming, Message admission, Manager) try the
+  System default, then the Modes default (an agent saved before the System default existed);
+  Image, Voice, Decision and Dictation try the Modes default; the defaults have no stand-in,
+  so a mode with no model of its own and no Modes default refuses to start.
 - `resolve_roster`: the chosen entry, then its aliases in order. The chosen entry must be
   usable or the call fails; an unusable alias is skipped. Usable (`usable`): in the roster,
   has the capability, connection not revoked, and both entry and connection allow this
@@ -57,16 +71,16 @@ Session naming, Message admission and Manager where those have none. Role-level
 ## Each use
 
 **Chat (main calls).** Precedence: the chat's own composer pick (`resolve_custom`, with that
-entry's aliases), then the mode's model (`resolve_mode`), then Default. Pinned when the
+entry's aliases), then the mode's model (`resolve_mode`), then the Modes default. Pinned when the
 message is admitted (`chat/host/api/message_admission.rs`). A session created by the same
-admission (direct message, delegation) starts on Default and moves to its mode's model at
+admission (direct message, delegation) starts on the Modes default and moves to its mode's model at
 its first call. Effort: on the first candidate the chat's effort, on backups the
 candidate's default effort; a level the provider file no longer lists falls back to the
 provider default.
 
 **Compaction.** Pinned at admission in `compaction_selection_plan` with its own cursor
 `compaction_failover_state` (`compaction_plan`, `chat/host/api/chat_controls.rs`); the
-Compaction appointment, else Default. Per running model, its row's `summarizer`:
+Compaction appointment, else the System default, else the Modes default. Per running model, its row's `summarizer`:
 `self_within_cache` (default) lets the running model summarize itself only while its cache
 is warm (it made the chat's last call within its cache timeout: row value, else the
 provider file's) and it can fork (non-bridge, or a bridge whose harness forks);
@@ -77,13 +91,13 @@ not fit under the ceiling. Effort: the candidate's default, else the provider's.
 candidates failing pauses the run (`COMPACTION_FAILED`, resume retries from the first);
 with no usable Compaction model the cache-lost fold is skipped and the running model (the
 chat's model for its next call) writes every needed fold. Publish requires a Compaction or
-Default text model. A whole-session summary (Compact now with a note) is the running
+default text model. A whole-session summary (Compact now with a note) is the running
 model's first, then the Compaction model's, in chunks when one call cannot hold it.
 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
-unusable appointment refuses the message (409); otherwise it inherits Default and is left
-out when that cannot resolve. Uses: the run-status call on bridges that cannot fork (Muse,
-Antigravity, Gemini).
+unusable appointment refuses the message (409); otherwise it inherits the System default
+(else the Modes default) and is left out when that cannot resolve. Uses: the run-status call
+on bridges that cannot fork (Muse, Antigravity, Gemini).
 
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
@@ -92,7 +106,7 @@ or `standard`; a retired `system` value means Session naming. Resolved with `res
 incoming-message review gate; enabling review on the Identity page needs this role to resolve.
 
 **Critical tool guard.** `resolve_guard`: the Decision appointment and its aliases, or with
-none the Default and its aliases. A text-model alias answers as text. Unusable models are
+none the System default (else the Modes default) and its aliases. A text-model alias answers as text. Unusable models are
 skipped; each plan holds one model (no failover inside a plan). Each model gets
 `guard.model_seconds`, all together `guard.total_seconds` (details:
 [tool-policy.md](tool-policy.md)). `decide_with_jev` uses `resolve_role(Decision)`.
@@ -156,4 +170,4 @@ caching of the history, so each step reads the previous one's prefix from cache.
 and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
 replayed into later calls.
 
-Index: docs/index.md — update this doc's row there whenever you change it.
+Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

@@ -261,21 +261,10 @@ impl LiveAccess {
             .meet(self.tier_ability_permission(ability_id))
             .meet(self.level_ability_permission(ability_id))
     }
-    /// Whether the agent is shown the ability: allowed, or blocked only by the owner's
-    /// tier (its tools then fail with the tier reason). Administrator abilities are never
-    /// shown to anyone they do not serve.
+    /// Whether the agent is shown the ability: only when it may run. An ability the owner's
+    /// tier lacks is hidden, its saved settings kept for an upgrade.
     pub fn ability_offered(&self, ability_id: &str) -> bool {
-        if self.ability_permission(ability_id) != Permission::Off {
-            return true;
-        }
-        self.capability_level.ability_enabled(ability_id)
-            && self.ability_role_allowed(ability_id)
-            && self.tier_ability_permission(ability_id) == Permission::Off
-            && !access::administrator_ability(ability_id)
-            && self
-                .base_ability_permission(ability_id)
-                .meet(self.level_ability_permission(ability_id))
-                != Permission::Off
+        self.ability_permission(ability_id) != Permission::Off
     }
     /// The owner's tier, from the ability's `owner_tier`; Administrator abilities also need
     /// an administrator caller. Paused, not removed: the agent keeps its saved design.

@@ -39,6 +39,253 @@ class LineMergeTests(unittest.TestCase):
         with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate)
         release,validate,base,task,live=self.three("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n")
         with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate,merge=False)
+    def test_two_tasks_editing_different_sections_of_one_doc_both_land(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        doc="# T\n\n## One\nx\n\n## Two\ny\n\n## Three\nz\n"
+        base=release.entries(fixtures.context(extra={"v3/docs/m.md":doc}),validate);mode=base["v3/docs/m.md"][0]
+        first=dict(base);first["v3/docs/m.md"]=(mode,doc.replace("x\n","x\nfirst\n").encode())
+        second=dict(base);second["v3/docs/m.md"]=(mode,doc.replace("z\n","z\nsecond\n").encode())
+        arc=lambda x:release.archive(x,validate)
+        live,_=release.candidate(arc(base),arc(first),arc(base),validate)
+        live,_=release.candidate(arc(base),arc(second),live,validate)
+        text=release.entries(live,validate)["v3/docs/m.md"][1].decode()
+        self.assertIn("x\nfirst\n",text);self.assertIn("z\nsecond\n",text)
+    def test_same_line_doc_conflict_names_its_lines(self):
+        release,validate,base,task,live=self.three("a\nb\nc\nd\n","a\nb\nTASK\nd\n","a\nb\nLIVE\nd\n")
+        with self.assertRaises(release.SourceConflict)as caught:release.candidate(base,task,live,validate)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("docs/m.md",["3-3"])])
+    def code(self,base_text,*drafts):
+        """Land each code draft (all from one base) in turn onto the previous result."""
+        release=fixtures.host.release;validate=fixtures.host.context_digest;arc=lambda x:release.archive(x,validate)
+        base=release.entries(fixtures.context(extra={"v3/src/lib.rs":base_text}),validate);mode=base["v3/src/lib.rs"][0];live=arc(base)
+        for text in drafts:
+            task=dict(base);task["v3/src/lib.rs"]=(mode,text.encode());live,_=release.candidate(arc(base),arc(task),live,validate)
+        return release.entries(live,validate)["v3/src/lib.rs"][1].decode()
+    def test_two_code_tasks_editing_different_functions_of_one_file_both_land(self):
+        src="fn one() {\n    1\n}\n\nfn two() {\n    2\n}\n\nfn three() {\n    3\n}\n"
+        text=self.code(src,src.replace("    1\n","    10\n"),src.replace("    3\n","    30\n"))
+        self.assertIn("    10\n",text);self.assertIn("    30\n",text)
+    def test_code_edits_a_few_lines_apart_merge_after_lines_shift(self):
+        src="".join(f"line{i}\n" for i in range(1,21))
+        # Live inserts three lines at the top; the draft's edit at line 10 now sits at line 13.
+        live=src.replace("line1\n","line1\nnew-a\nnew-b\nnew-c\n");draft=src.replace("line10\n","LINE10\n")
+        text=self.code(src,live,draft)
+        self.assertIn("new-c\n",text);self.assertIn("LINE10\n",text);self.assertEqual(text.splitlines().index("LINE10"),12)
+    def test_same_line_code_conflict_reports_base_lines_and_keeps_the_rest(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        src="fn a() {}\n\nfn b() {}\n\nfn c() {}\n"
+        draft=src.replace("b()","task()").replace("c()","kept()")
+        with self.assertRaises(release.SourceConflict)as caught:self.code(src,src.replace("b()","live()"),draft)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("src/lib.rs",["3-3"])])
+        # Only the conflicting line is reported: once the agent takes the live line, the draft's other edit lands.
+        text=self.code(src,src.replace("b()","live()"),draft.replace("task()","live()"))
+        self.assertIn("fn kept() {}\n",text);self.assertIn("fn live() {}\n",text)
+    def test_cargo_lock_merges_as_text_and_overlaps_conflict(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest;arc=lambda x:release.archive(x,validate)
+        lock="".join(f'[[package]]\nname = "c{i}"\nversion = "1.0.{i}"\n\n' for i in range(6))
+        base=release.entries(fixtures.context(),validate);mode=base["v3/Cargo.lock"][0];base["v3/Cargo.lock"]=(mode,lock.encode())
+        task=dict(base);task["v3/Cargo.lock"]=(mode,lock.replace('"1.0.0"','"1.1.0"').encode())
+        live=dict(base);live["v3/Cargo.lock"]=(mode,lock.replace('"1.0.5"','"1.1.5"').encode())
+        merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
+        text=release.entries(merged,validate)["v3/Cargo.lock"][1].decode()
+        self.assertIn('"1.1.0"',text);self.assertIn('"1.1.5"',text)
+        live["v3/Cargo.lock"]=(mode,lock.replace('"1.0.0"','"2.0.0"').encode())
+        with self.assertRaises(release.SourceConflict)as caught:release.candidate(arc(base),arc(task),arc(live),validate)
+        self.assertEqual([r["path"]for r in caught.exception.conflicts],["Cargo.lock"])
+    def test_docs_index_is_never_merged_and_keeps_live(self):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        base=release.entries(fixtures.context(extra={"v3/docs/index.md":"a\n","v3/docs/m.md":"m\n"}),validate);mode=base["v3/docs/index.md"][0]
+        task=dict(base);task["v3/docs/index.md"]=(mode,b"task\n");task["v3/docs/m.md"]=(mode,b"M\n")
+        live=dict(base);live["v3/docs/index.md"]=(mode,b"live\n")
+        arc=lambda x:release.archive(x,validate)
+        merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
+        self.assertEqual(release.entries(merged,validate)["v3/docs/index.md"][1],b"live\n")
+
+class DraftRemergeTests(unittest.TestCase):
+    """After a release lands, open drafts are re-merged onto it and told about conflicts and overlaps."""
+    from test_scheduler_broker import SchedulerBrokerTests as _base
+    tearDown=_base.tearDown
+    call=_base.call
+    begin=_base.begin
+    write=_base.write
+    publish=_base.publish
+    def setUp(self):
+        self._base.setUp(self)
+        # Docs take no blocking claim, so two open drafts can edit the same file.
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/r.md":"a\nb\nc\nd\ne\n"})
+        # The fixture has no board service: record posted notices in memory.
+        posted=self.posted=[]
+        board=self.broker.scheduler.board
+        board.call=lambda note:posted.append(note)
+        board.notes=lambda task,limit,archived=False:{"notes":[n for n in posted if n["to_task"]==task]}
+    def land(self,item,path):
+        job,_=self.publish(item);job["changed_paths"]=["v3/"+path]
+        self.broker._remerge_open_drafts(job,item,self.runner.blob)
+        return job
+    def doc(self,item):
+        return (Path(item["workspace_path"])/"docs/r.md").read_text()
+    def notes(self,item):
+        return [n["text"]for n in self.posted if n["to_task"]==item["task_id"]]
+    def test_clean_remerge_updates_the_open_draft_and_its_base(self):
+        open_draft=self.begin("remerge-open");released=self.begin("remerge-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        self.land(released,"docs/r.md")
+        self.assertEqual(self.doc(open_draft),"A\nb\nc\nd\nE\n")
+        base=self.broker.scheduler_entries((Path(open_draft["workspace_path"]).parent/"baseline.tar").read_bytes())
+        self.assertEqual(base["v3/docs/r.md"][1],b"a\nb\nc\nd\nE\n")
+        self.assertFalse(any("same lines"in t for t in self.notes(open_draft)))
+    def test_same_line_conflict_keeps_the_draft_and_posts_one_notice(self):
+        open_draft=self.begin("conflict-open");released=self.begin("conflict-released")
+        self.write(open_draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        job=self.land(released,"docs/r.md");self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(self.doc(open_draft),"a\nOPEN\nc\nd\ne\n")
+        conflicts=[t for t in self.notes(open_draft)if"same lines"in t]
+        self.assertEqual(len(conflicts),1);self.assertIn("docs/r.md lines 2-2",conflicts[0]);self.assertIn("conflict-released",conflicts[0])
+    def test_two_open_drafts_on_one_file_each_get_an_overlap_notice(self):
+        first=self.begin("overlap-first");second=self.begin("overlap-second");other=self.begin("overlap-release")
+        self.write(first,"docs/r.md","A\nb\nc\nd\ne\n");self.write(second,"docs/r.md","a\nb\nc\nd\nE\n")
+        self.write(other,"docs/other.md","x\n")
+        self.land(other,"docs/other.md")
+        self.assertTrue(any("overlap-second also changes docs/r.md"in t for t in self.notes(first)))
+        self.assertTrue(any("overlap-first also changes docs/r.md"in t for t in self.notes(second)))
+    def digest(self,item):
+        host=fixtures.host
+        return host.context_digest(host.release.snapshot(Path(item["workspace_path"]).parent,host.TASK_CONTEXT,host.context_digest))[0]
+    def stored(self,item):
+        return next(w for w in self.broker.work.values()if w.get("task_id")==item["task_id"])
+    def test_independent_remerge_keeps_earlier_checks_for_finish(self):
+        open_draft=self.begin("carry-open");released=self.begin("carry-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        before=self.digest(open_draft)
+        self.land(released,"docs/r.md")
+        after=self.digest(open_draft);item=self.stored(open_draft)
+        self.assertNotEqual(before,after)
+        self.assertEqual(item["checks_carried"]["from_inputs_sha256"],before)
+        # finish --if-checked accepts a check on the pre-merge inputs, and only for the merged inputs.
+        self.assertEqual(fixtures.host.checked_digests(item,after),{after,before})
+        self.assertEqual(fixtures.host.checked_digests(item,"f"*64),{"f"*64})
+        self.assertFalse(any("no longer count"in t for t in self.notes(open_draft)))
+    def test_dependent_remerge_drops_earlier_checks_and_names_the_crates(self):
+        open_draft=self.begin("recheck-open");released=self.begin("recheck-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(open_draft,"src/open_extra.rs","fn open() {}\n")
+        self.write(released,"docs/r.md","a\nb\nc\nd\nE\n");self.write(released,"src/released_extra.rs","fn released() {}\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md","v3/src/released_extra.rs"]
+        self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        # A crate change drops the Rust checks but keeps ui_test, which no crate path reaches.
+        carried=self.stored(open_draft)["checks_carried"]
+        self.assertEqual(carried["kinds"],["ui_test"])
+        current=carried["inputs_sha256"]
+        self.assertEqual(fixtures.host.checked_digests(self.stored(open_draft),current,"test"),{current})
+        self.assertIn(carried["from_inputs_sha256"],fixtures.host.checked_digests(self.stored(open_draft),current,"ui_test"))
+        notes=[t for t in self.notes(open_draft)if"no longer count"in t]
+        self.assertEqual(len(notes),1);self.assertIn("workspace root",notes[0]);self.assertIn("check=crate",notes[0])
+    def rebase(self,item):
+        from unittest import mock
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.broker.rebase_draft(self.stored(item))
+    def test_rebase_moves_an_untouched_draft_onto_current_source(self):
+        """take_over and reopen rebase a draft even when the release changed none of its files."""
+        draft=self.begin("rebase-open");released=self.begin("rebase-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.land(released,"docs/other.md")
+        self.assertFalse((Path(draft["workspace_path"])/"docs/other.md").exists())
+        result=self.rebase(draft)
+        self.assertEqual(result["status"],"rebased")
+        self.assertEqual((Path(self.stored(draft)["workspace_path"])/"docs/other.md").read_text(),"x\n")
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+        self.assertIn("stale",self.stored(draft)["rebased"]["check_evidence"])
+        self.assertEqual(self.rebase(draft)["status"],"current")
+    def test_rebase_misfit_names_the_file_and_keeps_the_draft(self):
+        draft=self.begin("rebase-misfit");released=self.begin("rebase-misfit-released")
+        self.write(draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        self.publish(released)
+        result=self.rebase(draft)
+        self.assertEqual(result["status"],"conflict");self.assertEqual(result["files"],["docs/r.md"])
+        self.assertIn("docs/r.md",result["message"])
+        self.assertEqual(self.doc(draft),"a\nOPEN\nc\nd\ne\n")
+    def take_over(self,item):
+        from unittest import mock
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.call("build_work",{"action":"take_over","task_id":item["task_id"],"reason":"fixture takeover"})
+    def reopen(self,item):
+        from unittest import mock
+        self.stored(item)["job_id"]="failed-job";value=self.broker.scheduler.store.get(item["key"])
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob),\
+                mock.patch.object(type(self.broker.scheduler),"failed_release",return_value=True):
+            return self.call("build_work",{"action":"reopen","task_id":item["task_id"],"expected_revision":value["revision"],
+                                           "expected_epoch":value["epoch"],"request_id":"reopen-"+item["task_id"]})
+    # One release per test: the fixture publication commits once per test checkout.
+    def clean_rebase(self,act):
+        draft=self.begin("act-open");released=self.begin("act-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.publish(released)
+        result=act(draft)
+        self.assertEqual(result["rebase"]["status"],"rebased")
+        self.assertEqual((Path(self.stored(draft)["workspace_path"])/"docs/other.md").read_text(),"x\n")
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+    def misfit(self,act):
+        draft=self.begin("act-misfit");released=self.begin("act-misfit-released")
+        self.write(draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        self.publish(released)
+        result=act(draft)
+        self.assertEqual(result["rebase"]["status"],"conflict");self.assertEqual(result["rebase"]["files"],["docs/r.md"])
+        self.assertEqual(self.doc(draft),"a\nOPEN\nc\nd\ne\n")
+    def test_take_over_reports_a_clean_rebase(self):
+        self.clean_rebase(self.take_over)
+    def test_reopen_reports_a_clean_rebase(self):
+        self.clean_rebase(self.reopen)
+    def test_take_over_names_a_conflicting_file_and_keeps_the_draft(self):
+        self.misfit(self.take_over)
+    def test_reopen_names_a_conflicting_file_and_keeps_the_draft(self):
+        self.misfit(self.reopen)
+
+class RemergeAffectedTests(unittest.TestCase):
+    """Which crates a re-merge can affect, from the Cargo dependency graph."""
+    def test_independent_crates_keep_checks_and_dependent_ones_are_named(self):
+        ownership=fixtures.host.scheduler_module.ownership
+        with tempfile.TemporaryDirectory()as temp:
+            root=Path(temp)/"v3"
+            files={"Cargo.toml":'[workspace]\nmembers = ["crates/*"]\n',
+                   "crates/a/Cargo.toml":'[package]\nname = "a"\n[dependencies]\nb = { path = "../b" }\n',
+                   "crates/b/Cargo.toml":'[package]\nname = "b"\n',"crates/c/Cargo.toml":'[package]\nname = "c"\n'}
+            for name,text in files.items():
+                (root/name).parent.mkdir(parents=True,exist_ok=True);(root/name).write_text(text)
+            affected=lambda landed,mine:ownership.remerge_affected(ownership.Components(root),landed,mine)
+            self.assertEqual(affected(["v3/crates/c/src/lib.rs","v3/docs/x.md"],["v3/crates/a/src/lib.rs","v3/docs/x.md"]),[])
+            self.assertEqual(affected(["v3/crates/b/src/lib.rs"],["v3/crates/a/src/lib.rs"]),["crates/a","crates/b"])
+            self.assertEqual(affected(["v3/crates/a/src/lib.rs"],["v3/crates/b/src/lib.rs"]),["crates/a","crates/b"])
+            self.assertEqual(affected(["v3/build.rs"],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
+            # Only shared build files still reach every check.
+            for shared in ("v3/Cargo.toml","v3/Cargo.lock","v3/Dockerfile"):
+                self.assertEqual(affected([shared],["v3/crates/c/src/lib.rs"]),[".","crates/c"])
+            # web/ and ui/ changes keep Rust checks and name only the UI checks.
+            self.assertEqual(affected(["v3/web/chat/chat.js"],["v3/crates/a/src/lib.rs"]),["ui"])
+            self.assertEqual(affected(["v3/ui/chat/chat.json"],["v3/src/main.rs"]),["ui"])
+            # config/ and abilities/ are no compile inputs: every check is kept.
+            self.assertEqual(affected(["v3/config/system/x.json"],["v3/crates/a/src/lib.rs"]),[])
+            self.assertEqual(affected(["v3/abilities/x/tool.json"],["v3/crates/a/src/lib.rs","v3/web/x.js"]),[])
+            # A crate change keeps UI checks: no "ui" in the result.
+            self.assertEqual(affected(["v3/crates/b/src/lib.rs"],["v3/web/x.js","v3/crates/a/src/lib.rs"]),["crates/a","crates/b"])
+
+    def test_carried_checks_count_only_for_the_kinds_kept(self):
+        digests=fixtures.host.checked_digests
+        item={"checks_carried":{"inputs_sha256":"new","from_inputs_sha256":"old","kinds":["check","test","crate","fmt","clippy"]}}
+        self.assertIn("old",digests(item,"new","test"))
+        self.assertNotIn("old",digests(item,"new","ui_test"))
+        self.assertIn("old",digests({"checks_carried":{"inputs_sha256":"new","from_inputs_sha256":"old"}},"new","ui_test"))
+
+class QueueOrderTests(unittest.TestCase):
+    """Refinement 7: exclusive scopes are granted in queue order, so a later job never takes one an earlier waiting job needs."""
+    def test_later_job_cannot_take_a_scope_an_earlier_refused_job_wants(self):
+        scopes={"old":{"execution:rust-build","module:workspace"},"new":{"execution:rust-build"},"other":{"execution:rust-check"},"busy":{"module:workspace"}}
+        stub=types.SimpleNamespace(job_scopes=lambda job:scopes[job["job_id"]],
+            execution_eligible=lambda job,active:not any(scopes[job["job_id"]]&scopes[a["job_id"]]for a in active))
+        eligible=lambda job,active,reserved:fixtures.host.scheduler_module.Scheduler.queue_eligible(stub,job,active,reserved)
+        reserved=set();active=[{"job_id":"busy"}]
+        self.assertFalse(eligible({"job_id":"old"},active,reserved))
+        self.assertFalse(eligible({"job_id":"new"},active,reserved))
+        self.assertTrue(eligible({"job_id":"other"},active,reserved))
+        self.assertTrue(eligible({"job_id":"new"},active,set()))
 
 class LiveFileTests(unittest.TestCase):
     def setUp(self):
@@ -101,6 +348,25 @@ class LiveFileTests(unittest.TestCase):
         self.assertEqual(changed,[release.LIVE_MANIFEST,"v3/ui/new.json"])
         broken=self.blob({release.LIVE_MANIFEST:self.manifest("src/main.rs"),"v3/ui/chat.json":"{}","v3/README.md":"a"})
         with self.assertRaisesRegex(ValueError,"live-files.json"):release.candidate(live,broken,live,self.validate)
+    def held(self,base_text,task_text,checkout_text,release_text=None):
+        """A live doc: release snapshot, task base and draft, and the checkout's current bytes."""
+        manifest=self.manifest("docs/r.md")
+        blob=lambda text:self.blob({self.release.LIVE_MANIFEST:manifest,"v3/docs/r.md":text,"v3/README.md":"a"})
+        return blob(base_text),blob(task_text),blob(base_text if release_text is None else release_text),blob(checkout_text)
+    def test_held_file_changed_on_different_lines_keeps_both(self):
+        base,task,live,checkout=self.held("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n","a\nb\nc\nd\nE\n")
+        merged,_=self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual(self.release.entries(merged,self.validate)["v3/docs/r.md"][1],b"A\nb\nc\nd\nE\n")
+    def test_held_file_changed_on_the_same_line_is_a_conflict(self):
+        base,task,live,checkout=self.held("a\nb\nold\nd\n","a\nb\nTASK\nd\n","a\nb\nLIVE\nd\n","a\nb\nLIVE\nd\n")
+        with self.assertRaises(self.release.SourceConflict)as caught:
+            self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual([(r["path"],r["base_lines"])for r in caught.exception.conflicts],[("docs/r.md",["3-3"])])
+    def test_held_file_saved_in_place_before_the_task_began_takes_the_task_bytes(self):
+        # The release snapshot is stale; the checkout equals the task's base, so nothing else changed it.
+        base,task,live,checkout=self.held('{"x":1}','{"x":2}','{"x":1}',release_text="{}")
+        merged,_=self.release.candidate(base,task,live,self.validate,checkout=checkout)
+        self.assertEqual(self.release.entries(merged,self.validate)["v3/docs/r.md"][1],b'{"x":2}')
     def test_live_edits_are_not_checkout_drift(self):
         release=self.release
         live=self.blob({release.LIVE_MANIFEST:self.manifest("ui/chat.json"),"v3/ui/chat.json":"{}","v3/README.md":"a"})
@@ -170,7 +436,7 @@ class LiveFileAccessTests(unittest.TestCase):
         self.release=fixtures.host.release
     def test_loop_mounts_whole_checkout_read_only_and_stays_a_loop(self):
         with tempfile.TemporaryDirectory()as folder:
-            root=Path(folder)/"release";(root/"v3/plugins/abilities").mkdir(parents=True)
+            root=Path(folder)/"release";(root/"v3/abilities").mkdir(parents=True)
             loop={"Mounts":[{"Type":"bind","Source":"/checkout/plugins","Target":"/code/plugins","ReadOnly":True},
                             {"Type":"bind","Source":"/old","Target":"/opt/v3/plugins/abilities","ReadOnly":True}]}
             mounted=self.release.release_mounts(loop,root)["Mounts"]
@@ -1280,6 +1546,28 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         self.assertIn("makes its result stale",result["note"])
         with self.assertRaisesRegex(ValueError,"finish takes task_id and expected_inputs_sha256.*the begin summary is the release note"):
             self.call("build_work",{"action":"finish","task_id":item["task_id"],"expected_inputs_sha256":"0"*64,"summary":"x"})
+    def test_a_queued_check_lost_in_a_restart_is_rebuilt_or_cancelled_with_a_reason(self):
+        item,args=self.request()
+        with patch.object(self.broker,"_start_next"):
+            first=self.broker.jobs[self.call("build_work",args)["job_id"]]
+        self.assertEqual(first["check_timeout"],30)
+        # A restart empties check_runs; the old shutdown also revoked the job without a reason.
+        self.broker.check_runs.clear();first.update(revoked=True,lease_until=time.time()-1)
+        self.assertTrue(self.broker._restore_queued_check(first))
+        call=self.broker.check_runs[first["job_id"]]
+        self.assertIs(call[0],first);self.assertEqual((call[4],call[5],call[6]),(args["expected_inputs_sha256"],"check",30))
+        self.assertFalse(first["revoked"]);self.assertGreater(first["lease_until"],time.time());self.assertEqual(first["status"],"queued")
+        self.broker.check_runs.clear()
+        revoked={**first,"revoke_reason":"revoked: build permission changed"}
+        self.assertFalse(self.broker._restore_queued_check(revoked))
+        self.assertEqual(revoked["status"],"cancelled");self.assertIn("build permission changed",revoked["reason"])
+        (Path(item["workspace_path"])/"README.md").write_text("changed after queueing\n")
+        changed=dict(first)
+        self.assertFalse(self.broker._restore_queued_check(changed))
+        self.assertEqual(changed["status"],"cancelled");self.assertIn("task changed since",changed["reason"]);self.assertIn("finished_at",changed)
+        item["status"]="closed";closed=dict(first)
+        self.assertFalse(self.broker._restore_queued_check(closed))
+        self.assertIn("no longer open",closed["reason"]);self.assertNotIn(first["job_id"],self.broker.check_runs)
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):
@@ -1372,7 +1660,7 @@ class RuntimeReadabilityTests(unittest.TestCase):
         import copy
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.assets=self.root/"assets";self.assets.mkdir();self.identity=str(uuid.uuid4());self.publication=self.assets/"releases"/self.identity
-        (self.publication/"v3/plugins/abilities").mkdir(parents=True);(self.publication/"v3/config").mkdir();(self.assets/"artifacts").mkdir()
+        (self.publication/"v3/abilities").mkdir(parents=True);(self.publication/"v3/config").mkdir();(self.assets/"artifacts").mkdir()
         self.config={**fixtures.host.CONFIG,"state_root":str(self.root/"jobs")}
         self.previous={role:{"Id":role+"-before","Image":"sha256:"+("1"if role=="api"else"2")*64,
             "HostConfig":{"Mounts":[{"Type":"bind","Source":str(self.root/"private-data"),"Target":"/state","ReadOnly":False},
@@ -1596,7 +1884,7 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    data.mkdir();assets.mkdir()
    def published(job):
     target=assets/"releases"/job
-    for path in ("v3/config","v3/plugins/abilities"):(target/path).mkdir(parents=True,exist_ok=True)
+    for path in ("v3/config","v3/abilities"):(target/path).mkdir(parents=True,exist_ok=True)
     return target
    bind=lambda source,target,ro=False:{"Type":"bind","Source":str(source),"Target":target,"ReadOnly":ro}
    first=published(str(uuid.uuid4()))
@@ -1612,6 +1900,8 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    previous={role:{"Image":"sha256:"+"1"*64,"Config":{**image,"Env":["PATH=/usr/bin","SETTING=kept"]},"HostConfig":host}
              for role,host in containers.items()}
    runner=fixtures.host.Runner();runner.command=Mock(return_value=json.dumps([{"Config":image}]))
+   # The launcher layout, whatever the host's external-worker switch says.
+   runner.worker_external_ready=Mock(return_value=False)
    generations=[]
    layout={"checkout_root":str(checkout),"app_state_root":str(data),"workspace_root":str(checkout/"workspaces"),
            "runtime_root":str(checkout/"runtime/build")}
@@ -1646,12 +1936,13 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
    self.assertEqual(loop["/runtime/gate"],(str(checkout/"gate-runtime"),False));self.assertEqual(api["/runtime"][0],str(checkout/"runtime"))
    for mounts in (loop,api):
     self.assertFalse({"/live-checkout","/live-checkout/plugins","/run/v3","/run/v3/gate"}&set(mounts))
-   self.assertEqual(["CAP_KILL"],configs["api"]["HostConfig"]["CapAdd"])
+   # The in-container launcher (not external) keeps its identity-switching capabilities, CAP_KILL included.
+   self.assertEqual(sorted(fixtures.host.LAUNCHER_CAPS),configs["api"]["HostConfig"]["CapAdd"])
    self.assertNotIn("CapAdd",configs["loop"]["HostConfig"])
    # Stream D1: the loop joins the worker's group (webagent-work) to reach the tool socket, once,
    # across generations; the API gets it from its launcher instead.
    self.assertEqual([str(fixtures.host.WORK_GID)],configs["loop"]["HostConfig"]["GroupAdd"])
-   self.assertNotIn("GroupAdd",configs["api"]["HostConfig"])
+   self.assertFalse(configs["api"]["HostConfig"].get("GroupAdd"))
 
 class AutomaticBrokerIdentityTests(unittest.TestCase):
     from test_scheduler_broker import SchedulerBrokerTests as _base
@@ -1729,7 +2020,7 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         self.assertEqual(len(self.broker.work),count)
         first=self.write_new();bid=first["broker_id"]
         item=next(item for item in self.broker.work.values()if item["task_id"]==bid);item["status"]="closed";self.broker._save_work()
-        with self.assertRaisesRegex(ValueError,"closed"):self.call("file_read",{"path":"README.md","broker_id":bid})
+        with self.assertRaisesRegex(ValueError,"no longer open"):self.call("file_read",{"path":"README.md","broker_id":bid})
         with self.assertRaisesRegex(ValueError,"not both"):self.call("file_read",{"path":"README.md","broker_id":bid,"task_id":bid})
         with self.assertRaisesRegex(ValueError,"never a release"):self.call("build_work",{"action":"finish","broker_id":"new","request_id":"automatic-bad-finish"})
 
@@ -2144,7 +2435,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         holder=self.begin("blocker-holder");self.write(holder,"README.md","holder\n")
         waiter=self.begin("blocker-waiter")
         self.broker.scheduler.store.acquire(waiter["key"],self.broker.scheduler.store.get(waiter["key"])["owner"],
-            self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["path:README.md"],"blocker-fixture")
+            self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["module:workspace","path:README.md"],"blocker-fixture")
         rows=self.broker.scheduler.list(self.trusted,self.workspace,task_id="blocker-waiter")["tasks"]
         blocked=rows[0]["blocked_by"]
         self.assertEqual(blocked[0]["task"],"blocker-holder");self.assertIn("take_over",blocked[0]["clear_with"])
@@ -2153,10 +2444,24 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         holder=self.begin("owned-holder");self.write(holder,"README.md","holder\n")
         waiter=self.begin("owned-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
         v=store.get(waiter["key"]);self.assertEqual(v["state"],"owned")
-        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"owned-wait")["acquired"])
+        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"owned-wait")["acquired"])
         rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
         self.assertEqual([b["task"]for b in rows["owned-waiter"]["blocked_by"]],["owned-holder"])
         self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
+    def test_requested_status_says_which_paths_are_granted_and_which_are_blocked(self):
+        """A claim-wait notice can name a partial grant path by path instead of claiming the whole request."""
+        holder=self.begin("status-holder");self.write(holder,"README.md","holder\n")
+        waiter=self.begin("status-waiter");self.write(waiter,"tools/own.txt","mine\n");store=self.broker.scheduler.store
+        value=store.get(waiter["key"])
+        self.assertFalse(store.acquire(waiter["key"],value["owner"],value["revision"],value["epoch"],
+            ["module:workspace","path:README.md"],"status-wait")["acquired"])
+        row=self.broker.scheduler.list(self.trusted,self.workspace,task_id="status-waiter")["tasks"][0]
+        status={item["scope"]:item for item in row["requested_status"]}
+        self.assertTrue(status["path:tools/own.txt"]["granted"])
+        # Path claims are advisory: only the exclusive module:workspace claim is blocked.
+        self.assertEqual(status["path:README.md"]["blocked_by"],[])
+        self.assertFalse(status["module:workspace"]["granted"])
+        self.assertEqual([item["task"] for item in status["module:workspace"]["blocked_by"]],["status-holder"])
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()
@@ -2164,12 +2469,12 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
     def test_closed_and_abandoned_tasks_drop_queued_requests_at_once(self):
         holder=self.begin("queue-holder");self.write(holder,"README.md","holder\n")
         item=self.begin("queued-closed");store=self.broker.scheduler.store
-        v=store.get(item["key"]);self.assertFalse(store.acquire(item["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"queue-wait")["acquired"])
+        v=store.get(item["key"]);self.assertFalse(store.acquire(item["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"queue-wait")["acquired"])
         item.update(status="closed",job_id="cancelled-queue-job")
         self.broker.jobs["cancelled-queue-job"]={"job_id":"cancelled-queue-job","ownership_id":item["key"],"status":"cancelled"}
         self.broker.scheduler.settle();self.assertEqual(store.get(item["key"])["requested"],[])
         abandoned=self.begin("queued-abandoned");v=store.get(abandoned["key"])
-        store.acquire(abandoned["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"queue-wait-2")
+        store.acquire(abandoned["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"queue-wait-2")
         abandoned["status"]="abandoned";self.broker.scheduler.settle()
         self.assertEqual((store.get(abandoned["key"])["state"],store.get(abandoned["key"])["requested"]),("abandoned",[]))
         self.assertTrue(store.get(holder["key"])["scopes"])
@@ -2558,7 +2863,9 @@ class FailureFieldTests(unittest.TestCase):
   self.assertNotIn("failing_tests",view)
   self.assertTrue(view["reason"].startswith("error: "+error+"\nwarning: unused import"))
  def test_fields_stay_bounded(self):
-  self.assertLessEqual(len(self.fields("panicked at 'x'\n"+"A"*600)["failure_line"]),500)
+  self.assertLessEqual(len(self.fields("panicked at 'x'\n"+"A"*600)["failure_line"]),1200)
+  asserts=self.fields("thread 'x' panicked at src/a.rs:1:1:\nassertion `left == right` failed\n  left: 1\n right: 2\nnote: run with RUST_BACKTRACE=1\n")
+  self.assertIn("left: 1",asserts["failure_line"]);self.assertIn("right: 2",asserts["failure_line"])
   fields=self.fields("failures:\n"+"".join("    name-%d\n"%i for i in range(7)))
   self.assertLessEqual(len(fields["failing_tests"]),5)
 
@@ -2785,7 +3092,7 @@ class ObservationAuthorizationTests(MaintenanceTests):
   self.assertTrue(result['log_read']['gap']);self.assertTrue(result['stale'])
   args['log_cursor']=4
   self.assertEqual(self.call('v3_worker_job',args)['execution_observation']['log_read']['events'],[])
-  with self.assertRaises(ValueError):self.call('v3_worker_job',args,{**self.trusted,'user_id':'other'})
+  with self.assertRaises(ValueError):self.call('v3_worker_job',args,{**self.trusted,'user_id':'other','local_caller':False,'administrator':False})
   for invalid in (-1,True,'4',2**63):
    with self.assertRaises(ValueError):self.call('v3_worker_job',{**args,'log_cursor':invalid})
   self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
@@ -2811,7 +3118,16 @@ class ObservationAuthorizationTests(MaintenanceTests):
   job=self.install_job();job.update(status="running",phase="admitted",execution_observation={});self.broker._save(job)
   old=self.install_job();old.update(status="interrupted",phase="admitted",execution_observation={},
                                     reason="broker restarted; no automatic replay");self.broker._save(old)
+  # A queued job that never started survives the restart (a broker install's drain); one asked to cancel does not.
+  waiting=self.install_job();waiting.update(status="queued",phase="queued",operation="build",execution_observation={});self.broker._save(waiting)
+  # A queued check whose task is gone cannot be rebuilt, so the restart ends it with a reason.
+  orphan=self.install_job();orphan.update(status="queued",phase="queued_check",check_task="check",execution_observation={});self.broker._save(orphan)
+  dropped=self.install_job();dropped.update(status="queued",phase="queued",execution_observation={},cancel_request=True);self.broker._save(dropped)
   self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
+  self.assertNotIn(self.broker.jobs[waiting['job_id']]['status'],('cancelled','interrupted','uncertain'))
+  self.assertEqual(self.broker.jobs[dropped['job_id']]['status'],'cancelled')
+  self.assertEqual(self.broker.jobs[orphan['job_id']]['status'],'cancelled')
+  self.assertIn('no longer open',self.broker.jobs[orphan['job_id']]['reason'])
   result=self.broker.jobs[job['job_id']]
   self.assertEqual(result['status'],'cancelled')
   self.assertIn('before the job started',result['reason'])
@@ -2841,6 +3157,15 @@ class ObservationAuthorizationTests(MaintenanceTests):
   self.assertFalse(live({**job,'operator_not_installed_at':1.0}))
   self.assertFalse(live({**job,'status':'completed'}))
   self.assertFalse(live({'status':'failed'}))
+
+ def test_failed_job_that_never_installed_has_no_live_effect(self):
+  live=fixtures.host.scheduler_module.live_effect
+  held={'status':'failed','effects_started':True,
+        'phase_history':[{'phase':'frontend_tests'},{'phase':'waiting_publication'},{'phase':'finished'}]}
+  self.assertFalse(live(held))
+  self.assertTrue(live({**held,'phase_history':held['phase_history']+[{'phase':'installing_prepared_assets'}]}))
+  self.assertTrue(live({**held,'phase_history':[{'phase':'stopping_loop'}]}))
+  self.assertTrue(live({**held,'status':'uncertain'}))
 
  def test_wait_state_and_expired_authority(self):
   job=self.install_job();job['status']='running';job['resource_waiting']={'state':'waiting','since':time.time(),'phase':'test'}

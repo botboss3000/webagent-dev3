@@ -5,8 +5,9 @@ use super::{
 };
 use anyhow::Context;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 19] = [
+const IDS: [&str; 20] = [
     "app_settings",
+    "build_audit",
     "app_ui",
     "chat",
     "prompts",
@@ -42,6 +43,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "model_backup" => webagent_models::backup_policy::LIVE,
         "billing" => crate::access::billing::LIVE,
         "mail" => webagent_notifications::mail::settings::LIVE,
+        "build_audit" => "config/system/build-audit.json",
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
         #[cfg(feature = "administrator")]
@@ -139,6 +141,7 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         "mail" => {
             webagent_notifications::mail::Settings::parse(&serde_json::to_vec(value)?)?;
         }
+        "build_audit" => webagent_configuration::build_audit::validate(value)?,
         #[cfg(feature = "local-worker")]
         "command_limits" => {
             webagent_worker::limits::CommandLimits::parse(&serde_json::to_vec(value)?)?;

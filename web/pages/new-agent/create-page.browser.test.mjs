@@ -52,11 +52,22 @@ try{
   const ids=(await page.evaluate(()=>calls)).map(call=>call.body.client_request_id);
   assert.equal(new Set(ids).size,3,'a new agent and a changed draft each get a new request ID');
   assert.equal((await page.evaluate(()=>calls)).at(-1).body.description,'Drafts posts');
+  // Chat style: the two built-in choices write nothing; a template PATCHes its overlay onto the new agent.
+  const style=page.getByLabel(/^Chat style/);
+  await page.locator('option[value="basil-ember"]').waitFor({state:'attached'});
+  assert.equal(await style.inputValue(),'none');
+  assert.ok(!(await page.evaluate(()=>calls)).some(call=>call.method==='PATCH'),'no template writes no chat style');
+  await page.getByLabel(/^Name/).fill('Kitchen');await style.selectOption('basil-ember');await press();
+  await page.getByText('Created Kitchen.').waitFor();
+  const patch=(await page.evaluate(()=>calls)).at(-1);
+  assert.equal(patch.path,'/agents/agent-x/chat-config/web');assert.equal(patch.method,'PATCH');assert.equal(patch.body.expected_revision,0);
+  assert.equal(patch.body.patch.appearance.common.appearance.theme.font.family,'dm-sans');
+  assert.equal(await style.inputValue(),'none','the style resets after creation');
   assert.equal(await submit.evaluate(el=>getComputedStyle(el).webkitTapHighlightColor),'rgba(0, 0, 0, 0)');
   if(touch)assert.ok((await page.evaluate(()=>pulses)).length>0,'touch submit vibrates');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow');
   assert.deepEqual(errors,[]);
   await context.close();
  }
- console.log('PASS create agent: required name, trimmed body, idempotent retry, new ID per draft, reset after create, tap highlight, touch vibration, no overflow');
+ console.log('PASS create agent: required name, chat style template, trimmed body, idempotent retry, new ID per draft, reset after create, tap highlight, touch vibration, no overflow');
 }finally{await browser?.close();server.close();}

@@ -2,7 +2,9 @@
 import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {queueHoldBanner} from './queue-hold.js';
+import {parkedPanel} from './parked.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
+import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
 // Operator tasks carry their provenance at the end of the summary:
 // "[origin=claude-code; session=<session name>; session_id=<id>]". Only the session name is shown.
@@ -320,7 +322,161 @@ export function mountBuilds(panel, onStatus = () => {}) {
   more.className = 'bq-more';
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers);
   const hold = queueHoldBanner(() => { void load(); });
-  panel.append(toolbar, hold.root, resources, loopStrip, status, synchronization, list, scheduler.root, more);
+  const parked = parkedPanel(() => { void load(); });
+  // Auditors: the four auditor assignments live in config/system/build-audit.json.
+  const auditorRoles = [
+    ['prebuild', 'Pre-build auditor', 'Audits the request and intent before the build runs.', 'prebuild_audit'],
+    ['postbuild', 'Post-build auditor', 'Audits the evidence and result after the build deploys.', 'postbuild_audit'],
+    ['second', 'Second auditor (high tier)', 'Reviews high-tier builds after the post-build auditor.', 'postbuild_audit'],
+    ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit']
+  ];
+  const auditors = document.createElement('section');
+  auditors.className = 'build-auditors';
+  auditors.setAttribute('aria-label', 'Build auditors');
+  const auditorsTitle = document.createElement('h3');
+  auditorsTitle.className = 'build-auditors-title';
+  auditorsTitle.textContent = 'Auditors';
+  const auditorsStatus = document.createElement('p');
+  auditorsStatus.className = 'build-auditors-status';
+  auditorsStatus.setAttribute('role', 'status');
+  auditorsStatus.hidden = true;
+  const auditorForm = createConfigForm(auditors, { saveLabel: 'Save auditors', showDirty: false, onSave: saveAuditors });
+  auditors.append(auditorsTitle, auditorsStatus);
+  const auditorsList = createConfigList(auditors, {label: 'Build auditors'});
+  const auditorRows = new Map();
+  const auditorWarnings = new Map();
+  const auditorAbilities = new Map();
+  const auditorModels = new Map();
+  let auditorDigest = '';
+  let auditorConfig = {prebuild: '', postbuild: '', second: '', docs: ''};
+  let auditorRoster = [];
+  let auditorBuilt = false;
+  let auditorRefresh = 0;
+  // The model family is the first word of the model id after any vendor prefix.
+  function modelFamily(model) {
+    const short = String(model || '').split('/').pop().split(':')[0];
+    return short.split(/[._-]/)[0].toLowerCase();
+  }
+  async function saveAuditors(values) {
+    auditorsStatus.hidden = true;
+    const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
+    if (!identity.ok) throw Error('Sign in required');
+    const me = await identity.json();
+    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || ''};
+    if (typeof auditorConfig._instructions === 'string') config._instructions = auditorConfig._instructions;
+    const response = await fetch('/api/v3/admin/configuration/build_audit', {
+      method: 'PUT', credentials: 'same-origin', cache: 'no-store',
+      headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
+      body: JSON.stringify({expected_digest: auditorDigest, config})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Error(data.error || data.message || 'Not saved (' + response.status + ')');
+    auditorDigest = data.digest || auditorDigest;
+    auditorConfig = config;
+    void refreshAuditorWarnings();
+  }
+  async function loadAuditors() {
+    try {
+      const [settingResponse, rosterResponse] = await Promise.all([
+        fetch('/api/v3/admin/configuration/build_audit', {credentials: 'same-origin', cache: 'no-store'}),
+        fetch('/api/v3/models/agents', {credentials: 'same-origin', cache: 'no-store'})
+      ]);
+      if (!settingResponse.ok) throw Error('Auditor settings unavailable (' + settingResponse.status + ')');
+      const setting = await settingResponse.json();
+      if (stopped) return;
+      auditorConfig = setting.config && typeof setting.config === 'object' ? setting.config : {};
+      auditorDigest = setting.digest || '';
+      if (!rosterResponse.ok) throw Error('Agent list unavailable (' + rosterResponse.status + ')');
+      const roster = await rosterResponse.json();
+      if (!Array.isArray(roster.agents)) throw Error('Agent list response is invalid');
+      if (stopped) return;
+      auditorRoster = roster.agents;
+      buildAuditorRows();
+      void refreshAuditorWarnings();
+    } catch (error) {
+      if (!stopped) { auditorsStatus.hidden = false; auditorsStatus.textContent = error.message; }
+    }
+  }
+  function buildAuditorRows() {
+    if (auditorBuilt) return;
+    auditorBuilt = true;
+    const options = [['', 'None'], ...auditorRoster.map(agent => [agent.id, agent.name || agent.id])];
+    for (const [role, title, hint] of auditorRoles) {
+      const row = createSelectRow(auditorsList, {title, hint, options, value: '', key: role, form: auditorForm});
+      const warning = document.createElement('p');
+      warning.className = 'build-auditor-warning';
+      warning.setAttribute('role', 'status');
+      warning.hidden = true;
+      row.row.append(warning);
+      auditorWarnings.set(role, warning);
+      auditorRows.set(role, row);
+      const current = typeof auditorConfig[role] === 'string' ? auditorConfig[role] : '';
+      row.setValue(current);
+      auditorForm.set(role, current, true);
+      row.control.addEventListener('change', () => { void refreshAuditorWarnings(); });
+    }
+    auditorForm.attach();
+  }
+  function loadAuditorAbilities(id) {
+    if (!id) return Promise.resolve(null);
+    if (!auditorAbilities.has(id)) {
+      auditorAbilities.set(id, fetch('/api/v3/agents/' + encodeURIComponent(id) + '/abilities', {credentials: 'same-origin', cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null).catch(() => null));
+    }
+    return auditorAbilities.get(id);
+  }
+  function loadAuditorModel(id) {
+    if (!id) return Promise.resolve(null);
+    if (!auditorModels.has(id)) {
+      // The roster's model for the default (auto) chat mode, else its Default, as {model}.
+      auditorModels.set(id, fetch('/api/v3/models/agents/' + encodeURIComponent(id) + '/model-draft', {credentials: 'same-origin', cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null)
+        .then(data => {
+          const roster = data?.draft?.roster || {};
+          const entry = roster.mode_models?.auto || roster.roles?.standard?.entry_id;
+          const name = entry && data?.models?.[entry]?.name;
+          return typeof name === 'string' && name ? {model: name} : null;
+        }).catch(() => null));
+    }
+    return auditorModels.get(id);
+  }
+  function setAuditorWarning(role, lines) {
+    const warning = auditorWarnings.get(role);
+    if (!warning) return;
+    warning.textContent = lines.join(' ');
+    warning.hidden = !lines.length;
+  }
+  async function refreshAuditorWarnings() {
+    if (stopped || !auditorBuilt) return;
+    const ticket = ++auditorRefresh;
+    const selected = Object.fromEntries(auditorRoles.map(([role]) => [role, auditorRows.get(role)?.getValue() || '']));
+    const [prebuild, postbuild, second, docs, postModel, secondModel] = await Promise.all([
+      loadAuditorAbilities(selected.prebuild), loadAuditorAbilities(selected.postbuild),
+      loadAuditorAbilities(selected.second), loadAuditorAbilities(selected.docs),
+      loadAuditorModel(selected.postbuild), loadAuditorModel(selected.second)
+    ]);
+    if (stopped || ticket !== auditorRefresh) return;
+    const lacks = (data, ability) => {
+      if (!data) return false;
+      const entry = (Array.isArray(data.abilities) ? data.abilities : []).find(item => item && item.id === ability);
+      return !entry || entry.available !== true;
+    };
+    setAuditorWarning('prebuild', selected.prebuild && lacks(prebuild, 'prebuild_audit')
+      ? ['This agent lacks the pre-build audit ability (prebuild_audit).'] : []);
+    setAuditorWarning('postbuild', selected.postbuild && lacks(postbuild, 'postbuild_audit')
+      ? ['This agent lacks the post-build audit ability (postbuild_audit).'] : []);
+    setAuditorWarning('docs', selected.docs && lacks(docs, 'docs_audit')
+      ? ['This agent lacks the docs audit ability (docs_audit).'] : []);
+    const lines = [];
+    if (selected.second && lacks(second, 'postbuild_audit')) lines.push('This agent lacks the post-build audit ability (postbuild_audit).');
+    const postFamily = modelFamily(postModel?.model);
+    const secondFamily = modelFamily(secondModel?.model);
+    if (selected.postbuild && selected.second && postFamily && secondFamily && postFamily === secondFamily) {
+      lines.push('Same model family as the post-build auditor (' + postFamily + '); the second auditor should use a different family where possible.');
+    }
+    setAuditorWarning('second', lines);
+  }
+  panel.append(toolbar, hold.root, parked.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
 
   // Draws the scheduler mode, free memory, reserve, pressure and disk use as small tiles at the top.
   function renderResources() {
@@ -847,6 +1003,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   function render() {
     scheduler.update(snapshot);
     hold.update(snapshot);
+    parked.update(snapshot);
     renderResources();
     // Keep the disclosure node intact so polling never resets its open state.
     leftoverList.replaceChildren();
@@ -1088,6 +1245,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   update.addEventListener('click', () => { void load(); });
   void load();
+  void loadAuditors();
   const timer = setInterval(load, 5000);
   const ticker = setInterval(() => { for (const draw of tickers) draw(); }, 1000);
   const onResize = () => stripSync();
