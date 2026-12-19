@@ -36,7 +36,7 @@
       "expected_inputs_sha256": {
         "type": "string",
         "pattern": "^[a-f0-9]{64}$",
-        "description": "Task digest from the latest task read/list/review; required when writing an existing task."
+        "description": "Task digest (workspace_inputs_sha256) from the latest task read/list/review or write. Needed only to replace or delete an existing draft file; a new path, mode create and mode append may omit it. A stale digest is refused."
       },
       "request_id": {
         "type": "string",

@@ -71,7 +71,7 @@
       "expected_inputs_sha256": {
         "type": "string",
         "pattern": "^[a-f0-9]{64}$",
-        "description": "Task digest from the latest task read/list/review; required when writing an existing task."
+        "description": "Task digest (workspace_inputs_sha256) from the latest task read/list/review or write. Needed only for an edit by start_line/end_line without expected_sha256; old_text edits are anchored and may omit it. A stale digest is refused."
       },
       "request_id": {
         "type": "string",

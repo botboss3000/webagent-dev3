@@ -408,7 +408,7 @@
       "criterion": "criterion is one criterion id the release result's next_step lists (for example s1.2 or task-1); evidence action only; use it only when a release result's next_step asks for it.",
       "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
       "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
-      "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned. Never invent one.",
+      "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned in this chat. Never invent one. Another chat's task is not yours to select: read it with status task_id, or take_over it.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
       "label": "label is a lowercase hyphenated slug naming the outcome, 8 to 60 characters of letters, digits and hyphens, no leading or trailing hyphen (for example abilities-chart-refresh). It must be unique; pick another if it is taken.",
       "summary": "summary is one plain sentence (up to 200 characters) describing the outcome. Leave out chat and session IDs; the runtime attaches them.",
