@@ -245,3 +245,21 @@ class BootPinTests(unittest.TestCase):
         plan=lifecycle.boot_pin(value,units);(new/"boot_host.py").unlink()
         with self.assertRaises(FileNotFoundError):lifecycle.repoint_boot(plan,root/"pin.previous",lambda argv,check:None)
         self.assertEqual(path.read_text(),before);self.assertFalse((root/"pin.previous").exists())
+
+
+class InstallQueueTests(unittest.TestCase):
+    """#312: ready broker installs go first come, first served; a front that idles past its turn drops back."""
+    def test_line_order_turn_expiry_and_departure(self):
+        import tempfile
+        tasks = {t: ("task-" + t, "open") for t in ("a", "b", "c")}
+        with tempfile.TemporaryDirectory() as root:
+            turn = lambda tree, now, blocked=False: lifecycle.install_turn(root, tree, tasks, now, 900, blocked)
+            self.assertIsNone(turn("a", 0, blocked=True))  # refused by a holder: joins, is front
+            self.assertEqual(turn("b", 10, blocked=True)["task_id"], "task-a")
+            self.assertEqual(turn("c", 20)["position"], 3)  # free broker, but others wait first
+            self.assertIsNone(turn("a", 30))  # the front installs and leaves the line
+            self.assertEqual(turn("c", 40)["task_id"], "task-b")
+            ahead = turn("c", 40 + 901)  # b idled past its turn: drops behind c
+            self.assertIsNone(ahead)
+            tasks["b"] = ("task-b", "abandoned")
+            self.assertIsNone(turn("a", 2000))  # only open or releasing tasks stay in line

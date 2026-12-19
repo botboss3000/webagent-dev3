@@ -140,6 +140,37 @@ def install_conflict(tree,installed,checkout,install_root,state_root):
  report={}
  stale=stale_tree(tree,installed,lambda name:committed_blobs(checkout,name),read_lineage(install_root),task_states(state_root),report)
  return {"stale":[report["holders"][n] for n in stale],"replaced":report.get("replaced",[])}
+INSTALL_QUEUE="coordination/install-queue.json"
+def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False):
+ """The broker install queue (#312): ready installs go first come, first served.
+
+ A task joins when its install is refused (blocked) or when another task waits ahead of it. Only the front task
+ may install; a front that has not installed within front_seconds (park_after_minutes) of reaching the front
+ drops to the back. Entries of tasks no longer open or releasing leave the line. Returns the queue entry ahead
+ of this tree (with its position and line length) when this install must wait, else None; a None reply with
+ blocked=False also takes this tree out of the line, since it is about to install."""
+ path=Path(state_root)/INSTALL_QUEUE
+ try:line=json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):line=[]
+ line=[e for e in line if isinstance(e,dict) and (tasks or {}).get(e.get("tree"),(None,None))[1] in ("open","releasing")]
+ if blocked or (line and all(e.get("tree")!=tree for e in line)):
+  if all(e.get("tree")!=tree for e in line):line.append({"tree":tree,"task_id":(tasks or {}).get(tree,(None,))[0],"queued_at":now})
+ for _ in range(len(line)):
+  front=line[0];front.setdefault("front_since",now)
+  if front.get("tree")==tree or now-float(front["front_since"])<front_seconds:break
+  front.pop("front_since",None);line.append(line.pop(0))
+ ahead=None
+ if line and line[0].get("tree")!=tree:
+  ahead={**line[0],"position":next((i+1 for i,e in enumerate(line) if e.get("tree")==tree),len(line)),"length":len(line),
+         "turn_in":max(0,int(front_seconds-(now-float(line[0]["front_since"]))))}
+ elif not blocked:
+  line=[e for e in line if e.get("tree")!=tree]
+  if line:line[0]["front_since"]=now
+ path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(line));os.replace(tmp,path)
+ return ahead
+def queue_refusal(ahead):
+ return ("Install queue: task %s is ahead (you are %d of %d). Its turn ends when it installs or in %d s; "
+         "you get a board note when its release ends. Request the install again then."%(ahead.get("task_id"),ahead["position"],ahead["length"],ahead["turn_in"]))
 def describe_holder(h):
  """One short holder entry (file, installing task, status) so a truncated refusal still names every holder."""
  return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+")" if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
@@ -295,13 +326,21 @@ def install(args):
   if installed.is_dir():
    # No override reaches past another open task's uncommitted install; the broker notes that task's board.
    holder=foreign_install(tree_dir,read_lineage(value["install_root"]),task_states(value["state_root"]),task_sessions(value["state_root"]),running=installed.name)
+   front_seconds=60*int(((cfg.load(args.config).get("scheduler")or{}).get("park_after_minutes"))or 15)
+   states=task_states(value["state_root"])
    if holder:
+    install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"installed broker belongs to another open task","holder_task":holder["task_id"],"holder_session":holder["session"]})
     raise RuntimeError(foreign_refusal(holder))
    conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
    if conflict["stale"] and not args.allow_stale_tree:
+    install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"tree would revert another task's uncommitted install","holders":conflict["stale"]})
     raise RuntimeError(stale_refusal(installed.name,conflict["stale"]))
+   ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds)
+   if ahead:
+    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"install queue","holder_task":ahead.get("task_id")})
+    raise RuntimeError(queue_refusal(ahead))
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
