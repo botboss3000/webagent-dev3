@@ -3592,26 +3592,40 @@ class CheckoutGitTests(unittest.TestCase):
             self.assertEqual(self.call(broker,{"git":{"action":"git_status"}})["status"],"success")
         lock.release()
     def test_owner_action_removes_group_write_setgid_and_needs_the_operator(self):
-        import pwd,os,threading,stat as st
-        with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder);git=root/".git";(git/"hooks").mkdir(parents=True);(git/"objects"/"ab").mkdir(parents=True)
-            import subprocess;subprocess.run(["git","init","-q",str(root)],check=True)
-            os.chmod(git/"hooks",0o2775);os.chmod(git/"config",0o664)
-            (git/"objects"/"ab"/"cd").write_text("x");os.chmod(git/"objects"/"ab"/"cd",0o400);os.chmod(git/"objects"/"ab",0o700)
-            broker=types.SimpleNamespace(runner=types.SimpleNamespace(git_lock=threading.Lock()))
-            with patch.object(fixtures.host,"SOURCE",root),patch.dict(fixtures.host.CONFIG,{"source_owner":pwd.getpwuid(os.getuid()).pw_name}):
-                with self.assertRaises(PermissionError):fixtures.host.Broker.checkout_git_owner(broker,{"action":"checkout_git_owner"},{"user_id":"admin","administrator":True})
-                value=fixtures.host.Broker.checkout_git_owner(broker,{"action":"checkout_git_owner"},{"user_id":"t480","local_caller":True})
-            self.assertEqual(value["status"],"done")
-            for path in (git/"hooks",git/"config"):
-                mode=path.stat().st_mode
-                self.assertFalse(mode&(st.S_IWGRP|st.S_IWOTH|st.S_ISGID),path)
-                self.assertTrue(mode&st.S_IROTH,path)
-            # Stream D3 fix: files the operator's Git writes later stay readable, old ones too.
-            self.assertTrue((git/"objects"/"ab"/"cd").stat().st_mode&st.S_IROTH)
-            self.assertTrue((git/"objects"/"ab").stat().st_mode&st.S_IXOTH)
-            shared=subprocess.run(["git","-C",str(root),"config","core.sharedRepository"],capture_output=True,text=True).stdout.strip()
-            self.assertEqual(shared,"0644")
+        import pwd,os,threading,subprocess,stat as st
+        real=subprocess.run
+        # Only the setfacl program is replaced: missing (as in the test container) or succeeding (as on the host).
+        def setfacl(missing):
+            def run(argv,*a,**k):
+                if argv[0]!="setfacl":return real(argv,*a,**k)
+                if missing:raise FileNotFoundError(2,"No such file or directory","setfacl")
+                return subprocess.CompletedProcess(argv,0,b"",b"")
+            return run
+        for missing in (True,False):
+            with self.subTest(setfacl_missing=missing),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);git=root/".git";(git/"hooks").mkdir(parents=True);(git/"objects"/"ab").mkdir(parents=True)
+                subprocess.run(["git","init","-q",str(root)],check=True)
+                os.chmod(git/"hooks",0o2775);os.chmod(git/"config",0o664)
+                (git/"objects"/"ab"/"cd").write_text("x");os.chmod(git/"objects"/"ab"/"cd",0o400);os.chmod(git/"objects"/"ab",0o700)
+                broker=types.SimpleNamespace(runner=types.SimpleNamespace(git_lock=threading.Lock()))
+                owner=lambda:fixtures.host.Broker.checkout_git_owner(broker,{"action":"checkout_git_owner"},{"user_id":"t480","local_caller":True})
+                with patch.object(fixtures.host,"SOURCE",root),patch.dict(fixtures.host.CONFIG,{"source_owner":pwd.getpwuid(os.getuid()).pw_name}),\
+                        patch.object(fixtures.host.subprocess,"run",side_effect=setfacl(missing)):
+                    with self.assertRaises(PermissionError):fixtures.host.Broker.checkout_git_owner(broker,{"action":"checkout_git_owner"},{"user_id":"admin","administrator":True})
+                    if missing:
+                        # A failed access-list removal is a failed action, never "done".
+                        with self.assertRaisesRegex(RuntimeError,"access lists failed"):owner()
+                    else:
+                        value=owner();self.assertEqual((value["status"],value["acl_removed"]),("done",True))
+                for path in (git/"hooks",git/"config"):
+                    mode=path.stat().st_mode
+                    self.assertFalse(mode&(st.S_IWGRP|st.S_IWOTH|st.S_ISGID),path)
+                    self.assertTrue(mode&st.S_IROTH,path)
+                # Stream D3 fix: files the operator's Git writes later stay readable, old ones too.
+                self.assertTrue((git/"objects"/"ab"/"cd").stat().st_mode&st.S_IROTH)
+                self.assertTrue((git/"objects"/"ab").stat().st_mode&st.S_IXOTH)
+                shared=subprocess.run(["git","-C",str(root),"config","core.sharedRepository"],capture_output=True,text=True).stdout.strip()
+                self.assertEqual(shared,"0644")
 
 
 

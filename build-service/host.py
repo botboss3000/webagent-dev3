@@ -5319,7 +5319,12 @@ class Broker:
                 if mode != stat.S_IMODE(info.st_mode):
                     os.chmod(path, mode)
                     changed["chmod"] += 1
-            acl = subprocess.run(["setfacl", "-R", "-b", str(git_dir)], capture_output=True, timeout=120)
+            try:
+                acl_removed = subprocess.run(["setfacl", "-R", "-b", str(git_dir)], capture_output=True,
+                                             timeout=120).returncode == 0
+            except FileNotFoundError:
+                # Without setfacl the access lists stay in place: report the removal as failed.
+                acl_removed = False
             # Without the shared access lists the operator's Git writes private files (its umask);
             # reading stays open to every account (the worker's repository watch and agents' Git
             # history reads), so Git creates them readable and existing ones become readable.
@@ -5334,7 +5339,12 @@ class Broker:
                 if stat.S_IMODE(info.st_mode) & wanted != wanted:
                     os.chmod(path, stat.S_IMODE(info.st_mode) | wanted | (stat.S_IRGRP | (stat.S_IXGRP if stat.S_ISDIR(info.st_mode) else 0)))
                     changed["readable"] += 1
-        changed["acl_removed"] = acl.returncode == 0
+        if not acl_removed:
+            # Removing the access lists is a security step: never report the action done without it.
+            raise RuntimeError("checkout_git_owner: removing .git access lists failed (setfacl -R -b missing or "
+                               "failed); other accounts may keep write access. Install setfacl (acl package) "
+                               "and run checkout_git_owner again.")
+        changed["acl_removed"] = True
         return {"status": "done", **changed}
 
     def authorship_adopt(self, args, trusted):
