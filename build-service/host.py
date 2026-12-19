@@ -630,12 +630,42 @@ def session_name(trusted):
     return name or None
 
 def task_session(item):
-    """A task's owning session name: the runtime-attached chat title, else session= in its summary."""
+    """A task's owning session name: the latest chat title, else session= in its summary, else its session ID."""
     item=item or {}
-    name=(item.get("provenance")or{}).get("session_name")
+    provenance=item.get("provenance")or{}
+    name=provenance.get("session_name")
     if name:return name
     found=re.search(r"session=([^;\]]{1,80})",(item.get("summary")or"")[:200])
-    return found.group(1).strip()if found else None
+    if found:return found.group(1).strip()
+    session_id=provenance.get("session_id")
+    return "session "+str(session_id)[:8] if session_id else None
+
+def refresh_session_names(work, session_id, name):
+    """Copy a chat's current title onto every task it owns; a chat titled after begin stops showing as unknown."""
+    if not session_id or not name:return 0
+    changed=0
+    for item in work.values():
+        provenance=item.get("provenance")
+        if isinstance(provenance,dict) and provenance.get("session_id")==session_id and provenance.get("session_name")!=name:
+            provenance["session_name"]=name;changed+=1
+    return changed
+
+# Owner history entries kept per task: the first owner plus the newest changes.
+OWNER_HISTORY_LIMIT = 20
+
+def record_owner(item, event, trusted, workspace, reason=None, at=None):
+    """Append who owned a task from when and why (begin, takeover, abandon, release) to its owner history."""
+    history=item.setdefault("owner_history",[])
+    history.append({"event":event,"at":time.time() if at is None else at,"user_id":(trusted or {}).get("user_id"),
+                    "session_id":workspace,"session_name":session_name(trusted or {}),"reason":reason})
+    if len(history)>OWNER_HISTORY_LIMIT:
+        del history[1:len(history)-OWNER_HISTORY_LIMIT+1]
+    return history
+
+def release_commit(job):
+    """The commit a completed release's closeout recorded, if any."""
+    job=job or {}
+    return (job.get("rebuild_closeout") or {}).get("commit") or job.get("commit") or None
 
 # Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
 REVIEW_FILE_LINES = 80
@@ -6533,7 +6563,11 @@ class Broker:
             view["reason"] = reason
         # A failed release's end names the exact reopen call, so its notice needs no status read first.
         task = next((i for i in getattr(self, "work", {}).values() if i.get("job_id") == job["job_id"]), None)
-        if task is not None and self.scheduler.failed_release(task):
+        if job.get("phase") == "superseded":
+            # A replaced check deployed nothing and leaves its task open: no reopen.
+            view["next_step"] = ("This check was replaced by newer check " + str(job.get("superseded_by")) +
+                                 " on the same task; nothing was deployed and the task stays open. Wait for that check's notice.")
+        elif task is not None and job.get("operation") != "check" and self.scheduler.failed_release(task):
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
@@ -6998,9 +7032,11 @@ class Broker:
     def _draft_notice(self, item, text):
         """Post one broker notice to a task's chat, skipping text it already received."""
         try:
-            history = self.scheduler.board.notes(item["task_id"], 200)
-            if history and any(n.get("text") == text for n in history.get("notes", [])):
-                return
+            # A note the chats already resolved (archived) is not posted again with the same text.
+            for archived in (False, True):
+                history = self.scheduler.board.notes(item["task_id"], 200, archived=archived)
+                if history and any(n.get("text") == text for n in history.get("notes", [])):
+                    return
             self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": item["task_id"], "text": text[:1000]})
         except Exception:  # noqa: BLE001 - notice only; the release stands
             pass
@@ -7208,6 +7244,11 @@ class Broker:
                     break
             job["rebuild_closeout"] = {"status": "complete" if result.get("state") == "complete" else "partial",
                                        "commit": commit, "claims": result.get("state")}
+            # The task keeps its release commit for status, and the release joins its owner history.
+            item["release_commit"] = commit
+            record_owner(item, "release", {"user_id": item.get("user_id"), "session_name": task_session(item)},
+                         (item.get("provenance") or {}).get("session_id"),
+                         reason="Release " + job["job_id"][:8] + " committed as " + commit[:7])
             self._remerge_open_drafts(job, item, candidate.read_bytes())
         except Exception as error:
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
@@ -7445,9 +7486,20 @@ class Broker:
                                            "to_task": item.get("task_id") or job.get("task_id"), "text": text})
             except ValueError:
                 pass  # Board away: the job's session_reconcile record still names the caller.
-        if mode == "mark_not_installed":
-            return self._mark_not_installed(job["job_id"])
-        return self._adopt_verified_release(job)
+        result = (self._mark_not_installed(job["job_id"]) if mode == "mark_not_installed"
+                  else self._adopt_verified_release(job))
+        self._notify_hold_cleared(job, mode)
+        return result
+
+    def _notify_hold_cleared(self, job, mode):
+        """Tell every task with queued work that the uncertain release holding the queue was reconciled."""
+        text = ("Automatic: the queue hold by release %s (task %s) cleared (%s). Queued work here now runs; "
+                "no action is needed unless status says otherwise." % (job["job_id"], job.get("task_id"), mode))
+        waiting = {j.get("task_id") for j in self.jobs.values()
+                   if j.get("status") == "queued" and j.get("task_id") and j.get("task_id") != job.get("task_id")}
+        for item in list(self.work.values()):
+            if item.get("task_id") in waiting:
+                self._draft_notice(item, text)
 
     def _promote_clean_files(self, before, candidate, changed, base=None):
         """After a promotion conflict, copy the files that still match and return the ones left for a manual merge."""
@@ -8818,7 +8870,9 @@ class Broker:
                     and (other.get("user_id"),other.get("workspace"))==(job.get("user_id"),job.get("workspace"))
                     and other.get("check_task")==job.get("check_task")
                     and other.get("feature_profile","default")==job.get("feature_profile","default")
-                    and other.get("check_source","draft")==job.get("check_source","draft"))
+                    and other.get("check_source","draft")==job.get("check_source","draft")
+                    # Checks that cover different tests run side by side.
+                    and all(other.get(key)==job.get(key) for key in ("test_filter","python_test_selection","ui_test_selection")))
         now=time.time();places=[];superseded=[]
         for other in list(self.jobs.values()):
             if not same(other):continue
@@ -9557,6 +9611,11 @@ class Broker:
             raise ValueError("invalid workspace")
         if not isinstance(args, dict):
             raise ValueError("arguments must be an object")
+        # Each chat call carries its current title: tasks begun before the chat had one pick it up here.
+        if session_name(trusted) and not (trusted.get("local_caller") or trusted.get("bridge_caller")):
+            with self.lock:
+                if refresh_session_names(self.work, workspace, session_name(trusted)):
+                    self._save_work()
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
         # Steward requests work while drained: they neither start nor change build work.
@@ -10317,13 +10376,17 @@ class Broker:
                             if latest.get("status") == "queued":
                                 value["queue"] = self._queue_block(latest)
                         value["deployed"] = promoted
+                        commit = i.get("release_commit") or release_commit(latest)
+                        if commit: value["release_commit"] = commit
+                        if i.get("owner_history"): value["owner_history"] = i["owner_history"]
                         if self.scheduler.failed_release(i):
                             value["next_step"] = failed_release_reopen(self.scheduler.store, i)
                         return value
                     def brief_status(value):
                         keys = ("task_id", "status", "state", "summary", "inputs_sha256", "job_id",
                                 "last_check_job_id", "mode", "workspace_path", "promoted", "deployed",
-                                "progress_note", "failure_line", "failing_tests", "next_step", "workspace_inputs_sha256")
+                                "progress_note", "failure_line", "failing_tests", "next_step", "workspace_inputs_sha256",
+                                "release_commit")
                         row = {key: value[key] for key in keys if key in value}
                         if row.get("summary"): row["summary"] = str(row["summary"])[:120]
                         if value.get("synchronization") is not None:
@@ -10550,6 +10613,7 @@ class Broker:
                             "provenance":{"origin":"operator"if trusted.get("local_caller")or trusted.get("bridge_caller")else"webagent",
                                 "session_id":None if trusted.get("local_caller")or trusted.get("bridge_caller")else workspace,
                                 "session_name":session_name(trusted)}}
+                    record_owner(item, "begin", trusted, item["provenance"]["session_id"])
                     if mode == "isolated":
                         blob = self._current_release_blob()
                         released = release.entries(blob, context_digest)
@@ -10679,6 +10743,7 @@ class Broker:
                     # The taking chat now works on the task: record it on the task, so that chat's lookups by label
                     # find it and the creating chat is refused. The key, draft folder and ownership record stay.
                     operator = bool(trusted.get("local_caller") or trusted.get("bridge_caller"))
+                    record_owner(item, "takeover", trusted, None if operator else workspace, reason=reason)
                     item["user_id"] = trusted["user_id"]
                     item["workspace"] = workspace
                     item["provenance"] = {"origin": "operator" if operator else "webagent",
@@ -10774,6 +10839,7 @@ class Broker:
                                 "active_jobs": [{"job_id": j.get("job_id"), "status": j.get("status"), "phase": j.get("phase"), "effects_started": bool(j.get("effects_started"))} for j in (effects or live)[:10]],
                                 "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
                                 "message": "Task cannot be abandoned until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then abandon."}
+                    record_owner(item, "abandon", trusted, workspace, reason=reason)
                     item.update(status="abandoned", finished_at=time.time())
                     if reason is not None:
                         item["abandoned_by"] = {"administrator": trusted["user_id"], "reason": reason}
