@@ -338,6 +338,22 @@ class Resources:
                 self.persist();self.condition.notify_all()
             cleaned.append(name)
         return cleaned
+    def release_dead(self,job_id,reason):
+        """Retire a job's recovery_required rows once the caller confirmed its containers are gone.
+
+        A restarted check is queued again under the same job id; its old row would otherwise block
+        its own admission (and every other one, see can_admit) until the deadline."""
+        with self.condition:
+            names=[n for n,r in self.rows.items()if r["job_id"]==job_id and r["state"]=="recovery_required"]
+            for name in names:
+                finish=getattr(self.runner,"disk_finish",None)
+                if callable(finish):
+                    try:finish(name)
+                    except Exception:pass
+                row=self.rows[name]
+                row.update(state="failed",reason=reason,finished=self.clock(),paused_at=None,revision=row.get("revision",0)+1)
+            if names:self.persist();self.condition.notify_all()
+        return names
     def control(self,job,args):
         """Apply a bounded phase control with live owner authority, CAS and durable retry receipts."""
         import hashlib,re

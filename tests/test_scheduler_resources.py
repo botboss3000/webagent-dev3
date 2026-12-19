@@ -221,6 +221,13 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(self.scheduler.rows["dep"]["state"],"failed")
         self.scheduler.enter("next",{"job_id":"next-job","lease_until":time.time()+60},"compile_release","plugin-other","plugin",timeout=1)
         self.assertEqual(self.scheduler.rows["next"]["state"],"admitted")
+    def test_requeued_check_is_not_blocked_by_its_own_dead_row(self):
+        # Issue 325: a broker restart fenced the check's ui-browser row, then requeued the same job id.
+        job=self.orphan()
+        self.assertEqual(self.scheduler.release_dead(job["job_id"],"requeued"),["dep"])
+        self.assertEqual(self.scheduler.rows["dep"]["state"],"failed")
+        self.scheduler.enter("again",{"job_id":job["job_id"],"lease_until":time.time()+60},"compile_release","plugin-other","plugin",timeout=1)
+        self.assertEqual(self.scheduler.rows["again"]["state"],"admitted")
     def test_unconfirmed_identity_still_blocks_and_is_named(self):
         def refuse(name):raise PermissionError("Compiler recovery identity unavailable")
         self.runner.cleanup_phase=refuse;samples=[]

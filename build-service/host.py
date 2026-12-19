@@ -4659,6 +4659,11 @@ class Broker:
             self.requests[job["request_key"]] = job["job_id"]
         # Seed what the event log has seen, so a restart logs only the changes recovery makes, not every old job.
         self._job_seen={job_id:scheduler_module.ownership.job_snapshot(job)for job_id,job in self.jobs.items()}
+        # A stopped job's leftover recovery_required row blocks every admission; clear the ones whose containers are gone (issue 325).
+        for job in list(self.jobs.values()):
+            if job.get("status")in("cancelled","failed","completed","stale")and not job.get("effects_started"):
+                try:self.resources.reconcile_stopped(job)
+                except Exception as error:broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(error).__name__}")
         self.log_event("broker_restart",detail={"jobs":len(self.jobs),"queued":sum(j.get("status")=="queued"for j in self.jobs.values())})
         if recover:
             adopted = sorted((job for job in self.jobs.values()
@@ -4682,6 +4687,9 @@ class Broker:
                 # _start_next rebuilds it from the draft, so a broker install never waits for one.
                 if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
                         and not job.get("cancel_request") and self._remove_job_containers(job["job_id"])):
+                    # Its containers are gone, so its fenced phase row is dead; left in place it blocked
+                    # the requeued check's own admission (issue 325).
+                    self.resources.release_dead(job["job_id"], "Check requeued after a broker restart; its containers were removed")
                     job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again")
                     self._save(job)
                     continue
@@ -9290,6 +9298,11 @@ class Broker:
             job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
             self._save(job);self.job_cancellations.pop(job_id,None)
             if item is not None:item["last_activity_at"]=time.time();self._save_work()
+        if status!="completed":
+            # A stopped check must not leave a recovery_required row that blocks every admission (issue 325).
+            try:self.resources.reconcile_stopped(job)
+            except Exception as error:broker_log(f"job {job_id} orphan phase cleanup deferred: {type(error).__name__}")
+        with self.lock:
             self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
             self._start_next()
         return job["check_result"]
