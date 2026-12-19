@@ -497,7 +497,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // Collapsed to its title; the summary row expands the goal, criteria, notes and steps.
     const box=document.createElement('details');box.className='chat-action-plan';
     const text=(tag,value)=>{const el=document.createElement(tag);el.textContent=String(value);return el;};
-    const head=text('summary',typeof plan.title==='string'&&plan.title?plan.title:'Plan');head.append(text('span',' · details'));head.lastChild.className='chat-action-plan-more';box.append(head);
+    // One line while closed: the title gives way (ellipsis) so "Show more" always shows; open, the
+    // title wraps whole and the hint reads "Show less".
+    const head=document.createElement('summary');const title=text('span',typeof plan.title==='string'&&plan.title?plan.title:'Plan');title.className='chat-action-plan-title';
+    const more=text('span','Show more');more.className='chat-action-plan-more';head.append(title,more);box.append(head);
+    box.addEventListener('toggle',()=>{more.textContent=box.open?'Show less':'Show more';});
     for(const [label,key] of [['Goal','goal'],['Done when','criteria'],['Notes','notes']])if(typeof plan[key]==='string'&&plan[key])box.append(text('p',label+': '+plan[key]));
     const steps=document.createElement('ol');
     for(const step of Array.isArray(plan.checklist)?plan.checklist.slice(0,32):[])if(typeof step?.label==='string')steps.append(text('li',step.label));

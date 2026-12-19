@@ -19,10 +19,13 @@
 .chat-action-remember legend{padding:0;color:var(--fg-3);font-size:.9em}
 .chat-action-remember-manage{flex-basis:100%;font-size:.9em;color:var(--accent,inherit);-webkit-tap-highlight-color:transparent}
 .chat-action-plan{margin:8px 0 0;padding:10px 12px;border:var(--border-width) solid var(--border-soft,var(--border));border-radius:var(--ap-radius-inner,10px);color:var(--fg-1)}
-.chat-action-plan summary{font-weight:600;cursor:pointer;min-height:32px;display:flex;align-items:center;-webkit-tap-highlight-color:transparent}
+.chat-action-plan summary{font-weight:600;cursor:pointer;min-height:32px;display:flex;align-items:center;gap:10px;list-style:none;-webkit-tap-highlight-color:transparent}
+.chat-action-plan summary::-webkit-details-marker{display:none}
+.chat-action-plan-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-action-plan[open] .chat-action-plan-title{white-space:normal;overflow-wrap:anywhere}
 .chat-action-plan summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-.chat-action-plan-more{color:var(--fg-3);font-weight:500;margin-left:4px}
-.chat-action-plan[open] .chat-action-plan-more{display:none}
+.chat-action-plan-more{flex:none;align-self:flex-start;line-height:32px;color:var(--fg-3);font-weight:500;font-size:.92em;white-space:nowrap}
+@media (hover:hover){.chat-action-plan summary:hover .chat-action-plan-more{color:var(--fg-1)}}
 .chat-action-plan ol{margin:6px 0 0;padding-left:20px}
 .chat-action-plan li+li{margin-top:2px}
 .chat-action-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
@@ -153,7 +156,12 @@
 .v3-reply-panel:is(.is-answered,.is-dismissed) :is(.v3-reply-options,.v3-reply-comment,.v3-reply-input){opacity:.6}
 .v3-reply-panel:is(.is-answered,.is-dismissed) :is(.v3-reply-options,.v3-reply-comment,.v3-reply-input) :is(input,select,textarea):disabled{opacity:1}
 .v3-reply-complete{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;border:var(--border-width) solid var(--border-soft);color:var(--fg-3);font-size:13px}
-body:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file]),textarea,select):focus) #composer{display:none!important}
+/* Phone only: while a field in a chat panel (a form in the transcript, or a panel above the
+   composer) has the keyboard, the composer bar steps aside so the panel keeps the room. The panels
+   above the composer sit in its notices strip, so only the bar's own zones are hidden. Desktop keeps
+   the composer in view. */
+[data-profile="mobile"]:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),textarea,select):focus) #composer{display:none!important}
+[data-profile="mobile"] #composer:has(.chat-footer-notices :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),textarea,select):focus) > .composer-zones{display:none!important}
 .v3-reply-prompt{margin:4px 0 0}
 /* In the transcript a presented panel sits in the agent column at the card width, its edge in
    line with the agent's text and tables (the agent row's edge plus the bubble's padding), so a
