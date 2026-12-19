@@ -110,6 +110,9 @@ on the same unchanged input digest (from a fresh review, list or read):
    engine integration, service wrappers, feature-gated paths or
    implementation-crate dependencies. The live build deliberately leaves out
    replaceable implementation crates; never add a dependency to make it compile.
+   Also check=check with feature_profile=core when you use an optional crate
+   (administration, worker): the release compiles without them and fails on an
+   unguarded import.
 3. check=test with test_filter (a test-name substring such as
    runtime::recovery) for each changed module's tests and any new test by name.
    An unfiltered check=test gets the release suite time limit and is still slower

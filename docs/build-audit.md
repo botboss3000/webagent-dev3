@@ -65,6 +65,8 @@ When an app-owned task loses its heartbeat, the broker posts a note on its board
 - `stopped` or `inactive`: the task becomes **unattended** once `park_after_minutes` has passed since delivery.
 - `delivered`: as before, only claims another task waits for are freed, 5 minutes after delivery.
 
+None of these apply while the task, or its owning session, has an approval card open (its newest `approval_opened` steward event is newer than its newest `approval_decided`, and under four hours old): a chat waiting on the user, often for the task's own finish, is not orphaned (`Scheduler.approval_open`).
+
 Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page is Planned (not in a release yet). Tests: `tests/test_builder_state.py`.
 
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
