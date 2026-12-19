@@ -114,7 +114,9 @@
        "center": [
         "input"
        ],
-       "left": [],
+       "left": [
+        "chat-options"
+       ],
        "right": [
         "stop",
         "send"
@@ -138,7 +140,9 @@
        "center": [
         "input"
        ],
-       "left": [],
+       "left": [
+        "chat-options"
+       ],
        "right": [
         "stop",
         "send"
@@ -162,7 +166,9 @@
        "center": [
         "input"
        ],
-       "left": [],
+       "left": [
+        "chat-options"
+       ],
        "right": [
         "stop",
         "send"

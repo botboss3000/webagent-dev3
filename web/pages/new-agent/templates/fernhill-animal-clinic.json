@@ -113,6 +113,7 @@
         "input"
        ],
        "left": [
+        "chat-options",
         "attach"
        ],
        "right": [
@@ -150,6 +151,7 @@
         "input"
        ],
        "left": [
+        "chat-options",
         "attach"
        ],
        "right": [
@@ -176,6 +178,7 @@
         "input"
        ],
        "left": [
+        "chat-options",
         "attach"
        ],
        "right": [
