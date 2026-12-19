@@ -4756,7 +4756,8 @@ class Broker:
             for kind,detail in events:self.log_event(kind,job=job,detail=detail)
             # A release that ended (or an uncertain one cleared) may unblock other tasks; tell them off the save path.
             if previous and previous[0]!=current[0] and current[0] in {"completed","failed","cancelled"}and job.get("task_id")and job.get("operation")!="check":
-                threading.Thread(target=self._notify_unblocked,args=(job,previous[0]=="uncertain"),daemon=True).start()
+                notice=threading.Thread(target=self._notify_unblocked,args=(job,previous[0]=="uncertain"),daemon=True)
+                self._notices=[t for t in self.__dict__.get("_notices",[])if t.is_alive()]+[notice];notice.start()
         except Exception:  # noqa: BLE001 - a save never fails on its event
             pass
 
@@ -6000,7 +6001,8 @@ class Broker:
                 self.runner.ui_hot_swappable())
 
     def _start_parallel_ui(self, job):
-        if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job):return
+        if (not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job)
+                and not (job.get("operation") in HOT_OPERATIONS and self._drain_fast_lane_open())):return
         try:
             self._lease(job)
             folder = self.state / job["job_id"]
@@ -6185,6 +6187,12 @@ class Broker:
         if self.maintenance_file.is_symlink():raise PermissionError("Maintenance state replaced")
         try:return json.loads(self.maintenance_file.read_text())
         except FileNotFoundError:return {"drained":False,"task_id":None}
+    def _drain_fast_lane_open(self):
+        """While a broker install drains and still waits on a long job (a build or deploy), fast releases keep starting:
+        the install waits for that job anyway. Once no long job runs nothing new starts, so the install is never
+        held off by a stream of fast releases; it waits only for those already running (minutes)."""
+        return self._maintenance().get("drained") and any(
+            j.get("status") == "running" and j.get("operation") not in HOT_OPERATIONS | {"check"} for j in self.jobs.values())
     def _maintenance_allowed(self,trusted,args):
         state=self._maintenance()
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
@@ -6254,7 +6262,8 @@ class Broker:
             if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
-                if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},{"task_id":task_id}):continue
+                if (not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},{"task_id":task_id})
+                        and not (job["operation"] in HOT_OPERATIONS and self._drain_fast_lane_open())):continue
                 self._lease(job)
                 folder = self.state / job["job_id"]
                 base = (folder / "base.tar").read_bytes()
@@ -6665,7 +6674,12 @@ class Broker:
         maintenance = self._maintenance()
         hold = self._queue_hold()
         if maintenance.get("drained") and job.get("operation") != "check":
-            blocker = {"kind": "drain", "detail": "broker maintenance drain"}
+            owner = next((v for v in self.work.values() if v.get("task_id") == maintenance.get("task_id")), None)
+            session = self.scheduler.session(owner.get("key")) if owner else None
+            blocker = {"kind": "drain", "task_id": maintenance.get("task_id"), "session": session,
+                       "detail": "broker maintenance drain for task %s's broker install (session %s)%s" % (
+                           maintenance.get("task_id"), session or "unknown",
+                           "; fast releases start while a long job runs" if job.get("operation") in HOT_OPERATIONS else "")}
         elif hold is not None:
             blocker = {"kind": "uncertain_release", "job_id": hold.get("job_id"), "task_id": hold.get("task_id")}
         elif job.get("waiting_reason"):
@@ -12294,6 +12308,8 @@ class Broker:
         self.performance.shutdown()
         self.pool.shutdown(wait=True)
         self.ui_pool.shutdown(wait=True)
+        # Unblock notices post on boards off the save path; let them finish before the state goes away.
+        for notice in self.__dict__.get("_notices",[]):notice.join(timeout=5)
         if self.lease is not None:
             os.close(self.lease)
             self.lease = None

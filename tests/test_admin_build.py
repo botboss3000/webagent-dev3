@@ -385,6 +385,19 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([r["to_task"] for r in posted], ["waiter-task"])
         self.assertIn("committed", posted[0]["text"])
 
+    def test_fast_releases_start_during_an_install_drain_only_while_a_long_job_runs(self):
+        # 12-19: a 2-minute plugin_deploy waited 15 minutes behind a drain that itself waited on a Rust build.
+        self.broker.maintenance_file.write_text(json.dumps({"drained": True, "task_id": "installer"}))
+        self.assertFalse(self.broker._drain_fast_lane_open())
+        self.broker.jobs["long"] = {"job_id": "long", "status": "running", "operation": "build_deploy"}
+        self.assertTrue(self.broker._drain_fast_lane_open())
+        self.broker.jobs["long"]["operation"] = "plugin_deploy"
+        self.assertFalse(self.broker._drain_fast_lane_open())
+        self.broker.maintenance_file.write_text(json.dumps({"drained": False, "task_id": None}))
+        self.broker.jobs["long"]["operation"] = "build_deploy"
+        self.assertFalse(self.broker._drain_fast_lane_open())
+        self.broker.jobs.pop("long")
+
     def test_uninstalled_broker_only_change_is_refused_before_any_job(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit"})
         plan = self.call("v3_build_work", {"action":"preflight", "task_id":"broker-task"})["release_plan"]

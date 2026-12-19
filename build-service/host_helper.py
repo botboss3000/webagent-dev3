@@ -518,7 +518,11 @@ class Helper:
         while True:
             busy = self.busy()
             if not busy:
-                break
+                # A fast release admitted just as the long job ended is saved running within seconds: look twice.
+                time.sleep(5)
+                busy = self.busy()
+                if not busy:
+                    break
             waited_on += [name for name in busy if name not in waited_on]
             if not past_cap and self.clock() - started >= cap:
                 past_cap = True

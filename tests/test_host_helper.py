@@ -701,7 +701,7 @@ class SupervisorTests(unittest.TestCase):
         request, install = self.install()
         with mock.patch.object(helper_module.time, "sleep", sleep):
             result = install()
-        self.assertEqual((1, "new"), (len(sleeps), result["installed_release"]))
+        self.assertEqual((2, "new"), (len(sleeps), result["installed_release"]))
         self.assertEqual((["job2.json"], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
 
 
