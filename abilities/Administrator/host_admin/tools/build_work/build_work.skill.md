@@ -115,12 +115,16 @@ on the same unchanged input digest (from a fresh review, list or read):
    (administration, worker): the release compiles without them and fails on an
    unguarded import.
 3. check=test with test_filter (a test-name substring such as
-   runtime::recovery) for each changed module's tests and any new test by name.
+   runtime::recovery) for each changed module's tests and any new test by name;
+   it reaches every workspace crate, crates/modules/* included. Several tests:
+   comma-separate bare function names (each matches as a substring); names that
+   all contain `::` must be whole test paths (tests::name). check=crate only
+   compiles tests and takes no filter.
    An unfiltered check=test gets the release suite time limit and is still slower
    than filtered checks. check=check skips `#[cfg(test)]`, so a test-only change
    needs check=test.
    After a failed release, rerun its `failing_tests` in one check: pass them as
-   test_filter, comma-separated (up to 16 exact names).
+   test_filter, comma-separated (up to 16; as full paths they match exactly).
 4. check=fmt and check=clippy. They report only on the Rust files your task
    changed; fmt never rewrites: it returns the rustfmt diff and ends by telling you to apply it with your own file_edit.
    clippy reports every warning in those files, including old ones: fix findings
