@@ -1388,9 +1388,22 @@ impl<
             return;
         };
         let user = run["requester_user_id"].as_str().unwrap_or("");
+        let run_id = run["id"].as_str().unwrap_or("");
         for hit in &hits {
+            // Pointers only: an investigator opens the run and call through the chat's own
+            // permissions; nothing of the conversation is copied (docs/issue-reporting.md).
+            let mut meta = match &hit.meta {
+                Value::Object(map) => map.clone(),
+                _ => serde_json::Map::new(),
+            };
+            if !run_id.is_empty() {
+                meta.insert("run_id".into(), json!(run_id));
+            }
+            if let Some(call) = &hit.call {
+                meta.insert("call_id".into(), json!(call));
+            }
             let _ = tracker
-                .file_detected(&hit.key, &hit.evidence, sid, user)
+                .file_detected(&hit.key, &hit.evidence, &Value::Object(meta), sid, user)
                 .await;
         }
     }
@@ -6980,10 +6993,14 @@ mod closing_holds_tests {
         use serde_json::json;
         let reply = reply_text(&[json!({"type":"message",
             "content":[{"type":"output_text","text":"I've presented the options in the form below."}]})]);
-        assert!(form_hint(&reply, false).unwrap().contains("no ask_user_form call"));
+        assert!(form_hint(&reply, false)
+            .unwrap()
+            .contains("no ask_user_form call"));
         let menu = "Which one?\n1. Fast\n2. Safe";
         assert!(form_hint(menu, false).unwrap().contains("numbered options"));
-        assert!(form_hint("Should I go ahead?", true).unwrap().contains("Plan mode"));
+        assert!(form_hint("Should I go ahead?", true)
+            .unwrap()
+            .contains("Plan mode"));
         // No hint for a plain report, steps that ask nothing, or a question outside Plan.
         assert!(form_hint("Done. The check passed.", true).is_none());
         assert!(form_hint("Steps:\n1. Edit\n2. Release", false).is_none());

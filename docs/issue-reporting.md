@@ -54,9 +54,12 @@ status) was applied to the existing live database once by rebuilding `entries` a
   `priority` is `high`, `normal` or `low`. `verified_*` record the latest premise
   verification (`verify`): who checked it, when, and against which commit; zero and empty
   mean never verified.
-- `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at)` —
-  one more time an existing entry happened, with the session that saw it and the exact error
-  text when there was one, so a later duplicate search can match on it.
+- `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at,
+  meta)` — one more time an existing entry happened, with the session that saw it and the
+  exact error text when there was one, so a later duplicate search can match on it. `meta`
+  is a JSON object of content-free pointers (see Occurrence pointers); `{}` for filings
+  and for occurrences recorded before it existed (`Issues::open` adds the column to older
+  databases).
 - `cause_resolutions(entry_id, cause, status, commit_ref, note, created_by, created_at,
   PRIMARY KEY(entry_id, cause))` — one verdict per cause of an entry (see Causes below):
   `resolved` (with the fixing commit) or `expected` (a refusal working as designed). A new
@@ -178,6 +181,21 @@ occurrence of a settled cause later than its verdict counts in `since_resolution
 resolve the entry once every cause is settled. The tracker page lists the causes above the
 occurrences, with Fixed and Expected controls on each open or came-back cause.
 
+## Occurrence pointers
+
+A detected occurrence records where to find the call, not what it said. `facts` in
+`crates/modules/improvement_reports/src/lib.rs` keeps the tool name and, from the call's
+arguments and result, only short tokens (letters, digits, `_-.:`, at most 80 characters):
+`action`, `status`, `error_kind`, `broker_id`, `task_id`, `job_id`, plus `elapsed_ms`.
+Anything longer or containing spaces is dropped, since free text could carry user content;
+arguments and result text are never copied. `improvement_flush` in
+`crates/modules/engine/src/runtime/run.rs` adds the `run_id` and the tool `call_id`. The
+tracker page shows these beside each occurrence with a link to the chat; the link opens
+through the chat's own permissions, so the tracker grants no access to a conversation.
+The occurrence `note` still holds the tool's message text, cut to 300 characters; user
+consent before filing and before sharing data is planned in
+`docs/roadmap/issue-report-consent.md`.
+
 ## Detected friction
 
 The app files friction on its own, replacing the retired Improvement Reports ability. It
@@ -243,6 +261,8 @@ Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
   administrator sessions.
 - Redacting evidence from non-administrator sessions (credentials, personal data, file
   contents beyond the error line) before it reaches the tracker.
+- User consent panels: one asking a user before an issue report is sent, one asking to
+  share the chat data an investigation needs (`docs/roadmap/issue-report-consent.md`).
 - GitHub issues as an optional destination for tracker entries (repository, labels and who
   owns the token are open questions).
 

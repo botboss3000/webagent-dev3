@@ -147,7 +147,8 @@ CREATE TABLE IF NOT EXISTS occurrences(
   note TEXT NOT NULL DEFAULT '',
   error_signature TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL,
-  created_at INTEGER NOT NULL);
+  created_at INTEGER NOT NULL,
+  meta TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS comments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   entry_id INTEGER NOT NULL REFERENCES entries(id),
@@ -714,6 +715,19 @@ impl Issues {
                 None => {
                     let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
                     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+                    // Databases made before occurrence pointers lack the column.
+                    let has_meta: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM pragma_table_info('occurrences') WHERE name='meta'",
+                    )
+                    .fetch_one(&pool)
+                    .await?;
+                    if has_meta == 0 {
+                        sqlx::raw_sql(
+                            "ALTER TABLE occurrences ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'",
+                        )
+                        .execute(&pool)
+                        .await?;
+                    }
                     pools.insert(path.clone(), pool.clone());
                     pool
                 }
@@ -1009,6 +1023,21 @@ impl Issues {
         sid: &str,
         user: &str,
     ) -> Result<Option<Value>> {
+        self.occurrence_with(entry, note, signature, &json!({}), sid, user)
+            .await
+    }
+
+    /// [`Self::occurrence`] with `meta`, the content-free pointers detection records
+    /// (docs/issue-reporting.md, "Occurrence pointers").
+    async fn occurrence_with(
+        &self,
+        entry: i64,
+        note: &str,
+        signature: &str,
+        meta: &Value,
+        sid: &str,
+        user: &str,
+    ) -> Result<Option<Value>> {
         let exists = sqlx::query_scalar::<_, i64>("SELECT id FROM entries WHERE id=?")
             .bind(entry)
             .fetch_optional(&self.pool)
@@ -1018,8 +1047,8 @@ impl Issues {
         }
         let now = unix_now();
         let inserted = sqlx::query(
-            "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at)
-             VALUES(?,?,?,?,?,?)",
+            "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at,meta)
+             VALUES(?,?,?,?,?,?,?)",
         )
         .bind(entry)
         .bind(sid)
@@ -1027,6 +1056,7 @@ impl Issues {
         .bind(signature.trim())
         .bind(user)
         .bind(now)
+        .bind(if meta.is_object() { meta.to_string() } else { "{}".to_owned() })
         .execute(&self.pool)
         .await?;
         touch(&self.pool, entry, now).await?;
@@ -1157,7 +1187,7 @@ impl Issues {
             return Ok(None);
         };
         let occurrences = sqlx::query(
-            "SELECT id,session_id,note,error_signature,created_by,created_at FROM occurrences
+            "SELECT id,session_id,note,error_signature,created_by,created_at,meta FROM occurrences
              WHERE entry_id=? ORDER BY id",
         )
         .bind(entry)
@@ -1172,6 +1202,8 @@ impl Issues {
                 "error_signature": row.get::<String, _>("error_signature"),
                 "created_by": row.get::<String, _>("created_by"),
                 "created_at": row.get::<i64, _>("created_at"),
+                "meta": serde_json::from_str::<Value>(&row.get::<String, _>("meta"))
+                    .unwrap_or_else(|_| json!({})),
             })
         })
         .collect::<Vec<_>>();
@@ -1987,6 +2019,7 @@ impl Issues {
         &self,
         key: &str,
         evidence: &str,
+        meta: &Value,
         sid: &str,
         user: &str,
     ) -> Result<Value> {
@@ -2022,7 +2055,8 @@ impl Issues {
                 (inserted.last_insert_rowid(), true)
             }
         };
-        self.occurrence(entry, &evidence, &key, sid, user).await?;
+        self.occurrence_with(entry, &evidence, &key, meta, sid, user)
+            .await?;
         Ok(json!({"entry": entry, "created": created}))
     }
 
@@ -2565,12 +2599,12 @@ mod tests {
         let (_root, issues) = tracker().await;
         let key = "file_read: one result paged 3+ times";
         let first = issues
-            .file_detected(key, "pages 3", "s1", "admin")
+            .file_detected(key, "pages 3", &json!({}), "s1", "admin")
             .await
             .unwrap();
         assert_eq!(first["created"], true);
         let again = issues
-            .file_detected(key, "pages 4", "s2", "admin")
+            .file_detected(key, "pages 4", &json!({}), "s2", "admin")
             .await
             .unwrap();
         assert_eq!(again["created"], false);
@@ -2593,7 +2627,7 @@ mod tests {
             .await
             .unwrap();
         let later = issues
-            .file_detected(key, "pages 3", "s4", "admin")
+            .file_detected(key, "pages 3", &json!({}), "s4", "admin")
             .await
             .unwrap();
         assert_eq!(later["created"], true);
@@ -2606,13 +2640,14 @@ mod tests {
             .file_detected(
                 "file_read: one result paged 3+ times",
                 "pages 3",
+                &json!({}),
                 "s1",
                 "admin",
             )
             .await
             .unwrap();
         issues
-            .file_detected("build failed", "notice", "s1", "admin")
+            .file_detected("build failed", "notice", &json!({}), "s1", "admin")
             .await
             .unwrap();
         let table = issues.table().await.unwrap();
@@ -3246,21 +3281,29 @@ mod tests {
     async fn causes_group_occurrences_and_show_a_cause_that_came_back() {
         let (_root, issues) = tracker().await;
         let first = issues
-            .file_detected("t: x", "job 1a2b not found", "s1", "u")
+            .file_detected(
+                "t: x",
+                "job 1a2b not found",
+                &json!({"tool": "t", "run_id": "r1", "call_id": "c1"}),
+                "s1",
+                "u",
+            )
             .await
             .unwrap();
         let entry = only_entry(&first);
         issues
-            .file_detected("t: x", "job 9f9f not found", "s2", "u")
+            .file_detected("t: x", "job 9f9f not found", &json!({}), "s2", "u")
             .await
             .unwrap();
         issues
-            .file_detected("t: x", "bytes 9000", "s3", "u")
+            .file_detected("t: x", "bytes 9000", &json!({}), "s3", "u")
             .await
             .unwrap();
         let read = issues.get(entry).await.unwrap().unwrap();
         assert_eq!(read["causes"][0]["cause"], "job … not found");
         assert_eq!(read["causes"][0]["count"], 2);
+        assert_eq!(read["occurrences"][0]["meta"]["call_id"], "c1");
+        assert_eq!(read["occurrences"][1]["meta"], json!({}));
         assert_eq!(read["causes"][1]["status"], "open");
         let refused = issues
             .resolve_cause(entry, "never seen", "resolved", "", "", "u")
@@ -3284,7 +3327,7 @@ mod tests {
             .await
             .unwrap();
         issues
-            .file_detected("t: x", "job 7777 not found", "s4", "u")
+            .file_detected("t: x", "job 7777 not found", &json!({}), "s4", "u")
             .await
             .unwrap();
         let read = issues.get(entry).await.unwrap().unwrap();

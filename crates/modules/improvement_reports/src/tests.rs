@@ -72,7 +72,10 @@ fn token_waste_kinds_are_noted() {
         &json!({"output":{"full_output_bytes":9000}}),
         is_core,
     );
-    assert!(noted.contains(&json!({"metric":"bytes","tool":"file_read","n":9000,"call":"c2"})));
+    assert!(noted.contains(
+        &json!({"metric":"bytes","tool":"file_read","n":9000,"call":"c2",
+        "meta":{"tool":"file_read"}})
+    ));
 }
 
 /// Rereads, paging streaks, empty-search streaks, calls since the last list write and
@@ -187,6 +190,7 @@ fn hit(key: &str, call: &str) -> Hit {
         key: key.into(),
         call: Some(call.into()),
         evidence: format!("said at {call}"),
+        meta: Value::Null,
     }
 }
 
@@ -401,4 +405,20 @@ fn panel_lists_reports_newest_first() {
     assert_eq!(view["reports"][1]["evidence"], json!(["b", "a"]));
     assert_eq!(panel(Some(json!("bad")))["total"], 0);
     assert_eq!(panel(None)["reports"], json!([]));
+}
+
+/// A hit's facts keep ids and enum values and drop anything that could be free text.
+#[test]
+fn facts_keep_tokens_and_drop_free_text() {
+    let meta = facts(
+        "build_work",
+        &json!({"action": "finish", "broker_id": "my task with spaces", "task_id": "fix-1"}),
+        &json!({"status": "error", "error_kind": "outcome_unknown", "job_id": "a1b2-c3", "elapsed_ms": 1500, "error": "secret text"}),
+    );
+    assert_eq!(
+        meta,
+        json!({"tool": "build_work", "action": "finish", "status": "error",
+               "error_kind": "outcome_unknown", "task_id": "fix-1", "job_id": "a1b2-c3",
+               "elapsed_ms": 1500})
+    );
 }

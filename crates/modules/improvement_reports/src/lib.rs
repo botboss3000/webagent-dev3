@@ -212,6 +212,52 @@ pub struct Hit {
     pub key: String,
     pub call: Option<String>,
     pub evidence: String,
+    /// Content-free facts about the call ([`facts`]): tool, action, error code, broker
+    /// task and job ids, duration. Never arguments or result text.
+    pub meta: Value,
+}
+
+/// Longest id or name kept in a hit's facts.
+const FACT_LIMIT: usize = 80;
+
+/// `value` when it is a short token of letters, digits and `_-.:` (an id or an enum
+/// value), else nothing: free text could carry user content, so it is never kept.
+fn token(value: &Value) -> Option<String> {
+    let text = value.as_str()?.trim();
+    (!text.is_empty()
+        && text.len() <= FACT_LIMIT
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c)))
+    .then(|| text.to_owned())
+}
+
+/// The content-free facts of tool call `name` with `args` and `result`, for an
+/// investigator to find the call (docs/issue-reporting.md, "Occurrence pointers").
+fn facts(name: &str, args: &Value, result: &Value) -> Value {
+    let mut meta = serde_json::Map::new();
+    meta.insert("tool".into(), json!(name));
+    let picks = [
+        ("action", &args["action"]),
+        ("status", &result["status"]),
+        ("error_kind", &result["error_kind"]),
+        ("broker_id", &args["broker_id"]),
+        ("task_id", &args["task_id"]),
+        ("job_id", &result["job_id"]),
+        ("job_id", &result["output"]["job_id"]),
+        ("job_id", &args["job_id"]),
+    ];
+    for (field, value) in picks {
+        if !meta.contains_key(field) {
+            if let Some(text) = token(value) {
+                meta.insert(field.into(), json!(text));
+            }
+        }
+    }
+    if let Some(ms) = result["elapsed_ms"].as_u64() {
+        meta.insert("elapsed_ms".into(), json!(ms));
+    }
+    Value::Object(meta)
 }
 
 /// Cut `text` to at most `max` characters on one line.
@@ -252,6 +298,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         other => other.clone(),
     };
     let status = result["status"].as_str().unwrap_or("");
+    let meta = facts(&name, &args, result);
     let mut events = Vec::new();
     if matches!(status, "rejected" | "error")
         && ["output", "error"].iter().any(|field| {
@@ -263,7 +310,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         return events;
     }
     let keyed = |key: String, events: &mut Vec<Value>| {
-        events.push(json!({"key":key,"call":call,"said":said(result)}));
+        events.push(json!({"key":key,"call":call,"said":said(result),"meta":meta}));
     };
     if matches!(
         status,
@@ -289,7 +336,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
     let bytes = result["output"]["full_output_bytes"]
         .as_u64()
         .unwrap_or_else(|| result.to_string().len() as u64);
-    events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call}));
+    events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call,"meta":meta}));
     if name == "recall_compacted" && args["tool_call_id"].is_string() {
         keyed(
             "recall_compacted: cut result paged back".into(),
@@ -331,7 +378,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         run["friction_pages"] = json!(pages);
         run["friction_last_read"] = json!(path);
         if paging {
-            events.push(json!({"metric":"pages","tool":name,"n":pages,"call":call}));
+            events.push(json!({"metric":"pages","tool":name,"n":pages,"call":call,"meta":meta}));
         }
     }
     if name == "file_search" && status == "success" {
@@ -345,7 +392,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         };
         run["friction_empty"] = json!(streak);
         if empty {
-            events.push(json!({"metric":"empty","tool":name,"n":streak,"call":call}));
+            events.push(json!({"metric":"empty","tool":name,"n":streak,"call":call,"meta":meta}));
         }
     }
     if name == "task_list_write" {
@@ -356,7 +403,7 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         events.push(json!({"metric":"calls","tool":name,"n":calls}));
     }
     if let Some(ms) = result["elapsed_ms"].as_u64() {
-        events.push(json!({"metric":"wait","tool":name,"n":ms / 1000,"call":call}));
+        events.push(json!({"metric":"wait","tool":name,"n":ms / 1000,"call":call,"meta":meta}));
     }
     events
 }
@@ -381,6 +428,7 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
                 key: key.to_owned(),
                 call,
                 evidence: event["said"].as_str().unwrap_or("").to_owned(),
+                meta: event["meta"].clone(),
             });
             continue;
         }
@@ -406,6 +454,7 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
             key,
             call,
             evidence: format!("{metric} {n}"),
+            meta: event["meta"].clone(),
         });
     }
     // Builds come last, so the ids [`preview`] gave the tool results' own hits hold.
@@ -419,6 +468,7 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
                 key: key.to_owned(),
                 call: None,
                 evidence: "Reported by the build's background notice".into(),
+                meta: Value::Null,
             }),
     );
     hits

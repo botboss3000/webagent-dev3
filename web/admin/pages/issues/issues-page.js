@@ -161,7 +161,21 @@ export async function mountIssues(host) {
     }
     const occurrences = el('details'); occurrences.open = !(data.causes || []).length;
     occurrences.append(el('summary', '', 'Occurrences (' + data.occurrences.length + ')'));
-    for (const item of data.occurrences) occurrences.append(el('p', 'it-item', date(item.created_at) + ' · ' + (item.session_id || 'no chat') + ' · ' + (item.note || '')));
+    for (const item of data.occurrences) {
+      // Pointers, not copies: the facts name the call; the chat link opens only for someone
+      // the chat's own permissions allow.
+      const meta = item.meta || {};
+      const facts = ['tool', 'action', 'error_kind', 'task_id', 'broker_id', 'job_id', 'run_id', 'call_id']
+        .filter((key) => meta[key]).map((key) => key + '=' + meta[key]);
+      if (meta.elapsed_ms != null) facts.push(Math.round(meta.elapsed_ms / 1000) + 's');
+      const row = el('p', 'it-item', date(item.created_at) + ' · ' + (item.note || '') + (facts.length ? ' · ' + facts.join(' ') : '') + ' · ');
+      if (item.session_id) {
+        const open = el('a', '', 'chat ' + item.session_id.slice(0, 8));
+        open.href = '/app?session_id=' + encodeURIComponent(item.session_id);
+        row.append(open);
+      } else row.append('no chat');
+      occurrences.append(row);
+    }
     const comments = el('details'); comments.open = data.comments.length > 0;
     comments.append(el('summary', '', 'Comments (' + data.comments.length + ')'));
     for (const item of data.comments) comments.append(el('p', 'it-item', date(item.created_at) + ' · ' + item.created_by + ': ' + item.body));
