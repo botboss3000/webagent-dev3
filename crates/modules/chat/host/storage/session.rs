@@ -726,7 +726,7 @@ impl Store {
             .execute(&mut **tx)
             .await?;
         }
-        let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'background_task:%' OR key LIKE 'manager_review:%'")
+        let rows = sqlx::query("SELECT key,value FROM docs WHERE (key>='background_task:' AND key<'background_task;') OR (key>='manager_review:' AND key<'manager_review;')")
             .fetch_all(&mut **tx).await?;
         for row in rows {
             let key: String = row.get("key");
@@ -1298,7 +1298,7 @@ impl Store {
         }
         let mut after = String::new();
         loop {
-            let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'session:%' AND key>? ORDER BY key LIMIT 128")
+            let rows = sqlx::query("SELECT key,value FROM docs WHERE key>? AND key>='session:' AND key<'session;' ORDER BY key LIMIT 128")
                 .bind(&after).fetch_all(&mut *tx).await?;
             if rows.is_empty() {
                 break;
@@ -1358,9 +1358,10 @@ impl Store {
         {
             return Ok(());
         }
-        let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'session:%'")
-            .fetch_all(&mut *tx)
-            .await?;
+        let rows =
+            sqlx::query("SELECT key,value FROM docs WHERE key>='session:' AND key<'session;'")
+                .fetch_all(&mut *tx)
+                .await?;
         for row in rows {
             let mut session = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
             let Some(map) = session.as_object_mut() else {

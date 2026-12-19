@@ -309,13 +309,18 @@ async fn typed_stop(
     if attached || !stop_phrase(text) || app.store.get(&receipt_key).await?.is_some() {
         return Ok(None);
     }
-    let running = app.store.active_runs().await?.into_iter().find(|run| {
-        run["session_id"] == sid
-            && matches!(
-                status(run),
-                "queued" | "running" | "waiting_approval" | "waiting_gate" | "waiting_external"
-            )
-    });
+    let running = app
+        .store
+        .active_runs_for(sid)
+        .await?
+        .into_iter()
+        .find(|run| {
+            run["session_id"] == sid
+                && matches!(
+                    status(run),
+                    "queued" | "running" | "waiting_approval" | "waiting_gate" | "waiting_external"
+                )
+        });
     let Some(run_id) = running.as_ref().and_then(|run| run["id"].as_str()) else {
         return Ok(None);
     };
@@ -342,7 +347,7 @@ async fn supersede_stopped_runs(
     sid: &str,
     request_id: &str,
 ) -> std::result::Result<(), ApiError> {
-    let active = app.store.active_runs().await?;
+    let active = app.store.active_runs_for(sid).await?;
     let mut superseded = false;
     for view in &active {
         if view["session_id"] != sid
@@ -371,7 +376,7 @@ async fn supersede_stopped_runs(
     // The list read above still holds unless this request cancelled a run from it.
     let busy = if superseded {
         app.store
-            .active_runs()
+            .active_runs_for(sid)
             .await?
             .iter()
             .any(|r| r["session_id"] == sid)

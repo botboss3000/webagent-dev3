@@ -455,8 +455,23 @@ impl<
         }
     }
 
+    /// The account's unfinished run views, oldest admission first, at most 200. Callers
+    /// that only care about one conversation use [`Self::active_runs_for`], which neither
+    /// decrypts other conversations' runs nor misses one past this window.
     pub async fn active_runs(&self) -> Result<Vec<Value>> {
         let rows=sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status NOT IN ('completed','cancelled','failed') ORDER BY COALESCE(r.enqueue_seq,r.rowid) LIMIT 200")
+            .fetch_all(self.pool).await?;
+        rows.iter()
+            .map(|r| self.records.unseal(&r.get::<Vec<u8>, _>("value")))
+            .collect()
+    }
+
+    /// Session `sid`'s unfinished run views, in the same admission order as
+    /// [`Self::active_runs`]. Read through the `runs_session` index, so other conversations'
+    /// runs are neither decrypted nor able to push this one's out of a window.
+    pub async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
+        let rows=sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? AND r.status NOT IN ('completed','cancelled','failed') ORDER BY COALESCE(r.enqueue_seq,r.rowid) LIMIT 200")
+            .bind(sid)
             .fetch_all(self.pool).await?;
         rows.iter()
             .map(|r| self.records.unseal(&r.get::<Vec<u8>, _>("value")))
@@ -484,12 +499,13 @@ impl<
             .collect())
     }
 
-    /// What [`Self::active_runs`] tells message admission, counted without decrypting: how
-    /// many rows it returns (at most 200) and whether one of them belongs to `sid`. The
-    /// index and the view are written together, with the same session and the same
+    /// What message admission needs, counted without decrypting: how many rows
+    /// [`Self::active_runs`] returns (at most 200), and whether `sid` has an unfinished run
+    /// at all (as [`Self::active_runs_for`] would find it, even past that window). The index
+    /// and the view are written together, with the same session and the same
     /// finished-or-not status.
     pub async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
-        let (count, session): (i64, i64) = sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(w.session_id=?),0) FROM (SELECT r.session_id FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status NOT IN ('completed','cancelled','failed') ORDER BY COALESCE(r.enqueue_seq,r.rowid) LIMIT 200) AS w")
+        let (count, session): (i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status NOT IN ('completed','cancelled','failed') ORDER BY COALESCE(r.enqueue_seq,r.rowid) LIMIT 200)),EXISTS(SELECT 1 FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? AND r.status NOT IN ('completed','cancelled','failed'))")
             .bind(sid)
             .fetch_one(self.pool)
             .await?;

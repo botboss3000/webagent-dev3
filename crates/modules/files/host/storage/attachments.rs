@@ -16,18 +16,26 @@ impl Store {
         format!("v3-attachment-file-v1:{}", self.user_id).into_bytes()
     }
     /// Encrypt and durably write one attachment file (temporary name, fsync, rename).
+    /// Compression and encryption of a large upload run on the blocking pool with the file
+    /// write, so they do not hold up the async workers.
     pub(crate) async fn write_blob(&self, aid: &str, media: &str, bytes: &[u8]) -> Result<()> {
+        // Read here, not in the closure: tests fix the settings for their own thread.
         let compression = webagent_storage::compression::Compression::current();
-        let plain = if compression.applies_to_media(media) {
-            compression.pack(bytes.to_vec())?
-        } else {
-            bytes.to_vec()
-        };
-        let sealed = self.codec.seal_bytes(&self.blob_aad(), &plain)?;
+        let compress = compression.applies_to_media(media);
+        let codec = self.codec.clone();
+        let aad = self.blob_aad();
+        let bytes = bytes.to_vec();
         let dir = self.blob_dir();
         let aid = aid.to_owned();
         tokio::task::spawn_blocking(move || -> Result<()> {
             use std::io::Write;
+            let plain = if compress {
+                compression.pack(bytes)?
+            } else {
+                bytes
+            };
+            let sealed = codec.seal_bytes(&aad, &plain)?;
+            drop(plain);
             std::fs::create_dir_all(&dir)?;
             let temporary = dir.join(format!(".{aid}.tmp"));
             // Owner-only: other local accounts never need these files.
@@ -59,10 +67,16 @@ impl Store {
             let sealed = tokio::fs::read(self.blob_dir().join(aid))
                 .await
                 .map_err(|_| anyhow!("Attachment bytes unavailable"))?;
-            let bytes = webagent_storage::compression::unpack(
-                self.codec.unseal_bytes(&self.blob_aad(), &sealed)?,
-            )?;
-            record["data"] = json!(STANDARD.encode(bytes));
+            // Decrypt, decompress and encode on the blocking pool, off the async workers.
+            let codec = self.codec.clone();
+            let aad = self.blob_aad();
+            let data = tokio::task::spawn_blocking(move || -> Result<String> {
+                let bytes =
+                    webagent_storage::compression::unpack(codec.unseal_bytes(&aad, &sealed)?)?;
+                Ok(STANDARD.encode(bytes))
+            })
+            .await??;
+            record["data"] = json!(data);
         }
         Ok(record)
     }
@@ -95,7 +109,9 @@ impl Store {
     }
     async fn session_keys(&self) -> Result<Vec<String>> {
         Ok(
-            sqlx::query_scalar("SELECT key FROM docs WHERE key LIKE 'session:%'")
+            // A primary-key range (';' follows ':'), not LIKE, which ignores case and
+            // so cannot use the key index: every upload would scan the whole table.
+            sqlx::query_scalar("SELECT key FROM docs WHERE key>='session:' AND key<'session;'")
                 .fetch_all(&self.pool)
                 .await?,
         )
