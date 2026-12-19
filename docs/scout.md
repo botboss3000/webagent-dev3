@@ -17,7 +17,8 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
   the whole file (up to 2 MiB) and its named blocks from the outline scanner to a `focus`
   read. Only a foreground `file_read` passes `focus` to the worker; other tools and
   background calls have it removed in `call_inner`. Sections are the named blocks that fit a
-  page (under 200 lines) and are not inside another fitting block, plus 120-line windows over
+  page (under 200 lines) and hold no other fitting block (so a Markdown title or an `impl`
+  does not swallow its sections), plus 120-line windows over
   every line no such block covers.
 - `file_search`, `web_read`: the result's `output` text, cut into chunks of at most 60
   lines, ending at a blank line where one comes soon enough.

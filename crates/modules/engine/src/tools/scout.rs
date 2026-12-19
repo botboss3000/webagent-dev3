@@ -109,8 +109,9 @@ fn parse_blocks(blocks: &[Value]) -> Vec<Section> {
         .collect()
 }
 
-/// The named blocks that fit a page and are not inside another fitting block, then windows
-/// over every line none of them covers, ordered by start line.
+/// The named blocks that fit a page and hold no other fitting block (a Markdown title or an
+/// `impl` would otherwise swallow its sections), then windows over every line none of them
+/// covers, ordered by start line.
 fn file_sections(lines: &[String], blocks: &[Section]) -> Vec<Section> {
     let total = lines.len();
     let fits = |b: &Section| b.end <= total && b.end - b.start < MAX_SECTION_LINES;
@@ -120,7 +121,7 @@ fn file_sections(lines: &[String], blocks: &[Section]) -> Vec<Section> {
         .filter(|b| {
             !blocks
                 .iter()
-                .any(|o| fits(o) && o != *b && o.start <= b.start && b.end <= o.end)
+                .any(|o| fits(o) && o != *b && b.start <= o.start && o.end <= b.end)
         })
         .cloned()
         .collect();
@@ -433,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn file_sections_take_fitting_outer_blocks_and_window_the_rest() {
+    fn file_sections_take_innermost_fitting_blocks_and_window_the_rest() {
         let content = file(
             400,
             json!([
@@ -448,9 +449,9 @@ mod tests {
         assert_eq!(
             spans,
             [
-                (1, 9),
-                (10, 50),
-                (51, 59),
+                (1, 19),
+                (20, 30),
+                (31, 59),
                 (60, 90),
                 (91, 210),
                 (211, 330),
