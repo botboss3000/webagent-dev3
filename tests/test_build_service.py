@@ -3016,6 +3016,11 @@ class FailureFieldTests(unittest.TestCase):
   self.assertEqual(self.fields("Compilation changed application inputs")["failure_kind"],"input-drift")
   self.assertEqual(fixtures.host.failure_fields(PermissionError("Installed host source changed after admission"))["failure_kind"],"authority")
   self.assertEqual(self.fields("Sealed engine descriptor changed")["failure_kind"],"contract")
+  # A bare raised error with no recognised marker names its type and the frame that raised it.
+  try:raise RuntimeError("bad parameter or other API misuse")
+  except RuntimeError as error:raised=error
+  line=fixtures.host.failure_fields(raised)["failure_line"]
+  self.assertTrue(line.startswith("RuntimeError at test_build_service.py:"),line);self.assertIn("API misuse",line)
  def test_job_view_leads_with_failing_tests(self):
   broker=fixtures.host.Broker.__new__(fixtures.host.Broker)
   broker.runner=type("R",(),{"secrets":()})();broker.jobs={}

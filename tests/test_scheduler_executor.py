@@ -1080,6 +1080,26 @@ class HostFocusedVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Invalid retained manifest"):self.worker.focused_tests(self.job,self.source/"v3",self.output,retained=self.output/"artifacts")
         self.assertEqual(self.job["focused_verification"]["status"],"failed");self.assertFalse(self.calls)
 
+class CheckTestBudgetTests(unittest.TestCase):
+    def test_slow_compile_leaves_the_test_run_half_the_budget_and_a_lease_to_match(self):
+        from unittest.mock import Mock,patch
+        with tempfile.TemporaryDirectory() as directory:
+            runner=Mock();runner.execution_application_blob=lambda blob:blob;runner.execution_source_digest=lambda source:"same"
+            worker=module.Executor(runner,None,{"state_root":directory})
+            clock=[1000.0];budgets=[]
+            def phase(job,phase,kind,*args):
+                budgets.append((phase,args[-1]))
+                if phase=="compile_test":clock[0]+=700  # longer than the whole 600 s check budget
+                return ""
+            worker.phase=phase;worker.dependencies=Mock(return_value="")
+            worker.verification_binding=Mock(return_value={});worker.cached_check_result=Mock(return_value=(None,None))
+            worker.record_check_result=Mock()
+            job={"job_id":str(uuid.uuid4()),"lease_until":module.time.time()+10}
+            with patch.object(module.time,"monotonic",side_effect=lambda:clock[0]):
+                worker.check(job,b"snapshot","test",600,lambda source,blob:None)
+            self.assertEqual(budgets[-1],("test",300))
+            self.assertGreater(job["lease_until"],module.time.time()+300)
+
 class ExecutionObservationProbeTests(unittest.TestCase):
     def test_probe_is_fixed_source_free_and_has_no_application_mount(self):
         from unittest.mock import Mock

@@ -16,6 +16,7 @@ import http.client
 import io
 import importlib.util
 import inspect
+import traceback
 import json
 import os
 from pathlib import Path
@@ -1109,6 +1110,11 @@ def failure_fields(error,limit=20):
             elif name and len(tests)<limit:tests.append((name.group(1)[:120]+(" ("+where+")"if where else""))[:160]);where=""
             elif tests and not line and re.match(r"\w*Error\b",entry):line=entry[:500]
         if tests:kind="test"
+    if kind=="contract"and not line and not tests and getattr(error,"__traceback__",None)is not None:
+        frames=traceback.extract_tb(error.__traceback__)
+        frame=next((f for f in reversed(frames)if"/build-service/"in f.filename or f.filename.endswith(".py")),None)
+        if frame is not None:
+            line=(type(error).__name__+" at "+Path(frame.filename).name+":"+str(frame.lineno)+" in "+frame.name+": "+text)[:500]
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
 
 def bounded_text(raw, limit):

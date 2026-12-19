@@ -25,7 +25,7 @@ class Retention:
     def command(*args):
         """Keep Docker inspect bodies private and bound engine calls."""
         # Removing a large image can take longer than a lookup.
-        p=subprocess.run(["docker",*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60 if "rm"in args[:2]else 3)
+        p=subprocess.run(["docker",*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60 if "rm"in args[:2]else 10)
         if p.returncode:
             if b"No such image:"in p.stderr or b"No such object:"in p.stderr:raise FileNotFoundError("Artifact absent")
             raise RuntimeError("Docker retention operation failed")

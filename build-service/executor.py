@@ -1578,7 +1578,12 @@ class Executor:
         if task=="test":
             selected=test_filter(job.get("test_filter"))
             runtime=["cargo","test","--locked","--offline"]+([selected]if selected is not None else[])+["--","--test-threads=1"]+(["--nocapture"]if selected is not None else[])
-            log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",max(1,timeout-int(time.monotonic()-start)))
+            # A compile slowed by other jobs can use the whole check budget, which left the test run
+            # a 1-2 s budget and a cancel ("authorization expired") while it waited for the engine.
+            # The run keeps at least half the budget, and the check's authority covers it.
+            budget=max(timeout-int(time.monotonic()-start),max(1,timeout//2))
+            if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+budget+120)
+            log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         self.record_check_result(job,binding,key,log)
         return log
