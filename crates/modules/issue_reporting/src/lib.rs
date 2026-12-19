@@ -68,7 +68,13 @@ pub const MANAGE_ACTIONS: &[&str] = &[
     "feature_rename",
     "feature_merge",
     "set_priority",
+    "resolve_cause",
 ];
+/// The verdicts `resolve_cause` records on one cause of an entry: `resolved` by a fix, or
+/// `expected` for a refusal working as designed that should stop counting as a problem.
+pub const CAUSE_STATUSES: &[&str] = &["resolved", "expected"];
+/// Longest cause key, in characters.
+pub const CAUSE_LIMIT: usize = 120;
 
 /// Longest accepted entry title, in bytes.
 pub const TITLE_LIMIT: usize = 200;
@@ -157,6 +163,15 @@ CREATE TABLE IF NOT EXISTS links(
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   UNIQUE(entry_id,related_id));
+CREATE TABLE IF NOT EXISTS cause_resolutions(
+  entry_id INTEGER NOT NULL REFERENCES entries(id),
+  cause TEXT NOT NULL,
+  status TEXT NOT NULL,
+  commit_ref TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(entry_id,cause));
 CREATE INDEX IF NOT EXISTS entries_feature_status ON entries(feature_id,status,updated_at);
 CREATE INDEX IF NOT EXISTS entries_signature ON entries(error_signature);
 CREATE INDEX IF NOT EXISTS occurrences_entry ON occurrences(entry_id,created_at);
@@ -302,6 +317,9 @@ pub struct ManageArgs {
     /// `claim`: the broker task id doing the work, recorded with the claim.
     #[serde(default)]
     pub broker_id: Option<String>,
+    /// `resolve_cause`: the cause key, as `issue_read` `get` lists it under `causes`.
+    #[serde(default)]
+    pub cause: Option<String>,
 }
 
 /// Why `args` cannot be written, or `None` when they can.
@@ -464,12 +482,23 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
                         args.error_signature.as_deref(),
                         SIGNATURE_LIMIT,
                     ),
+                    ("feature", args.feature.as_deref(), FEATURE_LIMIT),
+                    ("kind", args.kind.as_deref(), TITLE_LIMIT),
                 ];
                 if fields.iter().all(|(_, value, _)| value.is_none()) {
                     return Some(
-                        "revise needs at least one of title, body, detail, error_signature"
+                        "revise needs at least one of title, body, detail, error_signature, \
+                         feature, kind"
                             .to_owned(),
                     );
+                }
+                if let Some(kind) = args.kind.as_deref().map(str::trim) {
+                    if !KINDS.contains(&kind) {
+                        return Some(format!(
+                            "kind must be one of {}, not {kind}",
+                            KINDS.join(", ")
+                        ));
+                    }
                 }
                 fields
                     .iter()
@@ -533,6 +562,21 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
                 None
             }
         }),
+        "resolve_cause" => {
+            if args.entry.unwrap_or(0) < 1 {
+                return Some("entry is required: the entry the cause belongs to".to_owned());
+            }
+            match args.status.as_deref().unwrap_or("resolved").trim() {
+                "resolved" | "expected" => bounded(
+                    args.cause.as_deref().unwrap_or(""),
+                    SIGNATURE_LIMIT,
+                    "cause",
+                )
+                .or_else(|| optional_bounded(args.commit.as_deref(), COMMIT_LIMIT, "commit"))
+                .or_else(|| optional_bounded(args.note.as_deref(), NOTE_LIMIT, "note")),
+                other => Some(format!("status must be resolved or expected, not {other}")),
+            }
+        }
         "set_priority" => required_entries(entries).or_else(|| {
             match args.priority.as_deref().unwrap_or("").trim() {
                 priority if PRIORITIES.contains(&priority) => None,
@@ -601,6 +645,36 @@ fn tokens(text: &str) -> BTreeSet<String> {
         .filter(|word| word.chars().count() >= 3)
         .map(str::to_lowercase)
         .collect()
+}
+
+/// The cause an occurrence's error text points at, so one entry's occurrences group by what
+/// actually went wrong. Keeps the text up to its first sentence or clause break, then masks
+/// every word holding a digit or a slash, or quoted, as `…` (ids, sizes, paths and values
+/// differ between occurrences of one cause). Computed when read, so it covers every
+/// occurrence already stored.
+#[must_use]
+pub fn cause_key(note: &str) -> String {
+    let text = note.trim();
+    let end = [": ", ". ", "; ", "\n"]
+        .iter()
+        .filter_map(|mark| text.find(mark))
+        .min()
+        .unwrap_or(text.len());
+    let mut words: Vec<&str> = Vec::new();
+    for word in text[..end].trim_end_matches('.').split_whitespace() {
+        let masked = word.chars().any(|c| c.is_ascii_digit() || c == '/')
+            || word.starts_with(['\'', '"', '`']);
+        let word = if masked { "…" } else { word };
+        if !(word == "…" && words.last() == Some(&"…")) {
+            words.push(word);
+        }
+    }
+    let key = clip(&words.join(" "), CAUSE_LIMIT);
+    if key.is_empty() {
+        "(no error text)".to_owned()
+    } else {
+        key
+    }
 }
 
 /// Jaccard overlap of `a` and `b`'s words, from 0.0 to 1.0.
@@ -1148,6 +1222,7 @@ impl Issues {
             })
         })
         .collect::<Vec<_>>();
+        let causes = self.causes(entry, &occurrences).await?;
         Ok(Some(json!({
             "entry": {
                 "entry": row.get::<i64, _>("id"),
@@ -1173,10 +1248,126 @@ impl Issues {
                 "verified_by": row.get::<String, _>("verified_by"),
                 "verified_commit": row.get::<String, _>("verified_commit"),
             },
+            "causes": causes,
             "occurrences": occurrences,
             "comments": comments,
             "links": links,
         })))
+    }
+
+    /// `entry`'s occurrences grouped by [`cause_key`], most frequent first, each with its
+    /// count, first and last time, one example note and its `resolve_cause` verdict. A
+    /// resolved or expected cause seen again afterwards reports `since_resolution` and
+    /// `came_back: true`: the fix did not cover it. The filing occurrence is left out.
+    async fn causes(&self, entry: i64, occurrences: &[Value]) -> Result<Vec<Value>> {
+        let verdicts: HashMap<String, (String, String, String, i64)> = sqlx::query(
+            "SELECT cause,status,commit_ref,note,created_at FROM cause_resolutions
+             WHERE entry_id=?",
+        )
+        .bind(entry)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            (
+                row.get::<String, _>("cause"),
+                (
+                    row.get::<String, _>("status"),
+                    row.get::<String, _>("commit_ref"),
+                    row.get::<String, _>("note"),
+                    row.get::<i64, _>("created_at"),
+                ),
+            )
+        })
+        .collect();
+        // (count, first, last, example, seen after the verdict)
+        let mut groups: Vec<(String, i64, i64, i64, String, i64)> = Vec::new();
+        for item in occurrences {
+            let note = item["note"].as_str().unwrap_or("");
+            if note == "Filed" {
+                continue;
+            }
+            let at = item["created_at"].as_i64().unwrap_or(0);
+            let key = cause_key(note);
+            let after = verdicts.get(&key).map_or(0, |v| i64::from(at > v.3));
+            match groups.iter_mut().find(|group| group.0 == key) {
+                Some(group) => {
+                    group.1 += 1;
+                    group.2 = group.2.min(at);
+                    group.3 = group.3.max(at);
+                    group.5 += after;
+                }
+                None => groups.push((key, 1, at, at, clip(note, 300), after)),
+            }
+        }
+        groups.sort_by(|a, b| b.1.cmp(&a.1).then(b.3.cmp(&a.3)));
+        Ok(groups
+            .into_iter()
+            .map(|(key, count, first, last, example, after)| {
+                let verdict = verdicts.get(&key);
+                json!({
+                    "cause": key,
+                    "count": count,
+                    "first_at": first,
+                    "last_at": last,
+                    "example": example,
+                    "status": verdict.map_or("open", |v| v.0.as_str()),
+                    "commit": verdict.map_or("", |v| v.1.as_str()),
+                    "note": verdict.map_or("", |v| v.2.as_str()),
+                    "resolved_at": verdict.map_or(0, |v| v.3),
+                    "since_resolution": after,
+                    "came_back": after > 0,
+                })
+            })
+            .collect())
+    }
+
+    /// Record `status` (`resolved` or `expected`) on cause `cause` of `entry`, replacing an
+    /// earlier verdict. Refused when no occurrence of the entry has that cause, so a typo
+    /// cannot mark a cause nobody saw.
+    pub async fn resolve_cause(
+        &self,
+        entry: i64,
+        cause: &str,
+        status: &str,
+        commit: &str,
+        note: &str,
+        user: &str,
+    ) -> Result<Value> {
+        let notes: Vec<String> =
+            sqlx::query_scalar("SELECT note FROM occurrences WHERE entry_id=?")
+                .bind(entry)
+                .fetch_all(&self.pool)
+                .await?;
+        let cause = cause.trim();
+        if !notes.iter().any(|note| cause_key(note) == cause) {
+            return Ok(json!({
+                "action": "resolve_cause", "entry": entry, "cause": cause, "recorded": false,
+                "reason": "no occurrence of this entry has that cause; copy it from get's causes",
+            }));
+        }
+        let now = unix_now();
+        sqlx::query(
+            "INSERT INTO cause_resolutions(entry_id,cause,status,commit_ref,note,created_by,created_at)
+             VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(entry_id,cause) DO UPDATE SET status=excluded.status,
+               commit_ref=excluded.commit_ref,note=excluded.note,
+               created_by=excluded.created_by,created_at=excluded.created_at",
+        )
+        .bind(entry)
+        .bind(cause)
+        .bind(status)
+        .bind(commit.trim())
+        .bind(note.trim())
+        .bind(user)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        touch(&self.pool, entry, now).await?;
+        Ok(json!({
+            "action": "resolve_cause", "entry": entry, "cause": cause,
+            "status": status, "recorded": true,
+        }))
     }
 
     /// The calibration table for [`MATCH_SCORE`]: for each feature, its links grouped by
@@ -1322,11 +1513,14 @@ impl Issues {
     /// `revised: false` with a reason when the entry is missing, already closed, or every
     /// given field already holds that value.
     pub async fn revise(&self, entry: i64, args: &ManageArgs, user: &str) -> Result<Value> {
-        let row =
-            sqlx::query("SELECT title,body,detail,error_signature,status FROM entries WHERE id=?")
-                .bind(entry)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row = sqlx::query(
+            "SELECT e.title,e.body,e.detail,e.error_signature,e.status,e.kind,e.feature_id,
+                     f.name AS feature
+                 FROM entries e JOIN features f ON f.id=e.feature_id WHERE e.id=?",
+        )
+        .bind(entry)
+        .fetch_optional(&self.pool)
+        .await?;
         let Some(row) = row else {
             return Ok(json!({"action":"revise","revised":false,
                 "reason":format!("No entry is numbered {entry}")}));
@@ -1341,12 +1535,16 @@ impl Issues {
             ("body", row.get::<String, _>("body")),
             ("detail", row.get::<String, _>("detail")),
             ("error_signature", row.get::<String, _>("error_signature")),
+            ("kind", row.get::<String, _>("kind")),
+            ("feature", row.get::<String, _>("feature")),
         ];
         let next = [
             ("title", args.title.as_deref()),
             ("body", args.body.as_deref()),
             ("detail", args.detail.as_deref()),
             ("error_signature", args.error_signature.as_deref()),
+            ("kind", args.kind.as_deref()),
+            ("feature", args.feature.as_deref()),
         ];
         // Only fields whose value actually changes are stored, and each previous text is
         // capped by excerpt() so a trail with several large fields still fits one comment.
@@ -1378,14 +1576,23 @@ impl Issues {
                 .find(|(name, _, _)| *name == field)
                 .map(|(_, _, value)| *value)
         };
+        // A new feature name is created like a submission's, so moving an entry needs no
+        // separate feature step.
+        let feature_id = match find("feature") {
+            Some(name) => self.ensure_feature(name).await?,
+            None => row.get::<i64, _>("feature_id"),
+        };
         let now = unix_now();
         sqlx::query(
-            "UPDATE entries SET title=?,body=?,detail=?,error_signature=?,updated_at=? WHERE id=?",
+            "UPDATE entries SET title=?,body=?,detail=?,error_signature=?,kind=?,feature_id=?,
+             updated_at=? WHERE id=?",
         )
         .bind(find("title").unwrap_or(previous[0].1.as_str()))
         .bind(find("body").unwrap_or(previous[1].1.as_str()))
         .bind(find("detail").unwrap_or(previous[2].1.as_str()))
         .bind(find("error_signature").unwrap_or(previous[3].1.as_str()))
+        .bind(find("kind").unwrap_or(previous[4].1.as_str()))
+        .bind(feature_id)
         .bind(now)
         .bind(entry)
         .execute(&self.pool)
@@ -1715,6 +1922,17 @@ impl Issues {
             "set_priority" => {
                 self.set_priority(entries, args.priority.as_deref().unwrap_or("normal").trim())
                     .await
+            }
+            "resolve_cause" => {
+                self.resolve_cause(
+                    args.entry.unwrap_or_default(),
+                    args.cause.as_deref().unwrap_or(""),
+                    args.status.as_deref().unwrap_or("resolved").trim(),
+                    args.commit.as_deref().unwrap_or(""),
+                    args.note.as_deref().unwrap_or(""),
+                    user,
+                )
+                .await
             }
             other => Err(anyhow::anyhow!("Unknown issue_manage action {other}")),
         }
@@ -2737,7 +2955,10 @@ mod tests {
         });
         assert_eq!(
             nothing,
-            Some("revise needs at least one of title, body, detail, error_signature".to_owned())
+            Some(
+                "revise needs at least one of title, body, detail, error_signature, feature, kind"
+                    .to_owned()
+            )
         );
         assert!(check_manage(&ManageArgs {
             action: "revise".to_owned(),
@@ -3005,6 +3226,98 @@ mod tests {
             entries: Some(vec![entry]),
             status: Some("resolved".to_owned()),
             ..ManageArgs::default()
+        })
+        .is_some());
+    }
+
+    #[test]
+    fn cause_keys_mask_ids_and_keep_the_first_clause() {
+        assert_eq!(cause_key("No open note 4e983c4a58c4"), "No open note …");
+        assert_eq!(cause_key("bytes 9679"), "bytes …");
+        assert_eq!(
+            cause_key("Broker-only change is not installed: build_deploy would rebuild"),
+            "Broker-only change is not installed"
+        );
+        assert_eq!(cause_key("read /code/a.rs 12 failed"), "read … failed");
+        assert_eq!(cause_key("  "), "(no error text)");
+    }
+
+    #[tokio::test]
+    async fn causes_group_occurrences_and_show_a_cause_that_came_back() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .file_detected("t: x", "job 1a2b not found", "s1", "u")
+            .await
+            .unwrap();
+        let entry = only_entry(&first);
+        issues
+            .file_detected("t: x", "job 9f9f not found", "s2", "u")
+            .await
+            .unwrap();
+        issues
+            .file_detected("t: x", "bytes 9000", "s3", "u")
+            .await
+            .unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["causes"][0]["cause"], "job … not found");
+        assert_eq!(read["causes"][0]["count"], 2);
+        assert_eq!(read["causes"][1]["status"], "open");
+        let refused = issues
+            .resolve_cause(entry, "never seen", "resolved", "", "", "u")
+            .await
+            .unwrap();
+        assert_eq!(refused["recorded"], false);
+        issues
+            .resolve_cause(entry, "job … not found", "resolved", "abc123", "fixed", "u")
+            .await
+            .unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["causes"][0]["status"], "resolved");
+        assert_eq!(read["causes"][0]["came_back"], false);
+        // A later occurrence of the same cause shows the fix did not cover it.
+        sqlx::query("UPDATE occurrences SET created_at=created_at-20")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE cause_resolutions SET created_at=created_at-10")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        issues
+            .file_detected("t: x", "job 7777 not found", "s4", "u")
+            .await
+            .unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["causes"][0]["since_resolution"], 1);
+        assert_eq!(read["causes"][0]["came_back"], true);
+    }
+
+    #[tokio::test]
+    async fn revise_moves_one_entry_to_another_feature_and_kind() {
+        let (_root, issues) = tracker().await;
+        let entry = only_entry(
+            &issues
+                .submit(&submission("bug", "Agent stops early", "broker"), "s", "u")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let args = ManageArgs {
+            action: "revise".to_owned(),
+            entry: Some(entry),
+            feature: Some("Agent behaviour".to_owned()),
+            kind: Some("friction".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&args).is_none());
+        let reply = issues.revise(entry, &args, "u").await.unwrap();
+        assert_eq!(reply["revised"], true);
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["entry"]["feature"], "Agent behaviour");
+        assert_eq!(read["entry"]["kind"], "friction");
+        assert!(check_manage(&ManageArgs {
+            kind: Some("story".to_owned()),
+            ..args
         })
         .is_some());
     }

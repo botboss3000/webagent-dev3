@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority"]
+        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority", "resolve_cause"]
       },
       "entries": {
         "type": "array",
@@ -35,7 +35,7 @@
       "entry": {
         "type": "integer",
         "minimum": 1,
-        "description": "merge: the duplicate entry; revise: the open entry to reword."
+        "description": "merge: the duplicate entry; revise: the open entry to reword; resolve_cause: the entry the cause belongs to."
       },
       "into": {
         "type": "integer",
@@ -44,8 +44,8 @@
       },
       "kind": {
         "type": "string",
-        "enum": ["suggested", "same", "regards"],
-        "description": "relate: the relation; a dismissal is what unlink records."
+        "enum": ["suggested", "same", "regards", "bug", "improvement", "friction"],
+        "description": "relate: the relation (suggested, same, regards); a dismissal is what unlink records. revise: the entry's new kind (bug, improvement, friction)."
       },
       "title": {
         "type": "string",
@@ -71,11 +71,17 @@
         "maxLength": 200,
         "description": "revise: the entry's new error signature."
       },
+      "cause": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "resolve_cause: the cause text exactly as issue_read get lists it under causes."
+      },
       "feature": {
         "type": "string",
         "minLength": 1,
         "maxLength": 120,
-        "description": "feature_rename, feature_merge: the existing name."
+        "description": "feature_rename, feature_merge: the existing name; revise: the feature to move this one entry to (created when new)."
       },
       "name": {
         "type": "string",
@@ -89,20 +95,20 @@
       },
       "status": {
         "type": "string",
-        "enum": ["resolved", "wontfix", "unverified", "open", "in_progress", "deferred"],
-        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, in_progress, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation."
+        "enum": ["resolved", "wontfix", "unverified", "open", "in_progress", "deferred", "expected"],
+        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, in_progress, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation. resolve_cause: resolved (default, fixed by a commit) or expected (a refusal working as designed)."
       },
       "commit": {
         "type": "string",
         "minLength": 1,
         "maxLength": 200,
-        "description": "resolve or set_status unverified: commit or release that delivered the fix; verify: the commit the premise was checked against."
+        "description": "resolve or set_status unverified: commit or release that delivered the fix; verify: the commit the premise was checked against; resolve_cause: the fixing commit (optional)."
       },
       "note": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2000,
-        "description": "resolve or set_status unverified: the note stored on each entry."
+        "description": "resolve or set_status unverified: the note stored on each entry; resolve_cause: optional note."
       }
     },
     "required": ["action"],

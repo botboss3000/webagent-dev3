@@ -141,7 +141,25 @@ export async function mountIssues(host) {
       actions.append(resolveRow);
     }
     const lists = el('div', 'it-lists');
-    const occurrences = el('details'); occurrences.open = true;
+    // Causes: the occurrences grouped by their error text with ids and numbers masked, so
+    // each cause can be marked fixed (with the commit) or expected on its own. A cause seen
+    // again after its verdict shows as came back: the fix did not cover it.
+    const causes = el('details'); causes.open = (data.causes || []).length > 0;
+    causes.append(el('summary', '', 'Causes (' + (data.causes || []).length + ')'));
+    for (const item of data.causes || []) {
+      const verdict = item.status === 'open' ? 'open' : item.status + (item.commit ? ' by ' + item.commit : '') + ' ' + date(item.resolved_at);
+      const line = item.count + '× ' + item.cause + ' · ' + date(item.first_at) + ' – ' + date(item.last_at) + ' · ' + verdict
+        + (item.came_back ? ' · came back ' + item.since_resolution + '× since' : '');
+      const row = el('div', 'it-action');
+      row.append(el('p', 'it-item' + (item.came_back ? ' it-came-back' : ''), line));
+      if (item.status === 'open' || item.came_back) {
+        const commit = el('input', 'ac-input'); commit.placeholder = 'Fixing commit'; commit.setAttribute('aria-label', 'Fixing commit for ' + item.cause); commit.maxLength = 200;
+        const mark = (state) => manage({action: 'resolve_cause', entry: entry.entry, cause: item.cause, status: state, commit: commit.value.trim()});
+        row.append(commit, button('Fixed', () => mark('resolved')), button('Expected', () => mark('expected')));
+      }
+      causes.append(row);
+    }
+    const occurrences = el('details'); occurrences.open = !(data.causes || []).length;
     occurrences.append(el('summary', '', 'Occurrences (' + data.occurrences.length + ')'));
     for (const item of data.occurrences) occurrences.append(el('p', 'it-item', date(item.created_at) + ' · ' + (item.session_id || 'no chat') + ' · ' + (item.note || '')));
     const comments = el('details'); comments.open = data.comments.length > 0;
@@ -157,7 +175,7 @@ export async function mountIssues(host) {
       if (item.score) parts.push(item.score.toFixed(2));
       links.append(el('p', 'it-item', parts.join(' · ')));
     }
-    lists.append(occurrences, comments, links);
+    lists.append(causes, occurrences, comments, links);
     detail.replaceChildren(head, fields, text, actions, lists);
     detail.scrollIntoView({block: 'nearest'});
   }

@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
@@ -57,6 +57,10 @@ status) was applied to the existing live database once by rebuilding `entries` a
 - `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at)` —
   one more time an existing entry happened, with the session that saw it and the exact error
   text when there was one, so a later duplicate search can match on it.
+- `cause_resolutions(entry_id, cause, status, commit_ref, note, created_by, created_at,
+  PRIMARY KEY(entry_id, cause))` — one verdict per cause of an entry (see Causes below):
+  `resolved` (with the fixing commit) or `expected` (a refusal working as designed). A new
+  verdict on the same cause replaces the old one.
 - `comments(id, entry_id, body, created_by, created_at)` — append-only notes. Nothing edits
   or deletes a comment.
 - `links(id, entry_id, related_id, kind, score, created_by, created_at, UNIQUE(entry_id,
@@ -76,7 +80,7 @@ kind)` and `links(related_id, kind)`.
 | --- | --- | --- |
 | `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
-| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority` | administrator only |
+| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause` | administrator only |
 
 The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
 rechecks the caller's live access (`session_access(...).principal.administrator()`) before
@@ -146,10 +150,33 @@ takes `entries` and the
 `claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
 feature, and the duplicate keeps `merged_into` pointing at the canonical entry. `revise`
 takes one open or in-progress entry plus any of `title`, `body`, `detail`,
-`error_signature`, replaces them, and stores each replaced text as an append-only comment
+`error_signature`, `feature` (moves that one entry; a new name is created) and `kind`,
+replaces them, and stores each replaced text as an append-only comment
 (each previous value capped at 3,600 characters so a trail with several large fields still
 fits one comment), so correcting an entry never erases what it said before; a closed row is
 never revisable, because `resolve` and `merge` own it.
+
+## Causes
+
+One entry, above all a detected counter such as `build_work: broker_rejected`, usually
+collects occurrences with several unrelated causes, so one fix rarely closes it whole.
+`issue_read` `get` (and the admin route `GET /admin/issues/{id}`) therefore returns
+`causes`: the occurrences grouped by `cause_key` in `crates/modules/issue_reporting/src/lib.rs`,
+most frequent first. The key is the error text up to its first `: `, `. `, `; ` or line
+break, with every word holding a digit or a slash, or starting with a quote, masked as `…`
+(ids, sizes, paths and values differ between occurrences of one cause), at most 120
+characters. The filing occurrence (`Filed`) is left out. Keys are computed when read, so
+every occurrence already stored is grouped without a migration; a change to the rule
+regroups history the same way.
+
+Each cause reports `count`, `first_at`, `last_at`, one `example` note and its verdict
+(`status` `open`, `resolved` or `expected`, with `commit`, `note`, `resolved_at`).
+`issue_manage` `resolve_cause` (`entry`, `cause` copied exactly, `status`, optional `commit`
+and `note`) records the verdict; it refuses a cause no occurrence of the entry has. An
+occurrence of a settled cause later than its verdict counts in `since_resolution` and sets
+`came_back: true`: the fix did not cover it. Verdicts do not change the entry's status;
+resolve the entry once every cause is settled. The tracker page lists the causes above the
+occurrences, with Fixed and Expected controls on each open or came-back cause.
 
 ## Detected friction
 

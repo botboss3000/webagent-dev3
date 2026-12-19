@@ -35,8 +35,14 @@ Work the queue in this order, and write what you actually verified.
 - Mark an unverified fix `resolved` only after confirmation with `resolve` (`status:
   resolved`, the commit and a note recording what was confirmed). Use `resolve` for
   `wontfix` too; both store the commit and note on every entry they change.
-- Correct wording with `revise` (`entry` plus any of `title`, `body`, `detail`,
-  `error_signature`): the replaced text is kept as a comment, so a correction never
+- An entry's occurrences are grouped into `causes` by `issue_read` `get` (error text up to
+  its first clause, ids, numbers and paths masked). A counter usually mixes several causes, so
+  close them one by one with `resolve_cause` (`entry`, `cause` copied exactly, `status:
+  resolved` with the fixing `commit`, or `expected` for a refusal working as designed).
+  Resolve the whole entry only when every cause is settled. A cause with `came_back: true`
+  was seen again after its verdict: the fix did not cover it.
+- Correct wording or a misfiled entry with `revise` (`entry` plus any of `title`, `body`,
+  `detail`, `error_signature`, `feature` to move it, `kind`): the replaced text is kept as a comment, so a correction never
   erases history. Closed rows are never revisable.
 - Duplicate rows in the same feature fold with `merge` (`entry` into `into`), which keeps
   `merged_into` pointing at the canonical row. `claim` records the broker task doing the
