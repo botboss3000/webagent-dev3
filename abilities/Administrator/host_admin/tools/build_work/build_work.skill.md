@@ -306,6 +306,15 @@ return the `tree_hash` to install). Finish right after the install: until that f
 commits, the live broker runs bytes in no commit and every later install is refused as
 stale. Do not abandon it for an operator.
 
+Ready broker installs wait in a first-come line. A refused `broker_install` (another task's
+uncommitted install is live, or others are ahead) joins it and names the task ahead; the
+front task has `park_after_minutes` (15) to install before it drops to the back. When the
+blocking release ends, or an uncertain release holding the queue is cleared, a board note
+wakes your chat: request the install (or your queued job) again then. `status` with another
+session's `task_id` returns it under `other` (read-only: status, session, job, queue place).
+A change to the broker's own post-install health test is judged by the installed (old) test,
+so it cannot pass its own `broker_install`: ask the local operator for a manual install.
+
 When the checkout holds unpublished source of its own, `preflight` reports it as
 `checkout_drift` (digest and paths) and `rebuild_checkout` ships it as an ordinary
 release once you quote `checkout_drift.digest`. That is how
