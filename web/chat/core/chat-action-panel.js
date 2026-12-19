@@ -443,7 +443,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:'Deny',kind:'deny',run:()=>decide('deny')}
     ];
     if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:cancel});
-    const node=card({title:plan?'Start this plan? Auto stops asking for tool approvals; Ask keeps them.':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:{toggle,body:details},actions});
+    const node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:plan?undefined:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -453,6 +453,13 @@ export function mountChatActionPanel({root,guard,request,note}) {
     if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
     if(saved)node.insertBefore(saved.node,node.lastChild);
     if(plan)node.insertBefore(planSummary(plan),node.lastChild);
+    // Starting a plan: the other choices sit on one row that scrolls sideways when the card is narrow,
+    // and the Auto button takes its own full-width row under it.
+    if(plan){
+      node.classList.add('chat-action-plan-start');
+      const row=node.querySelector('.chat-action-actions'),start=row.querySelector('.chat-action-approve');
+      const primary=document.createElement('div');primary.className='chat-action-primary';primary.append(start);row.after(primary);
+    }
     return node;
   }
   // "Remember this approval": a checkbox, closed by default, that opens two pickers: Match (these
