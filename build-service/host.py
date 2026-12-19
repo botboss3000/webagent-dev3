@@ -2102,6 +2102,37 @@ def unittest_failures(text):
         found.append(name+" (import failed)"if where.startswith("unittest.")else where)
     return sorted(set(found))
 
+# Runs unittest with a time limit per test: faulthandler's own thread ends the process even when a test blocks
+# or ignores signals, and the last WATCHDOG-START line names the test that hung.
+PYTHON_TEST_WATCHDOG=("import faulthandler,sys,unittest\n"
+    "limit=float(sys.argv[1])\n"
+    "class Result(unittest.TextTestResult):\n"
+    "    def startTest(self,test):\n"
+    "        print('WATCHDOG-START '+test.id(),file=sys.stderr,flush=True)\n"
+    "        faulthandler.dump_traceback_later(limit,exit=True);super().startTest(test)\n"
+    "    def stopTest(self,test):\n"
+    "        faulthandler.cancel_dump_traceback_later();super().stopTest(test)\n"
+    "unittest.main(module=None,argv=['unittest',*sys.argv[2:]],testRunner=unittest.TextTestRunner(resultclass=Result,verbosity=2))\n")
+PYTHON_TEST_LIMIT=60
+
+# The test the watchdog stopped: the last one started before faulthandler's timeout dump.
+def hung_test(text):
+    if "Timeout ("not in text:return None
+    started=re.findall(r"^WATCHDOG-START (\S+)$",text,re.M)
+    return started[-1]if started else None
+
+# Top-level broker test files that import a changed broker module, directly or through another test module.
+def broker_gate_tests(root,changed):
+    reach={p.rsplit("/",1)[1][:-3]for p in changed if re.fullmatch(r"v3/build-service/\w+\.py",p)}
+    if not reach:return[]
+    refs={}
+    for path in sorted((Path(root)/"v3/tests").glob("test_*.py")):
+        text=path.read_text(errors="replace")
+        refs[path.stem]=set(re.findall(r"^\s*(?:from|import)\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+    while more:={name for name,used in refs.items()if name not in reach and used&reach}:
+        reach|=more
+    return sorted(name for name in refs if name in reach)
+
 # Collapse runs of control bytes or escaped bytes (a printed tar blob) so one test cannot fill the job log.
 def readable_log(text):
     text=re.sub(r"((?:\\x[0-9a-f]{2})|[\x00-\x08\x0b-\x1f\x7f])\1{7,}",lambda m:"[%r x %d]"%(m[1],len(m[0])//len(m[1])),text)
@@ -6343,7 +6374,7 @@ class Broker:
                         "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
                         "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
                         "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
-                        "--entrypoint", "python3", image, "-B", "-m", "unittest", "-v", *names], timeout=timeout), True
+                        "--entrypoint", "python3", image, "-B", "-c", PYTHON_TEST_WATCHDOG, str(PYTHON_TEST_LIMIT), *names], timeout=timeout), True
                 except RuntimeError as error:
                     return getattr(error, "log", None) or str(error), False
             finally:
@@ -6352,8 +6383,10 @@ class Broker:
         files = {"v3/tests/" + t.split(".")[0] + ".py" for t in targets}
         missing = sorted(f for f in files if not (root / f).is_file())
         if missing: raise ValueError("python_tests name files that do not exist: " + ", ".join(missing))
+        def failures(text):
+            return sorted(set(unittest_failures(text)) | ({hung_test(text)} - {None}))
         output, ok = run(candidate, targets)
-        failed = unittest_failures(output)
+        failed = failures(output)
         skipped = re.findall(r"^(\S+) \.\.\. skipped '?(.*?)'?$", output, re.M)
         skipped_tests = [{"name": name, "reason": reason or "skipped"} for name, reason in skipped]
         ran = re.findall(r"^Ran (\d+) tests?", output, re.M)
@@ -6362,7 +6395,7 @@ class Broker:
         if failed:
             published = self._current_release_blob(); live = release.entries(published, context_digest)
             existing = [t for t in targets if "v3/tests/" + t.split(".")[0] + ".py" in live]
-            known = sorted(set(failed) & set(unittest_failures(run(published, existing)[0]))) if existing else []
+            known = sorted(set(failed) & set(failures(run(published, existing)[0]))) if existing else []
         new = sorted(set(failed) - set(known))
         blocks = unittest_failure_blocks(output)
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
@@ -11485,6 +11518,10 @@ class Broker:
             self._phase(job, "indexing_source")
             self.runner.stage_assets(blob, job["job_id"])
             self.runner.validate_ui(job["job_id"], job["changed_paths"], baseline=job["operation"]=="plugin_deploy")
+        # A broker release first passes every broker test file that reaches a changed module (new failures only).
+        if job["operation"]=="host_service_deploy":
+            targets=broker_gate_tests(job["release_root"],job.get("changed_paths",()))
+            if targets:job["python_gate"]=self.python_test_check(job,Path(job["release_root"]),targets,540)
         self._save(job)
         prepared = release.snapshot(Path(job["release_root"]), CONTEXT, context_digest)
         if context_digest(prepared)[0] != job["inputs_sha256"]:

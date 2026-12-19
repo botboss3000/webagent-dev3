@@ -109,8 +109,13 @@ the live checkout or containers by hand. All commands below run **on the server*
    fixtures, and records nothing for reuse; releases ignore it.
    `python_test` (API and `build_work` only, with `python_tests`: 1-16 of `tests/test_x.py`
    or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
-   the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. Releases never run
-   these tests. When some fail, the same tests run on published source; failures it shares
+   the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. A
+   `host_service_deploy` release runs the same check before it switches (`broker_gate_tests`:
+   every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
+   module, directly or through another test module) and fails on a new failure; other releases
+   never run these tests. Each test runs under `PYTHON_TEST_WATCHDOG`: after
+   `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
+   or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does.
    Every check stops at `timeout_seconds` (default and at most 600, except an unfiltered

@@ -1,5 +1,7 @@
 """check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -50,7 +52,7 @@ class PythonCheckTests(unittest.TestCase):
         argv = self.argv[0]
         for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--entrypoint", "python3"):
             self.assertIn(flag, argv)
-        self.assertEqual(argv[-4:], ["-m", "unittest", "-v", "test_x"])
+        self.assertEqual(argv[-4:], ["-c", host.PYTHON_TEST_WATCHDOG, str(host.PYTHON_TEST_LIMIT), "test_x"])
         self.assertEqual(self.job["python_test_result"]["status"], "passed")
 
     def test_only_failures_the_published_source_lacks_fail_the_check(self):
@@ -60,6 +62,13 @@ class PythonCheckTests(unittest.TestCase):
             self.check([failed("test_a", "test_b"), failed("test_a")])
         self.assertEqual(raised.exception.failed_tests, ["test_x.A.test_b"])
         self.assertEqual(self.job["python_test_result"]["failing_on_published_too"], ["test_x.A.test_a"])
+
+    def test_a_test_the_watchdog_stopped_is_a_new_failure(self):
+        hung = RuntimeError("fixed command failed")
+        hung.log = "WATCHDOG-START test_x.A.test_a\ntest_a (test_x.A.test_a) ... Timeout (0:01:00)!\n"
+        with self.assertRaises(RuntimeError) as raised:
+            self.check([hung, PASSED])
+        self.assertEqual(raised.exception.failed_tests, ["test_x.A.test_a"])
 
     def test_a_new_test_file_has_no_published_baseline(self):
         with self.assertRaises(RuntimeError):
@@ -77,6 +86,32 @@ class PythonCheckTests(unittest.TestCase):
                     patch.dict(host.CONFIG["scheduler"], {"ui_test_image": "sha256:" + "e" * 64}):
                 self.broker.python_test_check(self.job, self.root, ["test_missing"], 60)
 
+
+
+class ReleaseGateTests(unittest.TestCase):
+    def test_the_gate_runs_every_test_file_that_reaches_a_changed_broker_module(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_fix.py").write_text("host = load('host.py')\n")
+            (tests / "test_uses.py").write_text("import test_fix as fixtures\n")
+            (tests / "test_other.py").write_text("import json\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/host.py", "v3/tests/test_other.py"]),
+                             ["test_fix", "test_uses"])
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
+
+    def test_a_test_that_hangs_and_ignores_signals_is_stopped_after_its_own_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "test_hang.py").write_text(
+                "import signal, time, unittest\n"
+                "class H(unittest.TestCase):\n"
+                "    def test_hang(self):\n"
+                "        signal.signal(signal.SIGALRM, signal.SIG_IGN)\n"
+                "        time.sleep(60)\n")
+            started = time.monotonic()
+            run = subprocess.run([sys.executable, "-B", "-c", host.PYTHON_TEST_WATCHDOG, "1", "test_hang"],
+                                 cwd=temp, capture_output=True, text=True, timeout=30)
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertEqual(host.hung_test(run.stdout + run.stderr), "test_hang.H.test_hang")
 
 
 class TestChangeAdviceTests(unittest.TestCase):
