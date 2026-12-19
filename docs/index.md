@@ -80,7 +80,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Targeted ui_test checks miss a changed module's .test.cjs and dependent tests](improvements/ui-test-cjs-coverage.md) | Legacy backlog. Targeted ui_test checks miss a changed module's .test.cjs and dependent tests. | proposed |
 | [ui_test failure notice redacts assertion values](improvements/ui-test-redacted-assertion.md) | Legacy backlog. The ui_test failure notice redacts assertion values. | open |
 | [An unfiltered check test times out before any test runs](improvements/unfiltered-check-timeout.md) | Legacy backlog. An unfiltered check test times out before any test runs. | proposed |
-| [Web asset release stamp bump](improvements/web-asset-stamp-bump.md) | Legacy backlog. Bumping one ?v= stamp fails; the stamp must move everywhere at once. | open |
 
 ## improvements/archive/
 

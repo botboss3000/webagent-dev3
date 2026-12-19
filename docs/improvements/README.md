@@ -50,7 +50,6 @@ Keep each row short: a phrase per topic and a one-word status.
 | [bridge-client-prompts](bridge-client-prompts.md) | One system prompt per bridge client | feature | partly done |
 | [tool-failure-visibility](tool-failure-visibility.md) | Hidden native tool errors; `check=crate` for ability crates | diagnosability | open |
 | [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance; file_edit result size; browser right-click/long-press; ui_test load errors and notice outcomes; browser-test scope guidance | workflow friction, token cost | open |
-| [web-asset-stamp-bump](web-asset-stamp-bump.md) | Bumping one `?v=` stamp fails; stamp must move everywhere at once | workflow friction | open |
 | [session-f756e50f-tool-friction](session-f756e50f-tool-friction.md) | Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in | workflow friction, token cost | open |
 | [session-18730e5f-tool-friction](session-18730e5f-tool-friction.md) | Ambiguous publish refusal; wrong write hints; 20 KB `load_skill`; no search over a stored result | workflow friction, token cost | open |
 | [session-9b12309b-tool-friction](session-9b12309b-tool-friction.md) | `not_run` for a call that ran; edits staling running checks; digest-less refusal; empty filtered search; clipped match lines; paged reads; models catalog fixture | workflow friction, token cost | open |

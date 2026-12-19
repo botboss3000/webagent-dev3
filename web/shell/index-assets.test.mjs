@@ -2,10 +2,11 @@
 // start-up module graph and a test kept that list exact (ui/module-preload.test.cjs). The web shell
 // declares no modulepreload block, so this test keeps the equivalent promises instead: every file
 // the page names and every module the shell imports at start-up (statically, and through literal
-// dynamic imports) exists, none of it reaches into the retired ui/ tree, the release stamp is
-// the same everywhere, and a modulepreload block, if one is ever added, lists exactly that graph.
+// dynamic imports) exists, none of it reaches into the retired ui/ tree, every stamp is the
+// source placeholder or that file's release content hash, and a modulepreload block, if one is ever added, lists exactly that graph.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,10 +57,16 @@ test('every stylesheet and script the page names exists inside web/', () => {
   }
 });
 
-test('the release stamp is the same on every asset and matches version.js', async () => {
+// Source carries the placeholder `dev`; a release copy frozen by the broker carries each file's
+// content hash (build-service/release.py stamp_web_assets). Either way no one edits stamps by hand.
+test('every stamp is the dev placeholder or the content hash of its file', async () => {
   const { WEB_ASSET_VERSION } = await import('./version.js');
-  const stamps = new Set(pageUrls.filter((url) => url.startsWith('/web/') && !url.includes('/vendor/')).map((url) => new URL(url, 'http://x').searchParams.get('v')));
-  assert.deepEqual([...stamps], [WEB_ASSET_VERSION], 'bump index.html and version.js together');
+  assert.match(WEB_ASSET_VERSION, /^(dev|[0-9a-f]{12})$/);
+  for (const url of pageUrls.filter((url) => url.startsWith('/web/') && !url.includes('/vendor/'))) {
+    const stamp = new URL(url, 'http://x').searchParams.get('v');
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(toFile(url))).digest('hex').slice(0, 12);
+    assert.ok(stamp === 'dev' || stamp === hash, `${url}: use ?v=dev; the broker sets the real stamp at release`);
+  }
 });
 
 test('the shell start-up graph resolves to files that exist and never reaches into ui/', () => {

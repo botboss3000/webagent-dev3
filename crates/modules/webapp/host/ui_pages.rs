@@ -82,6 +82,19 @@ pub(super) async fn live_ui(
     }
     next.run(request).await
 }
+/// Whether a UI file request is answered from the release `web/` folder: no draft-preview
+/// cookie and live UI editing off. Only then may a `?v=`-stamped file be cached as immutable,
+/// because a preview or a live edit changes a file's bytes without changing its stamp.
+pub(super) fn release_files(headers: &HeaderMap) -> bool {
+    !headers
+        .get("cookie")
+        .is_some_and(|c| c.to_str().is_ok_and(|c| c.contains(preview::COOKIE)))
+        && webagent_webapp::configuration::live_root(
+            Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
+            &webagent_webapp::pages::checkout_web_root(),
+        )
+        .is_none()
+}
 pub async fn catalog(
     State(app): State<crate::App>,
     headers: HeaderMap,

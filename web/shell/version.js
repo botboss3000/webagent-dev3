@@ -1,5 +1,6 @@
-// Asset version for the web/ UI. The ?v= stamps in index.html and the chat partial
-// below must be bumped together with this constant on every release, so no cache
-// layer can pair an old stylesheet with new markup.
+// Asset version for the web/ UI (used for the chat partial in chat/chat.js). Source keeps the
+// placeholder 'dev'; when the broker freezes a release it sets this to a hash of every web/
+// file and each ?v= stamp in index.html and embed/embed.html to that file's content hash
+// (build-service/README.md, "Web cache stamps"). Never bump it by hand.
 
-export const WEB_ASSET_VERSION = '2026-12-13a';
+export const WEB_ASSET_VERSION = 'dev';

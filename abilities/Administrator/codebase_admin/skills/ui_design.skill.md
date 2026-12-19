@@ -20,6 +20,10 @@ registered route and navigate straight to it.
 carry their own styles, `web/admin/` is administrator-only, and a page's files live in
 `web/pages/<id>/` (`web/admin/pages/<id>/` for an administrator page).
 
+Cache stamps: never edit a `?v=` stamp or `WEB_ASSET_VERSION`. Source keeps `?v=dev`; the
+broker sets each stamp to its file's content hash at release, and stamped release files are
+cached as immutable. A new file linked from `web/index.html` gets `?v=dev`.
+
 ## Mobile and desktop, one layout
 
 Most use is on a phone. Every UI change must work at phone width (about
