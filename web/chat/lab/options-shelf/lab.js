@@ -1,22 +1,26 @@
 // Options shelf lab: the real chat panel, mounted as the phone's chat page on a sample session,
 // to try the Chat options bottom sheet (chat/controls/chat-options/panel.js) before it ships.
-// The bar switches the theme and the phone's panel (sheet or the desktop popover) and resets the
-// sample. On a wide screen the page shows itself in a phone-sized frame, so the phone's layout
+// The bar switches the theme and the phone's panel (sheet or the desktop popover), picks which panel
+// shows above the composer (approvals, mode switches, access requests, recovery, notices) and resets
+// the sample. On a wide screen the page shows itself in a phone-sized frame, so the phone's layout
 // and media queries apply inside it.
 
 import { answerApi, repo } from './paths.js';
 import { labApi, labTransport, SESSION } from './fixtures.js';
+import { VIEWS, showAbove } from './above.js';
 
 const params = new URLSearchParams(location.search);
 const framed = params.get('frame') === '1';
 const THEME_KEY = 'options-shelf-lab-theme';
 const SURFACE_KEY = 'options-shelf-lab-surface';
+const ABOVE_KEY = 'options-shelf-lab-above';
 const meta = { name: 'Lab agent', avatar_color: '#7c6cf0' };
 
 answerApi(async (path) => labApi(path));
 
 const theme = () => localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 const surface = () => (localStorage.getItem(SURFACE_KEY) === 'popover' ? 'popover' : 'shelf');
+const above = () => (VIEWS.some(([key]) => key === localStorage.getItem(ABOVE_KEY)) ? localStorage.getItem(ABOVE_KEY) : 'none');
 function applyTheme() {
   document.body.classList.toggle('light-mode', theme() === 'light');
   document.documentElement.style.colorScheme = theme();
@@ -80,6 +84,15 @@ async function mount() {
   if (turn !== mounted) return;
   // The header's menu button opens the app's sidebar, which the lab has none of.
   host.querySelector('.chat-panel-head [data-chat-control="sidebar"]')?.setAttribute('aria-disabled', 'true');
+  // The session's panels band mounts a moment after the chat; draw the picked panel once it is there.
+  for (let tries = 0; tries < 50 && !host.querySelector('#chat-action-panel'); tries++) await new Promise((done) => setTimeout(done, 100));
+  if (turn === mounted) await drawAbove();
+}
+
+/* The picked panel above the composer, in this page's chat (the framed copy's, in the desk view). */
+async function drawAbove() {
+  const host = document.getElementById('lab-chat');
+  if (host?.querySelector('#chat-action-panel')) await showAbove(host, above(), SESSION);
 }
 
 /* ── The bar ── */
@@ -111,11 +124,35 @@ function bar() {
       group('Panel on the phone',
         button('Sheet', surface() === 'shelf', () => { localStorage.setItem(SURFACE_KEY, 'shelf'); draw(); reload(); }),
         button('Popover', surface() === 'popover', () => { localStorage.setItem(SURFACE_KEY, 'popover'); draw(); reload(); })),
+      group('Above the composer', picker(), button('‹', false, () => step(-1)), button('›', false, () => step(1))),
       group('Sample', button('Reset', false, () => reload())),
     );
   };
+  // One option per panel, grouped by kind; the arrows step through them in order.
+  const picker = () => {
+    const select = document.createElement('select');
+    select.className = 'lab-select';
+    select.setAttribute('aria-label', 'Panel above the composer');
+    let box = select;
+    for (const [key, label, kind] of VIEWS) {
+      if (kind && box.label !== kind) { box = Object.assign(document.createElement('optgroup'), { label: kind }); select.append(box); }
+      box.append(new Option(label, key, false, key === above()));
+    }
+    select.addEventListener('change', () => pick(select.value));
+    return select;
+  };
+  const pick = (key) => { localStorage.setItem(ABOVE_KEY, key); draw(); tellAbove(); };
+  const step = (by) => {
+    const index = VIEWS.findIndex(([key]) => key === above());
+    pick(VIEWS[(index + by + VIEWS.length) % VIEWS.length][0]);
+  };
   draw();
 }
+
+const tellAbove = () => {
+  if (frame()) frame().contentWindow?.postMessage({ lab: 'above' }, location.origin);
+  else void drawAbove();
+};
 
 const frame = () => document.getElementById('lab-frame');
 const tellFrame = () => frame()?.contentWindow?.postMessage({ lab: 'theme' }, location.origin);
@@ -126,6 +163,7 @@ function reload() {
 
 window.addEventListener('message', (event) => {
   if (event.origin === location.origin && event.data?.lab === 'theme') applyTheme();
+  if (event.origin === location.origin && event.data?.lab === 'above') void drawAbove();
 });
 window.addEventListener('storage', (event) => { if (event.key === THEME_KEY) applyTheme(); });
 

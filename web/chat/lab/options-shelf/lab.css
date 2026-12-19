@@ -57,6 +57,19 @@ body[data-lab] {
   box-shadow: 0 0 0 var(--border-width, 1px) var(--border-soft);
 }
 
+.lab-select {
+  max-width: 220px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--bg-elev);
+  color: var(--fg-1);
+  font: inherit;
+  box-shadow: 0 0 0 var(--border-width, 1px) var(--border-soft);
+}
+
+.lab-select:focus-visible,
 .lab-chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
