@@ -1105,7 +1105,7 @@ impl<
                 // turn-end task check answered with a nudge stays shown the same way.
                 let closing = payload["keep_live"] == true
                     || output.iter().any(|item| {
-                        item["type"] == "function_call" && item["name"] == "present_chat_component"
+                        item["type"] == "function_call" && item["name"] == "ask_user_form"
                     });
                 if closing && run["module_silent"] != true {
                     crate::send_future(self.chat.keep_live_message(&mut tx, sid, rid)).await?;

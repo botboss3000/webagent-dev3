@@ -35,7 +35,7 @@ pub const TOOLS: &[&str] = &[
     "action_ledger_read",
     "background_calls_read",
     "background_calls_cancel",
-    "present_chat_component",
+    "ask_user_form",
     #[cfg(feature = "test-support")]
     "test_owner_purchase",
 ];

@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited and the tool-error issue reminder), on and off (the Abilities page toggle), settings
+summary: Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings
 ---
 
 # Task progress
@@ -86,7 +86,7 @@ open sections whose steps are all `done` or `cancelled` (or that have none) clos
 with the reply as their summary. A `blocked` step keeps its section open: its work is not
 done. Settling is skipped, never fatal, when it fails.
 
-The tool-error reminder runs after these checks and gives a run one nudge of its own: `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs`, called from `task_turn_end` in `crates/modules/engine/src/runtime/run.rs`, asks the agent to file the cause of a tool error or retry (see `docs/issue-reporting.md`). It is not counted in the nudges above. Auditor chats are not excluded from it (not scheduled).
+The tool-error reminder runs after these checks and gives a run one nudge of its own: `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs`, called from `task_turn_end` in `crates/modules/engine/src/runtime/run.rs`, asks the agent to file the cause of a tool error or retry (see `docs/issue-reporting.md`). While an `ask_user_form` panel is unanswered it still fires, and adds that the agent files the issue, writes one short line and ends the turn without restating the form. It is not counted in the nudges above. Auditor chats are not excluded from it (not scheduled).
 
 ### The turn-end check (nudges)
 
@@ -125,7 +125,16 @@ change: release a requested change with `finish` instead of asking, ask only whe
 said draft only, and say so when it waits on claims or a running build. This one reminder
 comes even when the reply asks the user (`needs_input`), since asking to release a requested
 change is what it targets, and whether Task Progress is on or off (`build_tasks.rs`
-`note_draft` and `draft_nudge`, called from the engine's `run.rs`).
+`note_draft` and `draft_nudge`, called from the engine's `run.rs`). The exception is an
+unanswered `ask_user_form` choice or form panel (`open_panel`): the draft then waits on the
+user's answer and no draft reminder is sent.
+
+**Asking without a form.** Last, when no form is open and the run has not had this hint yet
+(`form_hint` on the run), `form_hint` in `run.rs` reads the final reply and sends one reminder,
+never a block, when it claims a form was shown ("form below", "sent you a form", ...), lists
+two or more numbered options with a pick word or question mark, or, in Plan mode
+(`session_mode`), ends on a question. The reminder suggests calling `ask_user_form` or ending
+the turn as it is. These are phrase matches, so a false hint costs at most one extra step.
 
 ### On and off
 

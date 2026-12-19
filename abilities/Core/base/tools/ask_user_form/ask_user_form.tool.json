@@ -1,6 +1,6 @@
 {
-  "name": "present_chat_component",
-  "description": "Show the user a panel in the chat: a choice, form, status or todo list.",
+  "name": "ask_user_form",
+  "description": "Ask the user to pick or fill in answers with a clickable form or choice, then end your turn. Options written as chat text are not a form; only this call shows one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -27,7 +27,6 @@
         "type": "string"
       },
       "title": {
-        "maxLength": 80,
         "type": "string"
       },
       "type": {

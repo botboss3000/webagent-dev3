@@ -1422,16 +1422,41 @@ impl<
         }
         // Broker work this run edited and did not release gets one reminder, even when the
         // reply asks the user: asking to release a requested change is the failure it targets.
-        if let Some(nudge) = super::build_tasks::draft_nudge(run) {
+        // An unanswered form is the exception: the draft waits on the user's answer.
+        let asking = open_panel(run);
+        if let Some(nudge) = (!asking)
+            .then(|| super::build_tasks::draft_nudge(run))
+            .flatten()
+        {
             run["task_nudge"] = json!(nudge);
             run["closing"] = Value::Null;
             return Ok(true);
         }
         // A tool error or retry this run gets one reminder to file its cause (docs/issue-reporting.md).
-        if let Some(nudge) = super::build_tasks::issue_nudge(run) {
+        if let Some(mut nudge) = super::build_tasks::issue_nudge(run) {
+            // After a form the form stays the question: file, one short line, end.
+            if asking {
+                nudge.push_str(
+                    " Your form is still waiting for the user: file the issue, add one short \
+                     line, then end your turn without restating the form.",
+                );
+            }
             run["task_nudge"] = json!(nudge);
             run["closing"] = Value::Null;
             return Ok(true);
+        }
+        // A reply that asks the user without a form gets one reminder per turn; never a block.
+        if !asking && run["form_hint"] != true {
+            let plan = app
+                .session_mode(sid)
+                .await
+                .is_ok_and(|mode| mode["execution_mode"] == "plan");
+            if let Some(nudge) = form_hint(&reply_text(output), plan) {
+                run["form_hint"] = json!(true);
+                run["task_nudge"] = json!(nudge);
+                run["closing"] = Value::Null;
+                return Ok(true);
+            }
         }
         Ok(false)
     }
@@ -6836,7 +6861,7 @@ fn open_panel(run: &Value) -> bool {
         item["type"] == "function_call"
             && item["name"]
                 .as_str()
-                .is_some_and(|name| name.ends_with("present_chat_component"))
+                .is_some_and(|name| name.ends_with("ask_user_form"))
             && item["arguments"]
                 .as_str()
                 .and_then(|arguments| serde_json::from_str::<Value>(arguments).ok())
@@ -6845,6 +6870,74 @@ fn open_panel(run: &Value) -> bool {
                         && arguments["dismiss"] != true
                 })
     })
+}
+
+/// The text of the reply's message items.
+fn reply_text(output: &[Value]) -> String {
+    let mut text = String::new();
+    for item in output.iter().filter(|item| item["type"] == "message") {
+        match &item["content"] {
+            Value::String(part) => text.push_str(part),
+            Value::Array(parts) => {
+                for part in parts {
+                    text.push_str(part["text"].as_str().unwrap_or_default());
+                    text.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The reminder for a reply that asks the user without an `ask_user_form` call this turn:
+/// it claims a form was shown, lists numbered options to pick from, or (in Plan mode) ends on
+/// a question. `None` when the reply looks like none of these.
+fn form_hint(reply: &str, plan: bool) -> Option<&'static str> {
+    let lower = reply.to_lowercase();
+    let claims = [
+        "form below",
+        "form above",
+        "panel below",
+        "presented a form",
+        "presented the",
+        "sent a form",
+        "sent you a form",
+        "showed a form",
+        "shown a form",
+        "fill in the form",
+        "fill out the form",
+    ];
+    if claims.iter().any(|claim| lower.contains(claim)) {
+        return Some(
+            "Your reply says a form was shown, but no ask_user_form call succeeded this turn. \
+             Call ask_user_form now, or reword the reply so it does not claim a form.",
+        );
+    }
+    let numbered = lower
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start().trim_start_matches(['*', '-', ' ']);
+            let digits = line.chars().take_while(char::is_ascii_digit).count();
+            digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')'))
+        })
+        .count();
+    let picks = ["which", "pick", "choose", "reply with", "prefer", "?"];
+    if numbered >= 2 && picks.iter().any(|word| lower.contains(word)) {
+        return Some(
+            "Your reply lists numbered options for the user to pick from. For a clickable \
+             answer, call ask_user_form with those options; if a typed reply is intended, end \
+             the turn as it is.",
+        );
+    }
+    let last = lower.lines().rev().find(|line| !line.trim().is_empty());
+    if plan && last.is_some_and(|line| line.contains('?')) {
+        return Some(
+            "Plan mode asks its questions with ask_user_form. Call it now with this question, \
+             or end the turn as it is if no decision is needed.",
+        );
+    }
+    None
 }
 
 /// Whether a blocker status a reply claims holds against the run: `waiting` needs a
@@ -6882,11 +6975,27 @@ mod closing_holds_tests {
     }
 
     #[test]
+    fn replies_that_ask_without_a_form_get_a_hint() {
+        use super::{form_hint, reply_text};
+        use serde_json::json;
+        let reply = reply_text(&[json!({"type":"message",
+            "content":[{"type":"output_text","text":"I've presented the options in the form below."}]})]);
+        assert!(form_hint(&reply, false).unwrap().contains("no ask_user_form call"));
+        let menu = "Which one?\n1. Fast\n2. Safe";
+        assert!(form_hint(menu, false).unwrap().contains("numbered options"));
+        assert!(form_hint("Should I go ahead?", true).unwrap().contains("Plan mode"));
+        // No hint for a plain report, steps that ask nothing, or a question outside Plan.
+        assert!(form_hint("Done. The check passed.", true).is_none());
+        assert!(form_hint("Steps:\n1. Edit\n2. Release", false).is_none());
+        assert!(form_hint("Should I go ahead?", false).is_none());
+    }
+
+    #[test]
     fn only_an_unanswered_choice_or_form_panel_is_open() {
         use super::open_panel;
         use serde_json::json;
         let panel = |kind: &str| {
-            json!({"type":"function_call","name":"present_chat_component",
+            json!({"type":"function_call","name":"ask_user_form",
                 "arguments":json!({"type":kind}).to_string()})
         };
         let user = json!({"role":"user","content":"hi"});

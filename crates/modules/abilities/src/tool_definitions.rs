@@ -922,7 +922,7 @@ mod tests {
             "list_skills",
             "background_calls_cancel",
             "background_calls_read",
-            "present_chat_component",
+            "ask_user_form",
             "search_this_session",
             "read_attachment",
             "recall_compacted",

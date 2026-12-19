@@ -363,7 +363,7 @@ const COMPILED: &[(&str, &[&str], &[&str])] = &[
         &["cancel", "stop background"],
     ),
     (
-        "present_chat_component",
+        "ask_user_form",
         &[
             "show the user buttons to choose from",
             "ask the user to fill in a form",

@@ -367,7 +367,7 @@ async fn same_response_tool_result_is_saved_after_its_call() {
     let id = queued(&app, &sid).await;
     let mut run = app.run(&id).await.unwrap();
     run["turns"] = json!(1);
-    let call = json!({"type":"function_call","call_id":"closer-call","name":"present_chat_component","arguments":"{}"});
+    let call = json!({"type":"function_call","call_id":"closer-call","name":"ask_user_form","arguments":"{}"});
     let output = json!({"type":"function_call_output","call_id":"closer-call","output":"{}"});
     run["input"]
         .as_array_mut()

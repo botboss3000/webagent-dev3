@@ -91,8 +91,8 @@
 {"id": "t91", "kind": "tool", "query": "is the background job done", "expect": ["background_calls_read"]}
 {"id": "t92", "kind": "tool", "query": "cancel the running background call", "expect": ["background_calls_cancel"]}
 {"id": "t93", "kind": "tool", "query": "show the user a plan with steps", "expect": ["present_plan"]}
-{"id": "t94", "kind": "tool", "query": "give the user buttons to choose", "expect": ["present_chat_component", "offer_choices"]}
-{"id": "t95", "kind": "tool", "query": "ask the user to fill in a form", "expect": ["present_chat_component"]}
+{"id": "t94", "kind": "tool", "query": "give the user buttons to choose", "expect": ["ask_user_form", "offer_choices"]}
+{"id": "t95", "kind": "tool", "query": "ask the user to fill in a form", "expect": ["ask_user_form"]}
 {"id": "t96", "kind": "tool", "query": "ask the user for their API key", "expect": ["request_credential"]}
 {"id": "t97", "kind": "tool", "query": "is the API key stored", "expect": ["check_credential"]}
 {"id": "t98", "kind": "tool", "query": "list stored credentials", "expect": ["list_vault_keys"]}

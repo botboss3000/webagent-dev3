@@ -1,4 +1,4 @@
-//! present_chat_component: declarative chat panels and the server-side check of their answers.
+//! ask_user_form: declarative chat panels and the server-side check of their answers.
 use super::{authorize, short_title, text};
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, bail, Result};
@@ -24,13 +24,36 @@ pub(super) struct ComponentArgs {
     #[serde(default)]
     dismiss: bool,
 }
-/// Hard limit for panel prompts and hints; the tool skill asks for 200 or fewer. The margin
-/// only protects against runaway text.
+/// Hard limit for panel prompts and hints; the tool skill targets 200 or fewer. Longer text
+/// is trimmed to this, not refused.
 const PANEL_TEXT: usize = 400;
+/// Hard limit for titles and option labels (skill target 60).
+const SHORT_TEXT: usize = 80;
+/// Hard limit for field labels (skill target 100).
+const LABEL_TEXT: usize = 120;
 fn empty_object() -> Value {
     json!({})
 }
+/// Panel text cut to `hard` characters instead of refused; each cut is named in `trimmed`
+/// so the tool result can say so. Control characters are still refused.
+fn fit(value: &str, hard: usize, what: &str, trimmed: &mut Vec<String>) -> Result<String> {
+    let value = value.trim();
+    if value.chars().count() <= hard {
+        return text(value, value.len());
+    }
+    let cut: String = value.chars().take(hard).collect();
+    trimmed.push(format!("{what} trimmed to {hard} characters"));
+    text(cut.trim_end(), cut.len())
+}
 pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(String, Value, u64)> {
+    component_with_notes(args, fallback_id).map(|(id, spec, revision, _)| (id, spec, revision))
+}
+/// Checks and cleans one panel; also returns the names of any text trimmed to its hard limit.
+pub(super) fn component_with_notes(
+    args: ComponentArgs,
+    fallback_id: &str,
+) -> Result<(String, Value, u64, Vec<String>)> {
+    let mut trimmed = Vec::new();
     let kind = args.kind.as_str();
     if kind == "approval" {
         // A model-drawn approval could be mistaken for a real permission control.
@@ -60,8 +83,8 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
         _ => "Form",
     };
     let title = if matches!(kind, "choice" | "form") && !args.dismiss {
-        // The title prefixes the user's answer, so it must name the panel's topic.
-        let title = text(&args.title, 80)?;
+        // The title prefixes the answer the agent reads, so it must name the panel's topic.
+        let title = fit(&args.title, SHORT_TEXT, "title", &mut trimmed)?;
         if title.is_empty() || title.contains('\n') {
             bail!("Choice and form panels need a one-line title naming their topic");
         }
@@ -72,7 +95,7 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
     if args.dismiss {
         let spec = json!({"id":id,"type":kind,"title":title,"placement":placement,
             "data":{},"lifecycle":{"dismissed":true},"authority":"display_only"});
-        return Ok((id, spec, args.expected_revision));
+        return Ok((id, spec, args.expected_revision, trimmed));
     }
     let data = args
         .data
@@ -121,13 +144,15 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
             }
             let mut clean = Vec::new();
             for (n, option) in options.iter().enumerate() {
-                // A clicked label is sent as the user's message, so it must read as one.
-                let label = text(
+                // A clicked label is sent as the user's answer, so it must read as one.
+                let label = fit(
                     option["label"]
                         .as_str()
                         .or_else(|| option.as_str())
                         .ok_or_else(|| anyhow!("Choice label required"))?,
-                    80,
+                    SHORT_TEXT,
+                    &format!("option {}", n + 1),
+                    &mut trimmed,
                 )?;
                 if label.is_empty() || label.contains('\n') {
                     bail!("Choice labels must be one non-empty line");
@@ -139,7 +164,7 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
                 .or_else(|| data.get("question"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            json!({"prompt":text(prompt,PANEL_TEXT)?,"options":clean})
+            json!({"prompt":fit(prompt,PANEL_TEXT,"prompt",&mut trimmed)?,"options":clean})
         }
         "form" => {
             let fields = data
@@ -178,11 +203,13 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
                         bail!("Multi and radio fields need 1..8 options");
                     }
                     for option in options {
-                        let label = text(
+                        let label = fit(
                             option
                                 .as_str()
                                 .ok_or_else(|| anyhow!("Multi and radio options must be text"))?,
-                            80,
+                            SHORT_TEXT,
+                            &format!("{name} option"),
+                            &mut trimmed,
                         )?;
                         if label.is_empty() || label.contains('\n') {
                             bail!("Multi and radio options must be one non-empty line");
@@ -197,11 +224,13 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
                         .iter()
                         .take(20)
                     {
-                        choices.push(text(
+                        choices.push(fit(
                             option
                                 .as_str()
                                 .ok_or_else(|| anyhow!("Select options must be text"))?,
-                            80,
+                            SHORT_TEXT,
+                            &format!("{name} option"),
+                            &mut trimmed,
                         )?);
                     }
                     if choices.is_empty() {
@@ -214,18 +243,33 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
                 let flag = |key: &str| field[key].as_bool().unwrap_or(false);
                 let comment = picks && field["comment"].as_bool() != Some(false);
                 let attaches = matches!(field_type, "text" | "textarea");
-                clean.push(
-                    json!({"name":name,"label":text(field["label"].as_str().unwrap_or(name),120)?,
+                let label = fit(
+                    field["label"].as_str().unwrap_or(name),
+                    LABEL_TEXT,
+                    &format!("{name} label"),
+                    &mut trimmed,
+                )?;
+                let hint = fit(
+                    field["hint"].as_str().unwrap_or(""),
+                    PANEL_TEXT,
+                    &format!("{name} hint"),
+                    &mut trimmed,
+                )?;
+                clean.push(json!({"name":name,"label":label,
                     "type":field_type,"required":flag("required"),"options":choices,
-                    "hint":text(field["hint"].as_str().unwrap_or(""),PANEL_TEXT)?,
+                    "hint":hint,
                     "other":picks && flag("other"),"attach":attaches && flag("attach"),
-                    "comment":comment}),
-                );
+                    "comment":comment}));
             }
             // A paged form shows one field per page with a step counter, Back and Skip.
             let paged = data.get("paged").and_then(Value::as_bool).unwrap_or(false);
-            json!({"prompt":text(data.get("prompt").and_then(Value::as_str).unwrap_or(""),PANEL_TEXT)?,
-                "fields":clean,"paged":paged})
+            let prompt = fit(
+                data.get("prompt").and_then(Value::as_str).unwrap_or(""),
+                PANEL_TEXT,
+                "prompt",
+                &mut trimmed,
+            )?;
+            json!({"prompt":prompt,"fields":clean,"paged":paged})
         }
         _ => unreachable!(),
     };
@@ -241,7 +285,24 @@ pub(super) fn component(args: ComponentArgs, fallback_id: &str) -> Result<(Strin
     if serde_json::to_vec(&spec)?.len() > 24 * 1024 {
         bail!("Component exceeds 24 KiB");
     }
-    Ok((id, spec, args.expected_revision))
+    Ok((id, spec, args.expected_revision, trimmed))
+}
+/// What the agent does after the tool drew a panel: a question ends the turn on it.
+fn next_step(kind: &str, trimmed: &[String]) -> String {
+    let mut next = if matches!(kind, "choice" | "form") {
+        "Shown to the user below your message. End your turn now: do not restate the questions, \
+         and do not reply again until the user answers."
+            .to_owned()
+    } else {
+        "Shown to the user.".to_owned()
+    };
+    if !trimmed.is_empty() {
+        next.push_str(&format!(
+            " Over the hard limit, so shown trimmed: {}.",
+            trimmed.join("; ")
+        ));
+    }
+    next
 }
 /// One answer as the agent reads it: list items joined by commas, an empty one "skipped".
 fn shown(value: &Value) -> String {
@@ -378,14 +439,15 @@ pub(super) async fn run(
 ) -> Result<Value> {
     let request: ComponentArgs = serde_json::from_value(args.clone())?;
     let fallback = format!("component-{}", &digest(&json!(pending_id))[..24]);
-    let (id, spec, revision) = component(request, &fallback)?;
+    let (id, spec, revision, trimmed) = component_with_notes(request, &fallback)?;
     if authorize(host, sid, rid, pending_id, name).await? != generation {
         bail!("Task run generation changed");
     }
+    let next = next_step(spec["type"].as_str().unwrap_or_default(), &trimmed);
     let saved = host
         .write_artifact(call, "component", &id, revision, &spec)
         .await?;
-    Ok(json!({"status":"success","output":saved}))
+    Ok(json!({"status":"success","output":saved,"next":next}))
 }
 #[cfg(test)]
 mod tests {
@@ -434,6 +496,43 @@ mod tests {
         assert!(form(json!([{"name":"layout","type":"radio","options":[]}])).is_err());
         assert!(form(json!([{"name":"layout","type":"radio","options":["A\nB"]}])).is_err());
         assert!(form(json!([{"name":"x","type":"html"}])).is_err());
+    }
+
+    /// Text over its hard limit is trimmed and named, not refused; text under it is kept.
+    #[test]
+    fn overlong_text_is_trimmed_and_named_instead_of_refused() {
+        let long = "word ".repeat(120);
+        let (_, spec, _, trimmed) = component_with_notes(
+            serde_json::from_value(json!({"type":"form","expected_revision":0,
+                "title":"t".repeat(90),"data":{"prompt":long,"fields":[
+                    {"name":"pick","type":"radio","hint":"h".repeat(410),"options":["A","o".repeat(85)]}]}}))
+            .unwrap(),
+            "c",
+        )
+        .unwrap();
+        assert_eq!(spec["title"].as_str().unwrap().chars().count(), SHORT_TEXT);
+        assert!(spec["data"]["prompt"].as_str().unwrap().chars().count() <= PANEL_TEXT);
+        assert_eq!(spec["data"]["fields"][0]["hint"].as_str().unwrap().chars().count(), PANEL_TEXT);
+        assert_eq!(spec["data"]["fields"][0]["options"][1].as_str().unwrap().chars().count(), SHORT_TEXT);
+        assert_eq!(trimmed.len(), 4, "{trimmed:?}");
+        let next = next_step("form", &trimmed);
+        assert!(next.contains("End your turn now") && next.contains("title trimmed to 80"));
+        let (_, _, _, none) = component_with_notes(
+            serde_json::from_value(json!({"type":"choice","expected_revision":0,
+                "title":"Short","data":{"prompt":"Which?","options":["A"]}}))
+            .unwrap(),
+            "c",
+        )
+        .unwrap();
+        assert!(none.is_empty());
+        assert!(!next_step("status", &none).contains("End your turn"));
+        assert!(component(
+            serde_json::from_value(json!({"type":"choice","expected_revision":0,
+                "title":"Bad\u{7}","data":{"options":["A"]}}))
+            .unwrap(),
+            "c",
+        )
+        .is_err());
     }
 
     /// Answers are checked against the stored panel and become the text the old browser

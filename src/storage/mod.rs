@@ -3178,7 +3178,7 @@ mod tests {
             .unwrap();
         run["model_turn"] = json!(3);
         store
-            .save_run(&mut run, "model_output", &call("present_chat_component"))
+            .save_run(&mut run, "model_output", &call("ask_user_form"))
             .await
             .unwrap();
         run["model_turn"] = json!(4);
@@ -3209,7 +3209,7 @@ mod tests {
             .unwrap();
         run["model_turn"] = json!(2);
         store
-            .save_run(&mut run, "model_output", &call("present_chat_component"))
+            .save_run(&mut run, "model_output", &call("ask_user_form"))
             .await
             .unwrap();
         run["model_turn"] = json!(3);

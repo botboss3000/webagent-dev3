@@ -1,5 +1,5 @@
 //! Task module tests covering the plan artifact and chat components.
-use super::present_chat_component::{component, ComponentArgs};
+use super::ask_user_form::{component, ComponentArgs};
 use super::*;
 #[test]
 fn plan_artifact_holds_the_plan_and_refuses_bad_steps() {

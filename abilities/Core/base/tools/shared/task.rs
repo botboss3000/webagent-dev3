@@ -10,25 +10,25 @@ use webagent_host_core::key;
 
 #[path = "../action_ledger_read/action_ledger_read.rs"]
 mod action_ledger_read;
-#[path = "../present_chat_component/present_chat_component.rs"]
-mod present_chat_component;
+#[path = "../ask_user_form/ask_user_form.rs"]
+mod ask_user_form;
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("action_ledger_read", action_ledger_read::LedgerArgs),
     webagent_abilities::argument_type!(
-        "present_chat_component",
-        present_chat_component::ComponentArgs
+        "ask_user_form",
+        ask_user_form::ComponentArgs
     ),
 ];
 
-pub use present_chat_component::answer_text;
+pub use ask_user_form::answer_text;
 
 /// Tools this module executes; their schemas are built in below.
-pub const TOOLS: &[&str] = &["action_ledger_read", "present_chat_component"];
+pub const TOOLS: &[&str] = &["action_ledger_read", "ask_user_form"];
 /// Whether this module executes tool `name`.
 #[must_use]
 pub fn owns(name: &str) -> bool {
-    matches!(name, "action_ledger_read" | "present_chat_component")
+    matches!(name, "action_ledger_read" | "ask_user_form")
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -236,8 +236,8 @@ async fn work(
         "action_ledger_read" => {
             action_ledger_read::run(host, sid, rid, pending_id, name, &generation, args).await
         }
-        "present_chat_component" => {
-            present_chat_component::run(host, call, sid, rid, pending_id, name, &generation, args)
+        "ask_user_form" => {
+            ask_user_form::run(host, call, sid, rid, pending_id, name, &generation, args)
                 .await
         }
         _ => bail!("Unknown Base task tool"),
