@@ -1,6 +1,8 @@
 // Options shelf lab: the real chat panel, mounted as the phone's chat page on a sample session,
 // to try the Chat options bottom sheet (chat/controls/chat-options/panel.js) before it ships.
-// The bar switches the theme and the phone's panel (sheet or the desktop popover), picks which panel
+// The bar switches the theme, the chat's design (the Chat style templates an agent's Identity →
+// Profile page applies, laid over the app's files as the agent overlay is), the phone's panel
+// (sheet or the desktop popover), picks which panel
 // shows above the composer (approvals, mode switches, access requests, recovery, notices) and resets
 // the sample. On a wide screen the page shows itself in a phone-sized frame, so the phone's layout
 // and media queries apply inside it.
@@ -14,7 +16,8 @@ const framed = params.get('frame') === '1';
 const THEME_KEY = 'options-shelf-lab-theme';
 const SURFACE_KEY = 'options-shelf-lab-surface';
 const ABOVE_KEY = 'options-shelf-lab-above';
-const meta = { name: 'Lab agent', avatar_color: '#7c6cf0' };
+const DESIGN_KEY = 'options-shelf-lab-design';
+const design = () => localStorage.getItem(DESIGN_KEY) || '';
 
 answerApi(async (path) => labApi(path));
 
@@ -56,15 +59,42 @@ function merge(base, over) {
 const layer = (doc, name) => (doc?.[name] && typeof doc[name] === 'object' ? doc[name] : {});
 
 let raw = null;
-async function chatDocs(profile, phoneSurface) {
+async function chatDocs(profile, phoneSurface, overlay = null) {
   raw ??= Object.fromEntries(await Promise.all(FILES.map(async (file) => {
     const response = await fetch(repo('/config/web/chat/' + file));
     return [file, response.ok ? await response.json() : {}];
   })));
   const docs = Object.fromEntries(FILES.map((file) => [file, merge(layer(raw[file], 'common'), layer(raw[file], profile))]));
+  // An agent overlay is keyed by component (each app file's `components` block names the ones it
+  // owns), then layer; it goes over the app's levels: its common layer, then the profile's.
+  for (const [component, layers] of Object.entries(overlay || {})) {
+    const file = FILES.find((name) => raw[name]?.components && component in raw[name].components);
+    if (!file || !layers || typeof layers !== 'object') continue;
+    for (const level of ['common', profile]) if (layers[level]) docs[file] = merge(docs[file], layers[level]);
+  }
   const footer = docs['chat-footer.json'];
   footer.controls = { ...footer.controls, 'chat-options': { ...footer.controls?.['chat-options'], phone_surface: phoneSurface } };
   return docs;
+}
+
+/* ── Designs: the Chat style templates (web/pages/new-agent/templates/) ── */
+
+let designs = null;
+/** [{id, name, description}] in the picker's order, from the templates' index. */
+async function designList() {
+  designs ??= fetch(repo('/web/pages/new-agent/templates/index.json'))
+    .then((response) => (response.ok ? response.json() : { templates: [] }))
+    .then((index) => index.templates || [])
+    .catch(() => []);
+  return designs;
+}
+/** The picked template's name and overlay, or none for the app's own look. */
+async function designOverlay(id) {
+  if (!id) return { name: '', overlay: null };
+  const response = await fetch(repo('/web/pages/new-agent/templates/' + encodeURIComponent(id) + '.json'));
+  if (!response.ok) return { name: '', overlay: null };
+  const doc = await response.json();
+  return { name: doc.name || '', overlay: doc.overlay || null };
 }
 
 /* ── The chat ── */
@@ -72,9 +102,12 @@ async function chatDocs(profile, phoneSurface) {
 let mounted = 0;
 async function mount() {
   const host = document.getElementById('lab-chat');
-  const agentId = 'lab~' + surface();
+  const picked = await designOverlay(design());
+  // The agent takes the design's name, as the template's own agent had it.
+  const meta = { name: picked.name || 'Lab agent', avatar_color: '#7c6cf0' };
+  const agentId = 'lab~' + surface() + (design() ? '~' + design() : '');
   const { seedChatConfig } = await import('../../../components/chat-config/chat-config.js');
-  for (const profile of ['mobile', 'desktop']) seedChatConfig({ agent: agentId, profile, docs: await chatDocs(profile, surface()) });
+  for (const profile of ['mobile', 'desktop']) seedChatConfig({ agent: agentId, profile, docs: await chatDocs(profile, surface(), picked.overlay) });
   const { mountChat } = await import('../../chat.js');
   const turn = ++mounted;
   host.dataset.chatMount = '';
@@ -121,12 +154,25 @@ function bar() {
       group('Theme',
         button('Dark', theme() === 'dark', () => { localStorage.setItem(THEME_KEY, 'dark'); applyTheme(); draw(); tellFrame(); }),
         button('Light', theme() === 'light', () => { localStorage.setItem(THEME_KEY, 'light'); applyTheme(); draw(); tellFrame(); })),
+      group('Design', designPicker()),
       group('Panel on the phone',
         button('Sheet', surface() === 'shelf', () => { localStorage.setItem(SURFACE_KEY, 'shelf'); draw(); reload(); }),
         button('Popover', surface() === 'popover', () => { localStorage.setItem(SURFACE_KEY, 'popover'); draw(); reload(); })),
       group('Above the composer', picker(), button('‹', false, () => step(-1)), button('›', false, () => step(1))),
       group('Sample', button('Reset', false, () => reload())),
     );
+  };
+  // The app's own look, then each Chat style template; a pick redraws the chat in that design.
+  const designPicker = () => {
+    const select = document.createElement('select');
+    select.className = 'lab-select';
+    select.setAttribute('aria-label', 'Chat design');
+    select.append(new Option('App default', '', false, !design()));
+    void designList().then((list) => {
+      for (const row of list) select.append(new Option(row.name + ' (' + row.description + ')', row.id, false, row.id === design()));
+    });
+    select.addEventListener('change', () => { localStorage.setItem(DESIGN_KEY, select.value); reload(); });
+    return select;
   };
   // One option per panel, grouped by kind; the arrows step through them in order.
   const picker = () => {
