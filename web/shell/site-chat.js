@@ -11,13 +11,12 @@ import { api } from './api.js';
 import { isLightTheme, themed } from '../components/chat-config/chat-config.js';
 import { createSuggestionStore } from '../embed/triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
+import { isLiveRunStatus } from '../chat/core/run-status.js';
 
 const DEFAULT_AGENT = 'shared_default';
 // The open widget of each agent, so the sidebar reuses one instead of stacking a second.
 const widgets = new Map();
 const WINDOW_CSS = new URL('../chat/widget/window.css', import.meta.url).href;
-// Run states that still hold the chat (as the website widget counts them, embed/embed-app.js).
-const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
 
 /** Opens `agent`'s own corner widget on `session` (a new chat from the sidebar), mounting it with a
     top-right close button when it is not open yet. */
@@ -168,7 +167,7 @@ export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } 
   async function drainAutoRuns() {
     const session = panel.dataset.session;
     if (draining || !pendingRuns.size || !session) return;
-    if (runs.some((run) => ACTIVE.includes(run.status))) return;
+    if (runs.some((run) => isLiveRunStatus(run.status))) return;
     draining = true;
     try {
       const [id, item] = pendingRuns.entries().next().value;
@@ -196,7 +195,7 @@ export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } 
   // A run that ends while the window is closed rings the launcher with its flag and note.
   let wasLive = false;
   panel.addEventListener('chat:runs', (event) => {
-    const live = (event.detail?.runs || []).some((run) => ACTIVE.includes(run.status));
+    const live = (event.detail?.runs || []).some((run) => isLiveRunStatus(run.status));
     if (wasLive && !live && !open && panel.dataset.session) {
       void api('/sessions/' + encodeURIComponent(panel.dataset.session) + '?view=summary').then((data) => {
         const row = data?.session || {};

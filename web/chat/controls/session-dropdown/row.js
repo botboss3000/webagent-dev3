@@ -2,16 +2,15 @@
 // Agents → Sessions title column. Flag labels and colour roles come from the session
 // list's `flags` catalog (config/engine/gates/closing_status.json).
 import {chipCounts} from '../../elements/activity-group/index.js';
+import {isLiveRunStatus} from '../../core/run-status.js';
 
 let catalog = new Map();
 /** Adopt the flag catalog the session list returned. */
 export function setFlagCatalog(flags) {
   if (Array.isArray(flags) && flags.length) catalog = new Map(flags.map(flag => [flag.key, flag]));
 }
-// Run states that keep a run going; while one holds, the row shows live activity.
-const LIVE = ['running', 'queued', 'waiting_approval', 'waiting_gate', 'waiting_external', 'recovery', 'ready', 'resuming'];
-/** Whether the session's newest run is still live. */
-export const isLive = item => LIVE.includes(item?.run_status);
+/** Whether the session's newest run is still live (LIVE_RUN_STATUSES in core/run-status.js). */
+export const isLive = item => isLiveRunStatus(item?.run_status);
 /** The words a live run's status shows in the progress bar and activity group (docs/live-activity.md). */
 export const PHASE = { running: 'Working…', queued: 'Queued…', waiting_approval: 'Waiting for approval…', waiting_gate: 'Checking response…', waiting_external: 'Waiting for build…', recovery: 'Recovering…', ready: 'Starting…', resuming: 'Resuming…' };
 /** The flag key a row's chip shows: a queued or approval-waiting run, else the undismissed settled flag. */

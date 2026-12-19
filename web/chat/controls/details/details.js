@@ -7,7 +7,7 @@ import { icon } from '../../../components/icon/icon.js';
 import { optionRow } from '../chat-options/panel.js';
 import { openSection, pushSection } from '../../session/details.js';
 
-const GLYPHS = { subagents: 'fork', tasks: 'list', improvements: 'gauge', builds: 'hammer', artifacts: 'box', actions: 'zap', notes: 'book' };
+const GLYPHS = { subagents: 'fork', tasks: 'list', issues: 'gauge', builds: 'hammer', artifacts: 'box', actions: 'zap', notes: 'book' };
 
 export function panelItem(context) {
   const details = context.surface?.chatDetails;

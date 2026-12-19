@@ -11,14 +11,17 @@ run's phase together.
 
 ## The signal: `isLive`
 
-`isLive(item)` in `web/chat/controls/session-dropdown/row.js` is the single definition of a
-live session. It is true when `item.run_status` is one of:
+`LIVE_RUN_STATUSES` in `web/chat/core/run-status.js` is the single list of live run states;
+`isLiveRunStatus(status)` there tests one. The chat row's `isLive(item)` in
+`web/chat/controls/session-dropdown/row.js`, the website widget (`web/embed/embed-app.js`) and
+the app's site chat (`web/shell/site-chat.js`) all use it. `isLive` is true when
+`item.run_status` is one of:
 
 `running`, `queued`, `waiting_approval`, `waiting_gate`, `waiting_external`, `recovery`,
 `ready`, `resuming`.
 
-Any other status (`completed`, `failed`, `stopped`, none) is idle. Change the `LIVE` list
-there and every indicator below follows.
+Any other status (`completed`, `failed`, `stopped`, none) is idle. Change `LIVE_RUN_STATUSES`
+and every indicator below, the widget and the site chat follow.
 
 ## How the open chat learns it
 
@@ -119,6 +122,7 @@ waiting, governed by `config/web/chat/screen-wake.json`. `controls/broker-chip.j
   `.session-live` set.
 - `web/chat/elements/elements.browser.test.cjs`: the newest group glimmers exactly while
   `.session-live` is set, switching on `chat:session-live`.
+- `web/chat/core/run-status.test.mjs`: the live state list and `isLiveRunStatus`.
 - `web/chat/controls/session-dropdown/session-dropdown.test.mjs`: `isLive` cases.
 
 Back to the [documentation index](index.md).

@@ -12,6 +12,7 @@ import { createWikiReader } from './wiki-reader.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 import { createSuggestionStore } from './triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
+import { isLiveRunStatus } from '../chat/core/run-status.js';
 
 const params = new URL(location.href).searchParams;
 const hostOrigin = params.get('origin');
@@ -19,7 +20,6 @@ const agentId = decodeURIComponent(location.pathname.split('/').pop());
 const root = document.getElementById('chat-panel');
 root.dataset.embedVisible = 'false';
 const namespace = 'webagent.widget', version = 1, channel = crypto.randomUUID();
-const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
 
 // Versioned events go only to the origin the embed URL names.
 // The loader ignores events before the ready handshake, so ones sent earlier (the card's look) wait for it.
@@ -235,7 +235,7 @@ async function reportAttention(sessionId, since) {
 function noteFinishedRuns(items) {
   if (root.dataset.embedVisible === 'true' || !root.dataset.session) return;
   const finished = items.some((run) => ENDED.includes(run.status)
-    && runs.some((before) => before.id === run.id && ACTIVE.includes(before.status)));
+    && runs.some((before) => before.id === run.id && isLiveRunStatus(before.status)));
   if (finished) void reportAttention(root.dataset.session, 0);
 }
 /** Asks `sessionId` every 10 s, for up to 10 minutes, whether a run sent at `since` (Unix
@@ -257,7 +257,7 @@ async function drainAutoRuns() {
     if (!credential || Date.now() / 1000 >= expires) await ensureAuthenticated();
     const target = triggerRouting === 'main_chat' ? mainChatId || root.dataset.session : root.dataset.session || mainChatId;
     if (!target) return;
-    if (runs.some((run) => ACTIVE.includes(run.status) && (!run.session_id || run.session_id === target))) return;
+    if (runs.some((run) => isLiveRunStatus(run.status) && (!run.session_id || run.session_id === target))) return;
     const [id, item] = pendingRuns.entries().next().value;
     pendingRuns.delete(id);
     const sentAt = Math.floor(Date.now() / 1000);
@@ -449,7 +449,7 @@ async function action(command, args) {
     if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
     root.dataset.embedVisible = String(args.visible);
     // Closed mid-run: the launcher still learns how the run ended.
-    if (!args.visible && root.dataset.session && runs.some((run) => ACTIVE.includes(run.status))) {
+    if (!args.visible && root.dataset.session && runs.some((run) => isLiveRunStatus(run.status))) {
       watchOffscreen(root.dataset.session, Math.floor(Date.now() / 1000));
     }
     document.dispatchEvent(new Event('v3:chat-visibility'));
@@ -526,7 +526,7 @@ async function action(command, args) {
     return { session_id: created.id };
   }
   if (command === 'stop') {
-    const run = args.runId ? runFor(args.runId) : runs.find((item) => ACTIVE.includes(item.status));
+    const run = args.runId ? runFor(args.runId) : runs.find((item) => isLiveRunStatus(item.status));
     if (!run) throw Error('No active run');
     await control().client.cancel(run.id, { client_request_id: crypto.randomUUID() });
     return { stopped: true };
