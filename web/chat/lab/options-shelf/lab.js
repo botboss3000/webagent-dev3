@@ -56,6 +56,40 @@ function merge(base, over) {
   }
   return clean(over);
 }
+/* An agent overlay over the app's levels (the server's web_config.rs merge with `agent` set): as
+   merge(), but a `rows` layout the agent replaced keeps every control the app had laid out (the
+   lost ones go to the last row's right cell), unless the file sets `rows_may_drop` (the header). */
+function mergeAgent(base, over) {
+  if (none(over)) return null;
+  if (base && over && typeof base === 'object' && typeof over === 'object' && !Array.isArray(base) && !Array.isArray(over)) {
+    const out = { ...base };
+    for (const [key, value] of Object.entries(over)) {
+      if (!(key in base)) { out[key] = clean(value); continue; }
+      out[key] = mergeAgent(base[key], value);
+      if (key === 'rows' && base.rows_may_drop !== true) appendMissing(base[key], out[key]);
+    }
+    return out;
+  }
+  return merge(base, over);
+}
+const rowIds = (rows, found = new Set()) => {
+  if (Array.isArray(rows)) rows.forEach((row) => rowIds(row, found));
+  else if (rows && typeof rows === 'object') {
+    for (const [key, value] of Object.entries(rows)) {
+      if (['left', 'center', 'right'].includes(key)) (Array.isArray(value) ? value : []).forEach((id) => typeof id === 'string' && found.add(id));
+      else rowIds(value, found);
+    }
+  }
+  return found;
+};
+function appendMissing(before, after) {
+  const has = rowIds(after);
+  const lost = [...rowIds(before)].filter((id) => !has.has(id)).sort();
+  if (!lost.length || !after || typeof after !== 'object') return;
+  const last = Array.isArray(after) ? after.at(-1)
+    : Object.entries(after).sort(([a], [b]) => (Number(a) || 0) - (Number(b) || 0)).at(-1)?.[1];
+  if (last && typeof last === 'object' && !Array.isArray(last)) last.right = [...(Array.isArray(last.right) ? last.right : []), ...lost];
+}
 const layer = (doc, name) => (doc?.[name] && typeof doc[name] === 'object' ? doc[name] : {});
 
 let raw = null;
@@ -70,7 +104,7 @@ async function chatDocs(profile, phoneSurface, overlay = null) {
   for (const [component, layers] of Object.entries(overlay || {})) {
     const file = FILES.find((name) => raw[name]?.components && component in raw[name].components);
     if (!file || !layers || typeof layers !== 'object') continue;
-    for (const level of ['common', profile]) if (layers[level]) docs[file] = merge(docs[file], layers[level]);
+    for (const level of ['common', profile]) if (layers[level]) docs[file] = mergeAgent(docs[file], layers[level]);
   }
   const footer = docs['chat-footer.json'];
   footer.controls = { ...footer.controls, 'chat-options': { ...footer.controls?.['chat-options'], phone_surface: phoneSurface } };
