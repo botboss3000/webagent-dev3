@@ -90,7 +90,7 @@
       "administrator": {
         "agent_storage_mb": 50,
         "max_published_agents": null,
-        "user_storage_mb": 500
+        "user_storage_mb": 20480
       },
       "anonymous": {
         "agent_storage_mb": 0,
