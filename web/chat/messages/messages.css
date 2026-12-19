@@ -54,8 +54,12 @@
 .bubble-md .md-table.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
 .bubble-md .md-table.has-more-left { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); }
 .bubble-md .md-table.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); }
-.bubble-md table { border-collapse: collapse; }
-.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; vertical-align: top; text-align: start; }
+/* Separate borders, each cell drawing its own end and bottom edge, so a pinned cell keeps its
+   borders as it holds still (collapsed borders belong to the table and would scroll away). The
+   first column (rich.js marks it .md-pin-col) draws the table's start edge. */
+.bubble-md table { border-collapse: separate; border-spacing: 0; border-block-start: 1px solid var(--border); }
+.bubble-md th, .bubble-md td { border: 0 solid var(--border); border-inline-end-width: 1px; border-block-end-width: 1px; padding: 4px 8px; vertical-align: top; text-align: start; }
+.bubble-md .md-pin-col { border-inline-start-width: 1px; }
 .bubble-md th { font-weight: 650; }
 /* The cap is 60% of the transcript's width, at least 16 and at most 45 characters: about 28
    characters on a phone, up to a comfortable reading line in a wide panel. --md-cell-max overrides it. */
@@ -92,4 +96,20 @@
 .bubble-md .hljs-comment, .bubble-md .hljs-quote, .bubble-md .hljs-meta { color: var(--fg-2); font-style: italic; }
 .bubble-md .hljs-title, .bubble-md .hljs-section, .bubble-md .hljs-name, .bubble-md .hljs-function .hljs-title { color: var(--fg-1); font-weight: 600; }
 .bubble-md .hljs-deletion { color: var(--danger); }
+/* The pin on the first heading cell (rich.js addPin), shown only while the table scrolls. Pinned,
+   the first column stays in place over the paint behind the table (--md-pin-fill), with a line on
+   its scrolling side once something has gone under it; that side no longer fades. */
+.bubble-md .md-cell-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.bubble-md .md-pin { display: none; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -4px -6px -4px 0;
+  position: relative; padding: 0; border: 0; border-radius: var(--r-sm, 6px); background: transparent; color: var(--fg-3); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.bubble-md .md-table.can-scroll .md-pin { display: inline-flex; }
+.bubble-md .md-pin:hover { color: var(--fg-1); background: var(--bg-tint); }
+.bubble-md .md-pin:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: 0; }
+.bubble-md .md-pin[aria-pressed="true"] { color: var(--fg-1); }
+.bubble-md .md-pin[aria-pressed="true"] svg { fill: currentColor; }
+.bubble-md .md-pin::after { content: ''; position: absolute; inset: -8px; }
+.bubble-md .md-table.is-pinned .md-pin-col { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--md-pin-fill, var(--bg-0)); }
+.bubble-md .md-table.is-pinned.has-more-left .md-pin-col { box-shadow: 1px 0 0 var(--border-strong, var(--border)); }
+.bubble-md .md-table.is-pinned.has-more-left:not(.has-more-right) { -webkit-mask-image: none; mask-image: none; }
+.bubble-md .md-table.is-pinned.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
 .bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: -2px; }

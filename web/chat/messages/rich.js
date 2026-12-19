@@ -5,6 +5,7 @@
 // then, or when one fails, the reader sees the source text.
 import { copyWithLabel } from '../gutter/actions/basic.js';
 import { iconButton } from '../gutter/controls.js';
+import { icon } from '../../components/icon/icon.js';
 
 const VENDOR = '/web/vendor/';
 const loads = new Map();
@@ -80,7 +81,12 @@ export function enrichMarkdown(bubble) {
    columns are never squeezed to fit the bubble. Each cell's content sits in a box capped at a
    share of the chat panel's width (.md-cell in messages.css), so a short cell stays on one line
    and a long one wraps at that width instead of running out in one line. The scroller's edges
-   fade while there is more to scroll toward them. Safe to call again after a refill. */
+   fade while there is more to scroll toward them. A table that scrolls shows a pin on its first
+   heading cell, which keeps the first column in place while the rest scrolls under it; the last
+   choice is the default for tables shown after it. Safe to call again after a refill. */
+const PIN_KEY = 'webagent.chat.table-pin';
+const pinDefault = () => { try { return localStorage.getItem(PIN_KEY) === '1'; } catch { return false; } };
+
 export function fitTables(root) {
   for (const table of root.querySelectorAll('table')) {
     if (table.parentElement?.classList.contains('md-table')) continue;
@@ -98,10 +104,60 @@ export function fitTables(root) {
       box.append(...cell.childNodes);
       cell.append(box);
     }
+    for (const row of table.rows) row.cells[0]?.classList.add('md-pin-col');
+    const head = table.tHead?.rows[0]?.cells[0] || null;
+    if (head && table.rows[0]?.cells.length > 1) addPin(wrap, head.querySelector('.md-cell'));
     wrap.addEventListener('scroll', () => edges(wrap), { passive: true });
     tableSizes?.observe(wrap);
     edges(wrap);
   }
+}
+
+function addPin(wrap, box) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'md-pin';
+  button.innerHTML = icon('pin', 14);
+  const set = (pinned) => {
+    wrap.classList.toggle('is-pinned', pinned);
+    button.setAttribute('aria-pressed', String(pinned));
+    button.setAttribute('aria-label', pinned ? 'Unpin first column' : 'Pin first column');
+    button.title = pinned ? 'Unpin first column' : 'Pin first column';
+    if (pinned) paintPinned(wrap);
+  };
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const pinned = !wrap.classList.contains('is-pinned');
+    set(pinned);
+    try { localStorage.setItem(PIN_KEY, pinned ? '1' : '0'); } catch { /* The choice holds for this table only. */ }
+  });
+  box.classList.add('md-cell-head');
+  box.append(button);
+  set(pinDefault());
+}
+
+/* The pinned column covers the cells that scroll under it, so it takes the paint behind the
+   table: every fill from the bubble outward, stacked, down to the first opaque one. */
+function paintPinned(wrap) {
+  const layers = [];
+  let base = 'var(--bg-0)';
+  for (let node = wrap.parentElement; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor;
+    const alpha = colorAlpha(color);
+    if (!color || color === 'transparent' || alpha === 0) continue;
+    if (alpha >= 0.99) { base = color; break; }
+    layers.push(`linear-gradient(${color}, ${color})`);
+  }
+  wrap.style.setProperty('--md-pin-fill', [...layers, base].join(', '));
+}
+
+/* A computed colour's alpha (rgb(), rgba(), oklab(), color() and the like), 1 when it has none. */
+function colorAlpha(color) {
+  const inner = /\(([^)]*)\)/.exec(color)?.[1] || '';
+  const part = inner.includes('/') ? inner.split('/')[1] : inner.split(',')[3];
+  if (part === undefined) return 1;
+  const value = part.trim();
+  return value.endsWith('%') ? parseFloat(value) / 100 : parseFloat(value);
 }
 
 const tableSizes = typeof ResizeObserver === 'function'
@@ -118,6 +174,9 @@ function edges(wrap) {
   const ahead = max > 1 && at < max - 1;
   wrap.classList.toggle('has-more-left', rtl ? ahead : passed);
   wrap.classList.toggle('has-more-right', rtl ? passed : ahead);
+  wrap.classList.toggle('can-scroll', max > 1);
+  // The theme may have changed since the column was pinned.
+  if (wrap.classList.contains('is-pinned')) paintPinned(wrap);
 }
 
 async function highlight(bubble, code, language) {
