@@ -134,10 +134,12 @@ fn failing_argument(schema: &Value, args: &Map<String, Value>) -> Option<String>
         .map(|(key, _)| key.clone())
 }
 
+/// "<tool> <problem>" with the argument unquoted and no colon, so the refusal's first clause
+/// names the argument and the issue tracker's `cause_key` groups by it (issue 70).
 fn finish(name: &str, problem: &str, hint: Option<&str>) -> String {
     match hint {
-        Some(hint) => format!("{name}: {problem}. {hint}"),
-        None => format!("{name}: {problem}"),
+        Some(hint) => format!("{name} {problem}. {hint}"),
+        None => format!("{name} {problem}"),
     }
 }
 
@@ -145,7 +147,7 @@ fn label(path: &str) -> String {
     if path.is_empty() {
         "arguments".to_owned()
     } else {
-        format!("argument '{path}'")
+        format!("argument {path}")
     }
 }
 
@@ -547,37 +549,34 @@ mod tests {
     #[test]
     fn errors_name_the_argument_and_expectation() {
         let error = |args| check("file_read", &schema(), &args, None).unwrap_err();
-        assert_eq!(
-            error(json!({})),
-            "file_read: missing required argument 'path'"
-        );
+        assert_eq!(error(json!({})), "file_read missing required argument path");
         assert_eq!(
             error(json!({"path":"x","paths":"y"})),
-            "file_read: unknown argument 'paths'; expected one of limit, mode, path, tags"
+            "file_read unknown argument paths; expected one of limit, mode, path, tags"
         );
         assert_eq!(
             error(json!({"path":"x","limit":"3"})),
-            "file_read: argument 'limit' must be integer"
+            "file_read argument limit must be integer"
         );
         assert_eq!(
             error(json!({"path":"x","limit":30})),
-            "file_read: argument 'limit' must be at most 20"
+            "file_read argument limit must be at most 20"
         );
         assert_eq!(
             error(json!({"path":"x","mode":"c"})),
-            "file_read: argument 'mode' must be one of \"a\", \"b\""
+            "file_read argument mode must be one of \"a\", \"b\""
         );
         assert_eq!(
             error(json!({"path":"x","tags":["a",1]})),
-            "file_read: argument 'tags[1]' must be string"
+            "file_read argument tags[1] must be string"
         );
         assert_eq!(
             error(json!({"path":null})),
-            "file_read: argument 'path' must be string"
+            "file_read argument path must be string"
         );
         assert_eq!(
             error(json!("not an object")),
-            "file_read: arguments must be a JSON object"
+            "file_read arguments must be a JSON object"
         );
     }
 
@@ -603,19 +602,19 @@ mod tests {
         );
         assert_eq!(
             super::check("t", &named, &json!({"args":{"a":"long"}}), None),
-            Err("t: argument 'args.a' is longer than 2".to_owned())
+            Err("t argument args.a is longer than 2".to_owned())
         );
         assert_eq!(
             check(json!({"id":"AB12"})),
-            Err("t: argument 'id' must match ^[a-f0-9]{4}$".to_owned())
+            Err("t argument id must match ^[a-f0-9]{4}$".to_owned())
         );
         assert_eq!(
             check(json!({"session":"0f8fad5bd9cb469fa16570867728950e"})),
-            Err("t: argument 'session' must be a UUID".to_owned())
+            Err("t argument session must be a UUID".to_owned())
         );
         assert_eq!(
             check(json!({"pick":0})),
-            Err("t: argument 'pick' matches none of the allowed forms (argument 'pick' must be string; argument 'pick' must be at least 1)".to_owned())
+            Err("t argument pick matches none of the allowed forms (argument pick must be string; argument pick must be at least 1)".to_owned())
         );
     }
 
@@ -631,11 +630,11 @@ mod tests {
         assert_eq!(
             schema_problems("t", &bad),
             vec![
-                "t: argument 'v' has minLength above maxLength",
-                "t: argument 'x' has an invalid pattern",
-                "t: argument 'y' has an unsupported format",
-                "t: argument 'z' uses unsupported keyword 'oneOf'",
-                "t: argument 'z' additionalProperties must be true, false or a schema",
+                "t: argument v has minLength above maxLength",
+                "t: argument x has an invalid pattern",
+                "t: argument y has an unsupported format",
+                "t: argument z uses unsupported keyword 'oneOf'",
+                "t: argument z additionalProperties must be true, false or a schema",
             ]
         );
         assert!(schema_problems("file_read", &schema()).is_empty());
@@ -663,11 +662,11 @@ mod tests {
         assert_eq!(
             contract_changes("t", &old, &breaking),
             vec![
-                "t: argument 'path' is no longer required",
-                "t: argument 'limit' changed type",
-                "t: argument 'mode' added allowed value \"c\"",
-                "t: argument 'tags' was removed or renamed",
-                "t: argument 'labels' was added",
+                "t: argument path is no longer required",
+                "t: argument limit changed type",
+                "t: argument mode added allowed value \"c\"",
+                "t: argument tags was removed or renamed",
+                "t: argument labels was added",
             ]
         );
     }
@@ -687,23 +686,25 @@ mod tests {
         let err = |text: &str| Err(text.to_owned());
         assert_eq!(
             run(json!({"action":"drop","limit":9})),
-            err("t: argument 'limit' must be at most 5. Counts pages. Drop takes a reason. Tool-wide.")
+            err(
+                "t argument limit must be at most 5. Counts pages. Drop takes a reason. Tool-wide."
+            )
         );
         assert_eq!(
             run(json!({"action":"find","limit":9})),
-            err("t: argument 'limit' must be at most 5. Counts pages. Tool-wide.")
+            err("t argument limit must be at most 5. Counts pages. Tool-wide.")
         );
         assert_eq!(
             run(json!({"action":"drop","extra":1})),
-            err("t: unknown argument 'extra'; expected one of action, limit, reason. Drop takes a reason. Tool-wide.")
+            err("t unknown argument extra; expected one of action, limit, reason. Drop takes a reason. Tool-wide.")
         );
         assert_eq!(
             run(json!({"limit":1})),
-            err("t: missing required argument 'action'. Tool-wide.")
+            err("t missing required argument action. Tool-wide.")
         );
         assert_eq!(
             run(json!({"action":"find","reason":"toolong"})),
-            err("t: argument 'reason' is longer than 3. Tool-wide.")
+            err("t argument reason is longer than 3. Tool-wide.")
         );
         assert_eq!(run(json!({"action":"drop","limit":null})), Ok(()));
         assert_eq!(
@@ -714,7 +715,7 @@ mod tests {
                 None,
                 &ArgumentHints::default()
             ),
-            err("t: missing required argument 'action'")
+            err("t missing required argument action")
         );
     }
 
@@ -766,7 +767,7 @@ mod tests {
                 &tool.hints,
             ),
             Err(
-                "file_read: argument 'limit' must be at most 200. At most 200 lines per \
+                "file_read argument limit must be at most 200. At most 200 lines per \
                 call: read 200, then continue with offset set to the result's next_offset. \
                 For a large file, call with outline: true first, then read only the range \
                 you need."
@@ -819,7 +820,7 @@ mod tests {
                 Some("Pass a workspace-relative path.")
             ),
             Err(
-                "file_read: missing required argument 'path'. Pass a workspace-relative path."
+                "file_read missing required argument path. Pass a workspace-relative path."
                     .to_owned()
             )
         );

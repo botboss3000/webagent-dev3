@@ -54,6 +54,10 @@ calls and invalid arguments return a result to the model without running. Argume
 checked against the tool's `parameters` (`crates/modules/engine/src/tools/arguments.rs`).
 A rejection names the argument and the rule it broke, then adds the tool's `hints` text for
 that argument and for the call's `action` value, then its tool-wide `usage_hint` (section 9).
+Its first clause reads `<tool> <problem>` with the argument unquoted and no colon (for example
+`build_work argument summary is longer than 200`), so the issue tracker's `cause_key`, which
+keeps the text up to its first `: ` or `. ` and masks quoted words, groups detected
+occurrences by the argument and rule rather than by the tool name.
 
 **Saved approvals** ("Remember this approval"; rules in
 `crates/modules/access/src/saved_approvals.rs`, which are pure and tested on both sides).
