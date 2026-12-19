@@ -48,6 +48,17 @@ impl<
     /// matching the focus. Leaves the normal result (without the worker's whole text) when the
     /// result is short, not a success, or no step finds a part.
     pub async fn scout(&self, run_id: &str, name: &str, focus: &str, content: &mut Value) {
+        let started = std::time::Instant::now();
+        let source_bytes = rules::source_bytes(name, content);
+        self.scout_steps(run_id, name, focus, content).await;
+        let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(event) = rules::measured(name, content, source_bytes, millis) {
+            let pool = ScopedStorage::application_pool(self.store.records());
+            crate::scout_stats::record(pool, event).await;
+        }
+    }
+
+    async fn scout_steps(&self, run_id: &str, name: &str, focus: &str, content: &mut Value) {
         if !rules::readable(name, content) {
             rules::strip(content);
             return;

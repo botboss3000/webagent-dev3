@@ -206,6 +206,23 @@ export async function mountPerformance(host) {
       ['Fix rounds', (row) => row.fix_rounds],
     ], data.audits || [], 'No audits in this window.'));
 
+    const scout = data.scout || {};
+    const scoutBox = section('Scout', 'Focused reads, logs and locate calls narrowed by Scout (counted by the app, not the build broker).');
+    scoutBox.append(tiles([
+      ['Calls', scout.calls],
+      ['Narrowed', scout.narrowed, pct(scout.narrowed || 0, scout.calls) + ' of calls'],
+      ['KB read', Math.round((scout.source_bytes || 0) / 1024), 'Whole text Scout read'],
+      ['KB to agent', Math.round((scout.kept_bytes || 0) / 1024), 'What reached the agent'],
+    ]));
+    scoutBox.append(table([
+      ['Tool', (row) => row.tool],
+      ['Picked by', (row) => row.picked_by],
+      ['Calls', (row) => row.calls],
+      ['Average ms', (row) => row.average_ms],
+      ['Lines kept', (row) => row.kept_lines + ' of ' + row.total_lines],
+      ['Bytes kept', (row) => pct(row.kept_bytes, row.source_bytes)],
+    ], scout.rows || [], 'No Scout calls in this window.'));
+
     const summary = section('Summary', 'Written by an auditor agent from the numbers above. Writing a new one starts a chat with that agent.');
     const write = button('Write summary', async () => {
       write.disabled = true;
@@ -222,7 +239,7 @@ export async function mountPerformance(host) {
       }
     });
     summary.append(write);
-    body.replaceChildren(overview, sorts, testBox, builders, auditors, recent, summary);
+    body.replaceChildren(overview, sorts, testBox, builders, auditors, recent, scoutBox, summary);
     showSummary(summary, data.summary);
   }
 

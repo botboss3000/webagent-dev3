@@ -85,9 +85,19 @@ A call without `focus` whose result was cut or paged gets a `hint` naming the ne
 
 A result that already carries a hint keeps it.
 
+## Measurements
+
+Each Scout step that leaves a `scout` field records one row in `app.db` table `scout_events`
+(`crates/modules/engine/src/scout_stats.rs`): day, tool, `picked_by`, model, total and kept
+lines, bytes Scout read and bytes that reached the agent, and milliseconds. Numbers and ids
+only, no text. In a loop process the row is queued for the shared-database writer
+(`usage_writer`, `Record::Action`), so a run never waits on `app.db`; rows older than 366
+days are deleted by each day's first write. `GET /api/v3/admin/performance` adds `scout`
+(totals plus one row per tool and pick for the window), shown in the Performance tracker's
+Scout section.
+
 ## Planned
 
 - Scout without `focus`, automatically above a size limit (roadmap).
 - A text model standing in when no decision model is assigned (roadmap).
-- Scout limits and the confidence bar as live settings; measurements on the performance
-  tracker page.
+- Scout limits and the confidence bar as live settings.

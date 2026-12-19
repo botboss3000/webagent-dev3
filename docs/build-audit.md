@@ -623,6 +623,9 @@ the snapshot's `digest` is the same for the same records:
   missing, cards and evidence given. The app adds each chat's agent and model
   (`crates/modules/administration/host/api/performance.rs`).
 - The 50 most recent audits.
+- Scout: the one section not counted by the broker. The app adds `scout` from its own
+  `scout_events` table (see [scout.md](scout.md), "Measurements"); it is not in the
+  snapshot's `digest` or the written summary.
 
 The written summary: **Write summary** (`POST /api/v3/admin/performance/summary`) starts a
 chat with the second auditor agent (else the post-build, else the pre-build auditor) whose

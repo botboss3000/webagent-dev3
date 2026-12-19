@@ -460,6 +460,53 @@ pub fn judged_as<'a>(name: &'a str, args: &Value) -> &'a str {
     }
 }
 
+/// Bytes of the whole text Scout reads from a result (before it is narrowed or stripped).
+pub fn source_bytes(name: &str, content: &Value) -> u64 {
+    let text = match name {
+        "file_read" => content["scout_source"]["text"].as_str(),
+        "build_work" => content["output"]["scout_source"].as_str(),
+        _ => content["output"].as_str(),
+    };
+    text.map_or(0, |text| text.len() as u64)
+}
+
+/// The measurement of a finished Scout step, from the result's `scout` field; `None` when the
+/// step recorded nothing (a failed result).
+pub fn measured(
+    name: &str,
+    content: &Value,
+    source_bytes: u64,
+    millis: u64,
+) -> Option<crate::scout_stats::Event> {
+    let scout = content.get("scout")?;
+    let kept_lines = scout["kept_lines"]
+        .as_array()
+        .map(|ranges| {
+            ranges
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|range| range.split_once('-'))
+                .filter_map(|(a, b)| Some(b.parse::<u64>().ok()? + 1 - a.parse::<u64>().ok()?))
+                .sum()
+        })
+        .unwrap_or(0);
+    let kept = if name == "build_work" {
+        &content["output"]["log"]
+    } else {
+        &content["output"]
+    };
+    Some(crate::scout_stats::Event {
+        tool: name.to_owned(),
+        picked_by: scout["picked_by"].as_str().unwrap_or("none").to_owned(),
+        model: scout["model"].as_str().unwrap_or("").to_owned(),
+        total_lines: scout["total_lines"].as_u64().unwrap_or(0),
+        kept_lines,
+        source_bytes,
+        kept_bytes: kept.as_str().map_or(0, |text| text.len() as u64),
+        millis,
+    })
+}
+
 /// Records that Scout returned the result unchanged, and why; drops `scout_source`.
 pub fn unchanged(content: &mut Value, focus: &str, reason: &str) {
     strip(content);
@@ -684,5 +731,25 @@ mod tests {
         assert_eq!(judged_as("file_write", &locate), "file_write");
         let mixed = json!({"path":"a.rs","locate":"x","edits":[]});
         assert_eq!(judged_as("file_edit", &mixed), "file_edit");
+    }
+
+    #[test]
+    fn a_narrowed_result_is_measured_from_its_scout_field() {
+        let content = json!({"status":"success","output":"a\nb\n",
+            "scout":{"picked_by":"decision","model":"jev","total_lines":100,
+                "kept_lines":["3-4","10-12"]}});
+        let event = measured("shell", &content, 900, 42).unwrap();
+        assert_eq!((event.kept_lines, event.kept_bytes), (5, 4));
+        assert_eq!(
+            (event.picked_by.as_str(), event.model.as_str()),
+            ("decision", "jev")
+        );
+        assert_eq!(
+            (event.source_bytes, event.millis, event.total_lines),
+            (900, 42, 100)
+        );
+        assert!(measured("shell", &json!({"status":"failed"}), 0, 1).is_none());
+        let log = json!({"output":{"scout_source":"abc"}});
+        assert_eq!(source_bytes("build_work", &log), 3);
     }
 }
