@@ -129,8 +129,10 @@
 .v3-reply-complete{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;border:var(--border-width) solid var(--border-soft);color:var(--fg-3);font-size:13px}
 body:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file]),textarea,select):focus) #composer{display:none!important}
 .v3-reply-prompt{margin:4px 0 0}
-/* In the transcript a presented panel sits in the agent column at the card width. */
-.chat-panel-card { display: flex; justify-content: flex-start; }
+/* In the transcript a presented panel sits in the agent column at the card width, its edge in
+   line with the agent's text and tables (the agent row's edge plus the bubble's padding), so a
+   form or choice no longer touches the side of the chat. */
+.chat-panel-card { display: flex; justify-content: flex-start; padding-inline: calc(var(--bubble-edge-agent, 0px) + var(--bubble-pad, 12px)); }
 /* A panel waiting for older rows to be drawn keeps its place hidden; display above would show it. */
 .chat-panel-card[hidden] { display: none; }
 .chat-panel-card > .chat-action { margin: 6px 0; }
