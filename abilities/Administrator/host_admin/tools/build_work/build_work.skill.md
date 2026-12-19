@@ -30,11 +30,12 @@ is what each action takes besides `broker_id`.
 | `accept_ui_failure` | `job_id`, `paths` (exactly the failing UI test files), `reason`; only for a release paused on UI tests |
 | `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); only when a release result's `next_step` asks for it |
 | `receipt` | `request_id` |
-| `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
+| `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else; `broker_id` only when the task is not your current work |
 | `rebase` | `expected_revision`, `expected_epoch`, `request_id` (from status); optional path lists `keep_draft`, `take_live`, `revert` |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
-| `heartbeat` | `expected_revision`, `expected_epoch` (from `reservations`); to answer a lost-heartbeat note, `take_over` needs neither |
+| `heartbeat` | rarely needed: every call naming your task renews it. Optional `expected_revision`, `expected_epoch` (default: the task's current values); to answer a lost-heartbeat note, `take_over` needs neither |
+| `pause`, `resume` | `job_id` (one of your queued or running jobs), not a task |
 | `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither. Its `effect` says whether it revived a lapsed task or only renewed activity |
 | `take_over` | `task_id`; optional `reason` (recorded for an administrator takeover) |
 | `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
@@ -42,8 +43,9 @@ is what each action takes besides `broker_id`.
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
 `check` and `finish` both need `expected_inputs_sha256`: the `workspace_inputs_sha256`
-of your latest file write. `finish` never takes `acceptance` and refuses `summary`: a completed
-release closes the task itself. `source="published"` (`ui_test` only) overlays the task's changed test files onto published source as a check-only probe; it is never release evidence and never finishable.
+of your latest file write. `finish` never takes `acceptance` or `notes` and refuses `summary`: a completed
+release closes the task itself, so never call the `acceptance` or `complete` actions (local-operator
+close-out steps); record verification with `evidence` when a release result asks. `source="published"` (`ui_test` only) overlays the task's changed test files onto published source as a check-only probe; it is never release evidence and never finishable.
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
 and `abandon` or `suspend` or `take_over` on another caller's task. `take_over` is also
@@ -177,7 +179,8 @@ remains available when you already have the current revision/epoch.
 ## Finish and background notices
 
 review starts with `expected_inputs_sha256` and per-file added/removed counts, then a
-diff of at most 80 lines per file and 6000 bytes in all (`diff_truncated`); read a file
+diff of at most 80 lines per file and 6000 bytes in all, less when many files leave less room in
+the result (`diff_truncated`; every changed file still has its counts); read a file
 for the rest. finish takes broker_id and that digest, plus optional `if_checked: true`
 to admit only when the latest full check passed on the same inputs; it refuses
 `summary`, since the begin summary is the release note.
