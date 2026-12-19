@@ -51,6 +51,7 @@
           "preflight",
           "decide",
           "reopen",
+          "rebase",
           "review",
           "check",
           "receipt",
@@ -369,6 +370,30 @@
         "type": "string",
         "minLength": 3,
         "maxLength": 300
+      },
+      "keep_draft": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 64,
+        "description": "rebase only: files whose same-lines conflict keeps your draft's version"
+      },
+      "take_live": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 64,
+        "description": "rebase only: files that take the live version, dropping your change to them"
+      },
+      "revert": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 64,
+        "description": "rebase only: files whose change you drop from the draft entirely"
       }
     },
     "required": [
@@ -451,7 +476,8 @@
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
       "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
-      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed."
+      "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed.",
+      "rebase": "rebase moves your open task's draft onto current live source. It takes broker_id, expected_revision, expected_epoch and request_id (from status), plus optional path lists keep_draft (keep your version of a conflicting file), take_live (take the live version) and revert (drop your change to the file). Use it when a release or status reports conflicts with unblock \"rebase\"; files changed on separate lines merge by themselves. A closed task is reopened first; a running release or check of the task must end first."
     }
   },
   "match": {

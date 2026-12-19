@@ -385,22 +385,20 @@ shutoff still stops all runs independently of mode.
 
 ## Ability visibility and session activation
 
-The shared default agent starts with each ability `discoverable`, preserving
-the existing v3 load-on-demand behavior. An administrator can set an ability
-to `visible` so its permitted tools and bounded skill guidance are provided
-to the model on every turn. `GET /api/v3/agents/shared_default/abilities`
-returns the catalog, per-ability visibility, and revision. Change one known
-ability with CSRF-protected
-`PUT /api/v3/agents/shared_default/abilities/{ability_id}/visibility`
-and `{"visibility":"off"|"visible"|"discoverable","expected_revision":n}`.
-`off` removes the ability from agent discovery and denies its tools even when an older
-session had activated it. The agent configuration catalog keeps disabled entries
-visible so they can be re-enabled. The separate skill setting uses
-`PUT /api/v3/agents/shared_default/abilities/{ability_id}/skill-visibility`
-with the same body and revision: `off` withholds the bundled skill,
-`discoverable` returns it only through `load_skill`, and `visible` includes
-it in the agent context when the ability is revealed. Tool modes use
-PUT /api/v3/agents/shared_default/abilities/{ability_id}/tools/{tool_name}/mode
+An ability is offered to an agent only when it is available on the agent's capability
+level: the level's saved `ability_exposure` choice (the owner's override, set on the
+Abilities page), else the ability manifest's `default_policy` for the level's role
+(`loaded` or `off`), off when none is declared, and capped by the levels above. Base is
+always loaded. `docs/tool-policy.md` section 2 is the full rule.
+`GET /api/v3/agents/{id}/abilities` returns the catalog and revision, and
+`GET /api/v3/agents/{id}/abilities/effective` the resolved result. An unavailable
+ability's tools and skills are omitted. The agent configuration catalog keeps disabled
+entries visible so they can be turned back on. The skill setting uses CSRF-protected
+`PUT /api/v3/agents/{id}/abilities/{ability_id}/skill-visibility`
+with `{"visibility":"off"|"visible"|"discoverable","expected_revision":n}`: `off`
+withholds the bundled skill, `discoverable` returns it only through `load_skill`, and
+`visible` includes it in the agent context when the ability is revealed. Tool modes use
+`PUT /api/v3/agents/{id}/abilities/{ability_id}/tools/{tool_name}/mode`
 with the same revision; off removes the tool from schemas and execution.
 Use the revision from GET; stale revisions return 409.
 

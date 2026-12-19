@@ -667,6 +667,9 @@ fix open docs follow-up issues in a docs-only release. Launches use their own qu
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
 The app starts the reviewer's chat from that queue.
 
+Tests: `tests/test_docs_launches.py` (covering-doc matching, the launch queue, the release
+and daily messages and the daily timer).
+
 Limits:
 
 - Only pages with `covers` front matter trigger a launch; today only this page has it.

@@ -31,6 +31,7 @@ is what each action takes besides `broker_id`.
 | `evidence` | `criterion` (one frozen intent criterion id), `evidence` (1–4000 characters), optional `checks` (list of strings or object); only when a release result's `next_step` asks for it |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
+| `rebase` | `expected_revision`, `expected_epoch`, `request_id` (from status); optional path lists `keep_draft`, `take_live`, `revert` |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
 | `heartbeat` | `expected_revision`, `expected_epoch` (from `reservations`); to answer a lost-heartbeat note, `take_over` needs neither |
@@ -281,8 +282,9 @@ edits are preserved, then abandon it.
 When a release did not promote, `status` says what to do. Changes on separate lines of
 a file merge by themselves; a source conflict report names only files where live source
 and your draft changed the same lines (`conflicts`). On an open task (`unblock:
-"edit_draft"`) edit each named file so it holds the live version plus your change, then
-finish again; a closed task (`unblock: "reopen"`) is reopened first. Any other failed
+"rebase"`) call `rebase`, naming each conflicting file in `keep_draft` (keep your version),
+`take_live` (take the live one) or `revert` (drop your change), or edit it to hold the live
+version plus your change and rebase again; then finish again; a closed task (`unblock: "reopen"`) is reopened first. Any other failed
 release that promoted nothing shows `promoted: false`. Abandon frees every claim in one call. A release that failed
 before any deployment is reopened with `reopen`, which keeps its draft and claims (claims
 only within the broker's grace window); do not restart it with a new `broker_id`. Edits to such a task are refused with the reopen instruction, so reopen it rather than begin again.
