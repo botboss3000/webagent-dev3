@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 import uuid
 from unittest.mock import ANY, patch
 
@@ -360,6 +361,29 @@ class BuildTests(unittest.TestCase):
             Path(task["workspace_path"], name).parent.mkdir(parents=True, exist_ok=True)
             Path(task["workspace_path"], name).write_text(text)
         return self.call("v3_build_work", {"action":"status", "task_id":"broker-task"})["own"][0]["workspace_inputs_sha256"]
+
+    def test_status_reads_another_sessions_task_read_only(self):
+        # 12-19 #308: status task_id=<other> returned own: [] with no word on the blocking task.
+        other_ws = str(uuid.uuid4())
+        theirs = {**self.trusted, "session_id": other_ws}
+        self.call("v3_build_work", {"action":"begin", "task_id":"their-task", "summary":"theirs", "mode":"isolated"},
+                  trusted=theirs, workspace=other_ws)
+        reply = self.call("v3_build_work", {"action":"status", "task_id":"their-task"})
+        self.assertEqual(reply["own"], [])
+        self.assertEqual((reply["other"][0]["task_id"], reply["other"][0]["status"], reply["other"][0]["read_only"]),
+                         ("their-task", "open", True))
+        self.assertNotIn("workspace_path", reply["other"][0])
+
+    def test_a_finished_release_notes_the_tasks_it_blocked(self):
+        # 12-19 #308/#292: nobody told a blocked task when the holder's release committed or the queue was cleared.
+        self.call("v3_build_work", {"action":"begin", "task_id":"waiter-task", "summary":"waits", "mode":"isolated"})
+        posted = []
+        self.broker.scheduler.board = SimpleNamespace(call=lambda request: posted.append(request) or {})
+        self.broker.events = SimpleNamespace(read=lambda **kw: {"events": [
+            {"task": "waiter-task", "detail": {"holder_task": "holder-task"}}]})
+        self.broker._notify_unblocked({"task_id": "holder-task", "job_id": "a" * 36, "status": "completed"}, False)
+        self.assertEqual([r["to_task"] for r in posted], ["waiter-task"])
+        self.assertIn("committed", posted[0]["text"])
 
     def test_uninstalled_broker_only_change_is_refused_before_any_job(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit"})

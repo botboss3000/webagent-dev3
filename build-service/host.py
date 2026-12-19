@@ -4750,9 +4750,13 @@ class Broker:
         if getattr(self,"_job_seen",None)is None:return
         try:
             with self._event_lock:
-                events,current=scheduler_module.ownership.job_events(self._job_seen.get(job["job_id"]),job)
+                previous=self._job_seen.get(job["job_id"])
+                events,current=scheduler_module.ownership.job_events(previous,job)
                 self._job_seen[job["job_id"]]=current
             for kind,detail in events:self.log_event(kind,job=job,detail=detail)
+            # A release that ended (or an uncertain one cleared) may unblock other tasks; tell them off the save path.
+            if previous and previous[0]!=current[0] and current[0] in {"completed","failed","cancelled"}and job.get("task_id")and job.get("operation")!="check":
+                threading.Thread(target=self._notify_unblocked,args=(job,previous[0]=="uncertain"),daemon=True).start()
         except Exception:  # noqa: BLE001 - a save never fails on its event
             pass
 
@@ -5795,6 +5799,45 @@ class Broker:
     def _sync_report(self, live, candidate, changed, offset=0, base=None):
         return release.checkout_drift(live, self.runner.snapshot(), candidate,
                                       changed, context_digest, offset, base)
+
+    def _other_task_row(self, item):
+        """Read-only view of a task this caller does not own: status, owning session, latest job and its queue place."""
+        job = self.jobs.get(item.get("job_id")) if isinstance(item.get("job_id"), str) else None
+        row = {"task_id": item.get("task_id"), "status": item.get("status"), "summary": str(item.get("summary") or "")[:120],
+               "session": self.scheduler.session(item.get("key")), "read_only": True}
+        if job:
+            row.update(job_id=job["job_id"], job_status=job.get("status"), phase=job.get("phase"))
+            if job.get("status") == "queued": row["queue"] = self._queue_block(job)
+            commit = release_commit(job)
+            if commit: row["release_commit"] = commit
+        return row
+
+    def _notify_unblocked(self, job, was_uncertain):
+        """#308/#292: a release ended or an uncertain one was cleared; post on the board of every task it was blocking.
+
+        Blocked tasks: those whose broker install was refused over this task's install in the last day, and,
+        when an uncertain release held the queue, every task with a queued job. Board notes wake their chats."""
+        label = job.get("task_id")
+        targets = {}
+        try:
+            for row in self.events.read(kind="install_refused", since=time.time() - 86400, limit=200)["events"]:
+                d = row.get("detail") or {}
+                if d.get("holder_task") == label or any(isinstance(h, dict) and h.get("task_id") == label for h in d.get("holders") or []):
+                    if row.get("task"): targets[row["task"]] = "your broker install was refused over its install; install again now"
+        except Exception:  # noqa: BLE001 - notification only
+            pass
+        if was_uncertain:
+            for other in list(self.jobs.values()):
+                if other.get("status") == "queued" and other.get("task_id"):
+                    targets.setdefault(other["task_id"], "it held the release queue; your queued job can run now")
+        open_tasks = {i.get("task_id") for i in self.work.values() if i.get("status") == "open"} | {
+            j.get("task_id") for j in self.jobs.values() if j.get("status") == "queued"}
+        how = "was cleared" if was_uncertain else ("committed" if job.get("status") == "completed" else "ended " + str(job.get("status")))
+        for task, next_step in targets.items():
+            if task == label or task not in open_tasks: continue
+            text = ("Automatic: task %s's release %s %s: %s." % (label, job["job_id"][:8], how, next_step))[:1000]
+            try: self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text})
+            except Exception: pass  # noqa: BLE001
 
     def _task_lookup(self, task_id, trusted, workspace):
         """Resolve a task label or the 64-hex id that status/takeover_preview return.
@@ -10498,6 +10541,9 @@ class Broker:
                     if selected is not None:
                         _, chosen = self._task_lookup(selected, trusted, workspace)
                         rows = [chosen] if chosen is not None and self._owned(chosen, trusted, workspace) else []
+                        # #308: another session's task is readable by label or id, as a bounded read-only row.
+                        others = ([] if rows else [chosen] if chosen is not None else
+                                  [i for i in self.work.values() if i.get("task_id") == selected])[:5]
                     else:
                         rows = [i for i in self.work.values() if self._owned(i, trusted, workspace)]
                     def status_row(i):
@@ -10582,7 +10628,8 @@ class Broker:
                                     value["synchronization"] = sync
                     else:
                         own = [brief_status(status_row(i)) for i in rows[-10:]]
-                    return {"open_count": len(self._open_work()), "own": own,
+                    other = [self._other_task_row(i) for i in others] if selected is not None else []
+                    return {"open_count": len(self._open_work()), "own": own, **({"other": other} if other else {}),
                             "total_own": len(rows), "truncated": selected is None and len(rows) > len(own),
                             "busy": self.active is not None or self.active_ui is not None}
                 if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over", "evidence"):
