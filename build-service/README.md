@@ -1704,9 +1704,12 @@ full optimized build. The canonical decision rule and agent workflow are in
 | --- | --- |
 | omitted or default | cargo check --locked --offline |
 | live | cargo check --locked --offline --no-default-features --features live-context |
+| core | cargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities |
 
 The default profile preserves existing workspace defaults. Nondefault profiles
-apply only to check=check; live is rejected for test and resource_probe. Other
+apply only to check=check. core is the release's core-features compile (no
+administrator or local worker): run it when a change uses an optional crate, so an
+unguarded import fails here instead of in the release. live is rejected for test and resource_probe. Other
 profile names and arbitrary Cargo flags are unsupported. The live profile
 requires enforced resource admission.
 

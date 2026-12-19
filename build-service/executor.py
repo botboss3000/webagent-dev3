@@ -1,7 +1,10 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
 import contextlib,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,tarfile,threading,time,types,uuid,tomllib
 from pathlib import Path
-FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","live-context")}
+# core: the release compile_test core-features check (no administrator, no local worker), so a check catches
+# unguarded optional-crate uses before the release does (#264).
+FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","live-context"),
+                  "core":("-p","webagent-v3","--bin","webagent-v3","--no-default-features","--features","linked-context,stable-abilities")}
 def check_profile(value=None):
     """Only fixed feature sets may select a compiler recipe; arbitrary Cargo arguments are forbidden."""
     if value is None:return "default"
@@ -1573,7 +1576,7 @@ class Executor:
         log=self.dependencies(job,application,output,prepare=task=="dependencies",timeout=min(timeout,600))
         if task=="dependencies":return log
         remaining=max(1,timeout-int(time.monotonic()-start))
-        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else"")
+        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
         log+=self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
             selected=test_filter(job.get("test_filter"))

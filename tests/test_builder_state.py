@@ -28,17 +28,29 @@ class Store:
         self.released.append(args[4])
 
 
-def scheduler(outcome, delivered_at, jobs=()):
+def scheduler(outcome, delivered_at, jobs=(), events=None):
     """A scheduler stand-in whose one task's orphan note was delivered with this outcome."""
     item = {"mode": "isolated", "key": "k", "task_id": "t1",
             "orphan_notice": {"posted_at": NOW - 5000, "scopes": SCOPES, "text": "N"}}
     board = SimpleNamespace(
         notes=lambda task, limit: {"notes": [{"text": "N", "outcome": outcome, "delivered_at": delivered_at}]},
         call=lambda request: {})
-    return SimpleNamespace(
-        store=Store(), broker=SimpleNamespace(work={"k": item}, _save_work=lambda: None), board=board,
+    fake = SimpleNamespace(
+        store=Store(), broker=SimpleNamespace(work={"k": item}, _save_work=lambda: None, events=events), board=board,
         board_owner=lambda item: {"owner_kind": "app"}, task_jobs=lambda item: list(jobs),
-        notify_waiters=lambda *args: None, ORPHAN_GRACE=300, failure_grace=900), item
+        notify_waiters=lambda *args: None, ORPHAN_GRACE=300, failure_grace=900, APPROVAL_HOLD=Scheduler.APPROVAL_HOLD)
+    fake.approval_open = lambda item: Scheduler.approval_open(fake, item)
+    return fake, item
+
+
+class Events:
+    """An event log holding approval events for task t1, newest id last."""
+    def __init__(self, *rows):
+        self.rows = [{"id": i, "kind": kind, "at": at} for i, (kind, at) in enumerate(rows, 1)]
+
+    def read(self, task=None, session_id=None, kind=None, limit=50):
+        found = [r for r in reversed(self.rows) if task == "t1" and r["kind"] == kind]
+        return {"events": found[:limit]}
 
 
 class BuilderStateTests(unittest.TestCase):
@@ -64,6 +76,17 @@ class BuilderStateTests(unittest.TestCase):
         Scheduler.release_orphan_claims(fake)
         self.assertEqual(fake.store.released, [])
         self.assertNotIn("builder_state", item)
+
+    def test_an_open_approval_card_keeps_the_claims(self):
+        # 12-19 #249: a finish waiting on the user's approval card lost its claims as "orphaned".
+        fake, item = scheduler("deleted", NOW - 1, events=Events(("approval_opened", NOW - 60)))
+        Scheduler.release_orphan_claims(fake)
+        self.assertEqual(fake.store.released, [])
+        for rows in ((("approval_opened", NOW - 60), ("approval_decided", NOW - 30)),
+                     (("approval_opened", NOW - Scheduler.APPROVAL_HOLD - 1),)):
+            fake, item = scheduler("deleted", NOW - 1, events=Events(*rows))
+            Scheduler.release_orphan_claims(fake)
+            self.assertEqual(fake.store.released, [SCOPES], rows)
 
 
 class FinishArgumentTests(unittest.TestCase):

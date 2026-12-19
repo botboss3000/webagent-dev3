@@ -424,9 +424,11 @@ class FeatureProfileTests(unittest.TestCase):
         for bad in ["all","--all-features",{},[],True]:
             with self.assertRaisesRegex(ValueError,"Unsupported"):module.check_profile(bad)
         with self.assertRaisesRegex(ValueError,"only to compile"):module.check_argv("test","live")
+        # #264: the release's core-features check (no administrator) is checkable before finish.
+        self.assertIn("linked-context,stable-abilities",module.check_argv("check","core"))
     def test_executor_passes_fixed_profile_to_admitted_compiler_phase(self):
         from unittest.mock import patch
-        for profile in [None,"default","live"]:
+        for profile in [None,"default","live","core"]:
             with tempfile.TemporaryDirectory()as directory:
                 runner=types.SimpleNamespace(execution_application_blob=lambda b:b,execution_source_digest=lambda p:"fixed")
                 worker=module.Executor(runner,None,{"state_root":directory});job={"job_id":str(uuid.uuid4()),"feature_profile":profile}
@@ -435,7 +437,7 @@ class FeatureProfileTests(unittest.TestCase):
                     worker.check(job,b"snapshot","check",30,extract)
                 compile_call=phase.call_args_list[0].args
                 self.assertEqual(compile_call[5],module.check_argv("check",profile))
-                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else""))
+                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else""))
                 self.assertEqual(compile_call[1:3],("compile_test","engine"))
 
 class RealFeatureProfileTests(unittest.TestCase):

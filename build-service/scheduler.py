@@ -894,6 +894,8 @@ class Scheduler:
             jobs=self.task_jobs(item)
             # A parked release keeps its claims until its own park deadline decides it.
             if any(j.get("status")in {"queued","running","parked","needs_decision","uncertain","interrupted"}and not unstarted_interruption(j)for j in jobs):continue
+            # A chat waiting on the user's approval card (often for this task's own finish) is not orphaned (#249).
+            if self.approval_open(item):continue
             last_end=max([j.get("finished_at")or j.get("created_at")or 0 for j in jobs]or[0])
             scopes=sorted(value["scopes"])
             notice=item.get("orphan_notice")
@@ -942,6 +944,22 @@ class Scheduler:
                 "text":("Automatic: claims freed from "+item["task_id"]+" because "+why+": "+", ".join(released[:6]))[:1000]})
             except Exception:pass
             self.notify_waiters(item["task_id"],released,reason)
+    APPROVAL_HOLD=4*3600
+    def approval_open(self,item):
+        """Whether the task's newest approval event, by task or by owning session, is a card still open."""
+        log=getattr(self.broker,"events",None)
+        if log is None or not hasattr(log,"read"):return False
+        sid=((item.get("provenance")or{}).get("session_id"))
+        for key,value in (("task",item.get("task_id")),("session_id",sid)):
+            if not isinstance(value,str)or not value:continue
+            try:
+                opened=log.read(**{key:value},kind="approval_opened",limit=1)["events"]
+                decided=log.read(**{key:value},kind="approval_decided",limit=1)["events"]
+            except Exception:continue  # advisory: an unreadable log never blocks claim recovery
+            # A card left open for hours is abandoned, not activity: claim recovery resumes after APPROVAL_HOLD.
+            if(opened and(not decided or opened[0]["id"]>decided[0]["id"])
+               and self.store.clock()-float(opened[0].get("at")or 0)<self.APPROVAL_HOLD):return True
+        return False
     def waiting(self,item):
         """The task waits in the queue: it requested claims it does not hold."""
         try:value=self.store.get(item["key"])
