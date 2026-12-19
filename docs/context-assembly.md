@@ -207,9 +207,13 @@ harness session, which it resumes while the history only grows.
   a switch under the Aliases note in the model's row details, shown on the catalog page and for
   the caller's own bridge models; an adopted catalog model carries the catalog's value, and the
   retired app-wide backup-policy key is ignored), a bridge usage limit with no backup model left
-  parks the run until the provider's reported reset plus 60 s (`failure.rs`, at most two
-  waits per run, none beyond 8 days, never after a reply started or with an uncertain tool
-  effect). The run then re-sends the same turn: the session's `usage_resumes` counter is
+  parks the run until the provider's reported reset plus a margin of 2 min that doubles on
+  each wait up to 30 min, or, with no reset time, for 15 min, 30 min, then hourly
+  (`failure.rs`, at most eight waits per run, none beyond 8 days, never after a reply started
+  or with an uncertain tool effect). A client error whose text says "hit your … limit" is a
+  usage limit whichever side reported it, and its "resets 2am (America/Detroit)" is read in
+  that zone from `/usr/share/zoneinfo` when the client reported no reset time
+  (`harness_bridge.rs` `failure_of`). The run then re-sends the same turn: the session's `usage_resumes` counter is
   added to `webagent_history.revision`, so the client starts a fresh harness session with
   no script change, while the session's own `history_revision` and caches stay as they
   were. If a background summary is running, the first resumed call waits for it and sends

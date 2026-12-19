@@ -169,13 +169,15 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         action = NextAction::Retry;
     }
     // A bridge usage limit with no backup left waits for the limit to reset when the failing
-    // model allows it (its `auto_resume_on_usage_reset`), then resumes 60 s after the reported reset, at most
-    // twice per run (the second covers a reset that moved). Nothing was sent, so the resumed
-    // call is the same turn, never a new user message.
+    // model allows it (its `auto_resume_on_usage_reset`), then resumes after the reported reset
+    // plus a margin that doubles on each wait, or on a fallback schedule when no reset time is
+    // known, at most eight times per run (a limit can outlive its reset by minutes). Nothing was
+    // sent, so the resumed call is the same turn, never a new user message.
     let usage_resets = run["usage_resets"].as_u64().unwrap_or(0);
-    let usage_wait = failure
-        .and_then(|e| e.resets_at)
-        .and_then(|at| usage_reset_wait(at, now()));
+    let usage_wait = match failure.and_then(|e| e.resets_at) {
+        Some(at) => usage_reset_wait(at, now(), usage_resets),
+        None => Some(usage_fallback_wait(usage_resets)),
+    };
     let usage_reset = kind == FailureKind::QuotaExhausted
         && model_resumes
         && !state.response_started
@@ -193,9 +195,11 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
             state.response_started,
             state.uncertain_tool_effect,
             usage_resets,
-            failure.and_then(|e| e.resets_at),
         );
-        retry_activity(run, json!({"type":"usage_reset_unscheduled","reason":reason}));
+        retry_activity(
+            run,
+            json!({"type":"usage_reset_unscheduled","reason":reason}),
+        );
     }
     if usage_reset {
         state.retries = 0;
@@ -261,7 +265,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
             "{AUTO_RESUME}; resuming automatically in {wait} s: {error}"
         )),
         NextAction::Retry if usage_reset => json!(format!(
-            "{USAGE_RESET}; resuming automatically 60 s after it resets, in {wait} s: {error}"
+            "{USAGE_RESET}; resuming automatically after it resets, in {wait} s: {error}"
         )),
         NextAction::Retry => json!(format!("{BOUNDED_RETRY}; bounded retry: {error}")),
         NextAction::Backup | NextAction::Terminal => Value::Null,
@@ -288,15 +292,22 @@ const AUTO_RESUME: &str = "Provider still failing";
 const OFFLINE_RESUME: &str = "Bridge client offline";
 /// Start of the error a run carries while it waits for a bridge usage limit to reset.
 const USAGE_RESET: &str = "Usage limit reached";
-/// How many usage-limit waits one run gets: the first, and one more if the reset moved.
-const USAGE_RESET_ATTEMPTS: u64 = 2;
+/// How many usage-limit waits one run gets: the first, and more while the limit outlives it.
+const USAGE_RESET_ATTEMPTS: u64 = 8;
 /// The longest usage-limit wait (a weekly window plus a day); a later reset is not waited for.
 const USAGE_RESET_MAX_WAIT: u64 = 8 * 24 * 3600;
 
-/// Seconds until 60 s after a usage limit resets at `resets_at`, or None past the longest wait.
-fn usage_reset_wait(resets_at: u64, now: u64) -> Option<u64> {
-    let wait = resets_at.saturating_sub(now) + 60;
+/// Seconds until a usage limit's reset at `resets_at` plus a margin of 2 min that doubles on
+/// each earlier wait (at most 30 min), or None past the longest wait.
+fn usage_reset_wait(resets_at: u64, now: u64, waits: u64) -> Option<u64> {
+    let margin = (120u64 << waits.min(8)).min(1800);
+    let wait = resets_at.saturating_sub(now) + margin;
     (wait <= USAGE_RESET_MAX_WAIT).then_some(wait)
+}
+
+/// Seconds to wait on a usage limit with no readable reset time: 15 min, 30 min, then hourly.
+fn usage_fallback_wait(waits: u64) -> u64 {
+    (900u64 << waits.min(8)).min(3600)
 }
 
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
@@ -611,20 +622,13 @@ fn move_to(run: &mut Value, plan: &SelectionPlan, index: usize, reason: &str) {
     );
 }
 /// Why a usage-limit wait the app allows could not be scheduled, in the order the checks apply.
-fn usage_reset_refusal(
-    started: bool,
-    uncertain: bool,
-    waits: u64,
-    resets_at: Option<u64>,
-) -> &'static str {
+fn usage_reset_refusal(started: bool, uncertain: bool, waits: u64) -> &'static str {
     if started {
         "a reply had already started"
     } else if uncertain {
         "a tool's effect is uncertain"
     } else if waits >= USAGE_RESET_ATTEMPTS {
-        "both waits are used up"
-    } else if resets_at.is_none() {
-        "the provider reported no reset time"
+        "all eight waits are used up"
     } else {
         "the reset is more than 8 days away"
     }
@@ -1060,8 +1064,9 @@ mod tests {
         assert_eq!(run["offline_resumes"], 1);
     }
 
-    /// A bridge usage limit with no backup left waits until 60 s after the reported reset when
-    /// the app allows it, twice at most, and otherwise stops as before.
+    /// A bridge usage limit with no backup left waits until the reported reset plus a margin
+    /// that doubles on each wait (2 min first), or on a fallback schedule when no reset time is
+    /// known, at most eight times, when the model allows it; otherwise it stops as before.
     #[test]
     fn a_usage_limit_waits_for_its_reset_when_allowed() {
         let quota_run = |enabled: bool| {
@@ -1092,20 +1097,35 @@ mod tests {
         assert_eq!(item["usage_reset"], true);
         assert_eq!(item["auto_resume"], true);
         let wait = item["wait_seconds"].as_u64().unwrap();
-        assert!((3655..=3660).contains(&wait), "{wait}");
+        assert!((3715..=3720).contains(&wait), "{wait}");
         let at = run["provider_retry_at"].as_u64().unwrap();
-        assert!((reset + 55..=reset + 61).contains(&at), "{at}");
+        assert!((reset + 115..=reset + 121).contains(&at), "{at}");
         let waiting = run["error"].as_str().unwrap().to_owned();
         assert!(waiting.starts_with("Usage limit reached"), "{waiting}");
         assert_eq!(
             public_error(&waiting),
             "The model's usage limit is reached; the run resumes automatically after it resets"
         );
-        // One more wait covers a reset that moved; a third failure stops the run.
-        model_failure(&mut run, &error).unwrap();
+        // A limit still in force at the reset waits again with a doubled margin (here the
+        // reset has passed), up to eight waits; the ninth failure stops the run.
+        let passed = webagent_models::transport::quota_failure_until(
+            "Bridge provider usage limit reached: limit",
+            None,
+            Some(crate::now() - 60),
+        );
+        model_failure(&mut run, &passed).unwrap();
         assert_eq!(run["usage_resets"], 2);
         assert_eq!(run["status"], "queued");
-        model_failure(&mut run, &error).unwrap();
+        let wait = run["_activity_items"][1]["item"]["wait_seconds"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(wait, 240);
+        for _ in 2..8 {
+            model_failure(&mut run, &passed).unwrap();
+            assert_eq!(run["status"], "queued");
+        }
+        assert_eq!(run["usage_resets"], 8);
+        model_failure(&mut run, &passed).unwrap();
         assert_eq!(run["status"], "failed");
         assert!(run["provider_retry_at"].is_null());
         // Off by default: the same failure stops at once.
@@ -1130,27 +1150,39 @@ mod tests {
             None,
             None,
         );
+        // No reset time: wait 15 min, then 30, then hourly.
         let mut run = quota_run(true);
-        model_failure(&mut run, &unknown).unwrap();
-        assert_eq!(run["status"], "failed");
-        let reasons: Vec<_> = run["_activity_items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry["item"]["type"] == "usage_reset_unscheduled")
-            .map(|entry| entry["item"]["reason"].clone())
-            .collect();
-        assert_eq!(reasons, vec![json!("the provider reported no reset time")]);
+        let mut waits = Vec::new();
+        for index in 0..4 {
+            model_failure(&mut run, &unknown).unwrap();
+            assert_eq!(run["status"], "queued");
+            waits.push(run["_activity_items"][index]["item"]["wait_seconds"].clone());
+        }
+        assert_eq!(
+            waits,
+            vec![json!(900), json!(1800), json!(3600), json!(3600)]
+        );
     }
 
     /// A usage-limit wait that cannot be scheduled names the first check that stopped it.
     #[test]
     fn an_unscheduled_usage_wait_names_its_reason() {
-        assert_eq!(usage_reset_refusal(true, true, 2, None), "a reply had already started");
-        assert_eq!(usage_reset_refusal(false, true, 0, Some(1)), "a tool's effect is uncertain");
-        assert_eq!(usage_reset_refusal(false, false, 2, Some(1)), "both waits are used up");
-        assert_eq!(usage_reset_refusal(false, false, 0, None), "the provider reported no reset time");
-        assert_eq!(usage_reset_refusal(false, false, 0, Some(1)), "the reset is more than 8 days away");
+        assert_eq!(
+            usage_reset_refusal(true, true, 2),
+            "a reply had already started"
+        );
+        assert_eq!(
+            usage_reset_refusal(false, true, 0),
+            "a tool's effect is uncertain"
+        );
+        assert_eq!(
+            usage_reset_refusal(false, false, 8),
+            "all eight waits are used up"
+        );
+        assert_eq!(
+            usage_reset_refusal(false, false, 0),
+            "the reset is more than 8 days away"
+        );
         let mut run = json!({});
         usage_resumed_activity(&mut run, 3, json!("seg-1"), true);
         let item = &run["_activity_items"][0]["item"];

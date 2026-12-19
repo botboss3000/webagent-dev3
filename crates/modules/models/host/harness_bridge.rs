@@ -625,6 +625,22 @@ fn reported_health(doc: &Value) -> String {
 fn failure_of(doc: &Value) -> anyhow::Error {
     let error = doc["error"].as_str().unwrap_or("no detail");
     let retry_after = doc["retry_after"].as_u64();
+    // A harness that passes its provider's limit on as plain text ("You've hit your 5-hour
+    // limit · resets 2am (America/Detroit)") reports a usage limit, whichever side it names.
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("hit your") && lower.contains("limit") {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let resets_at = doc["resets_at"]
+            .as_u64()
+            .or_else(|| limit_text_reset(error, now, zone_offset));
+        return quota_failure_until(
+            format!("Bridge provider usage limit reached: {error}"),
+            retry_after,
+            resets_at,
+        );
+    }
     if doc["source"] != "upstream" {
         return typed_failure_after(
             FailureKind::Transient,
@@ -668,6 +684,83 @@ fn limit_reset(limits: Option<&Value>) -> Option<u64> {
             .max()
     };
     resets(true).or_else(|| resets(false))
+}
+
+/// When a limit message's "resets 2am (America/Detroit)" falls, read in that zone: the next such
+/// time, or one in the last hour (the limit outlived its reset). None when unreadable.
+fn limit_text_reset(text: &str, now: u64, offset: impl Fn(&str) -> Option<i64>) -> Option<u64> {
+    let rest = &text[text.find("resets ")? + 7..];
+    let (clock, tail) = rest.split_once(' ')?;
+    let zone = tail.trim().strip_prefix('(')?.split(')').next()?;
+    let clock = clock.to_ascii_lowercase();
+    let (digits, half) = match (clock.strip_suffix("am"), clock.strip_suffix("pm")) {
+        (Some(d), _) => (d, Some(0)),
+        (_, Some(d)) => (d, Some(12)),
+        _ => (clock.as_str(), None),
+    };
+    let (hour, minute) = match digits.split_once(':') {
+        Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
+        None => (digits.parse::<i64>().ok()?, 0),
+    };
+    let hour = match half {
+        Some(add) if (1..=12).contains(&hour) => hour % 12 + add,
+        None if hour < 24 => hour,
+        _ => return None,
+    };
+    if minute >= 60 {
+        return None;
+    }
+    let off = offset(zone)?;
+    let now = i64::try_from(now).ok()?;
+    let local = now + off;
+    let mut at = local - local.rem_euclid(86_400) + hour * 3600 + minute * 60 - off;
+    if at < now - 3600 {
+        at += 86_400;
+    }
+    u64::try_from(at).ok()
+}
+
+/// The UTC offset (seconds east) a system time zone has now, from its zoneinfo file.
+fn zone_offset(zone: &str) -> Option<i64> {
+    let safe = !zone.is_empty()
+        && !zone.contains("..")
+        && !zone.starts_with('/')
+        && zone
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'));
+    if !safe {
+        return None;
+    }
+    let bytes = std::fs::read(format!("/usr/share/zoneinfo/{zone}")).ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    tzif_offset(&bytes, i64::try_from(now).ok()?)
+}
+
+/// The UTC offset in force at `at` from a zoneinfo (TZif) file's first, 32-bit section.
+fn tzif_offset(bytes: &[u8], at: i64) -> Option<i64> {
+    if bytes.len() < 44 || &bytes[..4] != b"TZif" {
+        return None;
+    }
+    let word = |start: usize| -> Option<[u8; 4]> { bytes.get(start..start + 4)?.try_into().ok() };
+    let count = |i: usize| word(20 + 4 * i).map(|w| u32::from_be_bytes(w) as usize);
+    let (times, kinds) = (count(3)?, count(4)?);
+    let index = 44 + 4 * times;
+    let types = index + times;
+    if kinds == 0 || bytes.len() < types + 6 * kinds {
+        return None;
+    }
+    let mut kind = 0;
+    for i in 0..times {
+        if i64::from(i32::from_be_bytes(word(44 + 4 * i)?)) > at {
+            break;
+        }
+        kind = usize::from(bytes[index + i]);
+    }
+    (kind < kinds).then_some(())?;
+    Some(i64::from(i32::from_be_bytes(word(types + 6 * kind)?)))
 }
 
 /// The body document belonging to a call key.
@@ -1890,6 +1983,62 @@ mod tests {
             .unwrap();
         assert_eq!(failure.kind, super::FailureKind::QuotaExhausted);
         assert_eq!(failure.resets_at, Some(900));
+    }
+
+    /// A client's "You've hit your 5-hour limit · resets 2am (Zone)" is a usage limit, whichever
+    /// side reported it, and its reset is read in that zone (a reset in the last hour stays past).
+    #[test]
+    fn a_limit_message_is_a_usage_limit_with_its_reset_time() {
+        // 2026-12-19 00:00 in America/Detroit (UTC-5).
+        let midnight = 1_797_656_400;
+        let detroit = |zone: &str| (zone == "America/Detroit").then_some(-5 * 3600);
+        let text = "claude error: You've hit your 5-hour limit · resets 2am (America/Detroit)";
+        assert_eq!(
+            super::limit_text_reset(text, midnight, detroit),
+            Some(midnight + 2 * 3600)
+        );
+        assert_eq!(
+            super::limit_text_reset(text, midnight + 2 * 3600 + 180, detroit),
+            Some(midnight + 2 * 3600)
+        );
+        assert_eq!(
+            super::limit_text_reset("limit · resets 2:30pm (America/Detroit)", midnight, detroit),
+            Some(midnight + 14 * 3600 + 1800)
+        );
+        assert_eq!(
+            super::limit_text_reset("limit · resets 2am (Mars/Base)", midnight, detroit),
+            None
+        );
+        assert_eq!(
+            super::limit_text_reset("limit · resets soon", midnight, detroit),
+            None
+        );
+        for source in ["harness", "upstream"] {
+            let error = super::failure_of(&json!({"error":text,"source":source}));
+            let failure = error
+                .downcast_ref::<webagent_models::transport::ProviderFailure>()
+                .unwrap();
+            assert_eq!(failure.kind, super::FailureKind::QuotaExhausted, "{source}");
+            assert!(error
+                .to_string()
+                .starts_with("Bridge provider usage limit reached"));
+        }
+        // A zoneinfo (TZif) file gives the offset in force at a time.
+        let mut tzif = b"TZif2".to_vec();
+        tzif.extend([0u8; 15]);
+        for count in [0u32, 0, 0, 1, 2, 4] {
+            tzif.extend(count.to_be_bytes());
+        }
+        tzif.extend(1000i32.to_be_bytes());
+        tzif.push(1);
+        tzif.extend((-18000i32).to_be_bytes());
+        tzif.extend([0, 0]);
+        tzif.extend((-14400i32).to_be_bytes());
+        tzif.extend([1, 0]);
+        tzif.extend(*b"EST\0");
+        assert_eq!(super::tzif_offset(&tzif, 999), Some(-18000));
+        assert_eq!(super::tzif_offset(&tzif, 1000), Some(-14400));
+        assert_eq!(super::tzif_offset(b"nope", 1000), None);
     }
 
     /// Upstream overload, quota and auth stay distinct from a failing client, with the wait kept.
