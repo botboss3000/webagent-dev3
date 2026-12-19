@@ -69,7 +69,10 @@ mod usage_resume_tests {
     #[test]
     fn each_usage_wait_of_a_run_has_one_mark() {
         assert_eq!(super::usage_resume_mark(&json!({"id":"r"})), None);
-        assert_eq!(super::usage_resume_mark(&json!({"id":"r","usage_resets":0})), None);
+        assert_eq!(
+            super::usage_resume_mark(&json!({"id":"r","usage_resets":0})),
+            None
+        );
         assert_eq!(
             super::usage_resume_mark(&json!({"id":"r","usage_resets":1})).as_deref(),
             Some("r:1")
@@ -100,7 +103,11 @@ fn session_flag(run: &Value) -> Option<Value> {
         // the note is pending.
         "completed" if run["closing"].is_null() && run["closing_pending"].is_object() => {
             let flag = &run["closing_pending"]["flag"];
-            let source = if flag.is_null() { Value::Null } else { json!("system") };
+            let source = if flag.is_null() {
+                Value::Null
+            } else {
+                json!("system")
+            };
             json!({"flag":flag,"flag_source":source,"notification":Value::Null,
                 "notification_pending":true,"flag_run_id":run["id"]})
         }
@@ -198,6 +205,7 @@ impl<
         U: UsageEffects,
     > Repository<'a, R, H, Q, N, U>
 {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         root: &'a std::path::Path,
         pool: &'a SqlitePool,
@@ -380,7 +388,7 @@ impl<
             let sid = run["session_id"].as_str().unwrap_or("");
             let key = format!("session:{sid}");
             let Some(mut session) =
-                crate::send_future(self.records.session_record_in(&mut **tx, sid)).await?
+                crate::send_future(self.records.session_record_in(tx, sid)).await?
             else {
                 return Ok(());
             };
@@ -398,8 +406,8 @@ impl<
                 "notification_pending",
                 "flag_run_id",
             ]
-                .iter()
-                .all(|field| session[*field] == flag[*field]);
+            .iter()
+            .all(|field| session[*field] == flag[*field]);
             if unchanged {
                 return Ok(());
             }
@@ -435,7 +443,7 @@ impl<
             };
             let sid = run["session_id"].as_str().unwrap_or("");
             let Some(mut session) =
-                crate::send_future(self.records.session_record_in(&mut **tx, sid)).await?
+                crate::send_future(self.records.session_record_in(tx, sid)).await?
             else {
                 return Ok(());
             };
@@ -586,7 +594,7 @@ impl<
     /// `None` when the change tables are missing.
     pub async fn changed_runs(&self, sid: &str, after: i64) -> Result<Option<ChangedRuns>> {
         let mut tx = self.pool.begin().await?;
-        let Some(window) = webagent_storage::revisions::run_window(&mut *tx, sid, 100).await else {
+        let Some(window) = webagent_storage::revisions::run_window(&mut tx, sid, 100).await else {
             return Ok(None);
         };
         let mut views = Vec::new();

@@ -142,7 +142,12 @@ impl Store {
     /// reads (no run starts), and mark the session complete unless its flag asks for
     /// something else (input, waiting, failure, error or stop). Returns false when the notice
     /// was already posted or the session is gone.
-    pub(crate) async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool> {
+    pub(crate) async fn post_audit_pass(
+        &self,
+        sid: &str,
+        notice_id: &str,
+        text: &str,
+    ) -> Result<bool> {
         let session_key = format!("session:{sid}");
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
@@ -176,7 +181,10 @@ impl Store {
             None | Some("complete" | "unverified" | "incomplete" | "unflagged")
         );
         if settled && session["status"] == "active" {
-            let revision = session["metadata_revision"].as_u64().unwrap_or(0).saturating_add(1);
+            let revision = session["metadata_revision"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(1);
             session["last_active_at"] = json!(crate::now());
             session["flag"] = json!("complete");
             session["flag_source"] = json!("system");
@@ -187,11 +195,13 @@ impl Store {
             session["metadata_revision"] = json!(revision);
             self.write_document(&mut tx, &session_key, &session).await?;
             let result = json!({"session":self.summary_in(&session)?});
-            sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES(?, 'session_updated', ?)")
-                .bind(sid)
-                .bind(self.encode_user_record(&result)?)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "INSERT INTO events(session_id,kind,payload) VALUES(?, 'session_updated', ?)",
+            )
+            .bind(sid)
+            .bind(self.encode_user_record(&result)?)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         self.context_cache
@@ -2655,15 +2665,30 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert!(store.post_audit_pass("done", "audit-pass-v1", "Passed").await.unwrap());
-        assert!(!store.post_audit_pass("done", "audit-pass-v1", "Passed").await.unwrap());
-        assert!(store.post_audit_pass("ask", "audit-pass-v2", "Passed").await.unwrap());
+        assert!(store
+            .post_audit_pass("done", "audit-pass-v1", "Passed")
+            .await
+            .unwrap());
+        assert!(!store
+            .post_audit_pass("done", "audit-pass-v1", "Passed")
+            .await
+            .unwrap());
+        assert!(store
+            .post_audit_pass("ask", "audit-pass-v2", "Passed")
+            .await
+            .unwrap());
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT session_id, role FROM chat ORDER BY seq")
                 .fetch_all(&store.pool)
                 .await
                 .unwrap();
-        assert_eq!(rows, vec![("done".into(), "notice".into()), ("ask".into(), "notice".into())]);
+        assert_eq!(
+            rows,
+            vec![
+                ("done".into(), "notice".into()),
+                ("ask".into(), "notice".into())
+            ]
+        );
         let done = store.session_read_summary("done").await.unwrap();
         assert_eq!(done["flag"], "complete");
         assert_eq!(done["notification"], "Build audit passed");

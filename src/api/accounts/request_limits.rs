@@ -205,6 +205,7 @@ pub(crate) async fn pairing_wait(app: &App, client: Option<std::net::IpAddr>) ->
 }
 
 /// Count one new account against the shared daily cap; false once today's cap is used.
+#[cfg(test)]
 pub(crate) async fn new_account_admitted(app: &App) -> bool {
     let (limits, _) = current(app);
     app.login_attempts

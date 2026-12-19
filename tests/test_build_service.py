@@ -3513,6 +3513,8 @@ class CheckoutWriteTests(unittest.TestCase):
         lines=journal.read_text().splitlines()
         self.assertEqual([json.loads(l)["path"]for l in lines],["y"])
     def test_config_accepts_only_known_gate_modes(self):
+        # The service account is looked up by name; stub it so the test never depends on host users.
+        patcher=patch.object(config.pwd,"getpwnam",side_effect=ConfigurationTests().account);patcher.start();self.addCleanup(patcher.stop)
         for mode in ("report","enforce","off"):
             self.assertEqual(mode,config.validate({**config.defaults(),"scheduler":{"authorship_gate":mode}})["scheduler"]["authorship_gate"])
         self.assertEqual("report",config.validate(config.defaults())["scheduler"]["authorship_gate"])

@@ -122,7 +122,10 @@ fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
         None,
         &std::collections::HashMap::new(),
     );
-    let messages = record["raw_messages"].as_array().cloned().unwrap_or_default();
+    let messages = record["raw_messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let newest = &messages[messages.len().saturating_sub(20)..];
     json!({"action": "later_messages", "audit_id": audit_id, "messages": newest})
 }
@@ -157,7 +160,7 @@ async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("Docs review session creation returned no id"))?
         .to_owned();
-    crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_message(
         app.clone(),
         sid.clone(),
         json!({"text": text, "client_message_id": format!("docs-message-{id}")}),
@@ -215,7 +218,7 @@ async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
     }
     let mut builder = app.clone();
     builder.store = app.store.for_user(owner).await?;
-    crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_message(
         builder,
         sid,
         json!({"text": verdict_note(verdict), "client_message_id": format!("audit-verdict-{id}")}),
@@ -233,7 +236,11 @@ async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
 
 /// The user-facing text of a passed review: which review passed and the auditor's summary.
 fn pass_text(verdict: &Value) -> String {
-    let review = if verdict["stage"] == "second" { "Second-auditor review" } else { "Post-build review" };
+    let review = if verdict["stage"] == "second" {
+        "Second-auditor review"
+    } else {
+        "Post-build review"
+    };
     let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
     let mut text = format!("Build audit {audit_id}: {review} passed. No changes needed.");
     if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
@@ -627,7 +634,7 @@ async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Auditor session creation returned no id"))?
             .to_owned();
-        crate::api::message_admission::send_message(
+        let _ = crate::api::message_admission::send_message(
             app.clone(),
             sid.clone(),
             json!({
@@ -688,12 +695,14 @@ mod tests {
         auditor_session, card_spec, component_id, later_messages_request, launch_rows,
         model_family, pass_text, session_id, verdict_needs_builder, verdict_note,
     };
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     #[test]
     fn later_messages_carry_only_the_users_newest_words_with_their_send_time() {
         let mut rows: Vec<Value> = (0..25)
-            .map(|n| json!({"role":"user","content":format!("m{n}"),"created_at":1_700_000_000 + n}))
+            .map(
+                |n| json!({"role":"user","content":format!("m{n}"),"created_at":1_700_000_000 + n}),
+            )
             .collect();
         rows.push(json!({"role":"user","message_kind":"operator","content":"steer","created_at":1_800_000_000}));
         rows.push(json!({"role":"assistant","content":"reply","created_at":1_800_000_001}));
@@ -703,7 +712,10 @@ mod tests {
         let messages = request["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 20);
         assert_eq!(messages[0]["text"], "m5");
-        assert_eq!(messages[19], json!({"role":"user","text":"m24","at":1_700_000_024}));
+        assert_eq!(
+            messages[19],
+            json!({"role":"user","text":"m24","at":1_700_000_024})
+        );
     }
 
     #[test]
@@ -775,14 +787,21 @@ mod tests {
 
     #[test]
     fn a_pass_reads_as_a_finished_review_for_the_user() {
-        let text = pass_text(&json!({"audit_id": "aud-1", "stage": "post", "summary": " All met "}));
-        assert_eq!(text, "Build audit aud-1: Post-build review passed. No changes needed. All met");
+        let text =
+            pass_text(&json!({"audit_id": "aud-1", "stage": "post", "summary": " All met "}));
+        assert_eq!(
+            text,
+            "Build audit aud-1: Post-build review passed. No changes needed. All met"
+        );
     }
 
     #[test]
     fn only_a_verdict_that_needs_action_reaches_the_builder() {
         for quiet in ["pass", "skipped"] {
-            assert!(!verdict_needs_builder(&json!({"verdict": quiet})), "{quiet}");
+            assert!(
+                !verdict_needs_builder(&json!({"verdict": quiet})),
+                "{quiet}"
+            );
         }
         for act in ["revise", "ask", "stop"] {
             assert!(verdict_needs_builder(&json!({"verdict": act})), "{act}");
