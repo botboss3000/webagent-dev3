@@ -116,7 +116,7 @@ impl AgentOutput {
                         .and_then(serde_json::Value::as_str)
                         .is_some_and(|value| rule.values.iter().any(|v| v == value))
             })
-            .map(|(event, _)| self.hint(event))
+            .map(|(event, _)| self.hint(event) + &subject(result))
     }
 
     /// The hint line for `event`, with the event and publish tool filled in.
@@ -125,6 +125,31 @@ impl AgentOutput {
             .text
             .replace("{event}", event)
             .replace("{tool}", &self.publish_tool.name)
+    }
+}
+
+/// Names the job and task a milestone result reports on, so the hint says which one ended.
+fn subject(result: &serde_json::Value) -> String {
+    let field = |keys: &[&str]| {
+        keys.iter().find_map(|key| {
+            [result, &result["output"]]
+                .into_iter()
+                .find_map(|scope| scope[*key].as_str())
+                .map(|value| value.chars().filter(|c| !c.is_control()).take(80).collect::<String>())
+                .filter(|value| !value.is_empty())
+        })
+    };
+    let parts: Vec<String> = [
+        field(&["job_id"]).map(|job| format!("job {job}")),
+        field(&["broker_task_id", "task_id", "task"]).map(|task| format!("task {task}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
     }
 }
 
@@ -185,6 +210,26 @@ mod tests {
         let pending = serde_json::json!({"status":"ok","output":{"state":"pending"}});
         assert!(config.matching_hint("host_admin", &pending).is_none());
         assert!(config.matching_hint("file_read", &done).is_none());
+    }
+
+    #[test]
+    fn a_build_milestone_hint_names_its_job_and_task() {
+        let mut config = parse(&shipped()).unwrap();
+        config.publish_hints.rules.insert(
+            "build_work check failed".into(),
+            HintRule {
+                tool: "build_work".into(),
+                field: "status".into(),
+                values: vec!["failed".into()],
+            },
+        );
+        let notice = serde_json::json!({"status":"failed","job_id":"j-123","task_id":"my-task"});
+        let hint = config.matching_hint("build_work", &notice).unwrap();
+        assert!(hint.contains("job j-123") && hint.contains("task my-task"), "{hint}");
+        let nested = serde_json::json!({"status":"failed","output":{"job_id":"j-9","broker_task_id":"t-9"}});
+        let hint = config.matching_hint("build_work", &nested).unwrap();
+        assert!(hint.contains("job j-9") && hint.contains("task t-9"), "{hint}");
+        assert!(!hint.contains('\n'));
     }
 
     #[test]
