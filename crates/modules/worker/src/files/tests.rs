@@ -582,9 +582,14 @@ fn reads_page_beyond_the_first_mebibyte() {
         .expect("text")
         .contains("line-60003"));
     assert_eq!(next["next_offset"], 60006);
+    assert!(page["hint"].is_null(), "a set range gets no hint: {page}");
+    let paged = fixture.call("file_read", json!({"path":path}));
     assert!(
-        page["hint"].as_str().expect("hint").contains("70000 lines"),
-        "{page}"
+        paged["hint"]
+            .as_str()
+            .expect("hint")
+            .contains("70000 lines"),
+        "{paged}"
     );
     let focused = fixture.call("file_read", json!({"path":path,"limit":3,"focus":"line 5"}));
     assert!(focused["hint"].is_null(), "{focused}");

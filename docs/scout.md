@@ -72,10 +72,13 @@ the first kept range, so the agent can read neighbouring lines by offset.
 
 ## Hints toward `focus`
 
+A search then an exact range read stays the cheapest way to a named thing; `focus` is for text no
+search word finds, and the tool skills say so.
+
 A call without `focus` whose result was cut or paged gets a `hint` naming the next step
 (`tools::scout::suggest`, and the worker for `file_read`):
 
-- `file_read` page of a file over 400 lines with more to read: call again with `focus` or
+- `file_read` default page (no `limit`) of a file over 400 lines with more to read: call again with `focus` or
   `outline: true` instead of paging. A `focus` read of a file over 2 MiB (too large for Scout):
   use `file_search` on the path. A file over the 32 MiB read limit is refused with the same advice.
 - `shell` output cut (`truncated`): for a command that only reads, run it again with `focus`.

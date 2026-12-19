@@ -11,6 +11,7 @@
 
 - `find` returns the best-matching named blocks as `path:start-end  name`, each with one line from the comment above it. Read the best one or two with `file_read` offset and limit before searching again: the answer is often already in the list. `find` can miss a string inside a long block, so use a literal query for exact text.
 - A match line names its enclosing block and line range (`⟨#chat-pill-stats-strip 165-174⟩`): read that range instead of a wide page.
+- `find` scores each named block (function, type, CSS rule, heading) on its name, the comment above it and its first lines, then a model reranks the best; describe the behaviour in the comment's words. A literal or regex search matches raw text, comments included.
 - With many matches, add `focus` (a sentence naming what you need): the result keeps only the matching part and lists `scout.kept_lines`; call again without `focus` for every match.
 - A bounded result does not prove absence.
 - Searches show published source; your own edits are only in the draft.

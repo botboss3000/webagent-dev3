@@ -44,7 +44,8 @@ const LIMIT: usize = 1024 * 1024;
 const READ_LIMIT: usize = 16000;
 /// Largest file whose whole text a `focus` read hands the engine's Scout step.
 const SCOUT_SOURCE_LIMIT: usize = 2 * LIMIT;
-/// A file longer than this, paged without `focus`, gets a hint to use `focus` or `outline`.
+/// A file longer than this, paged by default pages (no `limit`, no `focus`), gets a hint to use
+/// `focus` or `outline`; a set range (after a search) does not.
 const FOCUS_HINT_LINES: i64 = 400;
 const TOO_LARGE: &str = "file exceeds the 32 MiB read limit; use file_search on this path to find \
                          the lines you need";
@@ -1506,10 +1507,11 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
             "This file is over 2 MiB, too large for focus: use file_search on this path, then read \
              the matching lines with offset and limit."
         );
-    } else if let (Some(next), true, false) = (
+    } else if let (Some(next), true, false, false) = (
         next_offset,
         total > FOCUS_HINT_LINES,
         args.contains_key("focus"),
+        args.contains_key("limit"),
     ) {
         result["hint"] = json!(format!(
             "This file has {total} lines. To find one part, call again with focus (a sentence \
