@@ -20,7 +20,8 @@ const DRAG_LOCK_PX = 6;
  * opens inside. `home` gives a persistent shelf's resting place (`{ panel: { parent, next },
  * backdrop: { parent, next } }`): it returns there after closing; without `home` the panel and
  * backdrop are removed after sliding out. `swipe`, when given, registers the shelf with the
- * phone edge-swipe helper using the supplied open/close/enabled callbacks (left and right).
+ * phone edge-swipe helper using the supplied open/close/enabled callbacks (left, right, and bottom:
+ * a swipe up from the lower edge opens a bottom shelf; its grip closes it).
  * `grip`, for a bottom shelf, is the element (its handle bar, or the whole head) that drags the
  * shelf down to close it; `onDragClose` replaces the plain close for that gesture.
  * Returns `{ open(container), close({ after, immediate }), destroy(), isOpen() }`.
@@ -88,6 +89,7 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
     const host = target || document.body;
     if (open) {
       if (placedIn !== host) place(target);
+      registerSwipe();
       return;
     }
     // Mark, place and let the browser compute the closed position before opening, so moving the
@@ -101,6 +103,7 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
     panel.classList.add('is-open');
     backdrop?.classList.add('is-open');
     open = true;
+    registerSwipe();
   }
 
   function closeShelf({ after = null, immediate = false } = {}) {
@@ -256,7 +259,11 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
     };
   }
 
-  if (swipe) {
+  // The edge-swipe helper takes hold of a drawer as soon as it registers (one opened by a swipe
+  // joins under the finger), so a shelf that is placed on opening registers once it is placed;
+  // a persistent one (it also opens from its edge) registers now.
+  function registerSwipe() {
+    if (!swipe || removeDrawer) return;
     const { close: closeFromSwipe, ...rest } = swipe;
     removeDrawer = addDrawer({
       ...rest,
@@ -266,6 +273,7 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
       close: closeFromSwipe || (() => closeShelf()),
     });
   }
+  if (persistent) registerSwipe();
 
   return {
     open: openShelf,

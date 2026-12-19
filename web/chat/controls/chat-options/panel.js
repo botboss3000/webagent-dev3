@@ -93,7 +93,9 @@ function openSheet({ anchor, content, label, onClose }) {
       onClose();
     },
   };
-  const shelf = createShelf({ side: 'bottom', panel, backdrop, grip, onDragClose: () => sheet.close() });
+  // `swipe` joins the edge-swipe helper: a sheet opened by a swipe up from the chat's lower edge
+  // (chat-options.js) follows the finger up and settles open, or back down if the finger turns.
+  const shelf = createShelf({ side: 'bottom', panel, backdrop, grip, onDragClose: () => sheet.close(), swipe: { close: () => sheet.close() } });
   // A tap on the dimmed chat only closes the sheet; it never presses what is under it.
   backdrop.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); sheet.close(); });
   // Escape with a dropdown's list open closes only that list.
