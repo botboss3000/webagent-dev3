@@ -133,6 +133,17 @@ class StaleTreeGuardTests(unittest.TestCase):
         # The holder's own task may reinstall; an unrecorded tree (operator install) holds nothing.
         self.assertIsNone(lifecycle.foreign_install(a,lineage,{a.name:("task-a","open")}))
         self.assertIsNone(lifecycle.foreign_install(b,lineage,{}))
+    def test_a_reverted_install_no_longer_holds_the_broker(self):
+        """12-19: host_revert restored the previous release, but the reverted task still refused every install."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        tasks={a.name:("task-a","open")}
+        self.assertEqual(lifecycle.foreign_install(b,lineage,tasks,running="r1")["task_id"],"task-a")
+        self.assertIsNone(lifecycle.foreign_install(b,lineage,tasks,running="r0"))
+        source=Path(lifecycle.__file__).read_text()
+        self.assertIn("running=installed.name",source)
     def test_a_running_check_does_not_hold_the_install_but_release_work_does(self):
         self.assertFalse(lifecycle.holds_install({"status":"running","operation":"check"}))
         self.assertFalse(lifecycle.holds_install({"status":"queued"}))

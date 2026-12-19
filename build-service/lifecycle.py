@@ -149,9 +149,11 @@ def task_sessions(state_root):
  if not isinstance(items,dict):return {}
  return {k:(v.get("provenance") or {}).get("session_name") for k,v in items.items() if isinstance(v,dict) and isinstance(v.get("provenance"),dict)}
 # Find another still-open task whose uncommitted install is the broker now running, so installing over it is refused.
-def foreign_install(tree,lineage,tasks,sessions=None):
+def foreign_install(tree,lineage,tasks,sessions=None,running=None):
  entries=list(lineage or [])
  if not entries:return None
+ # A reverted install is no longer the running release, so it holds nothing.
+ if running is not None and entries[-1].get("release")!=running:return None
  last=entries[-1].get("tree");owner=(tasks or {}).get(last)
  if not last or last==Path(tree).name or not owner or owner[1] not in ("open","releasing"):return None
  return {"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
@@ -277,7 +279,7 @@ def install(args):
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
    # No override reaches past another open task's uncommitted install; the broker notes that task's board.
-   holder=foreign_install(tree_dir,read_lineage(value["install_root"]),task_states(value["state_root"]),task_sessions(value["state_root"]))
+   holder=foreign_install(tree_dir,read_lineage(value["install_root"]),task_states(value["state_root"]),task_sessions(value["state_root"]),running=installed.name)
    if holder:
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"installed broker belongs to another open task","holder_task":holder["task_id"],"holder_session":holder["session"]})
     raise RuntimeError(foreign_refusal(holder))
