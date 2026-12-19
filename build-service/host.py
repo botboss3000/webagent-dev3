@@ -8321,7 +8321,8 @@ class Broker:
         if action == "review":
             status = call("v3_build_work", {"action": "status", "task_id": args.get("task_id")})
             if not status["own"]:
-                raise ValueError("open task required for review")
+                raise ValueError("No open task of this session matches task_id " + str(args.get("task_id")) +
+                                 ": review reads this session's own tasks. A task another session owns needs take_over first.")
             item = status["own"][0]
             if item["status"] != "open":
                 # A completed release closes its task; review then reports what was released.
@@ -9135,7 +9136,7 @@ class Broker:
         if path.exists()and path.stat().st_size>8*1024*1024:raise ValueError("Broker binding receipt exceeds bound")
         state=json.loads(path.read_bytes())if path.exists()else{"requests":{},"current":None}
         rid=args.get("request_id")
-        if rid is not None and(not isinstance(rid,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",rid)):raise ValueError("Stable broker request ID required")
+        if rid is not None and(not isinstance(rid,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",rid)):raise ValueError("Stable broker request ID required: 8-80 characters of letters, digits, _ or -")
         receipt_key=hashlib.sha256(canonical([name,rid])).hexdigest()if rid else None
         fingerprint=hashlib.sha256(canonical([name,args])).hexdigest()
         receipt=state["requests"].get(receipt_key)if receipt_key else None
@@ -10867,7 +10868,7 @@ class Broker:
                     # Takeover needs no stall wait; a heartbeat inside the last two minutes means another
                     # session may still be working on it, so the reply warns that its next step will fail.
                     idle = int(self.scheduler.store.clock() - before["heartbeat"])
-                    warning = None if before["state"] == "orphaned" or idle >= 120 else (
+                    warning = None if before["state"] == "orphaned" or idle >= 120 or same_owner else (
                         "Task was active " + str(idle) + "s ago in session \"" + str(self.scheduler.session(before["id"])) +
                         "\"; that session's next step on it will fail. Tell the user you interrupted live work.")
                     reason = reason or ("Owner recovered orphaned task" if same_owner or same_principal else "Administrator takeover")

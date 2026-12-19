@@ -870,6 +870,10 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(board.list({"task":holder["task_id"]})["notes"],[])
         archived=board.list({"task":holder["task_id"],"archived":True})["notes"]
         self.assertEqual(len([n for n in archived if n.get("from_task")==waiter["task_id"]]),1)
+        # Removing it again changes nothing and is not an error.
+        again=self.call("build_work",{"action":"note_remove","task_id":waiter["task_id"],"note_id":notes[0]["id"],
+                                      "kind":"resolve","reason":"will wait"})
+        self.assertTrue(again["already_closed"])
 
     def test_releasing_claims_notifies_a_task_queued_on_them(self):
         _,board=self.board()

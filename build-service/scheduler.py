@@ -848,8 +848,14 @@ class Scheduler:
         author=self.item(args,trusted,workspace)
         if action=="note_remove":
             if set(args)-{"action","task_id","note_id","kind","reason","request_id"}:raise ValueError("note_remove takes task_id, note_id, kind and reason")
-            return self.board.call({"action":"remove","author":self.author(author),"id":args.get("note_id"),"kind":args.get("kind"),
-                                    **({"reason":args["reason"]}if args.get("reason")is not None else{})})
+            try:
+                return self.board.call({"action":"remove","author":self.author(author),"id":args.get("note_id"),"kind":args.get("kind"),
+                                        **({"reason":args["reason"]}if args.get("reason")is not None else{})})
+            except ValueError as error:
+                # The broker often resolves its own automatic notes first; removing one twice changes nothing.
+                if not str(error).startswith("No open note"):raise
+                return {"archived":args.get("note_id"),"kind":args.get("kind"),"already_closed":True,
+                        "note":"This note is no longer open (already resolved, cleared or ended with its task); nothing to do."}
         # Common names for the note text are accepted so a near-miss call posts instead of failing.
         text=[k for k in("notes","text","message")if k in args]
         if text and"reason"not in args:args={**{k:v for k,v in args.items()if k not in text[:1]},"reason":args[text[0]]}

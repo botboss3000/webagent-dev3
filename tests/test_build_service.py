@@ -2560,9 +2560,14 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         store=self.broker.scheduler.store
         item=self.begin("live-takeover");self.write(item,"README.md","mine\n")
         before=store.get(item["key"]);self.assertEqual(before["state"],"owned")
-        result=self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"})
+        # Another chat of the same user is warned that it interrupts live work; the task's own chat is not.
+        other=str(uuid.uuid4())
+        result=self.broker.handle({"name":"build_work","arguments":{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"},
+                                   "trusted":{**self.trusted,"session_id":other},"workspace":other})
         self.assertTrue(result["taken_over"]);self.assertIn("active",result["warning"])
         self.assertEqual(result["scopes"],before["scopes"]);self.assertEqual(result["epoch"],before["epoch"]+1)
+        self.assertNotIn("warning",self.broker.handle({"name":"build_work","arguments":{"action":"take_over","task_id":"live-takeover",
+            "reason":"fixture takeover"},"trusted":{**self.trusted,"session_id":other},"workspace":other}))
         # Silent for a while: no warning.
         with store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(store.clock()-600,item["key"]))
         self.assertNotIn("warning",self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"}))
