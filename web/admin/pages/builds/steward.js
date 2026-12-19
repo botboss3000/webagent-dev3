@@ -137,6 +137,17 @@ export function stewardCard() {
   root.hidden = true;
   root.setAttribute('aria-label', 'Steward');
   let last = '';
+  // Which collapsible parts the user has opened; all start closed and survive redraws.
+  const opened = {card: false, open: false, closed: false};
+  // A collapsible section with a clickable heading whose open state is remembered under name.
+  function fold(name, heading, ...content) {
+    const d = el('details', 'build-steward-fold');
+    d.dataset.fold = name;
+    d.open = opened[name];
+    d.addEventListener('toggle', () => { opened[name] = d.open; });
+    d.append(heading, ...content);
+    return d;
+  }
   function update(dashboard) {
     const model = stewardModel(dashboard);
     if (!model) { root.hidden = true; root.replaceChildren(); last = ''; return; }
@@ -144,19 +155,23 @@ export function stewardCard() {
     if (key === last || root.contains(document.activeElement)) { root.hidden = false; return; }
     last = key;
     const s = model.summary;
-    const parts = [el('h3', '', 'Steward'),
+    const parts = [
       el('p', 'build-steward-summary', s.open + ' open · longest wait ' + s.longest_wait + ' · ' + s.runs_active + ' steward run' + (s.runs_active === 1 ? '' : 's') + ' active' +
         (s.waiting_on_user ? ' · ' + s.waiting_on_user + ' waiting on you' : ''))];
-    if (model.open.length) parts.push(table('Open incidents', [['blocked', 'Blocked'], ['by', 'By'], ['waited', 'For'], ['action', 'Steward did']], model.open.map(openRow)));
-    else parts.push(el('p', 'build-steward-empty', 'No open incidents.'));
-    if (model.closed.length) parts.push(table('Closed in the last 24 h', [['rule', 'Kind'], ['cause', 'Cause'], ['waited', 'Time lost'], ['fix_task', 'Fix task'], ['fix_commit', 'Commit']], model.closed));
+    parts.push(fold('open', el('summary', '', 'Open incidents (' + model.open.length + ')'),
+      model.open.length ? table('Open incidents', [['blocked', 'Blocked'], ['by', 'By'], ['waited', 'For'], ['action', 'Steward did']], model.open.map(openRow))
+        : el('p', 'build-steward-empty', 'No open incidents.')));
+    if (model.closed.length) parts.push(fold('closed', el('summary', '', 'Closed in the last 24 h (' + model.closed.length + ')'),
+      table('Closed in the last 24 h', [['rule', 'Kind'], ['cause', 'Cause'], ['waited', 'Time lost'], ['fix_task', 'Fix task'], ['fix_commit', 'Commit']], model.closed)));
     if (model.repeats.length) {
       const list = el('ul', 'build-steward-repeats');
       list.setAttribute('aria-label', 'Repeats by kind');
       for (const r of model.repeats) list.append(el('li', r.count > 1 ? 'is-recurring' : '', r.label + ' ×' + r.count));
       parts.push(list);
     }
-    root.replaceChildren(...parts);
+    const title = el('summary');
+    title.append(el('h3', '', 'Steward'));
+    root.replaceChildren(fold('card', title, ...parts));
     root.hidden = false;
   }
   return {root, update};

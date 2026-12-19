@@ -169,6 +169,10 @@ try{
    assert.ok(style.warning.color&&style.warning.color!=='rgba(0, 0, 0, 0)'&&style.warning.color!=='transparent','the warning has a painted colour');
    assert.equal(style.warning.left>=-0.5&&style.warning.right<=style.innerWidth+0.5,true,'the warning wraps inside the viewport');
    assert.ok(style.fg,'the design tokens are loaded');
+   // The Steward card and its Open/Closed sections start collapsed; clicking each heading opens it.
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-steward details')].map(d=>d.dataset.fold+':'+d.open)),['card:false','open:false','closed:false']);
+   for(const name of ['card','open','closed']){await page.locator('#tab-builds .build-steward details[data-fold="'+name+'"] > summary').click();}
+   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-steward details')].every(d=>d.open)),true);
    // The Steward card shows near the top: waiting-on-user first, a chat link, the closed fix and repeats.
    const card=await page.evaluate(()=>{const c=document.querySelector('#tab-builds .build-steward');const r=c.getBoundingClientRect();
     const rows=[...c.querySelectorAll('tbody tr')];const td=rows[0]?.querySelector('td');
