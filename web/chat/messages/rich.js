@@ -86,6 +86,10 @@ export function fitTables(root) {
     if (table.parentElement?.classList.contains('md-table')) continue;
     const wrap = document.createElement('div');
     wrap.className = 'md-table';
+    // The scroller takes focus so a keyboard can scroll it with the arrow keys.
+    wrap.tabIndex = 0;
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Table');
     table.replaceWith(wrap);
     wrap.append(table);
     for (const cell of table.querySelectorAll('th, td')) {
