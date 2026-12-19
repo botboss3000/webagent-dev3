@@ -1547,12 +1547,18 @@ def text_of(content, folder):
     return "\n".join(parts)
 
 
-def render(message, folder, full=False):
+# Claude serves WebAgent's tools over MCP as mcp__harness__<name>; history written with the bare name
+# leads the model to call that name, which Claude refuses with "No such tool available".
+CLAUDE_TOOL_PREFIX = "mcp__harness__"
+
+
+# Write one message as prompt text; past tool calls are named with `prefix` so they match the callable name.
+def render(message, folder, full=False, prefix=""):
     role = message.get("role")
     body = text_of(message.get("content"), folder)
     if not full and len(body) > PREVIEW:
         body = body[:PREVIEW] + f"\n… [{len(body) - PREVIEW} more characters in the saved request]"
-    calls = "".join(f"\n  → {c['function']['name']}({c['function']['arguments']})" for c in message.get("tool_calls") or [])
+    calls = "".join(f"\n  → {prefix}{c['function']['name']}({c['function']['arguments']})" for c in message.get("tool_calls") or [])
     label = f"tool result {message.get('tool_call_id', '')}" if role == "tool" else role
     return f"[{label}]\n{body}{calls}"
 
@@ -1834,7 +1840,7 @@ def cmd_reply(call_id, source):
                                                 "message": parse_reply(raw, call["body"])}, pairing=pairing_of(call)))
 
 
-def prompt_for(call, delta, fresh, listed=True):
+def prompt_for(call, delta, fresh, listed=True, prefix=""):
     """The text the headless session sees: everything on a fresh session, otherwise only what is new.
     A harness that serves WebAgent's tools over MCP already holds every schema; `listed=False` keeps
     them out of the text (only muse, which has no MCP, reads them from the prompt)."""
@@ -1851,7 +1857,7 @@ def prompt_for(call, delta, fresh, listed=True):
         lines += updates(delta, folder, listed)
         messages = delta["new"]
     lines.append("## Conversation" if fresh else "## New since your last turn")
-    lines += [render(m, folder, full=True) for m in messages]
+    lines += [render(m, folder, full=True, prefix=prefix) for m in messages]
     if delta.get("notes") and (fresh or not delta.get("notes_repeated")):
         # The text starts with the mode's per-turn label (for example "Harness guidance:").
         lines.append("\n\n".join(text_of(m.get("content"), folder) for m in delta["notes"]))
@@ -1920,7 +1926,7 @@ def checkpoint_plan(state, key, delta, body):
     return {"base": base, "keep": keep, "extend": True}
 
 
-def checkpoint_prompt(call, plan, folder):
+def checkpoint_prompt(call, plan, folder, prefix=""):
     """The text that turns `plan`'s base (or a new session) into the new checkpoint."""
     body, held = call["body"], len(plan["base"]["messages"]) if plan["base"] else 0
     messages = step_notes(split(body)[1])[0][held:plan["keep"]]
@@ -1932,7 +1938,7 @@ def checkpoint_prompt(call, plan, folder):
         lines.append("## Conversation")
     else:
         lines.append("## Conversation, continued")
-    lines += [render(m, folder, full=True) for m in messages]
+    lines += [render(m, folder, full=True, prefix=prefix) for m in messages]
     lines.append(CHECKPOINT_NOTE)
     return "\n\n".join(lines)
 
@@ -1948,11 +1954,11 @@ CHECKPOINT_CONTINUED = ("(This is the same WebAgent chat, continued from a check
                         "running, and the work it started, broker tasks included, is yours to continue.)")
 
 
-def continued_prompt(call, keep, folder):
+def continued_prompt(call, keep, folder, prefix=""):
     """The turn in a fork of a checkpoint holding the first `keep` messages."""
     messages = split(call["body"])[1][keep:]
     return "\n\n".join([CHECKPOINT_CONTINUED, "## Conversation, continued"]
-                       + [render(m, folder, full=True) for m in messages])
+                       + [render(m, folder, full=True, prefix=prefix) for m in messages])
 
 
 def mcp_stub(work):
@@ -2573,7 +2579,7 @@ def answer_claude(call, folder, state, delta):
     (folder / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
     (folder / "calls.jsonl").unlink(missing_ok=True)
     command = claude_command(body, folder)
-    prompt = prompt_for(call, delta, fresh, listed=False)
+    prompt = prompt_for(call, delta, fresh, listed=False, prefix=CLAUDE_TOOL_PREFIX)
     plan = checkpoint_plan(state, "claude_checkpoint", delta, body) \
         if fresh and "claude_bridge" in fork_support() else None
     started = time.time()
@@ -2582,14 +2588,14 @@ def answer_claude(call, folder, state, delta):
             base = plan["base"]
             if plan["extend"]:
                 start = ["--resume", base["session"], "--fork-session"] if base else ["--session-id", str(uuid.uuid4())]
-                made = run_claude(command + start, checkpoint_prompt(call, plan, folder), folder)
+                made = run_claude(command + start, checkpoint_prompt(call, plan, folder, CLAUDE_TOOL_PREFIX), folder)
                 base = state["claude_checkpoint"] = checkpoint_record(plan, state, delta, body,
                                                                       made.get("session_id"))
                 (folder / "calls.jsonl").unlink(missing_ok=True)
             if not base["session"]:
                 raise RuntimeError("claude reported no checkpoint session")
             command += ["--resume", base["session"], "--fork-session"]
-            prompt = continued_prompt(call, len(base["messages"]), folder)
+            prompt = continued_prompt(call, len(base["messages"]), folder, CLAUDE_TOOL_PREFIX)
             session = None
         except RuntimeError as error:
             # A checkpoint is an optimization: without one the turn starts fresh as before.
@@ -2610,7 +2616,7 @@ def answer_claude(call, folder, state, delta):
         (folder / "calls.jsonl").unlink(missing_ok=True)
         session = str(uuid.uuid4())
         output = run_claude(claude_command(body, folder) + ["--session-id", session],
-                            prompt_for(call, delta, True, listed=False), folder)
+                            prompt_for(call, delta, True, listed=False, prefix=CLAUDE_TOOL_PREFIX), folder)
     ended = time.time()
     message = parse_reply(json.dumps({"content": output.get("result") or "", "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)}, pairing=pairing_of(call))
@@ -2683,7 +2689,7 @@ def fork_claude(call):
     try:
         (stub / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
         output = run_claude(claude_command(body, stub) + ["--resume", session, "--fork-session"],
-                            prompt_for(call, delta, False, listed=False), folder)
+                            prompt_for(call, delta, False, listed=False, prefix=CLAUDE_TOOL_PREFIX), folder)
         calls = stub_calls(stub)
     finally:
         shutil.rmtree(stub, ignore_errors=True)
