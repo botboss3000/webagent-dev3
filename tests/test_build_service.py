@@ -708,6 +708,21 @@ class OriginConfigurationTests(unittest.TestCase):
     fixtures.host.Runner().verify_ui()
    factory.assert_called_once_with("127.0.0.1",18081,timeout=10)
 
+ def test_ui_verification_retries_a_slow_app_before_failing(self):
+  """12-18: one 10 s timeout from an app still warming up left release 63689b49 uncertain."""
+  from unittest.mock import Mock
+  import socket
+  with tempfile.TemporaryDirectory() as temporary:
+   root=Path(temporary);entry=root/"current/v3/web/index.html";entry.parent.mkdir(parents=True);entry.write_bytes(b"app")
+   slow=Mock();slow.getresponse.side_effect=socket.timeout("timed out")
+   good=Mock();response=good.getresponse.return_value;response.status=200;response.read.return_value=b"app"
+   with patch.object(fixtures.host,"ASSET_ROOT",root),patch.object(fixtures.host.time,"sleep"),patch.object(fixtures.host.http.client,"HTTPConnection",side_effect=[slow,slow,good]):
+    fixtures.host.Runner().verify_ui()
+   always=Mock();always.getresponse.side_effect=socket.timeout("timed out")
+   with patch.object(fixtures.host,"ASSET_ROOT",root),patch.object(fixtures.host.time,"sleep"),patch.object(fixtures.host,"UI_VERIFY_ATTEMPTS",3),patch.object(fixtures.host.http.client,"HTTPConnection",return_value=always) as factory:
+    with self.assertRaises(OSError):fixtures.host.Runner().verify_ui()
+   self.assertEqual(factory.call_count,3)
+
 class HostSourceReleaseTests(unittest.TestCase):
  def test_application_changes_and_app_callers_cannot_skip_image_build(self):
   with tempfile.TemporaryDirectory() as temporary:
@@ -3721,6 +3736,32 @@ class SocketMountTests(unittest.TestCase):
         self.assertEqual((config["User"],config["Cmd"],host["CapAdd"],host["GroupAdd"]),
                          ("",["/usr/local/bin/webagent-v3","--launch"],fixtures.host.LAUNCHER_CAPS,[]))
         fixtures.host.validate_container_mounts(host)
+    def test_app_runtime_launcher_retries_once_and_logs_the_full_error(self):
+        """12-18: runc failed to start the one-shot container under load and the release skipped it after one try."""
+        import io,contextlib,types
+        layout={"/runtime":Path("/r"),"/state":Path("/s"),"/workspaces":Path("/w")}
+        long_error="OCI runtime create failed: runc create failed: unable to start container process "+"x"*400
+        def runner(failures):
+            calls=[]
+            def command(argv,timeout):
+                calls.append(argv)
+                if len(calls)<=failures:raise RuntimeError(long_error)
+            return types.SimpleNamespace(command=command,secrets=()),calls
+        quiet=patch.object(fixtures.host.subprocess,"run")
+        with patch.object(fixtures.host._config_module,"layout",return_value=layout),patch.object(fixtures.host.time,"sleep"),quiet:
+            fake,calls=runner(1);out=io.StringIO()
+            with contextlib.redirect_stdout(out):fixtures.host.Runner.prepare_app_runtime(fake,"image")
+            self.assertEqual(len(calls),2)
+            self.assertNotIn("skipped",out.getvalue())
+            fake,calls=runner(2);out=io.StringIO()
+            with patch.object(fixtures.host,"app_runtime_ready",return_value=True),contextlib.redirect_stdout(out):
+                fixtures.host.Runner.prepare_app_runtime(fake,"image")
+            self.assertEqual(len(calls),2)
+            self.assertIn("x"*400,out.getvalue())
+            self.assertIn("skipped",out.getvalue())
+            fake,calls=runner(2)
+            with patch.object(fixtures.host,"app_runtime_ready",return_value=False),contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError):fixtures.host.Runner.prepare_app_runtime(fake,"image")
     def test_prepare_app_runtime_sets_the_launcher_owners_and_never_follows_links(self):
         owners={}
         def fchown(fd,uid,gid):owners[os.readlink("/proc/self/fd/"+str(fd))]=(uid,gid)

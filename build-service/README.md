@@ -160,6 +160,15 @@ the live checkout or containers by hand. All commands below run **on the server*
    install. One `broker_install` or `supervisor_update` runs at a time: another approved one stays
    `approved` with `waiting_for` and starts when the running one ends; the helper's `cancel` op
    cancels it until then.
+   A release's UI check retries each served file up to `UI_VERIFY_ATTEMPTS` (6) times, 5 s apart, on a
+   timeout or refused connection, so an app still starting never leaves the release uncertain. Adopting an
+   uncertain release (`reconcile` adopt) waits only for another running release, never for a check. When an
+   install would revert another open task's uncommitted install and that task's heartbeat is idle for
+   `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
+   finish it, which commits its install, then install again. A job waiting in line for resource admission
+   keeps the lease time it had on entry (`resources.enter`), so only revocation or a stop cancels it there.
+   A CPU rebalance skips another phase whose container is gone (not running, or already removed); only the
+   starting phase's own missing container fails it.
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.

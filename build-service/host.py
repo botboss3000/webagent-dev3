@@ -3452,28 +3452,36 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         for name, route in paths:
             expected_path = ASSET_ROOT / "current" / name
             expected = expected_path.read_bytes() if expected_path.is_file() else None
-            connection = http.client.HTTPConnection({"0.0.0.0":"127.0.0.1","::":"::1"}.get(CONFIG["bind_address"],CONFIG["bind_address"]), CONFIG["port"], timeout=10)
-            try:
-                # Ask like a browser does, without "Accept-Encoding: identity": with it, tower-http
-                # ServeDir answers a missing "<folder>.<ext>" with the folder (200, empty body).
-                connection.putrequest("GET", quote(route, safe="/"), skip_accept_encoding=True)
-                connection.endheaders()
-                response = connection.getresponse()
-                body = response.read(16 * 1024 * 1024 + 1)
-                if expected is None and response.status == 404:
-                    continue
-                # Administrator pages are served only to a signed-in administrator, so this
-                # anonymous request must get the missing-file 404 (checks that gate too).
-                if name.lower().startswith(ADMINISTRATOR_UI_PREFIXES):
-                    if response.status != 404:
-                        raise RuntimeError("administrator UI file served without sign-in: " + name)
-                    continue
-                matches = (Runner.shell_matches(expected, body) if route == "/app" and expected is not None
-                           else body == expected)
-                if response.status != 200 or not matches:
-                    raise RuntimeError("served UI does not match frozen asset release: " + name)
-            finally:
-                connection.close()
+            # An app that just restarted can miss one request (12-18: a single 10 s timeout left a
+            # release uncertain), so a timeout or refused connection is retried before it fails.
+            for attempt in range(UI_VERIFY_ATTEMPTS):
+                connection = http.client.HTTPConnection({"0.0.0.0":"127.0.0.1","::":"::1"}.get(CONFIG["bind_address"],CONFIG["bind_address"]), CONFIG["port"], timeout=10)
+                try:
+                    # Ask like a browser does, without "Accept-Encoding: identity": with it, tower-http
+                    # ServeDir answers a missing "<folder>.<ext>" with the folder (200, empty body).
+                    connection.putrequest("GET", quote(route, safe="/"), skip_accept_encoding=True)
+                    connection.endheaders()
+                    response = connection.getresponse()
+                    body = response.read(16 * 1024 * 1024 + 1)
+                    break
+                except OSError:
+                    if attempt + 1 >= UI_VERIFY_ATTEMPTS:
+                        raise
+                    time.sleep(UI_VERIFY_RETRY_SECONDS)
+                finally:
+                    connection.close()
+            if expected is None and response.status == 404:
+                continue
+            # Administrator pages are served only to a signed-in administrator, so this
+            # anonymous request must get the missing-file 404 (checks that gate too).
+            if name.lower().startswith(ADMINISTRATOR_UI_PREFIXES):
+                if response.status != 404:
+                    raise RuntimeError("administrator UI file served without sign-in: " + name)
+                continue
+            matches = (Runner.shell_matches(expected, body) if route == "/app" and expected is not None
+                       else body == expected)
+            if response.status != 200 or not matches:
+                raise RuntimeError("served UI does not match frozen asset release: " + name)
 
     def inspect(self, name):
         if name not in (*TARGETS, BROWSER, WORKER) and not any(re.fullmatch(re.escape(target)+r"-(?:pre|failed|candidate)-build-[0-9a-f-]{36}",name) for target in (*TARGETS, BROWSER, WORKER)):
@@ -3796,19 +3804,28 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         ids = (CONFIG["app_uid"], CONFIG["app_gid"], WORK_GID, CONFIG["worker_uid"])
         program = (inspect.getsource(prepare_app_runtime) + "\nprepare_app_runtime('/r', '/s', '/w', "
                    + repr(bool(reset_shutoff)) + ", " + repr(ids) + ")\n")
-        name = "webagent-runtime-prepare-" + uuid.uuid4().hex[:12]
-        argv = ["docker", "run", "--rm", "--name", name, "--user", "0:0", "--network", "none", "--read-only",
-                "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--cap-add", "DAC_OVERRIDE",
-                "--security-opt", "no-new-privileges", "--pids-limit", "16", "--memory", "64m", "--memory-swap", "64m",
-                "--mount", "type=bind,src=" + str(runtime) + ",dst=/r", "--mount", "type=bind,src=" + str(state) + ",dst=/s",
-                "--mount", "type=bind,src=" + str(workspaces) + ",dst=/w", "--entrypoint", "python3", image, "-I", "-B", "-c", program]
-        try:
-            self.command(argv, timeout=60)
-        except Exception as error:
-            subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-            if reset_shutoff or not app_runtime_ready(str(runtime)):
-                raise
-            print("App runtime preparation skipped: " + scrub(str(error), self.secrets)[:200], flush=True)
+        # Under load runc can fail to start the one-shot container (12-18: 21:08 and 21:36), so it runs twice
+        # before a release goes ahead on the existing folders, and the full error is logged each time.
+        for attempt in range(2):
+            name = "webagent-runtime-prepare-" + uuid.uuid4().hex[:12]
+            argv = ["docker", "run", "--rm", "--name", name, "--user", "0:0", "--network", "none", "--read-only",
+                    "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--cap-add", "DAC_OVERRIDE",
+                    "--security-opt", "no-new-privileges", "--pids-limit", "16", "--memory", "64m", "--memory-swap", "64m",
+                    "--mount", "type=bind,src=" + str(runtime) + ",dst=/r", "--mount", "type=bind,src=" + str(state) + ",dst=/s",
+                    "--mount", "type=bind,src=" + str(workspaces) + ",dst=/w", "--entrypoint", "python3", image, "-I", "-B", "-c", program]
+            try:
+                self.command(argv, timeout=60)
+                return
+            except Exception as error:
+                subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                print("App runtime preparation attempt %d failed: %s" % (attempt + 1, scrub(str(error), self.secrets)[:4000]),
+                      flush=True)
+                if attempt == 0:
+                    time.sleep(2)
+                    continue
+                if reset_shutoff or not app_runtime_ready(str(runtime)):
+                    raise
+                print("App runtime preparation skipped: the runtime folders already exist", flush=True)
 
     def worker_external_ready(self):
         """Whether releases start the external-worker layout: `scheduler.worker_container` is on and
@@ -4238,6 +4255,14 @@ def stage_ids(stages, cls):
         number, letter = (number, letter + 1) if joins else (number + 1, 0)
         ids.append(f"{number}{'abcdefgh'[letter]}" if grouped and stage in group else str(number))
     return ids
+
+
+# Tries per served UI file, and the pause between them, before a release's UI check fails.
+UI_VERIFY_ATTEMPTS = 6
+UI_VERIFY_RETRY_SECONDS = 5
+# Job operations that publish a release; any other running job (a check) never blocks reconciling one.
+RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy",
+                                "host_service_deploy"))
 
 
 def failure_summary(text, limit=300):
@@ -7367,6 +7392,11 @@ class Broker:
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False,"checkout_promotion":"promoted"}
 
+    # Whether another release is running; a running check never blocks reconciling a release.
+    def _release_in_flight(self):
+        return any((self.jobs.get(job_id) or {}).get("operation") in RELEASE_OPERATIONS
+                   for job_id in (self.active, self.active_ui) if job_id)
+
     # The refusal for reconciling while a release runs: names the running job(s) and the next call.
     def _queue_busy_error(self):
         running = [job_id for job_id in (self.active, self.active_ui) if job_id]
@@ -7470,7 +7500,7 @@ class Broker:
         reason = (args.get("reason") or "").strip()
         if not 3 <= len(reason) <= 500:
             raise ValueError("reason is 3 to 500 characters")
-        if self.active is not None or self.active_ui is not None:
+        if self._release_in_flight():
             raise self._queue_busy_error()
         if job.get("status") != "uncertain" or not job.get("effects_started"):
             raise ValueError("only an uncertain release whose effects started can be reconciled"
@@ -9736,7 +9766,7 @@ class Broker:
                 if "accept_ui_failure" in args:
                     return self._accept_ui_failure(args, trusted, workspace)
                 job = self.jobs.get(args["job_id"])
-                if self.active is not None or self.active_ui is not None:
+                if self._release_in_flight():
                     raise self._queue_busy_error()
                 if not job:
                     raise ValueError("Unknown broker job")

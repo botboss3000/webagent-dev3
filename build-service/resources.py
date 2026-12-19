@@ -155,7 +155,7 @@ class Resources:
             row["cpu_history"]=row["cpu_history"][-32:]
         row["cpu_millis"]=millis;row["cpu_floor_millis"]=self.cpu_floor(row["phase"])
 
-    def rebalance_cpu(self):
+    def rebalance_cpu(self,own=None):
         """Apply allocations under the admission lock, reserving floors for not-yet-running phases."""
         active={n:r for n,r in self.rows.items()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}}
         running={n:r for n,r in active.items()if r["state"]=="running"}
@@ -170,7 +170,10 @@ class Resources:
             except RuntimeError as error:
                 # A short phase can exit before its row leaves "running"; its own completion
                 # cleans up. Any other failure still stops the caller.
-                if "Build container not running" not in str(error):raise
+                # Another phase's --rm container may already be removed; the caller's own (own) must still exist.
+                if "Build container not running" in str(error):continue
+                if "Scheduler container unavailable" in str(error)and name!=own:continue
+                raise
 
     def enter(self,name,job,phase,profile,kind,timeout=None,hard_cap=None):
         """Wait for measured admission outside the broker lock; revocation still interrupts waiting."""
@@ -196,6 +199,10 @@ class Resources:
                 try:progress(job)
                 finally:self.condition.acquire()
             if job.get("revoked")or job.get("lease_until",float("inf"))<=time.time():raise PermissionError("Build authority expired")
+            # Waiting in line does not use up the lease: keep the time left at entry until admission, unless revoked.
+            lease_left=job["lease_until"]-time.time()if "lease_until"in job else None
+            def keep_lease():
+                if lease_left is not None and not job.get("revoked"):job["lease_until"]=max(job["lease_until"],time.time()+lease_left)
             component="ui-browser"if kind=="ui_test"else"index:"+job["job_id"]if kind=="index"else job.get("artifact_component","engine"if kind=="engine"else profile)
             def eligible():
                 """Require an available component and sufficient measured global headroom."""
@@ -224,6 +231,7 @@ class Resources:
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"timed_out","elapsed_seconds":round(time.monotonic()-wait_started,3)}
                     report();raise AdmissionTimeout("Resource admission timed out: "+str((value or{}).get("reason","headroom")))
+                keep_lease()
                 if cancelled():
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"cancelled","elapsed_seconds":round(time.monotonic()-wait_started,3)}
@@ -239,6 +247,7 @@ class Resources:
                 if disk_wait and not disk_wait.get("admitted"):waiting.update(disk_wait);waiting.pop("admitted",None)
                 if job.get("resource_waiting")!=waiting:job["resource_waiting"]=waiting;report()
                 self.condition.wait(min(.5,max(0,deadline-time.monotonic()))if deadline is not None else .5)
+            keep_lease()
             if cancelled():
                 finish=getattr(self.runner,"disk_finish",None)
                 if callable(finish):finish(name)
@@ -267,7 +276,7 @@ class Resources:
             if self.enabled:
                 self.allocate_cpu(name,self.cpu_floor(row["phase"]))
                 # Lower existing allocations before the new workload begins.
-                self.rebalance_cpu()
+                self.rebalance_cpu(own=name)
             row["state"]="running";self.persist();self.condition.notify_all()
     def elapsed_pause(self,name):
         """Adjust execution timers by confirmed frozen intervals, not queue or reclaim guesses."""

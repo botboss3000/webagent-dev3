@@ -90,7 +90,11 @@ def task_states(state_root):
   try:done=bool(re.fullmatch(r"[0-9a-f-]{36}",job)) and json.loads((Path(state_root)/(job+".json")).read_text()).get("status")=="completed"
   except (OSError,ValueError,AttributeError):done=False
   return "closed" if done else "releasing"
- return {k:(v.get("task_id"),status(v)) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
+ now=time.time()
+ def idle(v):
+  try:return int(now-float(v["heartbeat"]))
+  except (KeyError,TypeError,ValueError):return None
+ return {k:(v.get("task_id"),status(v),idle(v)) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
 def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,report=None):
  """Broker files a tree would revert: it differs from the installed release and did not start from it.
 
@@ -127,6 +131,7 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    if owner and owner[1] in ("closed","abandoned") and not older_base:
     if report is not None:report.setdefault("replaced",[]).append(holder)
     continue
+   if owner and len(owner)>2 and owner[2] is not None:holder["idle_seconds"]=owner[2]
    stale.append(name)
    if report is not None:report.setdefault("holders",{})[name]=holder
  return stale
@@ -138,10 +143,17 @@ def install_conflict(tree,installed,checkout,install_root,state_root):
 def describe_holder(h):
  """One short holder entry (file, installing task, status) so a truncated refusal still names every holder."""
  return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+")" if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
+# Seconds an open task holding uncommitted installed bytes may go without a heartbeat before its takeover is named.
+HOLDER_IDLE_SECONDS=1800
+# The takeover that commits an idle open holder's install (12-18: a stopped chat's install held every later install).
+def takeover_hint(h):
+ if not (h.get("task_id") and h.get("status")=="open" and (h.get("idle_seconds") or 0)>=HOLDER_IDLE_SECONDS):return ""
+ return " Task %s has been idle %d s: build_work take_over task_id=%s, then finish it to commit its install."%(h["task_id"],h["idle_seconds"],h["task_id"])
 def stale_refusal(installed,stale):
  """The stale-tree refusal: every holder first, then what clears it."""
  return ("Tree would revert uncommitted installs: "+"; ".join(describe_holder(h) for h in stale)
-         +". Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback")
+         +". Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback"
+         +"".join(takeover_hint(h) for h in stale))
 def task_sessions(state_root):
  """Each broker task's owning session name by tree hash, read from the broker's task list; empty when unreadable."""
  try:items=json.loads((Path(state_root)/"coordination/items.json").read_text())
@@ -156,11 +168,14 @@ def foreign_install(tree,lineage,tasks,sessions=None,running=None):
  if running is not None and entries[-1].get("release")!=running:return None
  last=entries[-1].get("tree");owner=(tasks or {}).get(last)
  if not last or last==Path(tree).name or not owner or owner[1] not in ("open","releasing"):return None
- return {"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
+ holder={"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
+ if len(owner)>2 and owner[2] is not None:holder["idle_seconds"]=owner[2]
+ return holder
 def foreign_refusal(holder):
  """The refusal for installing over another open task's uncommitted install, naming that task and its session."""
  return ("The installed broker is task "+str(holder["task_id"])+"'s uncommitted install ("+str(holder["status"])+", session "
-         +str(holder.get("session") or "unknown")+"). Install after its release commits or it is abandoned; its board has a note.")
+         +str(holder.get("session") or "unknown")+"). Install after its release commits or it is abandoned; its board has a note."
+         +takeover_hint(holder))
 # Whether a job receipt keeps the broker busy for an install: release work does, a running check is requeued instead.
 def holds_install(job):
  status=job.get("status")

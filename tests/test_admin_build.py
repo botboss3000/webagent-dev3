@@ -2506,6 +2506,17 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(self.broker._has_unresolved_release())
         self.assertEqual(job["inputs_sha256"], host.context_digest(self.broker._current_release_blob())[0])
 
+    def test_adopt_waits_only_for_another_release_not_a_running_check(self):
+        """12-18: a plain clippy check (998ac2ac) refused adopting a release already serving."""
+        self.broker.jobs["chk"] = {"job_id": "chk", "operation": "workspace_check", "status": "running"}
+        self.broker.active = "chk"
+        self.assertFalse(self.broker._release_in_flight())
+        self.broker.jobs["rel"] = {"job_id": "rel", "operation": "build_deploy", "status": "running"}
+        self.broker.active_ui = "rel"
+        self.assertTrue(self.broker._release_in_flight())
+        self.broker.active = self.broker.active_ui = None
+        del self.broker.jobs["chk"], self.broker.jobs["rel"]
+
     def test_operator_adopt_retries_checkout_promotion_from_admitted_base(self):
         """Adopt retries only the checked promotion; a resolved conflict completes the release."""
         self.call("v3_build_work", {"action": "begin", "task_id": "adopt-promotion",

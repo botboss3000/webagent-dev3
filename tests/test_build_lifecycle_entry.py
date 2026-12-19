@@ -150,6 +150,27 @@ class StaleTreeGuardTests(unittest.TestCase):
         self.assertTrue(lifecycle.holds_install({"status":"running","operation":"build_deploy"}))
         self.assertTrue(lifecycle.holds_install({"status":"needs_decision","operation":"check"}))
         self.assertTrue(lifecycle.holds_install({"status":"queued","effects_started":True}))
+    def test_an_idle_open_holder_is_named_with_the_takeover_that_clears_it(self):
+        """12-18: an open task whose chat stopped held every later install; the refusal names the safe takeover."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        report={}
+        idle=lifecycle.HOLDER_IDLE_SECONDS+5
+        self.assertEqual(lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a","open",idle)},report=report),["host.py"])
+        holder=report["holders"]["host.py"]
+        self.assertEqual(holder["idle_seconds"],idle)
+        self.assertIn("build_work take_over task_id=task-a, then finish it",lifecycle.stale_refusal("e08dee74abcd",[holder]))
+        active={}
+        lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a","open",30)},report=active)
+        self.assertNotIn("take_over",lifecycle.stale_refusal("e08dee74abcd",[active["holders"]["host.py"]]))
+        # The same takeover is named when the install is refused because another open task's tree is the one installed.
+        c,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom C\n"},installed={})
+        stopped=lifecycle.foreign_install(c,lineage,{a.name:("task-a","open",idle)})
+        self.assertIn("build_work take_over task_id=task-a, then finish it",lifecycle.foreign_refusal(stopped))
+        working=lifecycle.foreign_install(c,lineage,{a.name:("task-a","open",30)})
+        self.assertNotIn("take_over",lifecycle.foreign_refusal(working))
     def test_install_conflict_reads_the_broker_task_list(self):
         import json
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
