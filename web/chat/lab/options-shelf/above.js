@@ -119,7 +119,7 @@ export async function showAbove(host, viewId, session) {
   const view = VIEWS.find(([key]) => key === viewId);
   const panel = host.querySelector('#chat-action-panel');
   if (!view?.[3] || !panel) return;
-  const band = panel.closest('#chat-above-pill');
+  const band = panel.closest('.chat-footer-notices');
   const slot = document.createElement('div');
   slot.className = 'lab-above';
   panel.prepend(slot);
