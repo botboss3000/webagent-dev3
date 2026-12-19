@@ -132,8 +132,9 @@ impl Settings {
 
 /// Which protocol a call speaks.
 enum Peer<'a> {
-    /// The protected host's flat envelope: one line each way, no acknowledgement.
-    Host,
+    /// The protected host's flat envelope: one line each way, no acknowledgement. A
+    /// refused or missing socket (the broker restarting) is retried after each of these waits.
+    Host(&'a [std::time::Duration]),
     /// The tool worker's protocol 2 with acknowledgement, retry and resume.
     Worker(&'a Settings),
 }
@@ -528,6 +529,18 @@ async fn resume_on(
     Err(lost.into())
 }
 
+/// How long a broker call waits out a broker restart (about a minute) before it is reported
+/// as not started: connecting sent nothing, so every retry is safe for reads and writes.
+const BROKER_RESTART_WAITS: [std::time::Duration; 7] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+    std::time::Duration::from_secs(8),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(15),
+];
+
 async fn execute_rpc(
     name: &str,
     args: &Value,
@@ -538,7 +551,16 @@ async fn execute_rpc(
     host: bool,
 ) -> Result<Value> {
     if host {
-        return execute_on(name, args, session, socket, trusted, cancel, Peer::Host).await;
+        return execute_on(
+            name,
+            args,
+            session,
+            socket,
+            trusted,
+            cancel,
+            Peer::Host(&BROKER_RESTART_WAITS),
+        )
+        .await;
     }
     let settings = Settings::read(&webagent_configuration::paths::checkout());
     execute_on(
@@ -568,7 +590,7 @@ async fn execute_on(
     peer: Peer<'_>,
 ) -> Result<Value> {
     use failure::{Code, Delivery, Failure, Stage};
-    let host = matches!(peer, Peer::Host);
+    let host = matches!(peer, Peer::Host(_));
     let start = std::time::Instant::now();
     let request_id = (!host)
         .then(|| saved_job(name))
@@ -604,7 +626,10 @@ async fn execute_on(
         .unwrap_or(120)
         .clamp(1, 600);
     let mut request = json!({"id":request_id,"name":name,"arguments":args,"workspace":session,"timeout_seconds":timeout,"trusted":trusted});
-    let mut delays: &[std::time::Duration] = &[];
+    let mut delays: &[std::time::Duration] = match &peer {
+        Peer::Host(waits) => waits,
+        Peer::Worker(_) => &[],
+    };
     if let Peer::Worker(settings) = peer {
         request["version"] = json!(webagent_context_contracts::execution::WORKER_PROTOCOL);
         request["ack"] = json!(true);
@@ -938,6 +963,39 @@ mod ack_tests {
         assert_eq!(result["error_kind"], "not_started");
         assert_eq!(result["no_effect"], true);
         assert_eq!(server.await.expect("worker").len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_restarting_broker_is_waited_out_then_reported_as_not_started() {
+        let (_dir, path) = socket();
+        let waits = [Duration::ZERO; 2];
+        // A missing socket, then a stale one: the broker is restarting during an install.
+        for bound in [false, true] {
+            if bound {
+                drop(std::os::unix::net::UnixListener::bind(&path).expect("bind"));
+            }
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                execute_on(
+                    "build_work",
+                    &json!({"action":"status"}),
+                    SESSION,
+                    &path,
+                    None,
+                    CancellationToken::new(),
+                    Peer::Host(&waits),
+                ),
+            )
+            .await
+            .expect("call finished");
+            let value = failure(result);
+            assert_eq!(value["retried"], true, "{value}");
+            let refused = refused_result(&refused_before_dispatch(&value).expect("no effect"));
+            assert_eq!(refused["error_kind"], "not_started");
+            assert!(refused["output"]
+                .as_str()
+                .is_some_and(|text| text.contains("restarting")));
+        }
     }
 
     #[tokio::test]

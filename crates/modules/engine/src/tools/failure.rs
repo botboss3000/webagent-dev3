@@ -208,7 +208,7 @@ pub fn refused_result(failure: &Failure) -> Value {
     if not_started(failure) {
         return json!({"status":"error","error_kind":"not_started","no_effect":true,
             "code":failure.code,
-            "output":"The tool did not start because the tool worker could not be reached. No effect occurred; you can try again."});
+            "output":"The tool did not start: the broker or tool worker could not be reached, most likely because it is restarting. No effect occurred; retry in 30 s."});
     }
     json!({"status":"error","error_kind":"refused_before_dispatch","code":failure.code,
         "output":"Refused before dispatch: this tool is not authorized or the request is invalid for this agent, mode or account. No effect occurred."})
