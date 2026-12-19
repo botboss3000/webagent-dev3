@@ -512,7 +512,8 @@ class LiveFileAccessTests(unittest.TestCase):
     def test_broker_writes_only_listed_valid_files(self):
         broker=types.SimpleNamespace(live_patterns=lambda:("v3/ui/chat.json",),runner=types.SimpleNamespace(git_lock=__import__("threading").Lock()))
         write=lambda args:fixtures.host.Broker.live_file_write(broker,args)
-        with tempfile.TemporaryDirectory()as folder,patch.dict(fixtures.host.CONFIG,{"checkout_root":folder}):
+        with tempfile.TemporaryDirectory()as folder,patch.dict(fixtures.host.CONFIG,{"checkout_root":folder}),\
+                patch.object(fixtures.host,"AUTHORSHIP",Path(folder)/"authorship.jsonl"):
             (Path(folder)/"ui").mkdir();(Path(folder)/"ui/chat.json").write_text("{}")
             import hashlib
             with self.assertRaisesRegex(ValueError,"not a live file"):write({"path":"ui/app.js","content":"x","expected_sha256":None})
@@ -1141,7 +1142,9 @@ class UIRuntimeRetentionTests(unittest.TestCase):
 
 class RollbackPatchModeTests(unittest.TestCase):
  def test_acl_modes_preserve_git_executable_identity_and_apply(self):
-  import subprocess,stat
+  import subprocess,stat,os
+  # git apply rewrites the file with the process umask; pin it so the test never depends on the host's.
+  old=os.umask(0o002);self.addCleanup(os.umask,old)
   raw="diff --git a/probe.css b/probe.css\nold mode 100775\nnew mode 100774\n--- a/probe.css\n+++ b/probe.css\n@@ -1,2 +1 @@\n alpha\n-beta\n"
   patch=fixtures.host.checked_git_modes(raw)
   self.assertNotIn("old mode",patch);self.assertNotIn("new mode",patch)
@@ -2524,7 +2527,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"orphaned.*recover"):
             store.acquire(item["key"],value["owner"],value["revision"],value["epoch"],["path:docs/x.md"],"orphan-reserve-req")
     def test_waiting_task_names_its_blocker_and_how_to_clear_it(self):
-        holder=self.begin("blocker-holder");self.write(holder,"README.md","holder\n")
+        holder=self.begin("blocker-holder");self.write(holder,"Dockerfile","holder\n")
         waiter=self.begin("blocker-waiter")
         self.broker.scheduler.store.acquire(waiter["key"],self.broker.scheduler.store.get(waiter["key"])["owner"],
             self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["module:workspace","path:README.md"],"blocker-fixture")
@@ -2533,7 +2536,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         self.assertEqual(blocked[0]["task"],"blocker-holder");self.assertIn("take_over",blocked[0]["clear_with"])
         self.assertGreaterEqual(blocked[0]["idle_seconds"],0)
     def test_owned_task_queued_for_more_claims_names_its_blocker(self):
-        holder=self.begin("owned-holder");self.write(holder,"README.md","holder\n")
+        holder=self.begin("owned-holder");self.write(holder,"Dockerfile","holder\n")
         waiter=self.begin("owned-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
         v=store.get(waiter["key"]);self.assertEqual(v["state"],"owned")
         self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"owned-wait")["acquired"])
@@ -2542,7 +2545,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
     def test_requested_status_says_which_paths_are_granted_and_which_are_blocked(self):
         """A claim-wait notice can name a partial grant path by path instead of claiming the whole request."""
-        holder=self.begin("status-holder");self.write(holder,"README.md","holder\n")
+        holder=self.begin("status-holder");self.write(holder,"Dockerfile","holder\n")
         waiter=self.begin("status-waiter");self.write(waiter,"tools/own.txt","mine\n");store=self.broker.scheduler.store
         value=store.get(waiter["key"])
         self.assertFalse(store.acquire(waiter["key"],value["owner"],value["revision"],value["epoch"],
@@ -2559,7 +2562,7 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],before["scopes"])
     def test_closed_and_abandoned_tasks_drop_queued_requests_at_once(self):
-        holder=self.begin("queue-holder");self.write(holder,"README.md","holder\n")
+        holder=self.begin("queue-holder");self.write(holder,"Dockerfile","holder\n")
         item=self.begin("queued-closed");store=self.broker.scheduler.store
         v=store.get(item["key"]);self.assertFalse(store.acquire(item["key"],v["owner"],v["revision"],v["epoch"],["module:workspace","path:README.md"],"queue-wait")["acquired"])
         item.update(status="closed",job_id="cancelled-queue-job")
@@ -2610,9 +2613,9 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
             as_user("admin",{"action":"abandon","task_id":live["task_id"],"task_key":live["key"],"reason":"x"})
     def test_blockers_and_reservations_name_the_owning_session(self):
         self.call("build_work",{"action":"begin","task_id":"named-holder","summary":"Fix [origin=claude; session=Landing page and SEO]"})
-        holder=next(i for i in self.broker.work.values()if i["task_id"]=="named-holder");self.write(holder,"README.md","held\n")
+        holder=next(i for i in self.broker.work.values()if i["task_id"]=="named-holder");self.write(holder,"Dockerfile","held\n")
         other=self.begin("blocked-writer")
-        with self.assertRaises(ValueError)as caught:self.write(other,"README.md","blocked\n")
+        with self.assertRaises(ValueError)as caught:self.write(other,"Dockerfile","blocked\n")
         blockers=json.loads(str(caught.exception))["blockers"]
         self.assertEqual([(b["label"],b["session"])for b in blockers],[("named-holder","Landing page and SEO")])
         rows=self.call("build_work",{"action":"reservations"})["tasks"]
@@ -3538,6 +3541,12 @@ class CheckoutWriteTests(unittest.TestCase):
 
 class CheckoutGitTests(unittest.TestCase):
     """Stream D3: File Manager Git runs in a one-shot operator container started by the broker."""
+    def setUp(self):
+        import pwd,os
+        # The check may run as a uid with no passwd entry; stub user lookups so these tests never depend on host users.
+        user=types.SimpleNamespace(pw_name="operator",pw_uid=os.getuid(),pw_gid=os.getgid(),pw_dir="/tmp")
+        for name in ("getpwuid","getpwnam"):
+            patcher=patch.object(pwd,name,return_value=user);patcher.start();self.addCleanup(patcher.stop)
     def broker(self,stdout,returncode=0,lock=None):
         import threading,subprocess
         calls=[]
