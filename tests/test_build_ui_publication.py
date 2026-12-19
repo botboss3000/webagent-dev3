@@ -125,12 +125,14 @@ class ConcurrentUIEntryTests(unittest.TestCase):
         self.assertEqual((review["release"]["job_id"],review["release"]["status"]),(job,"completed"))
         self.assertIn("v3/ui/probe/a.css",review["release"]["changed_paths"])
 
-    def test_same_file_conflict_is_explicit_before_mutation(self):
+    def test_same_file_reserve_is_advisory(self):
+        # Claims are advisory since drafts-instead-of-locks: a second task may reserve the same file
+        # and its draft is merged or rebased at release.
         self.change("ui-alpha-task","ui/probe/a.css","body {}\n","body { color: red; }\n")
         self.call("v3_build_work",{"action":"begin","task_id":"ui-conflict-task","summary":"Conflicting fixture","mode":"isolated"})
         value=self.broker.scheduler.ensure(next(i for i in self.broker.work.values()if i["task_id"]=="ui-conflict-task"),self.trusted,self.sid)
         result=self.call("build_work",{"action":"reserve","task_id":"ui-conflict-task","paths":["ui/probe/a.css"],"expected_revision":value["revision"],"expected_epoch":value["epoch"],"request_id":"ui-explicit-conflict"})
-        self.assertFalse(result["acquired"])
+        self.assertTrue(result["acquired"])
 
     def recovery(self,task,job,action="restore_failed_ui",request="ui-recovery-exact-request"):
         return self.call("build_work",{"action":action,"task_id":task,"job_id":job,"request_id":request})

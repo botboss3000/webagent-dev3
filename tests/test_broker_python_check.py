@@ -99,6 +99,22 @@ class ReleaseGateTests(unittest.TestCase):
                              ["test_fix", "test_uses"])
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
 
+    def test_a_host_only_release_runs_its_gate_before_publication_starts(self):
+        # A gate failure must fail the release before any publication effect, never leave it uncertain.
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            job = {"job_id": str(uuid.uuid4()), "operation": "host_service_deploy", "release_root": temp,
+                   "changed_paths": ["v3/build-service/host.py"]}
+            broker._save = lambda item: None
+            with patch.object(host, "broker_gate_tests", return_value=["test_fix"]), \
+                    patch.object(broker, "python_test_check", side_effect=RuntimeError("1 new failure")), \
+                    patch.object(broker.ui_publication, "enabled", return_value=True), \
+                    patch.object(broker.ui_publication, "run") as publish:
+                with self.assertRaises(RuntimeError):
+                    broker._run_ui_hot(job, b"tree")
+            publish.assert_not_called()
+            self.assertFalse(job.get("effects_started"))
+
     def test_a_test_that_hangs_and_ignores_signals_is_stopped_after_its_own_limit(self):
         with tempfile.TemporaryDirectory() as temp:
             Path(temp, "test_hang.py").write_text(

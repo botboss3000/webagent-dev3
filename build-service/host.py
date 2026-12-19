@@ -11690,6 +11690,13 @@ class Broker:
             self._phase(job,"compiling_plugins")
             job["plugin_artifacts"]=self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"]))
             job["engine_artifacts"]=self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"]))
+        # A broker release first passes every broker test file that reaches a changed module (new
+        # failures only). Run it before publication starts, so a failure is an ordinary failed
+        # release (reopenable, queue free) rather than an uncertain one holding the release queue.
+        if job["operation"]=="host_service_deploy"and"python_gate"not in job:
+            targets=broker_gate_tests(job["release_root"],job.get("changed_paths",()))
+            job["python_gate"]=self.python_test_check(job,Path(job["release_root"]),targets,540)if targets else None
+            self._save(job)
         if self.ui_publication.enabled(job):
             return self.ui_publication.run(job,blob,self._run_ui_hot_locked)
         with self.deploy_lock,self.boot_effect_lease():
@@ -11712,8 +11719,8 @@ class Broker:
             self._phase(job, "indexing_source")
             self.runner.stage_assets(blob, job["job_id"])
             self.runner.validate_ui(job["job_id"], job["changed_paths"], baseline=job["operation"]=="plugin_deploy")
-        # A broker release first passes every broker test file that reaches a changed module (new failures only).
-        if job["operation"]=="host_service_deploy":
+        # Normally already run by _run_ui_hot before publication; kept for direct callers.
+        if job["operation"]=="host_service_deploy"and"python_gate"not in job:
             targets=broker_gate_tests(job["release_root"],job.get("changed_paths",()))
             if targets:job["python_gate"]=self.python_test_check(job,Path(job["release_root"]),targets,540)
         self._save(job)
