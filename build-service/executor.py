@@ -399,7 +399,8 @@ class Executor:
         admission_started=time.monotonic()
         self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap)
         admission_seconds=time.monotonic()-admission_started
-        timeout=max(1,timeout-admission_seconds);identity=None;success=False;diagnostic_complete=False;primary=False
+        # The phase's time limit starts at admission: time queued for a slot is recorded, not charged.
+        identity=None;success=False;diagnostic_complete=False;primary=False
         parent="webagent-build-"+self.config["instance"]+".slice"
         create=["docker","create","--name",name,"--cgroup-parent",parent,"--label","webagent.scheduler.instance="+self.config["instance"],"--label","webagent.scheduler.job="+jobhex,"--label","webagent.scheduler.phase="+phase,
             "--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),

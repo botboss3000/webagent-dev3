@@ -815,6 +815,25 @@ class FailedTestReportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError)as raised:worker.phase(job,phase,"test",None,None,[],"recipe")
         self.assertEqual(job["phase_timings"][0]["failed_tests"],["a::one"]);self.assertNotIn("failed_tests",job["phase_timings"][1])
         self.assertFalse(hasattr(raised.exception,"failed_tests"))
+    def test_time_queued_for_admission_does_not_shorten_the_phase_timeout(self):
+        import time,types,uuid
+        from unittest.mock import MagicMock
+        worker=module.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
+        timeouts=[]
+        def command(argv,timeout=None,**kwargs):
+            if argv[:2]==["docker","exec"]:timeouts.append(timeout)
+            return ""
+        worker.runner=MagicMock(command=MagicMock(side_effect=command),job_context=types.SimpleNamespace(),
+            compiler_runtime=MagicMock(return_value={"image":"img"}),
+            resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
+        worker.resources=MagicMock(enter=MagicMock(side_effect=lambda *a,**k:time.sleep(.3)))
+        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
+        worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
+        worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock()
+        with tempfile.TemporaryDirectory()as folder:
+            worker._phase_workload({"job_id":str(uuid.uuid4())},"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
+        self.assertEqual(timeouts,[5])
     def test_published_base_verdict_phrases(self):
         host=fixtures.host
         self.assertEqual(host.rust_base_verdict_line({"status":"compared","published":{"commit":"abcdef123456"},"failed":["a::one"],"passed":[],"unknown":[]}),

@@ -217,6 +217,9 @@ class Resources:
                 disk_wait=check(name,job,phase,profile)if callable(check)else None
                 return disk_wait is None or disk_wait.get("admitted")is True
             while self.enabled and not eligible():
+                # Any other job actively running will free its component and memory, so the queued job's deadline restarts; it times out only when nothing else runs.
+                if deadline is not None and any(r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
+                    deadline=time.monotonic()+timeout;deadline_at=time.time()+timeout
                 if deadline is not None and time.monotonic()>=deadline:
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"timed_out","elapsed_seconds":round(time.monotonic()-wait_started,3)}
@@ -225,7 +228,7 @@ class Resources:
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"cancelled","elapsed_seconds":round(time.monotonic()-wait_started,3)}
                     report();raise PermissionError("Build admission cancelled or authorization expired")
-                blockers=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r.get("component")==component and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16]
+                blockers=[{"job_id":r["job_id"],"task_id":r.get("task_id"),"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r.get("component")==component and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16]
                 waiting={"phase":phase,"resource":component if blockers else"host_headroom","reason":"component_busy"if blockers else"headroom","owners":blockers,"since":wait_since,"elapsed_seconds":round(time.monotonic()-wait_started,1),"estimate_bytes":estimate,"available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"deadline_at":deadline_at,"state":"waiting"}
                 # Unresolved records block every admission (can_admit); name them instead of a bare headroom wait.
                 stuck=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r["state"]in {"recovery_required","waiting_intervention","memory_recovery_required"}][:16]

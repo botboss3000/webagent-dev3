@@ -2242,6 +2242,53 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
     second={"job_id":"second-check","lease_until":time.time()+60,"artifact_component":"engine-check"}
     with self.assertRaisesRegex(TimeoutError,"component_busy"):scheduler.enter("second",second,"compile_test","engine:rust1.90:compile_test","engine",timeout=.02)
    finally:scheduler.finish("release",True);scheduler.finish("check",True)
+ def test_a_check_queued_behind_a_running_holder_keeps_waiting_and_names_its_task(self):
+  import threading
+  from test_scheduler_resources import Fake,G
+  with tempfile.TemporaryDirectory()as folder:
+   runner=Fake();scheduler=fixtures.host.resource_module.Resources(folder,runner,{"mode":"enforce"},sampler=lambda:{"available":20*G,"total":24*G,"pressure":{}})
+   runner.resource_progress=lambda job:None
+   holder={"job_id":"holder-job","task_id":"holder-task","lease_until":time.time()+60,"artifact_component":"engine-check"}
+   scheduler.enter("holder",holder,"compile_test","engine:rust1.90:compile_test","engine",timeout=.2)
+   with scheduler.condition:scheduler.rows["holder"]["state"]="running"
+   queued={"job_id":"queued-job","task_id":"queued-task","lease_until":time.time()+60,"artifact_component":"engine-check"}
+   outcome=[]
+   def run():
+    try:scheduler.enter("queued",queued,"compile_test","engine:rust1.90:compile_test","engine",timeout=.05);outcome.append("admitted")
+    except BaseException as error:outcome.append(error)
+   thread=threading.Thread(target=run);thread.start()
+   try:
+    time.sleep(.4)
+    self.assertEqual(outcome,[])
+    waiting=queued["resource_waiting"];self.assertEqual(waiting["reason"],"component_busy")
+    self.assertEqual(waiting["owners"][0]["task_id"],"holder-task")
+   finally:scheduler.finish("holder",True);thread.join(5)
+   self.assertEqual(outcome,["admitted"]);scheduler.finish("queued",True);scheduler.close()
+ def test_a_headroom_wait_keeps_waiting_while_another_job_runs_and_times_out_when_none_does(self):
+  import threading
+  from test_scheduler_resources import Fake,G
+  with tempfile.TemporaryDirectory()as folder:
+   host={"available":20*G,"total":24*G,"pressure":{}}
+   runner=Fake();scheduler=fixtures.host.resource_module.Resources(folder,runner,{"mode":"enforce"},sampler=lambda:dict(host))
+   runner.resource_progress=lambda job:None
+   other={"job_id":"other-job","task_id":"other-task","lease_until":time.time()+60,"artifact_component":"other-component"}
+   scheduler.enter("other",other,"compile_test","engine:rust1.90:compile_test","engine",timeout=.2)
+   with scheduler.condition:scheduler.rows["other"]["state"]="running"
+   host["available"]=1*G
+   with scheduler.condition:scheduler.host["available"]=1*G
+   queued={"job_id":"queued-job","task_id":"queued-task","lease_until":time.time()+60,"artifact_component":"engine-check"}
+   outcome=[]
+   def run():
+    try:scheduler.enter("queued",queued,"compile_test","engine:rust1.90:compile_test","engine",timeout=.05);outcome.append("admitted")
+    except BaseException as error:outcome.append(error)
+   thread=threading.Thread(target=run);thread.start()
+   try:
+    time.sleep(.4)
+    self.assertEqual(outcome,[])
+   finally:scheduler.finish("other",True)
+   thread.join(5)
+   self.assertEqual(len(outcome),1);self.assertIsInstance(outcome[0],TimeoutError);self.assertIn("headroom",str(outcome[0]))
+   scheduler.close()
  def test_engine_component_tests_publish_through_the_host_lane(self):
   _,allowed=fixtures.host.Broker.host_source_scope(None)
   self.assertIn("v3/tests/test_engine_components.py",allowed)

@@ -1205,6 +1205,21 @@ class QueueHoldTests(unittest.TestCase):
              patch.object(self.broker.scheduler.board,"call"):
             self.assertEqual(self.call("v3_build_reconcile",{"job_id":"held-release","reconcile":"adopt",
                 "reason":"adopted from the Builds page"})["status"],"completed")
+    def test_session_adopt_continues_a_build_release_stopped_while_checking_ui(self):
+        uncertain,_=self.hold();self.as_app(True)
+        uncertain.update(operation="build_deploy",phase="checking_ui",hot_assets=False)
+        reconcile={"action":"reconcile","job_id":"held-release","reconcile":"adopt","reason":"images are serving"}
+        seen=[]
+        def verified(job,trusted,workspace):
+            seen.append((job["job_id"],trusted,workspace));return {"job_id":job["job_id"],"status":"completed","effects_replayed":False}
+        with patch.object(self.broker,"_reconcile_build_ui_check",side_effect=verified),\
+             patch.object(self.broker.scheduler.board,"call"):
+            self.assertEqual(self.call("build_work",reconcile)["status"],"completed")
+        self.assertEqual(seen,[("held-release",None,None)])
+        uncertain.update(phase="packaging")
+        with patch.object(self.broker,"_runtime_release_matches",return_value=False):
+            with self.assertRaisesRegex(ValueError,"stopped at phase packaging"):
+                self.call("build_work",reconcile)
     def test_hot_release_interrupted_while_checking_ui_is_adoptable_when_served(self):
         uncertain,_=self.hold()
         uncertain.update(operation="plugin_deploy",hot_assets=True,phase="checking_ui",inputs_sha256="d"*64,

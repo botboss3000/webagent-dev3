@@ -7186,10 +7186,15 @@ class Broker:
         if (job.get("status")!="uncertain" or not job.get("isolated") or not job.get("effects_started")
                 or job.get("batch_members") or "asset_previous" not in job):
             raise ValueError("Only an interrupted isolated build UI check can continue")
-        deadline,fingerprint=self._incoming_lease(trusted)
-        if (not trusted.get("local_caller") or not self._owned(job,trusted,workspace)
-                or job.get("revoked") or job.get("access_fingerprint")!=fingerprint):
-            raise PermissionError("Fresh matching operator authority required for reconciliation")
+        # trusted is None only from build_work reconcile adopt, which already authorized the owning administrator session.
+        if trusted is None:
+            deadline=time.time()+180
+            if job.get("revoked"):raise PermissionError("Release authority revoked; reconciliation refused")
+        else:
+            deadline,fingerprint=self._incoming_lease(trusted)
+            if (not trusted.get("local_caller") or not self._owned(job,trusted,workspace)
+                    or job.get("revoked") or job.get("access_fingerprint")!=fingerprint):
+                raise PermissionError("Fresh matching operator authority required for reconciliation")
         if self.runner.current_asset_id()!=job["job_id"]:
             raise ValueError("Active publication changed; reconciliation refused")
         candidate=(self.state/job["job_id"]/"candidate.tar").read_bytes()
@@ -7441,6 +7446,9 @@ class Broker:
 
     def _adopt_verified_release(self, job):
         """Promote the exact source of a release that is already serving, or adopt it as the queue base."""
+        # A build release interrupted while its UI was checked continues through the same verify-then-promote step.
+        if job.get("operation") == "build_deploy" and job.get("phase") == "checking_ui" and not job.get("hot_assets"):
+            return self._reconcile_build_ui_check(job, None, None)
         if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
                 and (self.state / job["job_id"] / "admitted_base.tar").is_file()):
             return self._reconcile_build_promotion(job)
@@ -7451,6 +7459,9 @@ class Broker:
                                 "a host-only broker release is not adopted; use reconcile=mark_not_installed "
                                 "when the running broker started before it"
                                 if job.get("operation") == "host_service_deploy" else
+                                "it stopped at phase " + str(job.get("phase")) + ", which adopt cannot verify for a "
+                                "build release; backend recovery stays with the local operator, so tell the user"
+                                if job.get("phase") not in ADOPTABLE_PHASES else
                                 "its images are not the ones running; backend recovery stays with the local "
                                 "operator, so tell the user"))
         folder = self.state / job["job_id"]
