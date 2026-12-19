@@ -22,7 +22,7 @@ export const VIEWS = [
   ['plan-to-auto', 'Plan: start this plan in Auto', 'Mode', approval({
     name: 'set_execution_mode',
     arguments: { mode: 'auto', plan: {
-      title: 'Move chat options into the phone shelf', goal: 'One bottom sheet for Chat options on phones.',
+      title: 'Move chat options and every row they open into the phone shelf, with swipes between views', goal: 'One bottom sheet for Chat options on phones.',
       criteria: 'Every row opens inside the sheet; desktop is unchanged.',
       checklist: [{ label: 'Open the sheet from the composer' }, { label: 'Swipe between views' }, { label: 'Check light and dark' }],
     } },
