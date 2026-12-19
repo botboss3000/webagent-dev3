@@ -119,6 +119,8 @@ on the same unchanged input digest (from a fresh review, list or read):
    An unfiltered check=test gets the release suite time limit and is still slower
    than filtered checks. check=check skips `#[cfg(test)]`, so a test-only change
    needs check=test.
+   After a failed release, rerun its `failing_tests` in one check: pass them as
+   test_filter, comma-separated (up to 16 exact names).
 4. check=fmt and check=clippy. They report only on the Rust files your task
    changed; fmt never rewrites: it returns the rustfmt diff and ends by telling you to apply it with your own file_edit.
    clippy reports every warning in those files, including old ones: fix findings
