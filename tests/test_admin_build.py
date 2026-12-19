@@ -718,6 +718,19 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(job_id, view["jobs"][0]["job_id"])
         self.assertEqual("Owner chat", view["jobs"][0]["session_name"])
         self.assertEqual("sid-owner", view["jobs"][0]["session_id"])
+        # An earlier job of a WebAgent task finds it by task ID; with no recorded session ID its workspace links.
+        previous_task = self.broker.jobs[job_id].get("task_id")
+        self.broker.jobs[job_id]["task_id"] = "earlier-task"
+        self.broker.work["earlier-task"] = {"task_id": "earlier-task", "job_id": "a-later-job", "status": "open",
+                                            "workspace": "sid-workspace",
+                                            "provenance": {"origin": "webagent", "session_name": "Earlier chat"}}
+        self.broker._dashboard_cache = None
+        earlier = self.call("v3_build_dashboard", trusted=dashboard, workspace=dashboard["session_id"])
+        self.broker.work.pop("earlier-task")
+        self.broker.jobs[job_id]["task_id"] = previous_task
+        self.broker._dashboard_cache = None
+        self.assertEqual("Earlier chat", earlier["jobs"][0]["session_name"])
+        self.assertEqual("sid-workspace", earlier["jobs"][0]["session_id"])
         self.assertEqual("passed", view["jobs"][0]["rust_tests"]["status"])
         self.broker.jobs[job_id].pop("rust_tests")
         legacy = self.call("v3_build_dashboard", trusted=dashboard,

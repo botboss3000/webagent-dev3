@@ -9707,6 +9707,7 @@ class Broker:
                 if cached and time.monotonic() - cached[0] < READ_CACHE_SECONDS:
                     return copy.deepcopy(cached[1])
                 tasks = {item.get("job_id"): item for item in self.work.values() if item.get("job_id")}
+                by_task = {item.get("task_id"): item for item in self.work.values() if item.get("task_id")}
                 jobs = []
                 # Adopted releases remain addressable by ID but are no longer pending in the queue.
                 recent = (job for job in self.jobs.values() if not job.get("operator_adopted_at"))
@@ -9726,9 +9727,14 @@ class Broker:
                     view["summary"] = summary
                     view["origin"] = scheduler_module.operator_origin(job["user_id"], summary)
                     # The owning session's name and ID from the task's provenance, for the card's session link.
-                    owner_item = tasks.get(job["job_id"]) or self.work.get(job.get("ownership_id")) or {}
+                    # Every job of a task finds it by task ID, not only the task's latest job.
+                    owner_item = (tasks.get(job["job_id"]) or by_task.get(view["task_id"])
+                                  or self.work.get(job.get("ownership_id")) or {})
+                    owner_provenance = owner_item.get("provenance") or {}
                     view["session_name"] = task_session(owner_item)
-                    view["session_id"] = (owner_item.get("provenance") or {}).get("session_id")
+                    # A WebAgent task's workspace is its session ID; operator tasks have no chat to link.
+                    view["session_id"] = owner_provenance.get("session_id") or (
+                        owner_item.get("workspace") if owner_provenance.get("origin") == "webagent" else None)
                     view["started_at"] = job.get("started_at")
                     view["finished_at"] = job.get("finished_at")
                     view["phase_history"] = job.get("phase_history", [])[-32:]
