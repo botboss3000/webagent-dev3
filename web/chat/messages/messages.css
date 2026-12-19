@@ -1,4 +1,7 @@
-.chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); }
+/* The transcript is the size container its tables measure their cells against (cqi below), so a
+   cell's width follows the chat panel's width, not the screen's: a narrowed desktop panel gets
+   the phone's cells. Its width comes from its parent (chat.css), so containing it changes nothing. */
+.chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); container: chat-transcript / inline-size; }
 .bubble-row { display: flex; }
 /* Each side's space to its panel edge. User bubbles default to the bubble padding, so a bubble's
    edge sits as far in from the right as an unfilled agent reply's text sits from the left. */
@@ -39,8 +42,8 @@
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
 /* Tables (rich.js fitTables): the scroller holds the table at the width its content asks for,
-   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width at
-   --md-cell-max, so short cells stay on one line and long ones wrap there. A table narrower than
+   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width (see .md-cell),
+   so short cells stay on one line and long ones wrap there. A table narrower than
    the bubble keeps its own width. Words break only when a
    single word is wider than the cap (break-word, unlike the bubble's anywhere, leaves the table's
    width alone). The scroller's edges fade while there is more to scroll toward them. */
@@ -54,7 +57,9 @@
 .bubble-md table { border-collapse: collapse; }
 .bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; vertical-align: top; text-align: start; }
 .bubble-md th { font-weight: 650; }
-.bubble-md .md-cell { max-width: var(--md-cell-max, 28ch); overflow-wrap: break-word; }
+/* The cap is 60% of the transcript's width, at least 16 and at most 45 characters: about 28
+   characters on a phone, up to a comfortable reading line in a wide panel. --md-cell-max overrides it. */
+.bubble-md .md-cell { max-width: var(--md-cell-max, clamp(16ch, 60cqi, 45ch)); overflow-wrap: break-word; }
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
 .chat-transcript-status { margin: 24px var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); text-align: center; }
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); }

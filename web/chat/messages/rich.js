@@ -77,10 +77,10 @@ export function enrichMarkdown(bubble) {
 }
 
 /* Tables: each sits in its own sideways scroller and takes the width its content asks for, so
-   columns are never squeezed to fit the bubble. Each cell's content sits in a box capped at
-   --md-cell-max (messages.css), so a short cell stays on one line and a long one wraps at that
-   width instead of running out in one line. The scroller's edges fade while there is more to
-   scroll toward them. Safe to call again after a refill. */
+   columns are never squeezed to fit the bubble. Each cell's content sits in a box capped at a
+   share of the chat panel's width (.md-cell in messages.css), so a short cell stays on one line
+   and a long one wraps at that width instead of running out in one line. The scroller's edges
+   fade while there is more to scroll toward them. Safe to call again after a refill. */
 export function fitTables(root) {
   for (const table of root.querySelectorAll('table')) {
     if (table.parentElement?.classList.contains('md-table')) continue;
