@@ -176,6 +176,12 @@ for the rest. finish takes broker_id and that digest, plus optional `if_checked:
 to admit only when the latest full check passed on the same inputs; it refuses
 `summary`, since the begin summary is the release note.
 
+Pre-finish checks are optional: the release re-runs every test. When another release
+lands while you check, re-merging keeps an earlier passing check if the landed crates are
+independent of yours, and otherwise names the crates to check again. Re-check only those,
+or finish without `if_checked` and let the release decide; never repeat a whole round of
+checks because the base moved.
+
 finish freezes the reviewed inputs and starts the release. finish, check and wait
 return at once with a job ID; end your turn without polling. A background notice wakes
 you when the job ends or stalls (no progress for 15 minutes), and its text names the
