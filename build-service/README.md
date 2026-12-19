@@ -154,7 +154,12 @@ the live checkout or containers by hand. All commands below run **on the server*
    changed since it was queued. Past `scheduler.install_drain_seconds`
    (default 600, 1–86400) it keeps waiting and logs `broker_install_waiting` once; its result's
    `drain` block gives the wait, the jobs, the cap and `past_cap`. The health test fails only on a
-   lost receipt or a changed completed, failed, cancelled or stale one.
+   lost receipt or a changed completed, failed, cancelled or stale one; a check queued or running
+   before the restart may change or vanish. The installed release's own `host_helper.py` runs that
+   health test (the copy `supervisor_update` would install), so a health-test fix judges its own
+   install. One `broker_install` or `supervisor_update` runs at a time: another approved one stays
+   `approved` with `waiting_for` and starts when the running one ends; the helper's `cancel` op
+   cancels it until then.
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.

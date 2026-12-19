@@ -29,6 +29,10 @@
   (after a broker_install that changed `host_helper.py`); the old copy comes back if the
   new one does not answer within 30 seconds.
 - `{"action":"check","request_id":"..."}` reads one request.
+- `{"action":"cancel","request_id":"..."}` cancels an approved `broker_install` or
+  `supervisor_update` that is still waiting for the install lock (only one runs at a time;
+  the next waiting one starts when it ends). A running one cannot be cancelled. Cancel only
+  your own request, or another's when the user asks; its chat gets a notice.
 
 Results: `output.state` is pending, running, done, failed or denied (expired only if the host profile sets a request time limit); `note` says
 what to do next. Approval only starts the work: it succeeded only at `state: done`, and a

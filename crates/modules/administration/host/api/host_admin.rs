@@ -121,7 +121,7 @@ pub(crate) async fn watch(app: App) {
                 .filter(|r| {
                     matches!(
                         r["state"].as_str(),
-                        Some("done" | "failed" | "denied" | "expired")
+                        Some("done" | "failed" | "denied" | "expired" | "cancelled")
                     )
                 })
                 .collect();
@@ -309,6 +309,10 @@ async fn wake(app: &App, request: &Value) -> anyhow::Result<()> {
         "denied" => format!(
             "Denied by {}. Ask the user before trying again.",
             request["decided_by"].as_str().unwrap_or("an administrator")
+        ),
+        "cancelled" => format!(
+            "Cancelled by {} before it started. Ask the user before filing it again.",
+            request["cancelled_by"].as_str().unwrap_or("an administrator")
         ),
         _ => "Expired without a decision. Ask the user before filing it again.".into(),
     };

@@ -15,9 +15,10 @@
         "enum": [
           "status",
           "request",
-          "check"
+          "check",
+          "cancel"
         ],
-        "description": "status reads host status now; request files host_action with host_args for approval; check reads one request by request_id."
+        "description": "status reads host status now; request files host_action with host_args for approval; check reads one request by request_id; cancel stops an approved install that has not started."
       },
       "host_action": {
         "type": "string",
@@ -39,7 +40,7 @@
       },
       "request_id": {
         "type": "string",
-        "description": "check only: the request id a request returned."
+        "description": "check and cancel only: the request id a request returned."
       }
     },
     "required": [

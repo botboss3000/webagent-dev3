@@ -39,8 +39,31 @@ async fn helper(message: &Value) -> Result<Value> {
     Ok(value["output"].clone())
 }
 
+/// The helper message that cancels an approved install that has not started, recording `user`
+/// as the canceller.
+fn cancel_message(request_id: Option<String>, user: &str) -> Result<Value> {
+    let id = request_id
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow!("cancel needs request_id"))?;
+    Ok(json!({"op":"cancel","id":id,"by":user}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_sends_the_request_and_the_caller_to_the_helper() {
+        assert_eq!(
+            json!({"op":"cancel","id":"r1","by":"admin"}),
+            cancel_message(Some("r1".into()), "admin").unwrap()
+        );
+        assert!(cancel_message(None, "admin").is_err());
+    }
+}
+
 /// `host_admin`'s arguments; `host_action`/`host_args` are for `request` only and
-/// `request_id` for `check` only.
+/// `request_id` for `check` and `cancel` only.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {
@@ -80,7 +103,8 @@ pub async fn call(args: &Value, sid: &str, user: &str) -> Result<Value> {
                 .ok_or_else(|| anyhow!("check needs request_id"))?;
             helper(&json!({"op":"status","id":id})).await?
         }
-        other => bail!("Unknown host_admin action {other:?}; use status, request or check"),
+        "cancel" => helper(&cancel_message(args.request_id, user)?).await?,
+        other => bail!("Unknown host_admin action {other:?}; use status, request, check or cancel"),
     };
     let note = match output["state"].as_str() {
         Some("pending") => "Waiting for an administrator on the Host Admin page. End your turn; a background notice wakes this chat when it is decided and finished.",

@@ -453,6 +453,21 @@ class Helper:
             time.sleep(3)
         return {"healthy": False, "problem": problem}
 
+    def release_health(self, before, checks):
+        """Judge an install with the installed release's own health test (the root-owned copy supervisor_update
+        would install), so a health-test fix protects its own install; without that file, use this helper's."""
+        import importlib.util
+        path = Path(self.build_config()["service_dir"]) / "host_helper.py"
+        if not path.is_file():
+            return self.broker_health(before, checks)
+        try:
+            spec = importlib.util.spec_from_file_location("installed_host_helper", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.Helper(self.profile, clock=self.clock, runner=self.runner).broker_health(before, checks)
+        except Exception as error:
+            return {"healthy": False, "problem": "the installed release's health test did not run: " + str(error)[-300:]}
+
     def restore_broker(self, folder):
         """Put back the saved build config and unit, then restart the broker on that release."""
         meta = json.loads((folder / "broker.json").read_text())
@@ -550,7 +565,7 @@ class Helper:
             raise
         # lifecycle.py install leaves the unit stopped; start it before the health test.
         run(["systemctl", "start", unit_name], 120)
-        health = self.broker_health(before, checks)
+        health = self.release_health(before, checks)
         if not health["healthy"]:
             self.log({"event": "broker_reverted", "id": request_id, "problem": health["problem"]})
             self.restore_broker(folder)
@@ -640,8 +655,43 @@ class Helper:
         self.runner(["systemctl", "restart", unit], timeout=60)
         raise RuntimeError("the new helper did not answer within 30 seconds; previous copy restored")
 
+    def supervising(self, own=None):
+        """The id of a broker_install or supervisor_update that is running now, other than own."""
+        for path in sorted((self.state / "requests").glob("*.json")):
+            other = self.load(path.stem)
+            if other["id"] != own and other["action"] in SUPERVISED and other["state"] == "running":
+                return other["id"]
+        return None
+
+    def start_waiting(self):
+        """Start the oldest approved install or helper update that waits, once none is running."""
+        if self.supervising():
+            return
+        waiting = [r for r in (self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json")))
+                   if r["state"] == "approved" and r["action"] in SUPERVISED]
+        if waiting:
+            self.run_approved(min(waiting, key=lambda r: r.get("decided_at") or 0))
+
+    def cancel(self, message):
+        """Cancel an approved install or helper update that waits and has not started."""
+        with self.lock:
+            record = self.load(message.get("id"))
+            if record["action"] not in SUPERVISED or record["state"] != "approved":
+                raise ValueError("only an approved install that has not started can be cancelled; this request is "
+                                 + record["state"])
+            record.update(state="cancelled", finished_at=self.clock(), cancelled_by=message.get("by") or "host")
+            self.save(record)
+            self.log({"event": "cancelled", "id": record["id"], "by": record["cancelled_by"]})
+        return record
+
     def run_approved(self, record):
-        """Run in the background; status reads show running until it settles."""
+        """Run in the background; status reads show running until it settles. One install or helper
+        update runs at a time: another approved one waits (state approved, waiting_for) until it ends."""
+        if record["action"] in SUPERVISED and (running := self.supervising(record["id"])):
+            record.update(state="approved", waiting_for=running)
+            self.save(record)
+            self.log({"event": "waiting", "id": record["id"], "waiting_for": running})
+            return
         record["state"] = "running"
         self.save(record)
         if record["action"] in SUPERVISED:
@@ -666,6 +716,17 @@ class Helper:
         record["finished_at"] = self.clock()
         self.save(record)
         self.log({"event": record["state"], "id": record["id"], "action": record["action"]})
+
+    def supervise(self, request_id):
+        """Settle one install or helper update while holding the exclusive install lock, so two never run
+        at once even when both were started; afterwards start the oldest one that waits."""
+        import fcntl
+        with (self.state / "install.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            record = self.load(request_id)
+            if record["state"] == "running":
+                self.settle(record)
+        self.start_waiting()
 
     # Operations ------------------------------------------------------------------------
     def handle(self, uid, message):
@@ -694,6 +755,8 @@ class Helper:
             return self.decide(message, "app" if app else "host")
         if op == "allow" and (app or root):
             return self.allow(message, "app" if app else "host")
+        if op == "cancel" and (app or root):
+            return self.cancel(message)
         if op == "files_revoke" and app:
             return self.files_revoke(message)
         raise PermissionError("operation not allowed for this caller")
@@ -967,7 +1030,7 @@ def main():
         record = helper.load(sys.argv[2])
         if record["state"] != "running" or record["action"] not in SUPERVISED:
             sys.exit("request is not a running supervised action")
-        helper.settle(record)
+        helper.supervise(record["id"])
         return
     if sys.argv[1:2] == ["install"] and len(sys.argv) == 3:
         # Run by update_helper from the newly written helper file: install what ships beside it.

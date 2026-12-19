@@ -539,6 +539,65 @@ class SupervisorTests(unittest.TestCase):
         (self.state_root / "job3.json").write_text(json.dumps({"status": "running", "operation": "build_deploy"}))
         self.assertEqual(["job3.json"], self.helper.busy())
 
+    def test_a_second_install_waits_while_one_runs_and_starts_when_it_ends(self):
+        first, _ = self.install()
+        second, _ = self.install()
+        started = lambda: [c for c in self.commands if c[0] == "systemd-run"]
+        self.helper.run_approved(self.helper.load(first["id"]))
+        self.helper.run_approved(self.helper.load(second["id"]))
+        waiting = self.helper.load(second["id"])
+        self.assertEqual(("approved", first["id"], 1), (waiting["state"], waiting["waiting_for"], len(started())))
+        done = self.helper.load(first["id"])
+        done.update(state="done")
+        self.helper.save(done)
+        self.helper.start_waiting()
+        self.assertEqual(("running", 2), (self.helper.load(second["id"])["state"], len(started())))
+
+    def test_an_approved_install_can_be_cancelled_until_it_starts(self):
+        first, _ = self.install()
+        second, _ = self.install()
+        self.helper.run_approved(self.helper.load(first["id"]))
+        self.helper.run_approved(self.helper.load(second["id"]))
+        cancelled = self.helper.handle(APP, {"op": "cancel", "id": second["id"], "by": "admin"})
+        self.assertEqual(("cancelled", "admin"), (cancelled["state"], cancelled["cancelled_by"]))
+        with self.assertRaisesRegex(ValueError, "not started"):
+            self.helper.handle(APP, {"op": "cancel", "id": first["id"]})
+        self.helper.start_waiting()
+        self.assertEqual("cancelled", self.helper.load(second["id"])["state"])
+
+    def test_the_install_lock_lets_only_one_supervisor_settle_at_a_time(self):
+        import fcntl, threading
+        request, _ = self.install()
+        record = self.helper.load(request["id"])
+        record["state"] = "running"
+        self.helper.save(record)
+        settled = []
+        self.helper.settle = lambda r: settled.append(r["id"])
+        with (self.helper.state / "install.lock").open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            second = threading.Thread(target=self.helper.supervise, args=(request["id"],))
+            second.start()
+            second.join(0.5)
+            self.assertEqual([], settled)
+        second.join(5)
+        self.assertEqual([request["id"]], settled)
+
+    def test_the_installed_releases_own_health_test_judges_the_install(self):
+        import json
+        root = self.state_root.parent
+        config = json.loads(self.config.read_text())
+        config["service_dir"] = str(root) + "/releases/old"
+        self.config.write_text(json.dumps(config))
+        (root / "releases/new").mkdir(parents=True)
+        (root / "releases/new/host_helper.py").write_text(
+            "class Helper:\n"
+            "    def __init__(self, profile, clock=None, runner=None):\n        pass\n"
+            "    def broker_health(self, before, checks=()):\n"
+            "        return {'healthy': False, 'problem': 'candidate says no'}\n")
+        request, install = self.install()
+        with self.assertRaisesRegex(RuntimeError, "candidate says no"):
+            install()
+
     def start_writes_receipts(self, writes):
         """Runner whose broker start rewrites receipts, as jobs do while an install runs."""
         import json
