@@ -165,7 +165,8 @@ function colorAlpha(color) {
 let themeWatch = null;
 function watchTheme() {
   if (themeWatch || typeof MutationObserver !== 'function') return;
-  const repaint = () => { for (const wrap of document.querySelectorAll('.md-table.is-pinned')) paintPinned(wrap); };
+  // A frame later, so the app's own theme code has set its colours first.
+  const repaint = () => requestAnimationFrame(() => { for (const wrap of document.querySelectorAll('.md-table.is-pinned')) paintPinned(wrap); });
   themeWatch = new MutationObserver(repaint);
   for (const node of [document.documentElement, document.body]) {
     if (node) themeWatch.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
