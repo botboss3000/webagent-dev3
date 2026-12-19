@@ -2039,9 +2039,9 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("modified", report["conflicts"][0]["kind"])
         self.assertRegex(report["conflicts"][0]["live_sha256"], "^[0-9a-f]{64}$")
         self.assertTrue(report["digest"])
-        # The task is still open, so it edits its draft; reopen (closed tasks only) is not offered.
-        self.assertEqual("edit_draft", report["unblock"])
-        self.assertTrue(report["can"]["abandon"])
+        # The task is still open, so it rebases its draft; reopen (closed tasks only) is not offered.
+        self.assertEqual("rebase", report["unblock"])
+        self.assertTrue(report["can"]["abandon"] and report["can"]["rebase"])
         self.assertFalse(report["can"]["reopen"] or report["can"]["synchronize"] or report["can"]["proceed"])
         self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256", "base_lines"},
                          set(report["conflicts"][0]))

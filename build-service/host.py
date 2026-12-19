@@ -5745,9 +5745,10 @@ class Broker:
         return [line[:160] for line in result.stdout.decode("utf-8", "replace").splitlines()[:20]]
 
     # A task base behind a promoted release: the released files it likely reads.
-    def _base_behind_report(self, live, base, task, changed):
-        """Promoted releases since the task's base that changed files the task likely reads."""
+    def _base_behind_report(self, live, base, task, changed, since=None):
+        """Promoted releases since the task's base (finished after `since`) that changed files the task likely reads."""
         live_files = release.entries(live, context_digest)
+        patterns = release.live_patterns(live_files)
         base_files = release.entries(base, context_digest)
         task_files = release.entries(task, context_digest)
         own = sorted(p for p in changed if p in task_files)
@@ -5755,7 +5756,8 @@ class Broker:
         folders = {p.rsplit("/", 1)[0] for p in own_names if "/" in p}
         hits = {}
         for path, entry in sorted(live_files.items()):
-            if path in own or path.startswith("v3/data/") or release.inspection_path(path):
+            # Live files: the base holds the checkout's bytes and admission merges against the checkout.
+            if path in own or path.startswith("v3/data/") or release.inspection_path(path) or release.is_live(path, patterns):
                 continue
             if base_files.get(path) == entry:
                 continue
@@ -5776,13 +5778,19 @@ class Broker:
             return None
         releases = {}
         for job in self.jobs.values():
-            if not self._job_promoted(job):
+            if not self._job_promoted(job) or (since is not None and (job.get("finished_at") or 0) <= since):
                 continue
             paths = sorted(p for p in job.get("changed_paths", []) if p in hits)
             if paths:
                 releases[job["job_id"]] = {"job_id": job["job_id"], "task_id": job.get("task_id"),
                                            "finished_at": job.get("finished_at"),
                                            "paths": [p.removeprefix("v3/") for p in paths]}
+        if since is not None:
+            # Only files a release after the task began changed; others differ for reasons a new task would not fix.
+            after = {p for row in releases.values() for p in row["paths"]}
+            hits = {path: why for path, why in hits.items() if path.removeprefix("v3/") in after}
+            if not hits:
+                return None
         rows = []
         for path, (reason, source) in sorted(hits.items()):
             row = {"path": path.removeprefix("v3/"), "reason": reason}
@@ -5937,11 +5945,13 @@ class Broker:
         # An open task fixes its draft in place; reopen applies only to a closed, failed task.
         report["can"] = {"synchronize": False, "proceed": False, "cancel": False,
                          "reopen": not task_open, "abandon": True}
-        report["unblock"] = "edit_draft" if task_open else "reopen"
+        report["can"]["rebase"] = task_open
+        report["unblock"] = "rebase" if task_open else "reopen"
         report["guidance"] = ("Live source and this task changed the same lines of the listed files. "
-                              "Edit each listed file in the draft (reopen first if the task is closed) so it holds "
-                              "the live version plus your change, then finish again: lines both sides changed the "
-                              "same way merge cleanly. Abandon drops the draft and frees its claims in one call.")
+                              "Reopen first if the task is closed. Then run the rebase action naming each listed file in "
+                              "take_live (the draft file becomes the live version; redo your change on it), keep_draft (you "
+                              "already edited it to hold the live version plus your change) or revert (drop your change), "
+                              "and finish again. Abandon drops the draft and frees its claims in one call.")
         if not report.get("digest"):
             report["digest"] = hashlib.sha256(canonical([report.get("files", []), report["conflicts"]])).hexdigest()
         return report
@@ -7298,13 +7308,43 @@ class Broker:
         shutil.rmtree(previous)
 
     # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
-    def rebase_draft(self, item):
+    # keep_draft/take_live/revert (the rebase action) settle named files first: keep_draft takes the draft's file as already
+    # holding the live text plus its change, take_live restarts the file from live source, revert drops the draft's change.
+    def rebase_draft(self, item, keep_draft=(), take_live=(), revert=()):
         tree = Path(item["workspace_path"]).parent
+        named = lambda paths: {"v3/" + p.removeprefix("v3/").lstrip("/") for p in paths}
+        keep_draft, take_live, revert = named(keep_draft), named(take_live), named(revert)
         try:
             live = self._current_release_blob()
             base = (tree / "baseline.tar").read_bytes()
             plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
             checkout = self._checkout_live()
+            if keep_draft or take_live or revert:
+                olds, drafts, lives = (release.entries(blob, context_digest) for blob in
+                                       (base, release.snapshot(tree, TASK_CONTEXT, context_digest), live))
+                unknown = sorted(p.removeprefix("v3/") for p in keep_draft | take_live | revert
+                                 if p not in olds and p not in drafts and p not in lives)
+                if unknown:
+                    return {"status": "refused", "message": "Not a source file of this task or live source: " + ", ".join(unknown[:10])}
+                for path in revert:
+                    if path in olds:
+                        drafts[path] = olds[path]
+                    else:
+                        drafts.pop(path, None)
+                for path in take_live:
+                    if path in lives:
+                        drafts[path] = lives[path]
+                    else:
+                        drafts.pop(path, None)
+                for path in keep_draft:
+                    if path in lives:
+                        olds[path] = lives[path]
+                    else:
+                        olds.pop(path, None)
+                base, draft = release.archive(olds, context_digest), release.archive(drafts, context_digest)
+                merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
+                                              keep_deletes=True)
+                return self._rebased(item, tree, merged, live, checkout, [])
             # The base holds the checkout's bytes for live files (rebased_base), so compare it with
             # what a rebase would write; comparing with the release snapshot alone rebased every
             # take_over and reopen when a live config file differed, moving the inputs digest.
@@ -7322,9 +7362,14 @@ class Broker:
             files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
             return {"status": "conflict", "files": files[:20],
                     "message": "Draft left on its old base: current source changed the same lines in " + ", ".join(files[:10])
-                               + ". Edit those files so they hold the current version plus your change."}
+                               + ". Run the rebase action naming each file in keep_draft (the draft file already holds the "
+                               "current version plus your change), take_live (restart it from current source, then redo your "
+                               "edit) or revert (drop your change to it)."}
         except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
             return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
+        return self._rebased(item, tree, merged, live, checkout, dropped)
+
+    def _rebased(self, item, tree, merged, live, checkout, dropped):
         self._swap_draft_base(tree, merged, live, checkout)
         onto = context_digest(live)[0]
         item["base_inputs_sha256"] = onto
@@ -10748,7 +10793,9 @@ class Broker:
                         # A task whose base predates a promoted release may miss files it reads; report it, never rewrite it.
                         base_behind = None
                         try:
-                            base_behind = self._base_behind_report(live, base, task, plan["changed_paths"])
+                            began = folder / "baseline.tar"
+                            base_behind = self._base_behind_report(live, base, task, plan["changed_paths"],
+                                                                   began.stat().st_mtime if began.is_file() else None)
                         except (ValueError, OSError):
                             base_behind = None
                         # Broker installs: report up front which installed files this tree would revert (and whose they are).

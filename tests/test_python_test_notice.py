@@ -48,14 +48,21 @@ SERVICE = next(c for c in vars(host).values() if isinstance(c, type) and hasattr
 
 
 class BaseBehindTests(unittest.TestCase):
-    def report(self, task_files, live_extra):
+    def report(self, task_files, live_extra, jobs=None, since=None):
         base = {"v3/web/a.js": ("f", b"old")}
         live = {**base, **live_extra}
         blobs = {"live": live, "base": base, "task": {**base, **task_files}}
-        me = types.SimpleNamespace(jobs={}, _job_promoted=lambda job: False)
+        me = types.SimpleNamespace(jobs=jobs or {}, _job_promoted=lambda job: True)
         with patch.object(host.release, "entries", side_effect=lambda blob, digest: blobs[blob]), \
                 patch.object(host.release, "inspection_path", return_value=False):
-            return SERVICE._base_behind_report(me, "live", "base", "task", list(task_files))
+            return SERVICE._base_behind_report(me, "live", "base", "task", list(task_files), since)
+
+    def test_only_releases_after_the_task_began_count(self):
+        task = {"v3/web/a.js": ("f", b"import './panel.js'")}
+        live = {"v3/src/chat/panel.js": ("f", b"new")}
+        job = lambda at: {"j": {"job_id": "j", "task_id": "t", "finished_at": at, "changed_paths": ["v3/src/chat/panel.js"]}}
+        self.assertIsNone(self.report(task, live, job(100), since=200))
+        self.assertEqual(self.report(task, live, job(300), since=200)["releases_total"], 1)
 
     def test_file_list_is_capped_with_the_total(self):
         changed = {"v3/web/x%d.js" % i: ("f", b"new") for i in range(30)}
@@ -96,10 +103,11 @@ class BrokerModuleFileTests(unittest.TestCase):
 
 class QueueBusyTests(unittest.TestCase):
     def test_busy_refusal_names_the_running_job_and_the_wait_call(self):
-        me = types.SimpleNamespace(active="job-main-1", active_ui="job-ui-2")
+        me = types.SimpleNamespace(active="job-main-1", active_ui="job-ui-2", jobs={}, work={})
         text = str(SERVICE._queue_busy_error(me))
         self.assertTrue(text.startswith("release queue must be idle"))
-        self.assertIn("job-main-1, job-ui-2", text)
+        self.assertIn("job-main-1 (task unknown", text)
+        self.assertIn("job-ui-2 (task unknown", text)
         self.assertIn("action=wait", text)
 
     def test_uncertain_publication_refusal_names_the_job_and_working_choices(self):

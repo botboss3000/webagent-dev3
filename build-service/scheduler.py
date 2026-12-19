@@ -120,7 +120,7 @@ def rust_check(job):
 
 class Scheduler:
     """Derive authority and scope from the broker; caller assertions never certify a release."""
-    actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","note","notes","note_remove"}
+    actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","rebase","note","notes","note_remove"}
     def __init__(self,broker,config):
         """Load reviewed coordination policy and open its private durable ownership store."""
         self.broker=broker;self.config=config
@@ -1145,7 +1145,7 @@ class Scheduler:
         if action in {"resources","pause","resume","priority","reconcile","increase_memory"}:
             return self.resource_action(args,trusted,workspace)
         if action in {"note","notes","note_remove"}:return self.board_action(args,trusted,workspace)
-        allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
+        allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}|({"keep_draft","take_live","revert"}if action=="rebase"else set())
         if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         if action in {"reservations","takeover_preview"}:return self._handle(args,trusted,workspace)
         owner=self.owner(trusted,workspace)
@@ -1301,7 +1301,7 @@ class Scheduler:
     def _handle(self,args,trusted,workspace,record=None,journal_path=None):
         """CAS actions share the broker's transport and never accept arbitrary commands or cgroup paths."""
         action=args.get("action")
-        allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
+        allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}|({"keep_draft","take_live","revert"}if action=="rebase"else set())
         if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         admin=self.broker.administrator(trusted)
         if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"),args.get("paths"))
@@ -1353,6 +1353,30 @@ class Scheduler:
                 # Move the reopened draft onto current source so its fix never reverts later releases.
                 rebase=self.broker.rebase_draft(item)if item.get("workspace_path")else None
             return {"task_id":item["task_id"],"status":"open","failed_job_id":failed,"state":current["state"],"scopes":current["scopes"],"revision":current["revision"],"epoch":current["epoch"],"rebase":rebase}
+        if action=="rebase":
+            # Move an open draft onto current source; named files are settled first (rebase_draft).
+            groups=("keep_draft","take_live","revert");wanted={"action","task_id","expected_revision","expected_epoch","request_id"}
+            if not wanted<=set(args)or set(args)-wanted-set(groups):
+                raise ValueError("rebase takes task_id, expected_revision, expected_epoch, request_id and optional keep_draft, take_live, revert path lists"
+                    +"; current expected_revision %s, expected_epoch %s"%(value["revision"],value["epoch"]))
+            lists={}
+            for group in groups:
+                paths=args.get(group,[])
+                if not isinstance(paths,list)or len(paths)>64 or not all(isinstance(p,str)and p.strip("/")and".."not in p.split("/")for p in paths):
+                    raise ValueError(group+" must be a list of up to 64 source paths")
+                lists[group]=[p.removeprefix("v3/").strip("/")for p in paths]
+            named=[p for paths in lists.values()for p in paths]
+            if len(named)!=len(set(named)):raise ValueError("a file may be named in only one of keep_draft, take_live and revert")
+            with self.broker.lock:
+                if item.get("status")!="open"or not item.get("workspace_path"):
+                    raise ValueError("rebase needs an open task with a draft; reopen a closed task whose release failed first")
+                if any(j.get("status")in{"queued","running","needs_decision","parked"}for j in self.task_jobs(item)):
+                    raise ValueError("a release or check of this task is still active; wait for it or cancel it, then rebase")
+                current=self.store.get(value["id"])
+                if current["owner"]!=owner:raise PermissionError("Task owner mismatch")
+                if current["revision"]!=revision or current["epoch"]!=epoch:raise ownership.stale(current)
+                result=self.broker.rebase_draft(item,**lists)
+            return {"task_id":item["task_id"],**result}
         if action=="reserve":
             paths=args.get("paths")
             if not isinstance(paths,list)or not 1<=len(paths)<=128:raise ValueError("Bounded source paths required")

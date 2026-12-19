@@ -1,4 +1,5 @@
 """Portable configuration and persistent build admission contract."""
+import hashlib
 import importlib.util,os,stat,tempfile,time,types,unittest,uuid,json
 from pathlib import Path
 from unittest.mock import patch
@@ -264,6 +265,39 @@ class DraftRemergeTests(unittest.TestCase):
         self.misfit(self.take_over)
     def test_reopen_names_a_conflicting_file_and_keeps_the_draft(self):
         self.misfit(self.reopen)
+    def rebase_action(self,item,**groups):
+        from unittest import mock
+        value=self.broker.scheduler.store.get(item["key"])
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.call("build_work",{"action":"rebase","task_id":item["task_id"],"expected_revision":value["revision"],
+                                           "expected_epoch":value["epoch"],"request_id":"rebase-"+hashlib.sha256(str(sorted(groups.items())).encode()).hexdigest()[:16],**groups})
+    def conflicted(self,label,draft_text):
+        draft=self.begin(label);released=self.begin(label+"-released")
+        self.write(draft,"docs/r.md",draft_text);self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        self.publish(released)
+        self.assertEqual(self.rebase(draft)["status"],"conflict")
+        return draft
+    def test_rebase_action_keep_draft_settles_a_file_already_holding_live_plus_change(self):
+        draft=self.conflicted("keep-draft","a\nLIVE OPEN\nc\nd\ne\n")
+        result=self.rebase_action(draft,keep_draft=["docs/r.md"])
+        self.assertEqual(result["status"],"rebased")
+        self.assertEqual(self.doc(draft),"a\nLIVE OPEN\nc\nd\ne\n")
+        self.assertEqual(self.rebase(draft)["status"],"current")
+    def test_rebase_action_take_live_restarts_the_file_from_current_source(self):
+        draft=self.conflicted("take-live","a\nOPEN\nc\nd\ne\n")
+        self.assertEqual(self.rebase_action(draft,take_live=["docs/r.md"])["status"],"rebased")
+        self.assertEqual(self.doc(draft),"a\nLIVE\nc\nd\ne\n")
+    def test_rebase_action_revert_drops_one_file_and_keeps_the_rest(self):
+        draft=self.begin("revert-one")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(draft,"docs/extra.md","x\n")
+        self.assertEqual(self.rebase_action(draft,revert=["docs/extra.md"])["status"],"rebased")
+        root=Path(self.stored(draft)["workspace_path"])
+        self.assertFalse((root/"docs/extra.md").exists());self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+    def test_rebase_action_refuses_unknown_and_repeated_paths(self):
+        draft=self.begin("rebase-refuse");self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n")
+        self.assertEqual(self.rebase_action(draft,revert=["docs/none.md"])["status"],"refused")
+        with self.assertRaises(Exception):
+            self.rebase_action(draft,revert=["docs/r.md"],take_live=["docs/r.md"])
 
 class RemergeAffectedTests(unittest.TestCase):
     """Which crates a re-merge can affect, from the Cargo dependency graph."""
