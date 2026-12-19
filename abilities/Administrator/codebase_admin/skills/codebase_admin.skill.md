@@ -187,4 +187,7 @@ Batch independent searches and reads in one step.
 | Abilities, guidance, JSON, UI assets, Python or other non-Rust files: choosing a release lane | `live_plugin_publication` |
 | Any UI change, or diagnosing a UI bug (focus, scroll, layout): controls, theming, option lists | `ui_design` |
 | The user wants UI options or variants to choose from | `ui_proposals` |
-| Designing in tool policy, file access, egress, browser or storage limits | `roadmap` |
+
+Parked future work and decided design directions live in `docs/roadmap/`, one file per
+item. Read the matching file before designing in its area; an entry is not authorization to
+build it during unrelated work. New parked items get their own file there.
