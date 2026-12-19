@@ -2174,9 +2174,33 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
     def test_existing_work_keeps_digest_and_ownership_gates(self):
         first=self.write_new();bid=first["broker_id"]
         args={"path":"docs/first.md","content":"changed\n","broker_id":bid,"request_id":"automatic-second-edit"}
-        with self.assertRaisesRegex(ValueError,"require expected"):self.call("file_write",args)
+        with self.assertRaisesRegex(ValueError,"needs expected_inputs_sha256"):self.call("file_write",args)
         with self.assertRaisesRegex(ValueError,"stale task inputs"):self.call("file_write",{**args,"expected_inputs_sha256":"0"*64,"request_id":"automatic-stale-edit"})
         self.assertEqual(self.call("file_write",{**args,"request_id":"automatic-valid-edit","expected_inputs_sha256":first["workspace_inputs_sha256"]})["status"],"success")
+
+    def test_anchored_draft_writes_need_no_digest(self):
+        # #149: writes anchored to the current bytes were refused until the agent fetched the task digest.
+        bid=self.write_new()["broker_id"]
+        def write(name,request,**args):return self.call(name,{"broker_id":bid,"request_id":request,**args})["status"]
+        self.assertEqual(write("file_edit","automatic-anchored-edit",path="docs/first.md",old_text="first",new_text="edited"),"success")
+        self.assertEqual(write("file_write","automatic-anchored-append",path="docs/first.md",content="more\n",mode="append"),"success")
+        self.assertEqual(write("file_write","automatic-anchored-create",path="docs/second.md",content="x\n",mode="create"),"success")
+        self.assertEqual(write("file_write","automatic-anchored-new",path="docs/third.md",content="x\n"),"success")
+        # A line-number edit, a whole-file replace and a delete of an existing file still need the digest.
+        with self.assertRaisesRegex(ValueError,"needs expected_inputs_sha256"):write("file_edit","automatic-line-edit",path="docs/first.md",start_line=1,end_line=1,new_text="x\n")
+        with self.assertRaisesRegex(ValueError,"needs expected_inputs_sha256"):write("file_write","automatic-replace",path="docs/second.md",content="y\n")
+        with self.assertRaisesRegex(ValueError,"needs expected_inputs_sha256"):write("file_write","automatic-delete",path="docs/third.md",delete=True)
+
+    def test_another_chats_broker_id_names_the_owner_and_the_read(self):
+        # #94: agents passed another chat's label as broker_id and got a bare "Unknown Broker ID".
+        self.trusted["session_name"]="Owner chat";bid=self.write_new()["broker_id"]
+        self.workspace=str(uuid.uuid4());self.trusted={**self.trusted,"session_id":self.workspace,"session_name":"Reader chat"}
+        status=self.call("build_work",{"action":"status","broker_id":bid})
+        self.assertEqual((status["own"],status["other"][0]["task_id"],status["other"][0]["read_only"]),([],bid,True))
+        with self.assertRaisesRegex(ValueError,r"^Unknown Broker ID in this caller session: .*another chat's task \(session \"Owner chat\".*status task_id .*take_over task_id"):
+            self.call("build_work",{"action":"review","broker_id":bid})
+        with self.assertRaisesRegex(ValueError,"no broker task is named never-begun"):
+            self.call("build_work",{"action":"status","broker_id":"never-begun"})
 
     def test_stale_digest_and_spent_request_id_name_the_remedy(self):
         first=self.write_new();bid=first["broker_id"]

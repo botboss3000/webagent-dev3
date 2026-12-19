@@ -2182,3 +2182,25 @@ the regenerated index change, and the job does not pause again on the same drift
 text, dropping the change (the result's `edit_notes` says so). On a file that already
 matches the live text, or that the draft added, it deletes the file as before; to delete a
 changed file, delete it twice.
+
+## Draft writes: when the task digest is needed
+
+An in-app task write (`file_edit`, `file_write`) needs `expected_inputs_sha256` only when
+it is built from the agent's view of an existing draft file: a whole-file `file_write` over
+an existing file (no mode or `replace`), a `delete`, or a `file_edit` with
+`start_line`/`end_line` and no `expected_sha256`. A `file_edit` with `old_text`, a
+`file_write` to a new path or with mode `create` or `append`, and the write that creates the
+task need none: they are anchored to the current bytes, and the apply compares the task's
+current digest itself. A digest that is passed and stale is still refused ("stale task
+inputs"). Code: `unified_files` in `host.py` (#149).
+
+## Broker IDs of other chats
+
+`broker_id` selects only this chat's tasks (the key is user, workspace and label). A
+`broker_id` naming another chat's task is refused with "Unknown Broker ID in this caller
+session: <label> is another chat's task (session "<name>", <status>)", which names the
+read (`build_work status task_id <label>`) and `take_over`; a label no task has says so and
+points to `status` with no arguments. `status` itself with such a `broker_id` returns the
+same read-only `other` row as `status task_id` (#308). The refusal keeps its "Unknown
+Broker ID" prefix: App Default Save reads it as "task gone". Code:
+`broker_arguments` and `unknown_broker_id` in `host.py` (#94).

@@ -63,8 +63,9 @@ class TaskFileTests(unittest.TestCase):
         read=self.read();self.edit(read)
         with self.assertRaisesRegex(ValueError,"stale task"):
             self.edit(read,request="different-request")
-        with self.assertRaisesRegex(ValueError,"expected_inputs_sha256"):
-            self.call("file_write", {"task_id":read["task_id"],"path":"docs/another.md",
+        # A whole-file replace of an existing draft file needs the digest; a new path does not (#149).
+        with self.assertRaisesRegex(ValueError,"needs expected_inputs_sha256"):
+            self.call("file_write", {"task_id":read["task_id"],"path":read["path"],
                 "content":"x", "request_id":"missing-digest"})
 
     def test_exact_retry_returns_receipt_and_changed_retry_is_rejected(self):
