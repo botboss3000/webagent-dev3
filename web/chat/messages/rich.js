@@ -115,3 +115,21 @@ function edges(wrap) {
   wrap.classList.toggle('has-more-left', rtl ? ahead : passed);
   wrap.classList.toggle('has-more-right', rtl ? passed : ahead);
 }
+
+async function highlight(bubble, code, language) {
+  if (!await load(`${VENDOR}highlight/highlight.min.js`) || !bubble.contains(code)) return;
+  const hljs = window.hljs;
+  if (!hljs?.getLanguage(language)) return;
+  hljs.configure({ ignoreUnescapedHTML: true });
+  hljs.highlightElement(code);
+}
+
+async function typeset(bubble, nodes) {
+  const [script] = await Promise.all([load(`${VENDOR}katex/katex.min.js`), load(`${VENDOR}katex/katex.min.css`)]);
+  if (!script || !window.katex) return;
+  for (const node of nodes) {
+    if (!bubble.contains(node)) continue;
+    // trust stays off (KaTeX's default): no \href, \url or \includegraphics output.
+    try { window.katex.render(node.dataset.tex, node, { displayMode: node.dataset.display === 'true', throwOnError: false, output: 'htmlAndMathml' }); } catch { /* The source stays. */ }
+  }
+}
