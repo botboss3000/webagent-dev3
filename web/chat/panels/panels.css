@@ -105,10 +105,12 @@
 .v3-reply-form .v3-reply-input:has(.v3-reply-attach) :is(input,textarea),.v3-reply-form .v3-reply-input:has(.v3-reply-attach) :is(input,textarea):focus{flex:1 1 auto;border:none;border-radius:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;outline:none;resize:none;min-height:32px}
 .v3-reply-form .v3-reply-input .v3-reply-attach{align-self:flex-start;border:none;border-radius:8px;background:none;color:var(--fg-2)}
 @media (hover:hover){.v3-reply-form .v3-reply-attach:hover:not(:disabled){color:var(--fg-1)}}
-.v3-reply-panel .message-content{position:relative;font-size:13px;line-height:1.45}
+.v3-reply-panel .message-content{font-size:13px;line-height:1.45}
 .v3-reply-panel .message-content>strong{display:block;padding-right:80px}
-/* Dismiss sits on the title line, in the space the title keeps free, clear of the question. */
-.v3-reply-form .v3-reply-dismiss{position:absolute;top:-2px;right:0;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
+.v3-reply-panel .chat-action-heading{padding-right:80px}
+/* Dismiss sits on the card's title line (the card is its positioned box), in the space the title
+   keeps free, clear of the question. */
+.v3-reply-form .v3-reply-dismiss{position:absolute;top:12px;right:14px;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
 .v3-reply-form .v3-reply-dismiss::after{content:'';position:absolute;inset:-8px -4px}
 @media (hover:hover){.v3-reply-form .v3-reply-dismiss:hover:not(:disabled){color:var(--fg-1);background:color-mix(in oklab,var(--fg-1) 10%,transparent)}}
 .v3-reply-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding-top:6px}
