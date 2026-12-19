@@ -563,9 +563,10 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         stalled = current["stalled"]
         # Blocker board: a new note on this task or a new wait cycle wakes at once, with its text.
         # notes_seen lives in every saved state, so a stage-change save never forgets it; a task's
-        # own notes (posted from itself) are shown by notes but never wake it.
+        # own notes (posted from itself) and passive informational notes are shown by notes but never wake it.
         fresh = [n for n in progress.get("notes") or []
-                 if n.get("id") not in current["notes_seen"] and (n.get("from_task") or n.get("from_label")) != task_id]
+                 if n.get("id") not in current["notes_seen"] and not n.get("passive")
+                 and (n.get("from_task") or n.get("from_label")) != task_id]
         fresh += [c for c in progress.get("wait_cycles") or [] if "cycle:" + c.get("job_id", "") not in current["notes_seen"]]
         if fresh:
             for entry in fresh:

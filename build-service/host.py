@@ -7064,15 +7064,19 @@ class Broker:
             with self.lock:
                 self.scheduler.touch_task({"task_id": job["task_id"]}, trusted, workspace)
 
-    def _draft_notice(self, item, text):
-        """Post one broker notice to a task's chat, skipping text it already received."""
+    def _draft_notice(self, item, text, passive=False):
+        """Post one broker notice to a task's chat, skipping text it already received. A passive
+        notice is informational: it stays on the board for reads but never wakes the chat."""
         try:
             # A note the chats already resolved (archived) is not posted again with the same text.
             for archived in (False, True):
                 history = self.scheduler.board.notes(item["task_id"], 200, archived=archived)
                 if history and any(n.get("text") == text for n in history.get("notes", [])):
                     return
-            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": item["task_id"], "text": text[:1000]})
+            request = {"action": "post", "author": "broker", "verified": True, "to_task": item["task_id"], "text": text[:1000]}
+            if passive:
+                request["passive"] = True
+            self.scheduler.board.call(request)
         except Exception:  # noqa: BLE001 - notice only; the release stands
             pass
 
@@ -7127,7 +7131,8 @@ class Broker:
                 if peer != name and shared:
                     target = next(w for w in self.work.values() if w.get("task_id") == name)
                     self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
-                                       + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
+                                       + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.",
+                                       passive=True)
 
     # Replace a draft tree with its merged files and make the live release its new base.
     def _swap_draft_base(self, tree, merged, live, checkout=None):

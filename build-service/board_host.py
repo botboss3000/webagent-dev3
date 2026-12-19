@@ -70,23 +70,25 @@ class Board:
         """)
         # Columns added after the first release; ALTER keeps existing notes.
         for table, column in (("notes", "delivered_at REAL"), ("notes", "outcome TEXT"), ("notes", "auto INTEGER NOT NULL DEFAULT 0"),
+                              ("notes", "passive INTEGER NOT NULL DEFAULT 0"),
                               ("tasks", "owner_kind TEXT"), ("tasks", "owner_session TEXT")):
             if column.split()[0] not in {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     @staticmethod
     def view(row, archived=False):
-        keys = ["id", "to_task", "from_task", "author", "session", "verified", "text", "at", "delivered_at", "outcome", "auto"]
+        keys = ["id", "to_task", "from_task", "author", "session", "verified", "text", "at", "delivered_at", "outcome", "auto", "passive"]
         if archived:
             keys += ["archived_at", "removed_by", "removal", "reason"]
         value = {key: row[key] for key in keys}
-        value["verified"], value["auto"] = bool(value["verified"]), bool(value["auto"])
+        value["verified"], value["auto"], value["passive"] = bool(value["verified"]), bool(value["auto"]), bool(value["passive"])
         return value
 
     def known(self, label):
         return self.db.execute("SELECT 1 FROM tasks WHERE label=?", (label,)).fetchone() is not None
 
-    def post(self, author, request, trusted_task=False, auto=False):
+    # Post a note; a passive (informational) note is listed by reads but never delivered as a chat wake.
+    def post(self, author, request, trusted_task=False, auto=False, passive=False):
         to_task, text = request.get("to_task"), request.get("text")
         from_task = request.get("from_task")
         if not label_ok(to_task):
@@ -105,18 +107,19 @@ class Board:
             verified = trusted_task or (from_task is not None and self.known(from_task))
             note = {"id": uuid.uuid4().hex[:12], "to_task": to_task, "from_task": from_task, "author": author,
                     "session": (session or "")[:80] or None, "verified": int(verified), "text": text.strip(), "at": self.clock()}
-            self.db.execute("INSERT INTO notes(id,to_task,from_task,author,session,verified,text,at,auto) VALUES(?,?,?,?,?,?,?,?,?)",
-                            tuple(note.values()) + (int(auto),))
-        return {**note, "verified": bool(verified), "auto": auto}
+            self.db.execute("INSERT INTO notes(id,to_task,from_task,author,session,verified,text,at,auto,passive) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            tuple(note.values()) + (int(auto), int(passive)))
+        return {**note, "verified": bool(verified), "auto": auto, "passive": bool(passive)}
 
     def undelivered(self, request):
-        """Open notes on app-owned tasks the app has not delivered yet, oldest first, with the owning chat."""
+        """Open notes on app-owned tasks the app has not delivered yet, oldest first, with the owning chat.
+        Passive notes are left out: they never wake a chat and show only in reads."""
         limit = request.get("limit", 50)
         if not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit is 1-200")
         with self.lock:
             rows = self.db.execute("""SELECT notes.*, tasks.owner_session FROM notes JOIN tasks ON tasks.label=notes.to_task
-                WHERE notes.archived_at IS NULL AND notes.delivered_at IS NULL AND tasks.owner_kind='app'
+                WHERE notes.archived_at IS NULL AND notes.delivered_at IS NULL AND notes.passive=0 AND tasks.owner_kind='app'
                 AND tasks.owner_session IS NOT NULL ORDER BY notes.at LIMIT ?""", (limit,)).fetchall()
         return {"notes": [{**self.view(row), "owner_session": row["owner_session"]} for row in rows]}
 
@@ -304,7 +307,8 @@ def handle(board, kind, request):
         origin = request.get("origin")
         author, trusted_task = "t480/" + origin if origin in HARNESSES else "t480", False
     if action == "post":
-        return board.post(author, request, trusted_task)
+        # Only the broker marks its own informational notices passive.
+        return board.post(author, request, trusted_task, passive=kind == "broker" and request.get("passive") is True)
     if action == "list":
         return board.list(request)
     if action == "remove":
