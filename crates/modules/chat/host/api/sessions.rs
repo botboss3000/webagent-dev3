@@ -1458,10 +1458,12 @@ mod session_creation_recovery_tests {
         .await
         .unwrap();
         assert_eq!(events, 1);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE 'session:%'")
-            .fetch_one(&app.store.pool)
-            .await
-            .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
+        )
+        .fetch_one(&app.store.pool)
+        .await
+        .unwrap();
         assert_eq!(count, 1);
         let mut changed = body;
         changed["title"] = json!("Changed retry");
