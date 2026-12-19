@@ -2838,6 +2838,27 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(300000, view["log_bytes"])
         self.assertLess(len(json.dumps(view, ensure_ascii=False).encode()), 22000)
 
+    def test_agent_status_lists_oversized_fields_and_record_pages_them(self):
+        job_id = self.wait(self.build())["job_id"]
+        job = self.broker.jobs[job_id]
+        job["linked_stable"] = {"proof": "x" * 90000}
+        job["failing_tests"] = ["a::b"]
+        job["reason"] = "y" * 9000
+        view = host.agent_job_view(self.call("v3_worker_job", {"job_id": job_id}))
+        # Big fields are named with their size instead of filling the agent's tool budget.
+        self.assertNotIn("linked_stable", view)
+        self.assertGreater(view["omitted_fields"]["bytes"]["linked_stable"], 90000)
+        self.assertTrue(view["reason"].startswith("failing tests: a::b"))
+        self.assertIn("summary", view)
+        self.assertLess(len(json.dumps(view).encode()), 8192)
+        # detail=record pages the whole record, so the omitted field is still reachable.
+        text, offset = "", 0
+        while offset is not None:
+            page = self.call("v3_worker_job", {"job_id": job_id, "detail": "record", "offset": offset})
+            self.assertLessEqual(len(page["record"]), host.DETAIL_PAGE_BYTES)
+            text, offset = text + page["record"], page["next_offset"]
+        self.assertEqual("x" * 90000, json.loads(text)["linked_stable"]["proof"])
+
     def test_status_is_compact_and_detail_pages_long_lists(self):
         job_id = self.wait(self.build())["job_id"]
         job = self.broker.jobs[job_id]

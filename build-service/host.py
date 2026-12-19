@@ -423,7 +423,12 @@ PUBLIC_LOG = 16 * 1024
 # A compact job view leads with its summary: the long lists (required tests, artifacts,
 # phase timings) sit behind `detail` pages so a status result fits a model's budget.
 LOG_EXCERPT = 4000
-DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases", "log")
+DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases", "log", "record")
+# An in-app build_work status keeps each field under this many JSON bytes: bigger ones (link
+# proofs, test results, live observation) are listed by size and paged with detail=record.
+AGENT_FIELD_BYTES = 1500
+AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
+              "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note")
 DETAIL_PAGE = 25
 DETAIL_PAGE_BYTES = 4096
 COMPACT_PHASES = 24
@@ -551,6 +556,29 @@ production = importlib.util.module_from_spec(_production_spec)
 _production_spec.loader.exec_module(production)
 
 MAX_TASK_CONTEXT = 512 * 1024 * 1024
+
+
+def agent_job_view(view):
+    """An in-app agent's job status: the summary and short fields, with each oversized field
+    replaced by its size so the result fits a tool budget; detail=record pages the rest."""
+    out, omitted = {}, {}
+    for key, value in view.items():
+        size = len(json.dumps(value, ensure_ascii=False, default=str))
+        if key in AGENT_KEEP or size <= AGENT_FIELD_BYTES:
+            out[key] = value
+        elif key == "reason":
+            # Failing tests and the error line lead the reason; its tail is in the log.
+            out[key] = str(value)[:AGENT_FIELD_BYTES]
+            omitted[key] = size
+        elif key == "log":
+            out[key] = str(value)[-AGENT_FIELD_BYTES:]
+            omitted[key] = size
+        else:
+            omitted[key] = size
+    if omitted:
+        out["omitted_fields"] = {"bytes": omitted, "read": "build_work status job_id=<id> detail=record offset=N pages "
+                                 "the whole record as JSON; detail=log pages the log."}
+    return out
 
 
 def canonical(value):
@@ -6740,6 +6768,16 @@ class Broker:
                    **({"failing_tests": view["failing_tests"]} if view.get("failing_tests") else {})}
         heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings")
         view = {"summary": summary, **{k: v for k, v in view.items() if k not in heavy}, **{k: view[k] for k in heavy if k in view}}
+        if detail == "record":
+            # The full record as JSON text, paged like the log, so no field is out of reach.
+            text = json.dumps(view | {"log": tail}, ensure_ascii=False, default=str)
+            if type(offset) is not int or offset < 0:
+                raise ValueError("Invalid detail offset")
+            start = min(offset, len(text))
+            end = min(start + DETAIL_PAGE_BYTES, len(text))
+            return {"job_id": job.get("job_id"), "status": job.get("status"), "detail": "record",
+                    "total": len(text), "offset": start, "next_offset": end if end < len(text) else None,
+                    "record": text[start:end]}
         if detail not in (None, "full"):
             return self.detail_page(job, detail, offset)
         if detail == "full":
@@ -8269,7 +8307,7 @@ class Broker:
                 result = {**result, "next": "This job is still %s. Do not poll status again: a job this chat started "
                     "or waits on posts its end notice here by itself, so end your turn or do other work. Only for "
                     "a job this chat is not following, call action=wait with this job_id once." % result["status"]}
-            return result
+            return agent_job_view(result) if "detail" not in args else result
         if action == "check":
             return call("v3_cargo_task", {"task_id": args.get("task_id"),
                 "task": args.get("check", "check"), "expected_inputs_sha256": args.get("expected_inputs_sha256"),
