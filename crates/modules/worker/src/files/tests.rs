@@ -482,6 +482,74 @@ fn search_honours_globs_comments_and_regex_options() {
 }
 
 #[test]
+fn path_globs_match_nested_and_direct_files_relative_to_the_search_path() {
+    let fixture = fixture();
+    let folder = fixture.path("tree");
+    for file in ["tree/src/lib.rs", "tree/src/deep/mod.rs", "tree/other/x.rs"] {
+        fixture.call(
+            "file_write",
+            json!({"path":fixture.path(file),"content":"fn needle() {}\n"}),
+        );
+    }
+    let found = fixture.call(
+        "file_search",
+        json!({"path":folder,"query":"needle","file_glob":"src/**/*.rs"}),
+    );
+    let found = found["output"].as_str().expect("text");
+    assert!(
+        found.contains("src/lib.rs:1:") && found.contains("src/deep/mod.rs:1:"),
+        "{found}"
+    );
+    assert!(!found.contains("other/x.rs"), "{found}");
+}
+
+#[test]
+fn regex_escapes_of_plain_punctuation_are_dropped() {
+    assert_eq!(plain_escapes(r#"\"key\": \d+"#), r#""key": \d+"#);
+    assert_eq!(plain_escapes(r"a\/b\.c\\"), r"a/b\.c\\");
+    if std::process::Command::new("rg")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: rg is absent");
+        return;
+    }
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("a.json"), "{\"key\": 1}\n").expect("file");
+    let found = fixture.call(
+        "file_search",
+        json!({"path":fixture.workspace.to_string_lossy(),"query":r#"\"key\": \d"#,"regex":true}),
+    );
+    assert!(
+        found["output"].as_str().expect("text").contains(":1:"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_zero_match_names_the_first_differing_line() {
+    let fixture = fixture();
+    let path = fixture.path("near.txt");
+    fixture.call(
+        "file_write",
+        json!({"path":path,"content":"alpha line one\nbeta line two\n"}),
+    );
+    let refused = fixture.call(
+        "file_edit",
+        json!({"path":path,"old_text":"alpha line one\nbeta line 2","new_text":"x"}),
+    );
+    let text = refused["output"].as_str().expect("text");
+    assert!(
+        text.contains(
+            "Your old_text line 2 differs from file line 2: the file has \"beta line two\""
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn globs_follow_fnmatch() {
     assert!(glob_matches("a/b.rs", "*.rs"));
     assert!(glob_matches("b.rs", "?.rs"));

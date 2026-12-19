@@ -995,6 +995,31 @@ fn closest_line_hint(text: &str, old: &str) -> String {
     };
     let shown: String = line.trim().chars().take(200).collect();
     let mut hint = format!(" Closest is line {number}: {shown}.");
+    if text.contains("\r\n") && old.contains('\n') && !old.contains('\r') {
+        hint += " The file uses CRLF line endings and your old_text has bare newlines.";
+    }
+    if line.trim() == probe {
+        // The first line is right, so name the first later line that differs.
+        let file_lines: Vec<&str> = text.split('\n').collect();
+        let sent: Vec<&str> = old
+            .split('\n')
+            .skip_while(|l| l.trim().is_empty())
+            .collect();
+        for (offset, want) in sent.iter().enumerate().skip(1) {
+            let have = file_lines.get(number - 1 + offset).copied().unwrap_or("");
+            if want.trim_end_matches('\r') != have.trim_end_matches('\r') {
+                let have: String = have.chars().take(200).collect();
+                let want: String = want.chars().take(200).collect();
+                hint += &format!(
+                    " Your old_text line {} differs from file line {}: the file has \"{have}\" \
+                     where you sent \"{want}\".",
+                    offset + 1,
+                    number + offset
+                );
+                break;
+            }
+        }
+    }
     let (sent, held) = (probe.matches('\\').count(), line.matches('\\').count());
     if sent != held {
         hint += &format!(
@@ -1653,6 +1678,8 @@ struct Search<'a> {
     regex: bool,
     comments_only: bool,
     file_glob: &'a str,
+    /// The searched folder's label prefix, so path globs can be relative to it.
+    root: &'a str,
     /// List matching paths only (file_list with a pattern); never read contents.
     names_only: bool,
     output_bytes: usize,
@@ -1806,9 +1833,33 @@ fn class_matches(pattern: &[char], start: usize, c: char) -> Option<(bool, usize
     Some((matched != negate, i + 1))
 }
 
+/// Drops the backslash before punctuation that is never special in a regex (`\"` `\'` `\/`
+/// and similar), which older ripgrep refuses as an unrecognized escape.
+fn plain_escapes(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    let mut chars = query.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some(&next) if "\"'/`:=,;@%!_".contains(next) => continue,
+                Some(&next) => {
+                    out.push(c);
+                    out.push(next);
+                    chars.next();
+                    continue;
+                }
+                None => {}
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Line numbers `rg` reports for `query` in `data`, bounded by the search deadline; `None`
 /// when the deadline passed first.
 fn regex_lines(query: &str, data: &[u8], deadline: Instant) -> Outcome<Option<Vec<usize>>> {
+    let query = &plain_escapes(query);
     let mut child = Command::new("rg")
         .args([
             "--line-number",
@@ -1934,6 +1985,7 @@ fn finder(query: &str, limits: find::Limits) -> Search<'_> {
         regex: false,
         comments_only: false,
         file_glob: "",
+        root: "",
         names_only: false,
         output_bytes: usize::MAX,
         line_bytes: 0,
@@ -2077,7 +2129,17 @@ impl Search<'_> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if !glob_matches(label, self.file_glob) && !glob_matches(&name, self.file_glob) {
+            // `dir/**/x` also matches `dir/x`, and a path glob may be relative to the search path.
+            let zero_dirs = self.file_glob.replace("**/", "");
+            let relative = label
+                .strip_prefix(self.root)
+                .map_or(label, |rest| rest.trim_start_matches('/'));
+            let matches = |pattern: &str| {
+                glob_matches(label, pattern)
+                    || glob_matches(&name, pattern)
+                    || glob_matches(relative, pattern)
+            };
+            if !matches(self.file_glob) && !matches(&zero_dirs) {
                 return Ok(());
             }
             if self.names_only {
@@ -2214,6 +2276,10 @@ impl Search<'_> {
             self.halt("10000-entry budget", prefix, 0);
         }
         names.sort();
+        if depth == 0 && self.checkout_top {
+            // Source folders first, so a repo-wide walk does not spend its entry budget elsewhere.
+            names.sort_by_key(|name| !matches!(name.as_slice(), b"crates" | b"src"));
+        }
         let label_of = |entry: &str| {
             if prefix.is_empty() {
                 entry.to_owned()
@@ -2411,6 +2477,7 @@ fn search(
         regex,
         comments_only,
         file_glob,
+        root: if raw == "." { "" } else { raw },
         names_only,
         output_bytes,
         line_bytes,
