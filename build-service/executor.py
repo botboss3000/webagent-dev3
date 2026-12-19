@@ -1647,16 +1647,33 @@ class Executor:
             if any(line.startswith("error")for line in out.splitlines()):raise
         prefixes=tuple(("Diff in /build/"+p+":")if task=="fmt"else(p+":")for p in paths)
         mine=[];keep=False
+        per_file={}
         for line in out.splitlines():
             if task=="fmt":
                 if line.startswith("Diff in "):keep=line.startswith(prefixes)
-                if keep:mine.append(line)
+                if keep:
+                    mine.append(line)
+                    # Track per-file diff lines so each file's diff is bounded independently.
+                    if line.startswith("Diff in "):
+                        current_file=line.split(":",1)[0].removeprefix("Diff in /build/")
+                    per_file.setdefault(current_file,[]).append(line)
             elif line.startswith(prefixes):mine.append(line)
+        # Bound each file's diff independently (per-file limit) rather than one global tail.
+        PER_FILE_LIMIT=200
+        bounded=[]
+        for f in sorted(per_file):
+            lines=per_file[f]
+            if len(lines)<=PER_FILE_LIMIT:
+                bounded.extend(lines)
+            else:
+                bounded.extend(lines[:PER_FILE_LIMIT])
+                bounded.append("(cut: %d more lines not shown for %s)"%(len(lines)-PER_FILE_LIMIT,f))
+        if bounded:mine=bounded
         # The instruction goes last: the broker keeps only the tail of a long failure reason.
         # Say when the list was cut, and which files the dropped lines were in, so none is mistaken for clean.
         cut=""
         if len(mine)>400:
-            dropped=sorted({line.split(":",1)[0].removeprefix("Diff in /build/")for line in mine[400:]if":"in line})
+            dropped=sorted({line.split(":",1)[0].removeprefix("Diff in /build/")for line in mine[400:]if line.startswith(("Diff in ",)+tuple(paths))})
             cut="\n(cut: "+str(len(mine)-400)+" more lines not shown, in "+", ".join(dropped[:20])+")"
         if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+cut+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
         return log+"No "+task+" findings in this task's "+str(len(paths))+" changed Rust files.\n"

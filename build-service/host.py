@@ -423,7 +423,7 @@ PUBLIC_LOG = 16 * 1024
 # A compact job view leads with its summary: the long lists (required tests, artifacts,
 # phase timings) sit behind `detail` pages so a status result fits a model's budget.
 LOG_EXCERPT = 4000
-DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases")
+DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases", "log")
 DETAIL_PAGE = 25
 DETAIL_PAGE_BYTES = 4096
 COMPACT_PHASES = 24
@@ -1017,7 +1017,7 @@ def rust_base_verdict_line(result):
     if unknown:pieces.append("published-base result unavailable for: "+", ".join(unknown[:5]))
     return "; ".join(pieces)
 
-def failure_fields(error,limit=5):
+def failure_fields(error,limit=20):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
     if isinstance(error,PermissionError)or text.startswith("Permission"):kind="authority"
@@ -6354,6 +6354,8 @@ class Broker:
         if missing: raise ValueError("python_tests name files that do not exist: " + ", ".join(missing))
         output, ok = run(candidate, targets)
         failed = unittest_failures(output)
+        skipped = re.findall(r"^(\S+) \.\.\. skipped '?(.*?)'?$", output, re.M)
+        skipped_tests = [{"name": name, "reason": reason or "skipped"} for name, reason in skipped]
         ran = re.findall(r"^Ran (\d+) tests?", output, re.M)
         if not ok and not failed: raise RuntimeError("Python tests did not run: " + output[-1500:])
         known = []
@@ -6365,8 +6367,10 @@ class Broker:
         blocks = unittest_failure_blocks(output)
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
                                      "new_failures": new, "failing_on_published_too": known,
+                                     "skipped_tests": skipped_tests,
                                      "published_failure_errors": {n: blocks[n][-300:] for n in known if n in blocks}}
-        summary = "Python tests: ran %s; %d new failure(s)%s" % (ran[-1] if ran else "?", len(new),
+        summary = "Python tests: ran %s; %d new failure(s)%s%s" % (ran[-1] if ran else "?", len(new),
+                  "; skipped %d" % len(skipped_tests) if skipped_tests else "",
                   "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
         if new:
             error = RuntimeError(summary + ": " + ", ".join(new) + "\n" + python_failure_report(output, new, known)); error.failed_tests = new
@@ -6743,7 +6747,16 @@ class Broker:
             # Timings hold only finished stages, so the job's current or failed stage comes last.
             rows = list(job.get("phase_timings") or [])
             rows.append({"phase": job.get("phase"), "outcome": job.get("status"),
-                         "reason": job.get("reason") or job.get("waiting_reason"), "current": True})
+                        "reason": job.get("reason") or job.get("waiting_reason"), "current": True})
+        elif section == "log":
+            raw = scrub(job.get("log", ""), self.runner.secrets)
+            # Page the stored log in chunks so the full transcript is reachable.
+            chunk = DETAIL_PAGE_BYTES
+            start = min(offset, len(raw))
+            end = min(start + chunk, len(raw))
+            return {"job_id": job.get("job_id"), "status": job.get("status"), "detail": "log",
+                    "total": len(raw), "offset": start, "next_offset": end if end < len(raw) else None,
+                    "log": raw[start:end], "log_bytes": len(raw)}
         else:
             rows = [{"kind": "plugin", **(row if isinstance(row, dict) else {"artifact": row})}
                     for row in job.get("plugin_artifacts") or []]
@@ -11862,7 +11875,7 @@ class Broker:
                 base_line = scrub(rust_base_verdict_line(job.get("rust_test_base")), self.runner.secrets)
                 if base_line:
                     current = job.get("failure_line") or ""
-                    job["failure_line"] = (base_line + (" | " + current if current else ""))[:1600]
+                    job["failure_line"] = (base_line + (" | " + current if current else ""))[:4000]
                 if getattr(error, "log", None):
                     job["log"] = scrub(job.get("log", "") + error.log, self.runner.secrets)[-MAX_LOG:]
                 job["finished_at"] = time.time()
