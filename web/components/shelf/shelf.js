@@ -98,8 +98,13 @@ export function createShelf({ side = 'right', panel, backdrop = null, container 
     panel.classList.remove('is-closing', 'is-open');
     backdrop?.classList.remove('is-closing', 'is-open');
     place(target);
+    // That first position is taken with transitions off: a persistent panel just marked, or one
+    // hidden until now, would otherwise start sliding toward closed and the open would jump.
+    const held = [panel, backdrop].filter(Boolean).map((node) => [node, node.style.transition]);
+    for (const [node] of held) node.style.transition = 'none';
     panel.getBoundingClientRect();
     backdrop?.getBoundingClientRect();
+    for (const [node, value] of held) node.style.transition = value;
     panel.classList.add('is-open');
     backdrop?.classList.add('is-open');
     open = true;

@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, and the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -73,6 +73,9 @@ the same colour. On a phone, the session shelf and the sidebar drawer use one sh
 (`web/components/shelf/shelf.js` and `shelf.css`): the panel slides in from its left or right
 edge while its backdrop fades, and slides back out before the persistent sidebar returns to
 its home slot or the one-shot session shelf is removed; reduced motion keeps both immediate.
+The shelf also comes from the bottom edge (`side: 'bottom'`), which the Chat designer's phone
+sheet uses; the edge-swipe helper only follows sideways swipes, so a bottom shelf's caller handles
+its own up-and-down swipe.
 Both open inside whichever card is on stage — the content panel, or the shown agent's chat card
 — so that card's own corners, border and clip frame them; the chat card's geometry comes from
 the agent's resolved `chat-shell.json`.
@@ -517,6 +520,111 @@ styles), the JSON pointer (`/<layer>/<keys…>`) and the value (a bare `null` fo
 asks the agent to edit them by hand in a broker task, keep their formatting, then check, finish and
 report the commit. **Copy hand-off** copies the same text to paste into an agent chat, and it is
 shown when the chat cannot start. The agent's overlay is untouched.
+
+### The Chat designer page
+
+**Agents → the agent → Identity → Chat designer** (`web/pages/agent/identity/chat-designer/`;
+`identitySection=chat-designer` opens it) edits the same `chat-config/web` overlay by pointing at
+the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
+files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
+card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name in the **Pick a part** drop-down over it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), opens that part's
+options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
+Every change redraws the sample at once, before Save.
+
+- **Chat style template** (above the sample): WebAgent default (no template: an empty overlay)
+  and every template in `web/pages/new-agent/templates/` (the same list as Identity → Profile,
+  docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
+  overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
+  patch, which ends the same as Profile's reset and apply. The row marks the template the draft
+  matches, or "Custom: <template> with your changes" once a part is edited.
+
+- **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
+  header button, agent messages, your messages, message box, text field, each message-box button,
+  chips above the box, and panels. Each part lists every key its components hold in any layer,
+  every `surface` expanded to the full surface schema and every `appearance` block to the
+  validator's schema. Every key any template or look sets is an option too, so a part can be
+  built from nothing to the level of any template. Every bubble, chip, header band and divider,
+  and every message-box and header control, takes a surface even where the app sets none.
+  Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
+  press anywhere in the message box or the header, a control in it included, picks it whole
+  (`footer.composer`, `.chat-panel-head`); while it or something in it is picked, a press in it
+  picks the control (or field, chips or panel) under the press. The mouse-hover outline follows
+  the same rule.
+- **Design and Content** (the message box and the header): their pop-up has a Design | Content
+  switch under its title. **Design** shows their look options (surface, bar shape, divider,
+  motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
+  of the sample and puts its layout grid in its place (`.cd-board`), clear of the other bar:
+  for the footer the stage's `above` band, the `left` and `right` side columns, the bar's three
+  rows of Left, Centre and Right (labelled Composer), and the `below` band (each band and side
+  shows its filled rows and one more, up to three; the side columns stand as tall as the
+  composer's three rows, their cells sharing that height); for the header its three rows of three
+  cells. A placed control can be pressed, held and dragged to another cell or to another place in
+  its cell (a mouse drag starts on the first move, a touch drag after a short hold so a swipe
+  still scrolls; the message field drops only in the composer rows); the drop writes as a move. The pop-up picks the
+  stage (Idle, which the sample shows, Compact or Primary). Pressing a cell lists its controls in
+  order, with earlier and later, Change and Remove, then **Add a control** with every control the
+  bar can hold (a control placed elsewhere in the stage moves; the message field stays in the bar),
+  and for a band row its align and wrap, for a side column its align and fold. Pressing a placed
+  control opens that control's own options (the message field's, the progress note's, or the
+  message-box or header button's), with its templates and **Remove from the footer** or
+  **header**. **‹ Back** returns from a control to the grid, and from the grid to the sample as it
+  is. Each footer cell's list is written on its own path (`<stage>.rows.<n>.<cell>`,
+  `<stage>.above.rows.<n>.controls`, `<stage>.left.rows.<n>`); the header's three rows are written
+  whole. An edit goes to Common, or to the viewed layout's layer when "Only on" is ticked, when the
+  draft already holds that layout's own value there, or when the app gives that layout its own
+  value there (the widget's bar row, the phone's header). An edit to Common first copies the value
+  each such layout shows into its own layer, so it keeps it (`layoutCells`, `layoutLayer`, `placeControl` and `writeLayout` in `designer-model.js`).
+- **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
+  then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
+- **Part templates**: each pop-up starts with a "Start from" row: **App look** (none of the
+  agent's own values for that part, to build it from scratch), then every chat style template and
+  every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
+  look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
+  replaces only that part's values; the row marks the template the part matches, or Custom.
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`,
+  lifted by `--shelf-lift` over the save shelf), so it slides up to open and down to close. It opens low, above the save shelf, and the sample eases (0.2 s, as the shelf slides) to fit the
+  room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
+  or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
+  switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
+  the Theme panel, clear of the save shelf.
+- **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
+  colours. It follows the part through the resize and any scroll; over a message it is cut at the
+  header's lower edge and the message box's upper edge, and once the sample has resized the
+  transcript scrolls so the picked message shows whole in the room between them. When the pick
+  moves to another part the old glow shrinks to nothing and the new one grows from nothing where
+  it lands; a redraw of the sample moves it without either. Reduced motion keeps the glow still,
+  the move and the resize immediate. Presses in the sample show no tap flash and select no text.
+- **Drag and pinch**: the picked part can be changed in the sample itself. A part with a
+  `margin_px` (messages, the header's band, the message box, the field, the chips, the chat card,
+  each control) moves with a drag in any direction, once the press has moved a few pixels. The
+  picked part takes no scroll or swipe from a finger (`touch-action: none`), so a sideways drag is
+  not taken by the page or the app around it; a finger anywhere else still scrolls the chat. The
+  sample shows the new margin live as the part moves, and where it is let go sets it, top and left
+  growing as right and bottom shrink, within the option's range. A part with a size takes a
+  two-finger pinch, or a trackpad pinch or Ctrl and the scroll wheel: its text size (messages,
+  the header's title, the message box, the field, panels), its surface height (controls, the chips
+  and the chat card, which have no text size) or the widget window's width and height. A tip
+  over the part shows the value while the gesture runs; letting go writes the row that the layout
+  on show follows (its own split row, or Common) and the sample redraws. Escape cancels. The
+  options' hint says which gestures the part takes. The Content mode's grid keeps its own drag.
+- **Edge handles (mouse)**: with a mouse (`hover: hover` and `pointer: fine`), the picked part's
+  four edges carry thin handles with a grip, cut to the room where the part shows and hidden in the
+  Content mode. Dragging one moves that edge alone: its side of `margin_px`, the edge following the
+  pointer; with Alt held, the part's `padding_px` instead (vertical or horizontal, half the move on
+  each side, since padding is even). On the widget window the side edges set `window.width` (the
+  window stands centred, so it grows both ways) and the lower edge `window.height`; the sample's
+  window takes its width and height from `chat-widget.json`. A tip shows the value, Escape
+  cancels, and letting go writes the row the shown layout follows. Clicking an edge without moving
+  it opens the option it sets in the part's options, scrolled into view and lit for a moment.
+- **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,
+  **M**obile or **W**idget on it splits that layout onto its own row above, starting from the
+  current value; ticking a layout on a split row moves it there, unticking drops its own value,
+  and ticking Common on a split row makes that row's value everyone's. `appearance` keys other
+  than `shape` exist only in the common layer and show "Same on every layout".
+- **Saving**: every change is a draft held in the page, counted on the save shelf with undo and
+  Reset. Save sends one PATCH with the loaded `expected_revision`; a 409 shows a banner and keeps
+  the draft until Reload. There is no Save to JSON here.
 
 ## Live look updates
 

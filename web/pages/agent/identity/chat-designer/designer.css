@@ -1,0 +1,312 @@
+/* Identity → Chat designer: the theme panel, the clickable sample chat and its pop-up. */
+.cd-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 8px; }
+.cd-theme { flex: 1 1 260px; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.cd-preview { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cd-heading { margin: 0; font-size: 14px; font-weight: 650; color: var(--fg-1); }
+.cd-status:empty { display: none; }
+.cd-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-md);
+  border: var(--border-width) solid var(--accent-line); background: var(--accent-soft); color: var(--fg-1); font-size: 13px; }
+.cd-warnings { margin: 8px 0 0; padding-left: 18px; color: var(--fg-2); font-size: 12px; }
+
+.cd-theme button, .cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
+
+/* Recipes: one tile per whole look. */
+.cd-recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+.cd-recipe { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; cursor: pointer;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-md); background: var(--bg-1); color: var(--fg-1); font: inherit; }
+.cd-recipe:hover { background: var(--bg-tint); }
+.cd-recipe[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.cd-recipe-name { font-size: 13px; font-weight: 600; }
+.cd-recipe-text { font-size: 11px; line-height: 1.35; color: var(--fg-3); }
+.cd-recipe-custom { grid-column: 1 / -1; margin: 0; }
+
+/* Groups of options, in the theme panel and the pop-up. */
+.cd-group { border-top: var(--border-width) solid var(--border-soft); padding: 6px 0; }
+.cd-group-title { cursor: pointer; padding: 6px 0; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--fg-2); }
+.cd-subhead { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-3); }
+
+/* One option: a title, then a row per value with its control and the layout ticks. */
+.cd-option { padding: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.cd-option + .cd-option { border-top: var(--border-width) dashed var(--border-soft); }
+.cd-option-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cd-option-title { font-size: 13px; color: var(--fg-1); min-width: 0; overflow-wrap: anywhere; }
+.cd-dot { width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--accent); flex: none; }
+.cd-same { margin-left: auto; font-size: 11px; color: var(--fg-3); }
+.cd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.cd-row[data-row-kind="split"] { padding-left: 8px; border-left: 2px solid var(--accent-line); }
+.cd-row-value { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cd-row-label { font-size: 11px; color: var(--fg-3); }
+.cd-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.cd-select { max-width: 100%; min-width: 0; flex: 1 1 140px; }
+.cd-text { flex: 1 1 140px; min-width: 0; }
+.cd-json { flex: 1 1 100%; min-width: 0; font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; }
+.cd-range { flex: 1 1 90px; min-width: 70px; accent-color: var(--accent); }
+.cd-range.is-unset { opacity: 0.45; }
+.cd-number { width: 68px; flex: none; }
+.cd-unit { font-size: 11px; color: var(--fg-3); }
+.cd-swatch { width: 32px; height: 26px; padding: 0; border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: none; cursor: pointer; }
+.cd-app { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-4); padding: 1px 5px;
+  border: var(--border-width) solid var(--border-soft); border-radius: var(--r-pill); }
+.cd-reset { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); border-radius: var(--r-pill);
+  width: 26px; height: 26px; padding: 0; cursor: pointer; font: inherit; font-size: 13px; }
+.cd-reset:hover { color: var(--fg-1); background: var(--bg-tint); }
+.cd-problem { flex: 1 1 100%; font-size: 11px; color: var(--fg-2); }
+.cd-problem:empty { display: none; }
+
+/* The layout ticks: Common, Desktop, Mobile, Widget. */
+.cd-ticks { display: grid; grid-template-columns: repeat(4, 30px); justify-items: center; align-items: center; }
+.cd-tick { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; cursor: pointer; }
+.cd-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.cd-tick input:disabled { cursor: default; opacity: 0.7; }
+.cd-tick-mark { display: none; }
+.cd-columns { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 4px 16px 6px;
+  border-bottom: var(--border-width) solid var(--border-soft); }
+.cd-columns-label { font-size: 11px; color: var(--fg-3); }
+.cd-ticks-head span { font-size: 11px; font-weight: 650; color: var(--fg-3); cursor: default; }
+.cd-theme .cd-ticks { grid-template-columns: repeat(4, 26px); }
+.cd-theme .cd-tick { width: 26px; }
+
+/* The sample chat. */
+.cd-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
+.cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
+  border-radius: var(--r-pill); cursor: pointer; }
+.cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+.cd-tip { margin: 0; }
+/* The sample sits on the page as it is: no card, frame or corners of its own, so every corner and
+   edge in view is the chat design's. The widget's window is the design's too (its radius is set
+   from chat-widget.json when the sample draws). */
+.cd-canvas { position: relative; display: flex; justify-content: center; padding: 0; border-radius: 0;
+  background: transparent; overflow: hidden; min-height: 300px; }
+.cd-device { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 680px; height: 640px; overflow: hidden;
+  border-radius: 0; background: transparent; transition: height .2s ease-out; }
+.cd-canvas[data-view="mobile"] .cd-device { width: 375px; max-width: 100%; height: 720px; }
+.cd-canvas[data-view="widget"] { padding: 16px 16px 92px; }
+.cd-canvas[data-view="widget"] .cd-device { width: var(--cd-window-w, 400px); max-width: 100%; height: var(--cd-window-h, 600px); border-radius: 16px;
+  border: var(--border-width) solid var(--border); box-shadow: 0 12px 40px color-mix(in srgb, var(--bg-0) 60%, transparent); }
+.cd-host { position: relative; z-index: 0; isolation: isolate; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cd-host > .chat-surface { flex: 1; min-height: 0; }
+.cd-host .chat-panel-head .sidebar-button { pointer-events: auto; }
+.cd-canvas, .cd-canvas * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* A press in the sample picks a part: no grey flash from the phone, no text selection or callout. */
+.cd-canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cd-canvas .cd-grab { touch-action: none; cursor: grab; }
+.cd-canvas .is-gesturing { transition: none !important; cursor: grabbing; }
+.cd-gesture-tip { position: absolute; z-index: 30; pointer-events: none; transform: translateX(-50%); padding: 3px 8px;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: color-mix(in srgb, var(--bg-0) 90%, transparent);
+  color: var(--fg-1); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--bg-0) 50%, transparent); }
+.cd-gesture-tip[hidden] { display: none; }
+/* With a mouse, the picked part's edges are handles: a thin bar with a grip in its middle, which
+   grows under the pointer. Dragging one moves that edge; clicking one opens its option. */
+.cd-edges { position: absolute; inset: 0; z-index: 25; pointer-events: none; }
+.cd-edges[hidden], .cd-edge[hidden] { display: none; }
+.cd-edge { position: absolute; pointer-events: auto; }
+.cd-edge[data-side="top"], .cd-edge[data-side="bottom"] { height: 0; margin-top: -5px; padding-block: 5px; }
+.cd-edge[data-side="left"], .cd-edge[data-side="right"] { width: 0; margin-left: -5px; padding-inline: 5px; }
+.cd-canvas .cd-edge[data-side="top"], .cd-canvas .cd-edge[data-side="bottom"] { cursor: ns-resize; }
+.cd-canvas .cd-edge[data-side="left"], .cd-canvas .cd-edge[data-side="right"] { cursor: ew-resize; }
+.cd-edge::before { content: ""; position: absolute; border-radius: 2px; background: var(--accent); opacity: .35;
+  transition: opacity .12s, inset .12s; }
+.cd-edge[data-side="top"]::before, .cd-edge[data-side="bottom"]::before { left: 0; right: 0; top: 4px; bottom: 4px; }
+.cd-edge[data-side="left"]::before, .cd-edge[data-side="right"]::before { top: 0; bottom: 0; left: 4px; right: 4px; }
+.cd-edge::after { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 3px;
+  border: var(--border-width) solid var(--accent); background: var(--bg-0); opacity: .8; transition: opacity .12s, scale .12s; }
+.cd-edge[data-side="top"]::after, .cd-edge[data-side="bottom"]::after { width: 16px; height: 6px; }
+.cd-edge[data-side="left"]::after, .cd-edge[data-side="right"]::after { width: 6px; height: 16px; }
+.cd-edge:hover::before, .cd-edge.is-active::before { opacity: .9; }
+.cd-edge[data-side="top"]:hover::before, .cd-edge[data-side="bottom"]:hover::before,
+.cd-edge.is-active[data-side="top"]::before, .cd-edge.is-active[data-side="bottom"]::before { top: 3px; bottom: 3px; }
+.cd-edge[data-side="left"]:hover::before, .cd-edge[data-side="right"]:hover::before,
+.cd-edge.is-active[data-side="left"]::before, .cd-edge.is-active[data-side="right"]::before { left: 3px; right: 3px; }
+.cd-edge:hover::after, .cd-edge.is-active::after { opacity: 1; scale: 1.15; }
+/* While one edge moves, the others step back; with Alt held the handles show they set padding. */
+.cd-edges.is-dragging .cd-edge:not(.is-active) { opacity: .3; }
+.cd-edges.is-padding .cd-edge::before { background: repeating-linear-gradient(45deg, var(--accent) 0 3px, transparent 3px 6px); opacity: .8; }
+/* The option an edge was clicked for lights up for a moment. */
+.cd-option.is-found { animation: cd-found 1.4s ease-out; }
+@keyframes cd-found { 0%, 30% { background: color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; } }
+.cd-launcher { position: absolute; right: 22px; bottom: 18px; }
+.cd-launcher:empty { display: none; }
+.cd-launcher .wa-chat-launcher { position: relative !important; inset: auto !important; z-index: auto; }
+.cd-outline { position: absolute; z-index: 20; pointer-events: none; border: 2px dashed var(--accent); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* The picked part: a soft glow that pulses and slowly turns through the colours, a hint that its
+   colour and size can change. Its clip box keeps it off the header and the message box. */
+.cd-clip { position: absolute; left: 0; right: 0; top: 0; z-index: 20; pointer-events: none; overflow: hidden; }
+.cd-clip[hidden] { display: none; }
+.cd-outline.is-picked { border: 1.5px solid hsl(0 80% 68% / .7); background: hsl(0 80% 68% / .07);
+  box-shadow: 0 0 8px 1px hsl(0 80% 68% / .35); animation: cd-hue 6s linear infinite, cd-glow 1.8s ease-in-out infinite;
+  transition: scale .24s cubic-bezier(.2, .9, .3, 1.15), opacity .24s ease-out; }
+/* Moving to another part: the old glow shrinks to nothing, then the new one grows from nothing. */
+.cd-outline.is-picked.is-out { scale: 0; opacity: 0; transition: scale .16s ease-in, opacity .16s ease-in; }
+.cd-outline.is-picked.is-from { scale: 0; opacity: 0; transition: none; }
+@keyframes cd-hue { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
+@keyframes cd-glow {
+  0%, 100% { box-shadow: 0 0 6px 1px hsl(0 80% 68% / .3); }
+  50% { box-shadow: 0 0 16px 4px hsl(0 80% 68% / .55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-device { transition: none; }
+  .cd-outline.is-picked { animation: none; }
+}
+.cd-part-select { width: auto; min-width: 12em; max-width: 100%; }
+
+/* The pop-up beside the click; a sheet from the bottom on a phone. */
+.cd-pop { position: fixed; z-index: 10050; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
+  flex-direction: column; background: var(--bg-elev); color: var(--fg-1); border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--r-lg); box-shadow: 0 18px 50px color-mix(in srgb, var(--bg-0) 55%, transparent); }
+.cd-pop[hidden] { display: none; }
+.cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
+.cd-pop-titles { flex: 1; min-width: 0; }
+.cd-pop-titles .ac-hint { margin: 2px 0 0; }
+.cd-pop-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+.cd-pop.is-sheet { left: 0 !important; right: 0 !important; top: auto !important; width: 100%; max-height: none;
+  border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
+/* The shared shelf slides the sheet in and out; a swipe's settle also eases its height. */
+.cd-pop.shelf { z-index: 10050; }
+.cd-pop.is-sheet.is-animating { transition: transform .2s ease-out, height .22s ease, bottom .18s ease; }
+/* The handle a swipe moves the sheet by (only on the sheet). */
+.cd-grip { display: none; }
+.cd-pop.is-sheet .cd-grip { display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; margin: 0;
+  padding: 0; border: 0; background: none; cursor: ns-resize; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.cd-grip-line { width: 40px; height: 4px; border-radius: 2px; background: var(--fg-4); opacity: .6; }
+.cd-grip:focus-visible .cd-grip-line { background: var(--accent); opacity: 1; }
+.cd-pop.is-sheet .cd-pop-head { touch-action: none; padding-top: 0; }
+/* A part's templates, at the top of its options. */
+.cd-templates { display: grid; gap: 6px; padding: 2px 16px 10px; border-bottom: var(--border-width) solid var(--border); }
+.cd-pop.is-sheet .cd-templates { padding: 2px 14px 8px; }
+.cd-templates-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
+.cd-template-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.cd-template { flex: none; min-height: 30px; padding: 0 12px; border: var(--border-width) solid var(--border); border-radius: 999px;
+  background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; -webkit-tap-highlight-color: transparent; }
+.cd-template:hover { background: var(--bg-tint); }
+.cd-template[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.cd-template:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cd-template-custom { cursor: default; border-style: dashed; color: var(--fg-3); }
+.cd-templates-hint { margin: 0; }
+.cd-scrim { position: fixed; inset: 0; z-index: 10049; background: color-mix(in srgb, var(--bg-0) 55%, transparent); }
+.cd-scrim[hidden] { display: none; }
+
+@media (max-width: 800px) {
+  .cd-device { height: 70vh; }
+  .cd-canvas[data-view="mobile"] .cd-device { height: 70vh; }
+  .cd-canvas[data-view="widget"] .cd-device { height: 65vh; }
+  .cd-pop.is-sheet .cd-columns { padding: 4px 14px 6px; }
+  .cd-pop.is-sheet .cd-pop-body { padding: 0 14px 16px; }
+  .cd-pop.is-sheet .cd-number { width: 54px; }
+  .cd-pop.is-sheet .cd-range { min-width: 50px; }
+}
+
+/* The popover sits on the page body, outside the Identity page's styles, so its buttons carry their own. */
+.cd-pop .ac-btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 0 12px;
+  border: var(--border-width) solid var(--border); border-radius: var(--r-md);
+  background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 500;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.cd-pop .ac-btn:hover { background: var(--bg-tint); border-color: var(--border-strong); }
+.cd-pop .ac-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cd-pop:focus { outline: none; }
+/* Native boxes and menus follow the app's theme, as #page-body does. */
+.cd-pop { color-scheme: dark; }
+body.light-mode .cd-pop { color-scheme: light; }
+
+/* Which control sits in which row and cell. */
+.cd-slots-wrap { display: grid; gap: 4px; width: 100%; }
+.cd-slots { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
+.cd-slots-head, .cd-slots-row { font-size: 11px; color: var(--fg-2); }
+.cd-slots-head { text-align: center; }
+.cd-slot { min-width: 0; width: 100%; }
+.cd-slots-hint { margin: 0; font-size: 11px; }
+
+/* The whole-chat templates above the sample: one row that scrolls sideways. */
+.cd-chat-templates { display: grid; gap: 6px; margin: 4px 0 12px; min-width: 0; }
+.cd-chat-templates .cd-heading { margin: 0; }
+.cd-chat-template-note { margin: 0; }
+.cd-chat-template-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.cd-chat-template { flex: 0 0 180px; scroll-snap-align: start; }
+@media (max-width: 800px) { .cd-chat-template { flex-basis: 150px; } }
+/* A wide control (the row grid) takes the whole width; its layout boxes sit under it. */
+.cd-option.is-wide .cd-row { grid-template-columns: minmax(0, 1fr); }
+.cd-option.is-wide .cd-ticks { justify-self: end; }
+.cd-option.is-wide .cd-control > .cd-slots-wrap { flex: 1 1 100%; }
+
+/* The footer and the header: Design or Content, a switch under the shelf's title. */
+.cd-modes { display: inline-flex; align-self: flex-start; margin: 0 16px 8px; padding: 2px; gap: 2px; border-radius: var(--r-pill);
+  background: var(--bg-tint); }
+.cd-pop.is-sheet .cd-modes { margin: 0 14px 8px; }
+.cd-mode { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 13px; font-weight: 600; min-height: 30px;
+  padding: 0 14px; border-radius: var(--r-pill); cursor: pointer; }
+.cd-mode[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+.cd-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cd-pop-body .cd-stages { margin: 2px 0 4px; }
+.cd-stage-hint { margin: 0 0 8px; }
+.cd-back { flex: none; }
+
+/* Content mode: the bar fades out of the sample and its grid takes its place. */
+.cd-host footer.composer, .cd-host .chat-panel-head { transition: opacity .2s ease-out; }
+.cd-device[data-layout="composer"] .cd-host footer.composer,
+.cd-device[data-layout="header"] .cd-host .chat-panel-head { opacity: 0; pointer-events: none; }
+.cd-board { position: absolute; left: 0; right: 0; z-index: 15; max-height: calc(100% - var(--cd-board-clear, 0px)); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; box-sizing: border-box; cursor: default;
+  background: color-mix(in srgb, var(--bg-elev) 92%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  animation: cd-board-in .22s ease-out; }
+.cd-board[hidden] { display: none; }
+.cd-board[data-component="composer"] { bottom: 0; border-top: var(--border-width) solid var(--border); transform-origin: bottom center; }
+.cd-board[data-component="header"] { top: 0; border-bottom: var(--border-width) solid var(--border); transform-origin: top center; }
+@keyframes cd-board-in { from { opacity: 0; transform: scaleY(.6); } to { opacity: 1; transform: none; } }
+.cd-board * { cursor: pointer; }
+.cd-zone { display: grid; gap: 4px; min-width: 0; }
+.cd-zone-label { font-size: 10px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-3); cursor: default; }
+.cd-mid { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr) minmax(48px, auto); gap: 6px; align-items: stretch; }
+/* The side columns stand as tall as the composer's three rows: their cells share that height. */
+.cd-side { display: flex; flex-direction: column; gap: 4px; }
+.cd-side > .cd-cell { flex: 1 1 0; }
+.cd-bar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.cd-cell { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 3px; min-height: 34px; min-width: 0; padding: 3px;
+  border: 1px dashed var(--border-strong); border-radius: var(--r-sm); background: color-mix(in srgb, var(--bg-1) 70%, transparent); }
+.cd-cell:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+.cd-cell.is-focus { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.cd-chip { flex: none; max-width: 100%; min-height: 26px; padding: 0 7px; border: var(--border-width) solid var(--border);
+  border-radius: var(--r-pill); background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 11px; font-weight: 600;
+  line-height: 1.1; overflow-wrap: break-word; -webkit-tap-highlight-color: transparent; }
+.cd-chip:hover { background: var(--bg-tint); }
+.cd-chip.is-focus { border-color: var(--accent); background: var(--accent-soft); }
+.cd-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Press, hold and drag: the chip lifts and follows the pointer; the cell under it lights up. */
+.cd-board .cd-chip[data-control] { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.cd-chip.is-dragging { opacity: .35; }
+.cd-board.is-dragging, .cd-board.is-dragging * { cursor: grabbing; }
+.cd-cell.is-drop { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.cd-chip-ghost { position: fixed; z-index: 2147483000; margin: 0; pointer-events: none; cursor: grabbing;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--fg-1) 22%, transparent); transform: scale(1.06); border-color: var(--accent); }
+.cd-add { min-width: 26px; padding: 0 6px; border-style: dashed; color: var(--fg-3); background: transparent; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) {
+  .cd-board { animation: none; }
+  .cd-host footer.composer, .cd-host .chat-panel-head { transition: none; }
+}
+
+/* Content mode in the shelf: the stage, where edits go, and the picked cell. */
+.cd-scope { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 8px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
+.cd-scope input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.cd-cellbox { display: grid; gap: 6px; padding-top: 8px; border-top: var(--border-width) solid var(--border-soft); }
+.cd-cell-title { margin: 0; font-size: 13px; font-weight: 650; color: var(--fg-1); }
+.cd-cellbox > .ac-hint { margin: 0; }
+.cd-placed { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.cd-placed-row { display: flex; align-items: center; gap: 4px; }
+.cd-placed-name { flex: 1; min-width: 0; font-size: 13px; color: var(--fg-1); }
+.cd-pop .cd-shift { min-width: 30px; padding: 0; }
+.cd-pop .ac-btn:disabled { opacity: .45; cursor: default; }
+.cd-placed-empty { margin: 0; }
+.cd-addlist { display: flex; flex-wrap: wrap; gap: 6px; }
+.cd-add-control { min-height: 28px; font-size: 12px; padding: 0 10px; }
+.cd-add-control.is-placed { border-style: dashed; }
+.cd-zone-settings { display: grid; gap: 6px; }
+.cd-zone-setting { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.cd-zone-setting span { flex: none; min-width: 96px; }
+.cd-control-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0;
+  border-bottom: var(--border-width) solid var(--border-soft); }
+.cd-control-actions .ac-hint { margin: 0; }

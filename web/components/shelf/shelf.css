@@ -24,7 +24,9 @@
 /* A sheet rising from the bottom travels further than a side panel, so it eases out longer. */
 .shelf[data-shelf-side="bottom"] {
   inset: auto 0 0 0;
-  --shelf-y: 100%;
+  /* A caller resting it above something pinned to the bottom (a save bar) sets --shelf-lift to
+     that height, so the closed shelf still slides fully out of sight. */
+  --shelf-y: calc(100% + var(--shelf-lift, 0px));
   transition-duration: 0.28s;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }

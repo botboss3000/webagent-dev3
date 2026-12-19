@@ -32,6 +32,10 @@ WebAgent default only reset it. The row always returns to "Choose a template…"
 agent's look can drift from the template once edited in the Chat configurator. The shared
 helpers are in `web/pages/new-agent/templates.js`.
 
+Identity → Chat designer offers the same templates above its sample chat, as a draft: picking one
+replaces the draft and redraws the sample, each part's pop-up can then change any of its values,
+and Save writes the result (docs/web-chat-config.md, "The Chat designer page").
+
 ## Template files
 
 Templates are static web files in `web/pages/new-agent/templates/`:
