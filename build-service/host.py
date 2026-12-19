@@ -8466,6 +8466,7 @@ class Broker:
         if not host_only and broker_paths and all(self.in_host_scope(p) for p in current_changed):
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
+                     +self._install_mismatch(current_changed,candidate)
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again to publish as host_service_deploy."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again to publish it as host_service_deploy."))
         if leaked:
@@ -8501,6 +8502,19 @@ class Broker:
     def in_host_scope(self,path):
         name=path.removeprefix("v3/tests/")
         return path in self.host_source_scope()[1] or (name!=path and "/" not in name and name.startswith("test_") and name.endswith(".py"))
+
+    def _install_mismatch(self,changed,blob):
+        """Which changed broker file the running broker does not carry, so a re-merge after broker_install is named (#230)."""
+        try:files=release.entries(blob,context_digest)
+        except (ValueError,tarfile.TarError):return ""
+        for path in sorted(changed):
+            name=path.removeprefix("v3/build-service/")
+            if name==path or "/" in name or not name.endswith(".py") or path not in files:continue
+            try:installed=(Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)).read_bytes()
+            except OSError:return "The running broker has no "+name+". "
+            if installed!=files[path][1]:
+                return ("The running broker's "+name+" differs from this task's (an edit or re-merge after broker_install changes the tree; install the current tree_hash again). ")
+        return ""
 
     def host_source_only(self,changed,blob,trusted):
         # This operator path can publish only already-installed host code and its
@@ -10680,6 +10694,13 @@ class Broker:
                                 lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
                                 install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
                                                                               CONFIG["checkout_root"], CONFIG["install_root"], self.state)
+                                # Name another open task's uncommitted install now, not only when broker_install is refused.
+                                holder = lifecycle.foreign_install(self.state / "coordination/trees" / key, lifecycle.read_lineage(CONFIG["install_root"]),
+                                                                   lifecycle.task_states(self.state), lifecycle.task_sessions(self.state),
+                                                                   running=Path(CONFIG["service_dir"]).name)
+                                if holder:
+                                    install_conflict["installed_by"] = holder
+                                    install_conflict["refusal"] = lifecycle.foreign_refusal(holder)
                             except Exception as error:
                                 install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,

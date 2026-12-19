@@ -372,6 +372,15 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(set(self.broker.jobs), jobs)
         self.assertEqual("open", self.call("v3_build_work", {"action":"status", "task_id":"broker-task"})["own"][0]["status"])
 
+    def test_uninstalled_broker_code_names_the_file_the_running_broker_lacks(self):
+        # 12-19 #230: a re-merge after broker_install changed the tree, and the refusal never said why.
+        self.broker_fixture({"build-service/scheduler.py":"edited after install"})
+        with tempfile.TemporaryDirectory() as installed:
+            Path(installed, "scheduler.py").write_text("installed earlier")
+            with patch.dict(host.CONFIG, {"service_dir": installed}):
+                plan = self.call("v3_build_work", {"action":"preflight", "task_id":"broker-task"})["release_plan"]
+        self.assertIn("running broker's scheduler.py differs", plan["refusal"])
+
     def test_mixed_broker_change_builds_and_records_pending_install(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit", "README.md":"app edit"})
         plan = self.call("v3_build_work", {"action":"preflight", "task_id":"broker-task"})["release_plan"]
