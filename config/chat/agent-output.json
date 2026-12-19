@@ -15,7 +15,7 @@
     "enabled": true,
     "text": "Milestone: {event}. If the user would act on this, write a short message and publish it with {tool}.",
     "rules": {
-      "build_work release ended": {
+      "build_work job ended": {
         "tool": "build_work",
         "field": "status",
         "values": ["completed", "failed", "cancelled"]
@@ -24,11 +24,6 @@
         "tool": "build_work",
         "field": "output.kind",
         "values": ["ownership_conflict"]
-      },
-      "build_work check failed": {
-        "tool": "build_work",
-        "field": "status",
-        "values": ["failed"]
       },
       "host_admin request finished": {
         "tool": "host_admin",

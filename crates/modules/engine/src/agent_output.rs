@@ -128,13 +128,13 @@ impl AgentOutput {
     }
 }
 
-/// Names the job and task a milestone result reports on, so the hint says which one ended.
+/// Names the job and broker task a milestone result reports on, so the hint says which one
+/// ended. A notice record's top-level `task_id` is its background call, never the task.
 fn subject(result: &serde_json::Value) -> String {
     let field = |keys: &[&str]| {
         keys.iter().find_map(|key| {
-            [result, &result["output"]]
-                .into_iter()
-                .find_map(|scope| scope[*key].as_str())
+            let top = (*key != "task_id").then(|| result[*key].as_str()).flatten();
+            top.or_else(|| result["output"][*key].as_str())
                 .map(|value| value.chars().filter(|c| !c.is_control()).take(80).collect::<String>())
                 .filter(|value| !value.is_empty())
         })
@@ -190,7 +190,7 @@ mod tests {
         assert!(config
             .publish_hints
             .rules
-            .contains_key("build_work release ended"));
+            .contains_key("build_work job ended"));
         assert_eq!(
             config.hint("x"),
             config
@@ -223,13 +223,25 @@ mod tests {
                 values: vec!["failed".into()],
             },
         );
-        let notice = serde_json::json!({"status":"failed","job_id":"j-123","task_id":"my-task"});
+        let notice = serde_json::json!({"status":"failed","job_id":"j-123","task":"my-task"});
         let hint = config.matching_hint("build_work", &notice).unwrap();
         assert!(hint.contains("job j-123") && hint.contains("task my-task"), "{hint}");
         let nested = serde_json::json!({"status":"failed","output":{"job_id":"j-9","broker_task_id":"t-9"}});
         let hint = config.matching_hint("build_work", &nested).unwrap();
         assert!(hint.contains("job j-9") && hint.contains("task t-9"), "{hint}");
         assert!(!hint.contains('\n'));
+    }
+
+    #[test]
+    fn a_build_end_notice_names_the_broker_task_not_the_background_call() {
+        let config = parse(&shipped()).unwrap();
+        for status in ["completed", "failed", "cancelled"] {
+            let notice = serde_json::json!({"source":"build","title":"Broker check python_test",
+                "status":status,"job_id":"j-1","task":"my-task","task_id":"bg_abc"});
+            let hint = config.matching_hint("build_work", &notice).unwrap();
+            assert!(hint.contains("task my-task") && !hint.contains("bg_abc"), "{hint}");
+            assert!(!hint.contains("release"), "{hint}");
+        }
     }
 
     #[test]
