@@ -49,6 +49,14 @@ class SchedulerBrokerTests(unittest.TestCase):
             self.call("build_work",{**reserve,"request_id":"fence-stale","expected_revision":value["revision"]+7,"expected_epoch":value["epoch"]})
         result=self.call("build_work",{**reserve,"request_id":"fence-retry","expected_revision":value["revision"],"expected_epoch":value["epoch"]})
         self.assertTrue(result["acquired"])
+    def test_heartbeat_without_fence_uses_current_values(self):
+        """Any call renews liveness, so a heartbeat needs no revision/epoch; a stale pair is still refused."""
+        item=self.begin("heartbeat-unfenced");before=self.broker.scheduler.store.get(item["key"])
+        result=self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-unfenced-1"})
+        self.assertGreaterEqual(result["revision"],before["revision"])
+        with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch"):
+            self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-stale-1",
+                "expected_revision":before["revision"]+7,"expected_epoch":before["epoch"]})
     def test_registry_trim_forgets_only_finished_pruned_tasks(self):
         """Old finished tasks leave both registries; open, tree-holding and newest-kept tasks stay."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=1

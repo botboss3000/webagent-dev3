@@ -16,6 +16,15 @@ A completed release that an in-app agent finished closes itself: the broker comm
 exactly the released paths under the task summary and releases the task's claims
 with that commit, recording the outcome as `rebuild_closeout` in the job (also shown
 by `v3_worker_job`). Reading a job's receipt or progress renews its task's heartbeat.
+Any `build_work` call naming the task renews it too, so `heartbeat` may omit
+`expected_revision`/`expected_epoch` (they default to the task's current values; a
+stale pair is still refused). In-app results stay inside the 8192-byte tool budget:
+`status job_id=…` replaces any field over 1500 bytes, and then the largest others,
+with its size in `omitted_fields` until the view fits 6500 bytes (`detail=record`
+pages the whole record); `review` lists every changed file's counts and fits its
+diff into what the rest of a 7000-byte result leaves. A refused `check` names the
+argument at fault (missing `expected_inputs_sha256`, unknown kind, bad timeout,
+unsupported arguments).
 Local operators (shown as `t480` or `t480/<harness>`; internally a fixed identity set by `scheduler.local_operator` in build-service.json: `codex-local`, or `t480` once switched) close their own releases: after verifying and
 committing exact promoted bytes, release source write claims
 with build_work release_claims and the release commit. The broker verifies the

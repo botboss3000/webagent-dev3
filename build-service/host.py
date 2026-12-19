@@ -428,6 +428,9 @@ DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases", "log", "record
 # An in-app build_work status keeps each field under this many JSON bytes: bigger ones (link
 # proofs, test results, live observation) are listed by size and paged with detail=record.
 AGENT_FIELD_BYTES = 1500
+# The whole in-app job view stays under this, below the 8192-byte tool result budget with the
+# broker_context wrapper: many mid-sized fields can add up past it (issue 320).
+AGENT_VIEW_BYTES = 6500
 AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
               "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note")
 DETAIL_PAGE = 25
@@ -579,6 +582,15 @@ def agent_job_view(view):
             omitted[key] = size
         else:
             omitted[key] = size
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, default=str))
+    # Over the total, set aside the largest other fields first; the reason and log heads go last.
+    # 250 bytes and 12 per field cover the omitted_fields note added below.
+    for key in sorted((k for k in out if k not in AGENT_KEEP), key=lambda k: (k in ("reason", "log"), -size(out[k]))):
+        if size(out) + 250 + sum(len(k) + 12 for k in omitted) <= AGENT_VIEW_BYTES:
+            break
+        omitted[key] = size(view[key])
+        del out[key]
     if omitted:
         out["omitted_fields"] = {"bytes": omitted, "read": "build_work status job_id=<id> detail=record offset=N pages "
                                  "the whole record as JSON; detail=log pages the log."}
@@ -702,6 +714,7 @@ def release_commit(job):
 # Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
 REVIEW_FILE_LINES = 80
 REVIEW_DIFF_BYTES = 6000
+REVIEW_RESULT_BYTES = 7000
 # How often a release that cannot park rechecks the build audit gate while it waits (at most park_after_minutes).
 AUDIT_HOLD_POLL_SECONDS = 10
 # Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
@@ -8518,6 +8531,11 @@ class Broker:
             # The digest finish needs and per-file counts come first, then a bounded diff, so a
             # truncated result still carries what the release call requires.
             files, patches, size, cut = [], [], 0, False
+            # The diff gets what the rest of the result leaves of REVIEW_RESULT_BYTES, so a task with many
+            # files still fits the tool budget (issue 320).
+            rest = len(json.dumps({**item, "paths": paths[:64],
+                "files": [{"path": p, "added": 0, "removed": 0} for p in paths[:64]]}, default=str))
+            budget = max(0, min(REVIEW_DIFF_BYTES, REVIEW_RESULT_BYTES - rest))
             for path in paths:
                 old = baseline.get(path, (0, b""))[1].decode("utf-8", "replace")
                 new = current.get(path, (0, b""))[1].decode("utf-8", "replace")
@@ -8537,14 +8555,16 @@ class Broker:
                 if len(lines) > REVIEW_FILE_LINES:
                     lines, cut = lines[:REVIEW_FILE_LINES] + [f"... {len(lines) - REVIEW_FILE_LINES} more diff lines in this file\n"], True
                 patch = header + "".join(lines)
-                if size + len(patch) > REVIEW_DIFF_BYTES:
-                    cut = True
-                    break
-                patches.append(patch); size += len(patch)
+                cost = len(json.dumps(patch)) - 2  # counted as the result carries it, escapes included
+                # Past the budget, later files still get their counts; only their diff is left out.
+                if cut and size >= budget or size + cost > budget:
+                    cut, size = True, budget
+                    continue
+                patches.append(patch); size += cost
             return {"expected_inputs_sha256": item.get("workspace_inputs_sha256") or item.get("inputs_sha256"), "files": files,
                 "paths": paths[:64], "paths_truncated": len(paths) > 64, **item, "diff": "".join(patches),
                 "diff_truncated": cut, "diff_note": "first %d lines per file, %d bytes in all; read a file for the rest"
-                % (REVIEW_FILE_LINES, REVIEW_DIFF_BYTES) if cut else None}
+                % (REVIEW_FILE_LINES, budget) if cut else None}
         forwarded = {k: v for k, v in args.items() if k not in
             {"job_id", "request_id", "check", "timeout_seconds", "detail"}}
         if action == "begin": forwarded["mode"] = "isolated"
@@ -9033,8 +9053,14 @@ class Broker:
         if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
-        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
-            raise ValueError("Bounded task Cargo request required")
+        # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
+        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id):raise ValueError("Bounded task ID required")
+        if task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability"}:
+            raise ValueError("Unknown check kind: check is one of check, test, fmt, clippy, crate, ui_test or python_test")
+        if not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected):
+            raise ValueError("expected_inputs_sha256 "+("missing" if expected is None else "is not a 64-character lowercase hex digest")+
+                ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review, and edit nothing until the check ends")
+        if type(timeout)is not int or not 1<=timeout<=600:raise ValueError("timeout_seconds must be a whole number from 1 to 600")
         source=args.get("source","draft")
         if source not in {"draft","published"}:
             raise ValueError("check source must be draft or published")
@@ -9318,7 +9344,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -10021,7 +10047,8 @@ class Broker:
         if name=="build_work"and args.get("action")=="docs_daily":return self.docs_daily_request(args,trusted)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
-            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:raise ValueError("Unsupported check arguments")
+            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:
+                raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"})))
             return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})},trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":

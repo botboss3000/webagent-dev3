@@ -460,6 +460,11 @@ class TakeOverRebindTests(unittest.TestCase):
         self.assertIs(self.b.work[self.item["key"]],self.item)
         with self.assertRaises(ValueError)as refused:self.review("old-chat")
         self.assertIn("was taken over by another chat",str(refused.exception))
+    def test_reopen_without_broker_id_continues_the_current_task(self):
+        self.review("old-chat");self.item["status"]="closed"
+        args,context=self.b.broker_arguments({"name":"build_work","trusted":{"user_id":"u1"},"workspace":"old-chat"},
+                                             {"action":"reopen","expected_revision":3,"expected_epoch":1})
+        self.assertEqual((args["task_id"],context["broker_id"]),("rebind-task","rebind-task"))
     def test_lookups_after_take_over_return_the_task_own_key_for_its_draft_folder(self):
         self.item["workspace"]="new-chat";self.b.work.alias(self.item)
         lookup=types.MethodType(host.Broker._task_lookup,self.b);trusted={"user_id":"u1"}

@@ -1058,7 +1058,10 @@ class Scheduler:
         reserved|=scopes;return False
     def resource_action(self,args,trusted,workspace):
         """Owners control their own jobs; the existing Builds administrator may inspect/control all."""
-        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}:raise ValueError("Unsupported resource arguments")
+        if set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}:
+            # broker_id arrives here as task_id: pause, resume and priority act on a job, not a task.
+            raise ValueError("Unsupported resource arguments: "+", ".join(sorted(set(args)-{"action","job_id","phase_id","request_id","expected_revision","priority","memory_bytes","detail","limit","offset"}))+
+                (". "+args["action"]+" takes job_id (one of your queued or running jobs), not a task" if args.get("action")in {"pause","resume","priority","increase_memory"}else""))
         admin=self.broker.administrator(trusted)
         job=self.broker.jobs.get(args.get("job_id"))
         if args["action"]=="resources":
@@ -1151,6 +1154,11 @@ class Scheduler:
         owner=self.owner(trusted,workspace)
         administrative=action=="takeover"and self.broker.administrator(trusted)
         item=self.item(args,trusted,workspace,administrative)
+        if action=="heartbeat"and"expected_revision"not in args and"expected_epoch"not in args:
+            # Every call naming the task already renews liveness, so a heartbeat needs no fence: an omitted
+            # pair means the task's current values; the owner check in the store still applies (issue 109).
+            current=self.ensure(item,trusted,workspace)
+            args={**args,"expected_revision":current["revision"],"expected_epoch":current["epoch"]}
         path=self.journal_path(owner,args.get("request_id"),item["key"])
         body=ownership.canonical([owner,args]);digest=hashlib.sha256(body.encode()).hexdigest()
         if path.is_symlink():raise PermissionError("Scheduler request symlink")

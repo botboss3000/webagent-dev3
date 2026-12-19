@@ -1617,6 +1617,36 @@ class BuildTests(unittest.TestCase):
             self.call("v3_source_read_batch", {"task_id": "search-task",
                 "requests": [{"path": "../secret"}]})
 
+    def test_check_refusals_name_the_argument_at_fault(self):
+        task = self.call("v3_build_work", {"action": "begin", "task_id": "check-args-task",
+            "summary": "Check arguments", "mode": "isolated"})
+        with self.assertRaisesRegex(ValueError, "^expected_inputs_sha256 missing: send the workspace_inputs_sha256"):
+            self.call("build_work", {"action": "check", "task_id": "check-args-task", "check": "test"})
+        with self.assertRaisesRegex(ValueError, "^expected_inputs_sha256 is not a 64-character"):
+            self.call("build_work", {"action": "check", "task_id": "check-args-task", "expected_inputs_sha256": "abc"})
+        with self.assertRaisesRegex(ValueError, "^Unknown check kind"):
+            self.call("build_work", {"action": "check", "task_id": "check-args-task", "check": "lint",
+                "expected_inputs_sha256": task["workspace_inputs_sha256"]})
+        with self.assertRaisesRegex(ValueError, "^timeout_seconds must be"):
+            self.call("build_work", {"action": "check", "task_id": "check-args-task", "timeout_seconds": 0,
+                "expected_inputs_sha256": task["workspace_inputs_sha256"]})
+        with self.assertRaisesRegex(ValueError, "^Unsupported check arguments: expected_epoch, expected_revision$"):
+            self.call("build_work", {"action": "check", "task_id": "check-args-task", "expected_revision": 1,
+                "expected_epoch": 1, "expected_inputs_sha256": task["workspace_inputs_sha256"]})
+
+    def test_review_of_many_files_fits_the_tool_budget(self):
+        task = self.call("v3_build_work", {"action": "begin", "task_id": "review-budget-task",
+            "summary": "Review budget", "mode": "isolated"})
+        folder = Path(task["workspace_path"], "web", "budget")
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in range(40):
+            (folder / ("budget-%02d-with-a-longer-file-name.md" % n)).write_text('a "quoted" line\n' * 120)
+        review = self.call("build_work", {"action": "review", "task_id": "review-budget-task"})
+        self.assertEqual(40, len(review["files"]))
+        self.assertTrue(review["diff_truncated"])
+        # The broker_context wrapper and transport add a few hundred bytes to the 8192-byte budget.
+        self.assertLess(len(json.dumps(review).encode()), 7600)
+
     def test_task_cargo_check_verifies_source_digest(self):
         task = self.call("v3_build_work", {"action": "begin", "task_id": "cargo-task",
             "summary": "Check", "mode": "isolated"})
@@ -2907,6 +2937,13 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(view["reason"].startswith("failing tests: a::b"))
         self.assertIn("summary", view)
         self.assertLess(len(json.dumps(view).encode()), 8192)
+        # Many fields each under the per-field cap still fit in total (issue 320).
+        view = host.agent_job_view({**self.call("v3_worker_job", {"job_id": job_id}),
+            **{"observation_%d" % n: {"value": "z" * 1200} for n in range(12)}})
+        self.assertLessEqual(len(json.dumps(view, ensure_ascii=False).encode()), host.AGENT_VIEW_BYTES)
+        self.assertIn("summary", view)
+        self.assertTrue(view["reason"].startswith("failing tests: a::b"))
+        self.assertIn("observation_0", view["omitted_fields"]["bytes"])
         # detail=record pages the whole record, so the omitted field is still reachable.
         text, offset = "", 0
         while offset is not None:
