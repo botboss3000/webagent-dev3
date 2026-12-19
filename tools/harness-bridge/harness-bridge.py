@@ -116,7 +116,9 @@
 # Options: HARNESS_BRIDGE_URL=<origin> overrides the server of a single pairing. Any number of clients,
 # and processes of one client, may serve the same bridge provider: each call runs on exactly one of them.
 # One install serves every bridge provider and pairing through its routes.
-# Updating: download the file again from the Models page, run `install` with it, and restart the service.
+# Updating: an installed service updates itself. Every 10 minutes it downloads the bridge its WebAgent serves,
+# installs it when it differs and compiles, and restarts once no call is in flight. By hand: download the file
+# again from the Models page, run `install` with it, and restart the service.
 # ============================================================================================
 """Harness bridge client: answer WebAgent v3 model calls for one paired bridge provider.
 
@@ -2384,6 +2386,7 @@ def heartbeat(call, done, pairing=None):
 
 def answer(call):
     """Run the call's harness; on any failure tell WebAgent at once, so the run retries instead of waiting."""
+    track(1)
     CURRENT.call = call["id"]
     CURRENT.route = call.get("_route")
     CURRENT.pairing = pairing_of(call)
@@ -2441,6 +2444,7 @@ def answer(call):
         except Transient as failure:
             print(f"{call['id']}: could not report the failure ({failure})", file=sys.stderr)
     finally:
+        track(-1)
         done.set()
         RUNNING.pop(call["id"], None)
         STOPPED.discard(call["id"])
@@ -3346,6 +3350,7 @@ def cmd_auto(session):
     threading.Thread(target=reap_servers, daemon=True).start()
     threading.Thread(target=cleanup_scheduler, daemon=True).start()
     threading.Thread(target=limits_scheduler, daemon=True).start()
+    threading.Thread(target=update_scheduler, daemon=True).start()
     forks = fork_support()
     if not PAIRINGS:
         sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
@@ -4146,6 +4151,67 @@ def cmd_install(service=True):
     command = f"{sys.executable} -B {target} auto"
     print("service: " + (install_service(target) if service else f"skipped; run `{command}` to serve calls"))
     print(f"next: `{sys.executable} {target} status`, `pair`, `add-route`")
+
+
+# How often an installed service looks for a newer bridge, and rechecks while a call holds back its restart.
+UPDATE_EVERY_SECS = 600
+UPDATE_RETRY_SECS = 30
+# Calls this process is answering; a self-update restarts only at zero.
+IN_FLIGHT = [0]
+IN_FLIGHT_LOCK = threading.Lock()
+
+
+def track(change):
+    with IN_FLIGHT_LOCK:
+        IN_FLIGHT[0] += change
+
+
+# Install a newer served bridge over the installed copy and restart the service once no call is in flight.
+def self_update(served, target, running_sha, restart):
+    """Returns "current", "invalid" (not installed), "waiting" (installed, a call holds the restart) or "restarted"."""
+    if hashlib.sha256(served).hexdigest() == running_sha:
+        return "current"
+    try:
+        compile(served, str(target), "exec")
+    except (SyntaxError, ValueError):
+        return "invalid"
+    if not target.exists() or target.read_bytes() != served:
+        temp = target.with_name(target.name + ".tmp")
+        temp.write_bytes(served)
+        os.chmod(temp, 0o700)
+        os.replace(temp, target)
+        print(f"installed the bridge WebAgent serves ({hashlib.sha256(served).hexdigest()[:12]})")
+    with IN_FLIGHT_LOCK:
+        if IN_FLIGHT[0] > 0:
+            return "waiting"
+        print("restarting on the updated bridge")
+        restart()
+    return "restarted"
+
+
+def served_bridge(pairing):
+    url = pairing["url"].rstrip("/") + "/api/v3/harness-bridge/harness-bridge.py"
+    request = urllib.request.Request(url, headers={"User-Agent": "harness-bridge/" + VERSION})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read(4 * 1024 * 1024)
+
+
+def update_scheduler():
+    """Keep an installed service on the bridge its WebAgent serves; the service manager restarts the exit."""
+    script = Path(__file__).resolve()
+    unit = service_files()
+    if script != installed_script().resolve() or not (unit and unit.exists()) or not PAIRINGS:
+        return
+    running = hashlib.sha256(script.read_bytes()).hexdigest()
+    wait = UPDATE_EVERY_SECS
+    while True:
+        time.sleep(wait)
+        try:
+            outcome = self_update(served_bridge(default_pairing()), script, running, lambda: os._exit(0))
+        except (OSError, ValueError) as error:
+            print(f"bridge update check failed ({str(error)[:120]})", file=sys.stderr)
+            outcome = "failed"
+        wait = UPDATE_RETRY_SECS if outcome == "waiting" else UPDATE_EVERY_SECS
 
 
 def cmd_status():
