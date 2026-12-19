@@ -203,6 +203,24 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
         self.assertIn("stale",self.stored(draft)["rebased"]["check_evidence"])
         self.assertEqual(self.rebase(draft)["status"],"current")
+    def test_rebase_keeps_a_current_draft_when_a_live_file_differs_in_the_checkout(self):
+        """A live config file edited in place makes checkout and release snapshot differ; the
+        draft is still current, so take_over and reopen must not move its inputs digest."""
+        from unittest import mock
+        live_files=json.dumps({"version":1,"files":["config/live.json"]})
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/r.md":"a\nb\nc\nd\ne\n",
+                                                 "v3/live-files.json":live_files,"v3/config/live.json":"{}\n"})
+        checkout=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/r.md":"a\nb\nc\nd\ne\n",
+                                         "v3/live-files.json":live_files,"v3/config/live.json":"{\"edited\": true}\n"})
+        draft=self.begin("rebase-live-file");released=self.begin("rebase-live-file-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.land(released,"docs/other.md")
+        with mock.patch.object(self.broker,"_checkout_live",return_value=checkout):
+            self.assertEqual(self.rebase(draft)["status"],"rebased")
+            before=self.digest(draft)
+            self.assertEqual(self.rebase(draft)["status"],"current")
+            self.assertEqual(self.rebase(draft)["status"],"current")
+        self.assertEqual(before,self.digest(draft))
     def test_rebase_misfit_names_the_file_and_keeps_the_draft(self):
         draft=self.begin("rebase-misfit");released=self.begin("rebase-misfit-released")
         self.write(draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")

@@ -7238,7 +7238,11 @@ class Broker:
             live = self._current_release_blob()
             base = (tree / "baseline.tar").read_bytes()
             plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
-            if plain(base) == plain(live):
+            checkout = self._checkout_live()
+            # The base holds the checkout's bytes for live files (rebased_base), so compare it with
+            # what a rebase would write; comparing with the release snapshot alone rebased every
+            # take_over and reopen when a live config file differed, moving the inputs digest.
+            if plain(base) in (plain(live), plain(release.rebased_base(live, checkout, context_digest))):
                 return {"status": "current"}
             draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
             # A delete of a file live source changed since base cannot be line-merged; reopen keeps the
@@ -7246,7 +7250,6 @@ class Broker:
             olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
             dropped = sorted(name.removeprefix("v3/") for name in olds
                              if name not in drafts and name in lives and lives[name] != olds[name])
-            checkout = self._checkout_live()
             merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
                                           keep_deletes=True)
         except release.SourceConflict as conflict:
@@ -7289,7 +7292,8 @@ class Broker:
             origin = carried.get("from_inputs_sha256") if same else old
             if same and carried.get("kinds") is not None:
                 kinds = [k for k in (kinds or carried["kinds"]) if k in carried["kinds"]]
-            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "release_task": item["task_id"],
+            other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "previous_inputs_sha256": old,
+                                       "release_task": item["task_id"],
                                        **({"kinds": kinds} if kinds is not None else {})}
             if not crates and "ui" in affected:
                 self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed UI files. Your earlier "
@@ -9086,6 +9090,13 @@ class Broker:
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=None;self.runner.job_context.event=None
         with self.lock:
             after=context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]if root is not None else before
+            carried=(item or{}).get("checks_carried")or{}
+            if(after!=before and status=="completed"and carried.get("inputs_sha256")==after
+               and before in(carried.get("from_inputs_sha256"),carried.get("previous_inputs_sha256"))
+               and(carried.get("kinds")is None or task in carried["kinds"])):
+                # A clean re-merge of a release this check's inputs cannot reach moved the draft
+                # mid-check: the result still counts, on the merged inputs.
+                job["carried_across"]=carried.get("release_task");before=after
             if after!=before:status="stale"
             job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else("Task changed during check"if after!=before else scrub(log)[-600:])))
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
