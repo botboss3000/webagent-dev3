@@ -375,6 +375,19 @@ class LiveFileTests(unittest.TestCase):
         base,task,live,checkout=self.held('{"x":1}','{"x":2}','{"x":1}',release_text="{}")
         merged,_=self.release.candidate(base,task,live,self.validate,checkout=checkout)
         self.assertEqual(self.release.entries(merged,self.validate)["v3/docs/r.md"][1],b'{"x":2}')
+    def test_untouched_live_files_come_from_the_checkout_not_the_release_snapshot(self):
+        # Live-config commits after the last release deleted one live doc and changed another; a draft rebase must keep them.
+        release,manifest=self.release,self.manifest("docs/*.md")
+        live=self.blob({release.LIVE_MANIFEST:manifest,"v3/docs/old.md":"gone","v3/docs/p.md":"true","v3/README.md":"a","v3/src/a.rs":"1"})
+        checkout=self.blob({release.LIVE_MANIFEST:manifest,"v3/docs/p.md":"false","v3/README.md":"a","v3/src/a.rs":"1"})
+        base=release.rebased_base(live,checkout,self.validate)
+        task=self.blob({release.LIVE_MANIFEST:manifest,"v3/docs/p.md":"false","v3/README.md":"a","v3/src/a.rs":"2"})
+        merged,_=release.candidate(base,task,live,self.validate,allow_empty=True,checkout=checkout)
+        files=release.entries(merged,self.validate)
+        self.assertNotIn("v3/docs/old.md",files)
+        self.assertEqual(files["v3/docs/p.md"][1],b"false")
+        self.assertEqual(files["v3/src/a.rs"][1],b"2")
+        self.assertEqual(release.changed_paths(base,merged,self.validate),["src/a.rs"])
     def test_live_edits_are_not_checkout_drift(self):
         release=self.release
         live=self.blob({release.LIVE_MANIFEST:self.manifest("ui/chat.json"),"v3/ui/chat.json":"{}","v3/README.md":"a"})

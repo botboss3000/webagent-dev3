@@ -10797,7 +10797,14 @@ class Broker:
                     task_blob = release.snapshot(folder, TASK_CONTEXT, context_digest)
                     current, _ = context_digest(task_blob)
                     if current != expected:
-                        raise ValueError("stale work inputs")
+                        try:
+                            paths = release.changed_paths((folder / "baseline.tar").read_bytes(), task_blob, context_digest)
+                        except Exception:  # noqa: BLE001 - the refusal still stands without its path list
+                            paths = ["(unavailable)"]
+                        raise ValueError("stale work inputs: the draft now hashes to " + current[:12] + " (you sent "
+                                         + expected[:12] + ") and changes " + (", ".join(paths[:20]) or "no files")
+                                         + " against its base. Restore any path that is not yours, then review and"
+                                         + " finish with the new digest.")
                     check_evidence = None
                     if args.get("if_checked"):
                         check_job = self.jobs.get(item.get("last_check_job_id") or "")

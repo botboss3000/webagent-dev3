@@ -607,6 +607,13 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
+# List the source paths (without the v3/ prefix) a draft changes against its base.
+def changed_paths(base_blob, task_blob, validate):
+    base, task = (_parsed_once(value, validate)[0] for value in (base_blob, task_blob))
+    return sorted(name.removeprefix("v3/") for name in set(base) | set(task)
+                  if not retired(name) and source_differs(base.get(name), task.get(name)))
+
+
 # Build a rebased draft's new base: live source, with live files at their checkout bytes.
 def rebased_base(live_blob, checkout_blob, validate):
     """Release admission merges live files against the checkout, so a base holding the release
@@ -649,6 +656,11 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
     if skip_live:
         changed = [name for name in changed if name not in held]
     merged = {name: value for name, value in live.items() if not retired(name)}
+    if current is not None:
+        # The release snapshot keeps stale bytes of live files the app saves and commits in place
+        # (a live-config commit may have deleted or changed them since): take them from the checkout.
+        merged = {name: value for name, value in merged.items() if not is_live(name, patterns)}
+        merged.update({name: value for name, value in current.items() if not retired(name) and is_live(name, patterns)})
     conflicts = []
     for name in changed:
         if name == "v3/docs/index.md" and live.get(name) not in (base.get(name), task.get(name)):
