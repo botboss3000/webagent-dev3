@@ -87,4 +87,4 @@
 .bubble-md .hljs-comment, .bubble-md .hljs-quote, .bubble-md .hljs-meta { color: var(--fg-2); font-style: italic; }
 .bubble-md .hljs-title, .bubble-md .hljs-section, .bubble-md .hljs-name, .bubble-md .hljs-function .hljs-title { color: var(--fg-1); font-weight: 600; }
 .bubble-md .hljs-deletion { color: var(--danger); }
-.bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: 2px; }
+.bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: -2px; }
