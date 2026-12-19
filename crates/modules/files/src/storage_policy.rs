@@ -72,6 +72,19 @@ impl StoragePolicy {
                 }
             }
         }
+        // The administrator's own limit is never below another tier's (no limit is highest).
+        if let Some(admin) = policy.tiers.get("administrator").map(|t| t.user_storage_mb) {
+            for (name, tier) in &policy.tiers {
+                let lower = match (admin, tier.user_storage_mb) {
+                    (None, _) => false,
+                    (Some(_), None) => true,
+                    (Some(a), Some(other)) => a < other,
+                };
+                if lower {
+                    bail!("storage.tiers.administrator.user_storage_mb must be at least the {name} tier's limit");
+                }
+            }
+        }
         Ok(policy)
     }
     /// Read the live policy file on every use.
@@ -215,6 +228,35 @@ mod tests {
             r#"{"warning_percent":80,"compress_idle_days":30,"tiers":{"free":{"other":1}}}"#,
         ] {
             assert!(StoragePolicy::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn administrator_limit_is_never_below_another_tier() {
+        let doc = |admin: &str, free: &str| {
+            format!(
+                r#"{{"warning_percent":80,"compress_idle_days":30,"tiers":{{"administrator":{{"user_storage_mb":{admin}}},"free":{{"user_storage_mb":{free}}}}}}}"#
+            )
+        };
+        for (admin, free) in [("500", "1024"), ("1024", "null")] {
+            assert!(
+                StoragePolicy::parse(doc(admin, free).as_bytes())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("administrator"),
+                "{admin} {free}"
+            );
+        }
+        for (admin, free) in [
+            ("2048", "1024"),
+            ("1024", "1024"),
+            ("null", "1024"),
+            ("null", "null"),
+        ] {
+            assert!(
+                StoragePolicy::parse(doc(admin, free).as_bytes()).is_ok(),
+                "{admin} {free}"
+            );
         }
     }
 }

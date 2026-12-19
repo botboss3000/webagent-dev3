@@ -26,6 +26,8 @@ pub(crate) const STORAGE_FULL: &str = "Storage is full. Free space on the Sessio
 /// Usage is checked this often, or every minute once past the critical share.
 const CHECK_SECONDS: u64 = 600;
 const CRITICAL_CHECK_SECONDS: u64 = 60;
+/// How soon a change to the storage policy file is noticed.
+const POLICY_POLL_SECONDS: u64 = 5;
 const MIB: u64 = 1024 * 1024;
 /// Whether each account's stored level is above zero, as this process last read or wrote it.
 /// Only [`evaluate`] writes the level, and it runs only in this (the API) process, so the
@@ -523,10 +525,29 @@ async fn still_below(app: &App, user: &str, quiet: &Quiet) -> Option<bool> {
     Some(percent(used, limit) < u64::from(policy.warning_percent))
 }
 
+/// Whether the live storage policy changed since the last read; an unreadable one is no change.
+fn policy_moved(
+    last: &mut Option<webagent_files::storage_policy::StoragePolicy>,
+    current: Option<webagent_files::storage_policy::StoragePolicy>,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    let moved = last.as_ref().is_some_and(|last| *last != current);
+    *last = Some(current);
+    moved
+}
+
 pub(crate) async fn service(app: App) {
     let mut checked: HashMap<String, u64> = HashMap::new();
     let mut quiet: HashMap<String, Quiet> = HashMap::new();
+    let mut policy = None;
     loop {
+        // A changed limit re-checks every account now, so a raised limit clears `full` at once.
+        if policy_moved(&mut policy, live_policy().ok()) {
+            checked.clear();
+            quiet.clear();
+        }
         // The cached account list: one counting statement unless an account was added.
         if let Ok(users) = app.store.account_ids().await {
             for user in users {
@@ -592,13 +613,30 @@ pub(crate) async fn service(app: App) {
                 }
             }
         }
-        tokio::select! {_=app.stop.cancelled()=>return,_=tokio::time::sleep(std::time::Duration::from_secs(CRITICAL_CHECK_SECONDS))=>{}}
+        tokio::select! {_=app.stop.cancelled()=>return,_=tokio::time::sleep(std::time::Duration::from_secs(POLICY_POLL_SECONDS))=>{}}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_storage_policy_is_noticed_once() {
+        let policy = |mb: u64| {
+            webagent_files::storage_policy::StoragePolicy::parse(
+                format!(r#"{{"warning_percent":80,"compress_idle_days":30,"tiers":{{"administrator":{{"user_storage_mb":{mb}}}}}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        let mut last = None;
+        assert!(!policy_moved(&mut last, Some(policy(500))));
+        assert!(!policy_moved(&mut last, Some(policy(500))));
+        assert!(policy_moved(&mut last, Some(policy(20480))));
+        assert!(!policy_moved(&mut last, None));
+        assert!(!policy_moved(&mut last, Some(policy(20480))));
+    }
 
     #[test]
     fn actions_are_validated() {

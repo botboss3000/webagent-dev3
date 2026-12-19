@@ -695,19 +695,25 @@ impl<
                                         continue;
                                     }
                                 };
-                                // A full account starts no new run; runs already going finish.
+                                // A full account starts no new run: it stays queued with a note
+                                // and starts once space frees; runs already going finish.
                                 if run["calls"].as_array().is_none_or(Vec::is_empty)
                                     && run["call_index"].as_u64().unwrap_or(0) == 0
-                                    && crate::send_future(user_app.store.storage_full())
-                                        .await
-                                        .unwrap_or(false)
                                 {
-                                    run["status"] = json!("failed");
-                                    run["error"] = json!(STORAGE_FULL);
-                                    if crate::send_future(user_app.save(&mut run)).await.is_err() {
-                                        tracing::warn!(run_id=%id, "Storage-full refusal deferred");
+                                    let full = crate::send_future(user_app.store.storage_full())
+                                        .await
+                                        .unwrap_or(false);
+                                    if hold_for_storage(&mut run, full)
+                                        && crate::send_future(user_app.save(&mut run))
+                                            .await
+                                            .is_err()
+                                    {
+                                        tracing::warn!(run_id=%id, "Storage-full note deferred");
                                     }
-                                    continue;
+                                    if full {
+                                        complete = false;
+                                        continue;
+                                    }
                                 }
                                 let requester = run["requester_user_id"]
                                     .as_str()
@@ -1155,8 +1161,24 @@ static APPROVAL_EXPIRIES: std::sync::LazyLock<crate::due::Written> =
 
 /// Failed executions of one turn before the run pauses instead of being recovered again.
 const MAX_INTERRUPTS: u64 = 3;
-/// Shown on a new run the account's full storage kept from starting.
-const STORAGE_FULL: &str = "Storage is full, so this run did not start. Free space from the storage meter on the Sessions page, then send again.";
+/// Shown on a new run the account's full storage keeps waiting.
+const STORAGE_FULL: &str = "Storage is full, so this run is waiting to start. It starts by itself once space is freed from the storage meter on the Sessions page.";
+
+/// Note or clear the storage-full wait on a queued run; true when the run changed.
+fn hold_for_storage(run: &mut Value, full: bool) -> bool {
+    let noted = run["error"] == STORAGE_FULL;
+    if full && !noted {
+        run["error"] = json!(STORAGE_FULL);
+        true
+    } else if !full && noted {
+        if let Some(fields) = run.as_object_mut() {
+            fields.remove("error");
+        }
+        true
+    } else {
+        false
+    }
+}
 
 /// Record a failed execution on an active run so the chat shows it. A run that fails the same
 /// turn `MAX_INTERRUPTS` times pauses with the error; a new turn starts the count again.
@@ -1179,6 +1201,28 @@ fn note_interrupt(run: &mut Value, error: &str) -> bool {
         ));
     }
     true
+}
+
+#[cfg(test)]
+mod storage_wait_tests {
+    use super::{hold_for_storage, STORAGE_FULL};
+    use serde_json::json;
+
+    #[test]
+    fn a_run_waits_while_storage_is_full_and_starts_once_space_frees() {
+        let mut run = json!({"status":"queued"});
+        assert!(!hold_for_storage(&mut run, false));
+        assert!(hold_for_storage(&mut run, true));
+        assert_eq!(run["status"], "queued");
+        assert_eq!(run["error"], STORAGE_FULL);
+        assert!(!hold_for_storage(&mut run, true));
+        assert!(hold_for_storage(&mut run, false));
+        assert_eq!(run["status"], "queued");
+        assert!(run.get("error").is_none());
+        let mut other = json!({"status":"queued","error":"Retrying"});
+        assert!(!hold_for_storage(&mut other, false));
+        assert_eq!(other["error"], "Retrying");
+    }
 }
 
 #[cfg(test)]
