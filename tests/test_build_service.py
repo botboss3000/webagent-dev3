@@ -295,6 +295,20 @@ class QueueOrderTests(unittest.TestCase):
         self.assertTrue(eligible({"job_id":"other"},active,reserved))
         self.assertTrue(eligible({"job_id":"new"},active,set()))
 
+    def test_installed_broker_release_reserves_no_scope_so_app_work_never_holds_it(self):
+        # A host_service_deploy publishes broker bytes broker_install already installed: no compile, no build slot.
+        store=types.SimpleNamespace(get=lambda _id:{"scopes":["module:broker","module:general","path:build-service/host.py"]})
+        stub=types.SimpleNamespace(store=store)
+        scopes=lambda job:fixtures.host.scheduler_module.Scheduler.job_scopes(stub,job)
+        broker={"job_id":"broker","operation":"host_service_deploy","ownership_id":"t"}
+        app={"job_id":"app","operation":"build_deploy","ownership_id":"t"}
+        self.assertEqual(scopes(broker),set())
+        self.assertIn("execution:rust-build",scopes(app))
+        # An earlier queued app release that reserved module:broker no longer holds the broker release back.
+        stub.job_scopes=scopes;stub.execution_eligible=lambda job,active:not any(scopes(job)&scopes(a)for a in active)
+        reserved={"module:broker","execution:rust-build"}
+        self.assertTrue(fixtures.host.scheduler_module.Scheduler.queue_eligible(stub,broker,[app],reserved))
+
 class LiveFileTests(unittest.TestCase):
     def setUp(self):
         self.release=fixtures.host.release;self.validate=fixtures.host.context_digest

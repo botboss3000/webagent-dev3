@@ -2047,6 +2047,10 @@ in path awareness (`scope_overlap`), but `blockers` uses `blocking_overlap`, so 
 an edit or apply wait and cannot form a wait cycle (`wait_cycles` reads the same blockers).
 What stays exclusive: the build slot, the `execution:rust-build` token, the Rust check
 pool (`scheduler.max_rust_checks`), `module:workspace` and any unrecognised claim token.
+A broker-only `host_service_deploy` takes none of them (`job_scopes` returns no scopes): it publishes
+bytes `broker_install` already installed and health-tested and compiles nothing, so it starts beside
+running app builds and checks; only the deploy lock orders its publication, and its byte check,
+health check and commit stay.
 `module:workspace` is held only by the root build and deploy files in `WORKSPACE_FILES`
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
 `compose.yaml`, `deploy.sh`) and binary files (`BINARY_SUFFIXES`) outside the folders with

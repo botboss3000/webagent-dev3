@@ -974,6 +974,9 @@ class Scheduler:
         # source modules or tokens. Rust checks share a counted pool (scheduler.max_rust_checks), enforced in
         # execution_eligible; Python and UI checks compile no Rust and take no slot from it.
         if job.get("operation")=="check":return set()
+        # A broker-only release publishes host bytes broker_install already installed and tested: it compiles
+        # nothing, so it takes no build slot, token or module scope; the deploy lock still orders its publication.
+        if job.get("operation")=="host_service_deploy":return set()
         if job.get("ownership_id"):
             value=self.store.get(job["ownership_id"])
             return {s for s in value["scopes"]if s.startswith("module:")}|({"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
