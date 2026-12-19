@@ -430,6 +430,35 @@ pub fn narrowed(
     content
 }
 
+/// `file_edit` with `locate` and no edit fields: the focused `file_read` arguments to run
+/// instead (it changes nothing), or the refusal when edit fields came too. `None`: no locate.
+pub fn locate_read(args: &Value) -> Option<Result<Value, &'static str>> {
+    let locate = args.get("locate")?;
+    let edit = ["old_text", "new_text", "start_line", "end_line", "edits"];
+    if edit.iter().any(|field| args.get(*field).is_some()) {
+        return Some(Err(
+            "locate finds the lines to edit and changes nothing; send it alone with path, then \
+             edit with start_line, end_line and expected_sha256 from its result.",
+        ));
+    }
+    let mut read = json!({"path": args["path"], "focus": locate});
+    for key in ["broker_id", "task_id"] {
+        if let Some(value) = args.get(key) {
+            read[key] = value.clone();
+        }
+    }
+    Some(Ok(read))
+}
+
+/// A model call as it runs: `file_edit` with `locate` alone becomes its focused `file_read`,
+/// so policy, approval and the critical guard treat it as the read it is.
+pub fn locate_call(name: String, args: Value) -> (String, Value) {
+    match locate_read(&args) {
+        Some(Ok(read)) if name == "file_edit" => ("file_read".to_owned(), read),
+        _ => (name, args),
+    }
+}
+
 /// Records that Scout returned the result unchanged, and why; drops `scout_source`.
 pub fn unchanged(content: &mut Value, focus: &str, reason: &str) {
     strip(content);
@@ -588,5 +617,28 @@ mod tests {
         let failed = json!({"status":"failed","output":log});
         assert!(readable("shell", &failed) && !readable("web_read", &failed));
         assert!(source("shell", &failed).is_some());
+    }
+
+    #[test]
+    fn locate_becomes_a_focused_read_and_refuses_edit_fields() {
+        let read = locate_read(&json!({"path":"a.rs","locate":"fn x","broker_id":"draft-1234"}));
+        assert_eq!(
+            read,
+            Some(Ok(
+                json!({"path":"a.rs","focus":"fn x","broker_id":"draft-1234"})
+            ))
+        );
+        assert!(matches!(
+            locate_read(&json!({"path":"a.rs","locate":"fn x","new_text":"y"})),
+            Some(Err(_))
+        ));
+        assert_eq!(locate_read(&json!({"path":"a.rs","old_text":"x"})), None);
+        let (name, args) = locate_call("file_edit".into(), json!({"path":"a.rs","locate":"x"}));
+        assert_eq!(
+            (name.as_str(), args["focus"].as_str()),
+            ("file_read", Some("x"))
+        );
+        let (name, _) = locate_call("file_write".into(), json!({"path":"a.rs","locate":"x"}));
+        assert_eq!(name, "file_write");
     }
 }

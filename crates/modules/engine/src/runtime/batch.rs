@@ -391,6 +391,7 @@ impl<
                 Some(Ok(v)) if v.is_object() => v,
                 _ => json!({"invalid_arguments":true}),
             };
+            let (name, args) = tools::scout::locate_call(name, args);
             run["call_index"] = json!(idx);
             workflow::record(
                 &mut run,

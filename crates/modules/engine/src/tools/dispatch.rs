@@ -42,6 +42,16 @@ impl<
             let app = self;
             let start = std::time::Instant::now();
             let action = args["action"].as_str().map(str::to_owned);
+            // file_edit `locate` alone already ran as a file_read (`scout::locate_call`); with
+            // edit fields it is refused rather than half-applied.
+            if let Some(Err(refusal)) =
+                tools::scout::locate_read(&args).filter(|_| name == "file_edit")
+            {
+                return outcome::capture(Box::pin(async move {
+                    Ok(json!({"status":"failed","error_kind":"invalid_arguments","output":refusal}))
+                }))
+                .await;
+            }
             let tool = name.clone();
             // A read call's `focus` narrows its result to the matching part (Scout).
             let focus = args["focus"]

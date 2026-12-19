@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result to the matching lines using search, the Scout decision model and the Helper text model
+summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result (and file_edit locate) to the matching lines using search, the Scout decision model and the Helper text model
 ---
 
 # Scout
@@ -47,6 +47,16 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
 If no step picks, the normal result comes back with `scout.picked_by: "none"` and the reason.
 The whole-file text (`scout_source`) is always removed before a result reaches a model.
 
+## `locate` on `file_edit`
+
+A `file_edit` call with `path` and `locate` (3–300 characters) and no edit fields runs as the
+`file_read` with `focus` = `locate` (keeping `broker_id`): `tools::scout::locate_call`, applied
+where the run loop (`runtime/run.rs`) and the batch path (`runtime/batch.rs`) read a model
+call, so policy, approval and the critical guard see a read. Nothing is changed; the result
+gives the kept lines, `scout.kept_lines` and the file's `sha256` for the `start_line` /
+`end_line` / `expected_sha256` edit that follows. `locate` together with `old_text`,
+`new_text`, `start_line`, `end_line` or `edits` is refused in `Runtime::call`.
+
 ## Result
 
 `output` holds the kept lines (several ranges are separated by `--- lines a-b ---`).
@@ -57,7 +67,6 @@ the first kept range, so the agent can read neighbouring lines by offset.
 
 ## Planned
 
-- `locate` on `file_edit` (a later step of the same plan).
 - Scout without `focus`, automatically above a size limit (roadmap).
 - A text model standing in when no decision model is assigned (roadmap).
 - Scout limits and the confidence bar as live settings; measurements on the performance

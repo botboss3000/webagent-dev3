@@ -84,6 +84,12 @@
           "sandbox"
         ],
         "description": "sandbox works in this conversation's sandbox folder (the Sandbox ability's scratch folder; paths relative to it). Omit for app source and container paths."
+      },
+      "locate": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300,
+        "description": "A sentence naming the code to change. Send with path only: finds the matching lines (Scout) and changes nothing; the result gives their line numbers and sha256 for the start_line/end_line edit that follows."
       }
     },
     "required": [
