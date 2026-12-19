@@ -180,10 +180,13 @@
    containers inside it (fields, selects, code, the plan box, the attach box, the Dismiss chip, a
    nested card) take the other side of it, so the places to type and read stand out from the card.
    Dark mode: the card is a lighter grey than the page and its containers the darker card fill.
-   Light mode, the opposite: the card is a little darker than the page and its containers the page's
-   own light grey (not white), the same in every panel. */
-:is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--ap-misc-fill,var(--bg-elev));--panel-fill:color-mix(in oklab,var(--fg-1) 6%,var(--panel-well));background:var(--panel-fill)}
+   Light mode, the opposite: the card is a little darker than the page and its containers the
+   lighter shade. Both shades come from the design's own panel colour and ink (--ap-misc-fill and
+   --ap-misc-ink, set by components/appearance/chat-look.js), so a themed agent's panels are tints of
+   its theme in either mode; with no design they fall back to the app's page colour (light) or raised
+   surface (dark). */
+:is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-ink:var(--ap-misc-ink,var(--fg-1));--panel-well:var(--ap-misc-fill,var(--bg-elev));--panel-fill:color-mix(in oklab,var(--panel-ink) 6%,var(--panel-well));background:var(--panel-fill)}
 body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action):not(:where([data-theme-mode="dark"] *)),
-[data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--bg-0);--panel-fill:color-mix(in oklab,var(--fg-1) 6%,var(--bg-0))}
+[data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--ap-misc-fill,var(--bg-0))}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),select,textarea,pre,.chat-action-plan,.chat-action,.v3-reply-dismiss,.v3-reply-input:has(.v3-reply-attach)){background:var(--panel-well)}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) .v3-reply-input:has(.v3-reply-attach) :is(input,textarea){background:none}
