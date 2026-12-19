@@ -40,6 +40,7 @@ const READ_ACTIONS: &[(&str, &[&str])] = &[
             "reservations",
             "takeover_preview",
             "wait",
+            "notes",
         ],
     ),
     ("host_admin", &["check", "status"]),
@@ -58,6 +59,10 @@ fn low_risk_action(name: &str, args: &Value) -> bool {
 
 fn read_action(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
+    // `maintenance` drains and resumes the broker; with mode `status` it only reads.
+    if name == "build_work" && action == "maintenance" && args["mode"] == "status" {
+        return true;
+    }
     READ_ACTIONS
         .iter()
         .any(|(tool, actions)| *tool == name && actions.contains(&action))
@@ -525,6 +530,26 @@ mod tests {
             "completed"
         );
     }
+    #[test]
+    fn maintenance_status_repeats_freely_but_a_drain_does_not() {
+        let mut run = json!({});
+        let ok = json!({"status":"success"});
+        let status = json!({"action":"maintenance","mode":"status"});
+        for id in ["m1", "m2"] {
+            assert_eq!(
+                admit(&mut run, "build_work", &status, id, &high(), None),
+                Admission::Run
+            );
+            record(&mut run, "build_work", &status, id, Some(&ok), &high());
+        }
+        let drain = json!({"action":"maintenance","mode":"drain"});
+        record(&mut run, "build_work", &drain, "m3", Some(&ok), &high());
+        assert!(matches!(
+            admit(&mut run, "build_work", &drain, "m4", &high(), None),
+            Admission::Held(_)
+        ));
+    }
+
     #[test]
     fn read_only_build_work_actions_repeat_freely() {
         let mut run = json!({});
