@@ -1919,11 +1919,14 @@ export function mountModelTable(host, opts = {}) {
   // Mirrors the look of the session-dropdown more-menu info rows.
   // `locked` disables the checkbox; `lockHint` explains WHY it's locked (or, for
   // an editable inherited row, what editing it does).
-  // The two default roles: role key, title, list marker, toggle tooltip.
+  // The default roles: role key, title, list marker, toggle tooltip, capability the model needs,
+  // and whether the default may be left empty (only the Decision default).
   const DEFAULT_ROLES = [
-    ['standard', 'Modes default', '★', 'Modes without their own model run on this model. Mark another model to move it.'],
-    ['system_default', 'System default', '⚙', 'System tasks, compaction and the guard without their own model run on this model. Mark another model to move it.'],
+    ['standard', 'Modes default', '★', 'Modes without their own model run on this model. Mark another model to move it.', 'text', false],
+    ['system_default', 'System default', '⚙', 'System tasks and compaction without their own model run on this model, and the critical guard when no Decision default is set. Mark another model to move it.', 'text', false],
+    ['decision_default', 'Decision default', '◆', 'Decision jobs (the critical guard and Scout) without their own model run on this model. Optional.', 'decision', true],
   ];
+  const roleCapable = (p, cap) => cap === 'decision' ? !!p.decision_capable : p.text_capable !== false;
   function _buildRoleToggle(parent, capable, checked, label, tooltip, onChange, locked, lockHint, incapableHint) {
     const row = document.createElement('div'); row.className = 'ac-saved-role-row';
     const lbl = document.createElement('span'); lbl.className = 'ac-saved-role-label';
@@ -2575,7 +2578,7 @@ export function mountModelTable(host, opts = {}) {
   async function removeSavedRow(p, onFail = () => {}) {
     // A model holding a default may leave only once the default moved, unless no other
     // text model could take it.
-    const held = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
+    const held = DEFAULT_ROLES.filter(([role, , , , , optional]) => !optional && hasRole(p, role)).map(([, title]) => title);
     const heir = S.providers.some(x => x._uid !== p._uid && x.text_capable !== false);
     if (held.length && heir) {
       const node = saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
@@ -2804,11 +2807,13 @@ export function mountModelTable(host, opts = {}) {
     // toggles stay locked (the lock hint explains why).
     const locked = readOnly && !rolesEditable;
     const lockHint = ' (app default — read-only)';
-    // Exactly one model holds each default: marking this one moves it here. A default is
-    // never unchecked, only moved by marking another model.
-    DEFAULT_ROLES.forEach(([role, title, , tooltip]) => {
-      _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, role), title, tooltip,
-        (v, cb) => { if (!v) { cb.checked = true; return; } persistRole(role, v, cb); }, locked, lockHint);
+    // Exactly one model holds each default: marking this one moves it here. The Modes and System
+    // defaults are never unchecked, only moved by marking another model; the optional Decision
+    // default may be unchecked.
+    DEFAULT_ROLES.forEach(([role, title, , tooltip, cap, optional]) => {
+      _buildRoleToggle(rolesSection, roleCapable(p, cap), hasRole(p, role), title, tooltip,
+        (v, cb) => { if (!v && !optional) { cb.checked = true; return; } persistRole(role, v, cb); }, locked, lockHint,
+        cap === 'decision' ? 'decision models only' : undefined);
     });
     popover.appendChild(rolesSection);
     if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
@@ -3210,7 +3215,7 @@ export function mountModelTable(host, opts = {}) {
         // first, let the adapter merge the server UUID, then persist Text.
         if (becomesStandard) {
           if (!newP.entry_id) throw new Error('The server did not assign a model entry ID');
-          for (const [role] of DEFAULT_ROLES) S.roleAssignments[role] ??= String(newP.entry_id);
+          for (const [role, , , , , optional] of DEFAULT_ROLES) if (!optional) S.roleAssignments[role] ??= String(newP.entry_id);
           await saveRoster();
         }
       } catch (error) {

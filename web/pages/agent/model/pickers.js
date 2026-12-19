@@ -1,6 +1,6 @@
 'use strict';
 // The agent Model page's Modes, Compaction and System pickers. Each slot is its default (the
-// model marked Modes default or System default in the list) or one roster model, saved in the shared model draft:
+// model marked Modes default, System default or Decision default in the list) or one roster model, saved in the shared model draft:
 // a mode in `roster.mode_models[mode]`, every other slot in `roster.roles[slot]`.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
 import {lookCard} from '../settings-look/settings-look.js';
@@ -9,7 +9,9 @@ import {lookCard} from '../settings-look/settings-look.js';
 export const SYSTEM_SLOTS = [
   ['session_naming', 'Session naming', 'Names new chats.', 'text'],
   ['run_status', 'Run status', 'Writes the flag and note a finished run leaves.', 'text'],
-  ['decision', 'Critical tool guard', 'Checks critical tool calls before they run.', 'decision'],
+  ['decision', 'Critical tool guard', 'Checks critical tool calls before they run. With no Decision default, the System default checks them.', 'decision'],
+  ['scout', 'Scout', 'Picks the parts of a large file, search or log the agent asked about. Decision models only.', 'decision'],
+  ['helper', 'Helper', 'Writes short Scout summaries with line references.', 'text'],
   ['admission', 'Message admission', 'Sorts messages sent while a chat is running.', 'text'],
   ['manager', 'Manager and scheduler', 'Runs the manager runtime and scheduled work.', 'text'],
   ['voice', 'Voice', 'Live voice in chat. Voice models only.', 'voice'],
@@ -17,8 +19,11 @@ export const SYSTEM_SLOTS = [
   ['image', 'Image generation', 'Generates images. Image models only.', 'image'],
 ];
 
-// Slots that use the System default when empty; every other slot uses the Modes default.
-const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'run_status', 'decision', 'admission', 'manager'];
+// Slots that use the System default or the Decision default when empty; every other slot uses
+// the Modes default.
+const SYSTEM_DEFAULT_SLOTS = ['compaction', 'session_naming', 'run_status', 'admission', 'manager', 'helper'];
+const DECISION_DEFAULT_SLOTS = ['decision', 'scout'];
+const defaultLabel = (key) => DECISION_DEFAULT_SLOTS.includes(key) ? 'Decision default' : SYSTEM_DEFAULT_SLOTS.includes(key) ? 'System default' : 'Modes default';
 
 /** A titled page section, drawn as a settings-look card: heading, hint, then its content
  *  (returned). `className` adds the card's own class, such as look-jobs for picker tiles. */
@@ -40,7 +45,7 @@ export function renderPickers(host, draft, slots, {canEdit}) {
   list.classList.add('look-job-list');
   for (const [kind, key, title, hint, cap] of slots) {
     const value = (kind === 'mode' ? roster.mode_models?.[key] : roster.roles?.[key]?.entry_id) || '';
-    const options = [['', SYSTEM_DEFAULT_SLOTS.includes(key) ? 'System default' : 'Modes default'], ...ids.filter((id) => draft.capabilities(id).includes(cap)).map((id) => [id, draft.modelName(id)])];
+    const options = [['', defaultLabel(key)], ...ids.filter((id) => draft.capabilities(id).includes(cap)).map((id) => [id, draft.modelName(id)])];
     if (value && !options.some(([id]) => id === value)) options.push([value, draft.modelName(value)]);
     const row = createSelectRow(list, {title, hint, options, value, disabled: !canEdit, draft: true, onSave: (next) => {
       const draftNow = structuredClone(draft.view().draft), r = draftNow.roster;

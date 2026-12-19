@@ -177,9 +177,10 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(p.entry_id&&list.length)aliases[p.entry_id]=list;
     }
     if(Object.keys(aliases).length)cfg.aliases=aliases;else delete cfg.aliases;
-    // The table sets only the Modes and System defaults; the Compaction and System pickers below
-    // it keep their own slots, dropped with their model. Mode models are pruned by the server.
-    const DEFAULTS=['standard','system_default'];
+    // The table sets only the Modes, System and Decision defaults; the Compaction and System
+    // pickers below it keep their own slots, dropped with their model. Mode models are pruned by
+    // the server. The Decision default is optional, so unmarking it removes it.
+    const DEFAULTS=['standard','system_default','decision_default'];
     const roles=Object.fromEntries(Object.entries(cfg.roles||{}).filter(([role,a])=>!DEFAULTS.includes(role)&&rowIds.includes(a.entry_id)));
     for(const role of DEFAULTS){
       const id=role_assignments[role];

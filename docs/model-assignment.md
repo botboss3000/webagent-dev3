@@ -8,7 +8,7 @@ summary: Which model serves each kind of call, backups, pinning, Claude API wire
 Which model serves each kind of model call, its backups, and when a choice is pinned or
 changed. Limits and compaction for the chosen model are in
 [compaction.md](compaction.md); failure handling in
-[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-18.
+[recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-19.
 Paths are relative to the checkout; "sel" is `crates/modules/models/src/selection.rs`.
 
 ## Roster and appointments
@@ -30,22 +30,26 @@ Roles (`ModelRole`) and the capability each needs:
 
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
-| Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice, Decision and Dictation. |
-| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager and the critical tool guard. |
+| Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice and Dictation. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no Decision default is set. |
+| DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. |
 | Compaction | text | Summaries the running model may not write itself. |
 | Admission ("Message admission") | text | Incoming-message review gate. |
 | SessionNaming ("Session naming") | text | Chat titles. |
 | RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list. |
 | Manager | text | Manager runtime and scheduler. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
+| Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |
+| Helper | text | Writes the short Scout summary with line references. |
 | Image ("Image generation") | image | Image generation tool. |
 | Voice | voice | Voice conversation lane. |
 | Dictation | transcription | Reserved; no caller resolves it yet, and dictation runs on the local recognizer. |
 
-One model holds each default; the first text model added to an empty roster holds both
-(`default_first_model`). On the Model page a default is never unchecked, only moved by
-marking another model, and a model holding a default cannot be removed while another text
-model could take it. Publish is refused while either default does not name a text model of
+One model holds each default; the first text model added to an empty roster holds the Modes and System defaults
+(`default_first_model`). On the Model page the Modes and System defaults are never unchecked,
+only moved by marking another model, and a model holding one cannot be removed while another
+text model could take it. The Decision default is optional: it is marked only on decision
+models and may be unchecked. Publish is refused while either default does not name a text model of
 the roster (`ModesDefaultMissing`, `SystemDefaultMissing` in `publish_problems`). The
 retired `system` role below is unrelated to the System default. When a saved roster loads,
 `roles_without_retired` drops `premium` and `vision`, and a saved `system` appointment fills
@@ -59,7 +63,8 @@ Session naming, Message admission and Manager where those have none. Role-level
   `ModelRole::defaults` whose model has the role's capability; else the error "<role> model
   required". System slots (Compaction, Session naming, Run status, Message admission, Manager) try the
   System default, then the Modes default (an agent saved before the System default existed);
-  Image, Voice, Decision and Dictation try the Modes default; the defaults have no stand-in,
+  Helper tries the System default, then the Modes default; Decision and Scout try the Decision
+  default; Image, Voice and Dictation try the Modes default; the defaults have no stand-in,
   so a mode with no model of its own and no Modes default refuses to start.
 - `resolve_roster`: the chosen entry, then its backups in `backup_order` (sel): first the
   entry's Model Catalog backups (`platform_catalog::Entry.backups`, read from the agent's
@@ -125,8 +130,8 @@ or `standard`; a retired `system` value means Session naming. Resolved with `res
 
 **Manager.** `resolve_role(Manager)` in the manager runtime and scheduler.
 
-**Critical tool guard.** `resolve_guard`: the Decision appointment and its aliases, or with
-none the System default (else the Modes default) and its aliases. A text-model alias answers as text. Unusable models are
+**Critical tool guard.** `resolve_guard`: the Decision appointment (else the Decision default)
+and its aliases, or with neither the System default (else the Modes default) and its aliases. A text-model alias answers as text. Unusable models are
 skipped; each plan holds one model (no failover inside a plan). Each model gets
 `guard.model_seconds`, all together `guard.total_seconds` (details:
 [tool-policy.md](tool-policy.md)). `decide_with_jev` uses `resolve_role(Decision)`.

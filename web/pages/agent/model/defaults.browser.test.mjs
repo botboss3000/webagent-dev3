@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-// Empty system slots offer the System default and empty mode and media slots the Modes default.
+// Empty system slots offer the System default, decision jobs the Decision default and empty
+// mode and media slots the Modes default.
 const root=path.resolve(new URL('../../../../',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
@@ -33,8 +34,10 @@ try{
    return [el.dataset.modelSlot,first.trim()];
   }));
  });
- for(const slot of ['role:compaction','role:session_naming','role:run_status','role:decision','role:admission','role:manager'])
+ for(const slot of ['role:compaction','role:session_naming','role:run_status','role:admission','role:manager','role:helper'])
   assert.match(labels[slot],/System default/,slot);
+ for(const slot of ['role:decision','role:scout'])
+  assert.match(labels[slot],/Decision default/,slot);
  for(const slot of ['mode:ask','role:image','role:voice','role:dictation'])
   assert.match(labels[slot],/Modes default/,slot);
  assert.deepEqual(errors,[]);

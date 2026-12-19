@@ -147,16 +147,20 @@ impl Catalog {
     }
 
     /// The critical tool guard's models in the order it tries them, each as a one-model plan:
-    /// the agent's Decision model and that model's aliases (an alias may be a decision or a
-    /// text model), or with no Decision model assigned its System default (else, for an agent
-    /// that has none yet, its Modes default) and that model's aliases. A model this agent
+    /// the agent's guard model (else its Decision default) and that model's aliases (an alias
+    /// may be a decision or a text model), or with neither assigned its System default (else,
+    /// for an agent that has none yet, its Modes default) and that model's aliases. A model this agent
     /// cannot use is skipped; no usable model is an error.
     pub fn resolve_guard(&self, agent_id: &str) -> Result<Vec<SelectionPlan>> {
         let roster = self
             .agent_models
             .get(agent_id)
             .ok_or_else(|| anyhow::anyhow!("Guard model required"))?;
-        let (role, appointment) = match roster.roles.get(&ModelRole::Decision) {
+        let decision = roster
+            .roles
+            .get(&ModelRole::Decision)
+            .or_else(|| roster.roles.get(&ModelRole::DecisionDefault));
+        let (role, appointment) = match decision {
             Some(appointment) => (ModelRole::Decision, appointment),
             None => (
                 ModelRole::Standard,
@@ -271,10 +275,12 @@ impl Catalog {
                 bridge_clients: entry.bridge_clients.clone(),
                 bridge_route: entry.bridge_route.clone(),
                 // A catalog model follows the catalog's value, an own model its entry's.
-                auto_resume_on_usage_reset: self.platform_sources.get(id).map_or(
-                    entry.auto_resume_on_usage_reset,
-                    |pin| pin.entry.auto_resume_on_usage_reset,
-                ),
+                auto_resume_on_usage_reset: self
+                    .platform_sources
+                    .get(id)
+                    .map_or(entry.auto_resume_on_usage_reset, |pin| {
+                        pin.entry.auto_resume_on_usage_reset
+                    }),
             });
         }
         Ok(SelectionPlan {
@@ -607,7 +613,16 @@ pub enum ModelRole {
     SystemDefault,
     Image,
     Voice,
+    /// The critical tool guard (UI label "Critical tool guard"); falls back to the Decision default.
     Decision,
+    /// The Decision default: the decision model every decision job without its own model uses.
+    /// Optional; with none, decision jobs fall back as each job documents (the guard to the
+    /// System default, Scout skips its picking step).
+    DecisionDefault,
+    /// Scout: picks the parts of a large file, search or log that match the caller's focus.
+    Scout,
+    /// Helper: the cheap text model that writes Scout summaries with line references.
+    Helper,
     /// Transcribes voice dictation audio: a speech-to-text provider model. With none assigned
     /// the local recognizer transcribes.
     Dictation,
@@ -631,6 +646,9 @@ impl ModelRole {
             Self::Image => "Image generation",
             Self::Voice => "Voice",
             Self::Decision => "Critical guard",
+            Self::DecisionDefault => "Decision default",
+            Self::Scout => "Scout",
+            Self::Helper => "Helper",
             Self::Dictation => "Dictation",
             Self::Compaction => "Compaction",
             Self::SessionNaming => "Session naming",
@@ -647,10 +665,11 @@ impl ModelRole {
             | Self::SessionNaming
             | Self::RunStatus
             | Self::Admission
-            | Self::Manager => "text",
+            | Self::Manager
+            | Self::Helper => "text",
             Self::Image => "image",
             Self::Voice => "voice",
-            Self::Decision => "decision",
+            Self::Decision | Self::DecisionDefault | Self::Scout => "decision",
             Self::Dictation => "transcription",
         })
     }
@@ -659,15 +678,15 @@ impl ModelRole {
     /// themselves never fall back to each other.
     pub fn defaults(self) -> &'static [ModelRole] {
         match self {
-            Self::Standard | Self::SystemDefault => &[],
+            Self::Standard | Self::SystemDefault | Self::DecisionDefault => &[],
             Self::Compaction
             | Self::SessionNaming
             | Self::RunStatus
             | Self::Admission
-            | Self::Manager => {
-                &[Self::SystemDefault, Self::Standard]
-            }
-            Self::Image | Self::Voice | Self::Decision | Self::Dictation => &[Self::Standard],
+            | Self::Manager
+            | Self::Helper => &[Self::SystemDefault, Self::Standard],
+            Self::Decision | Self::Scout => &[Self::DecisionDefault],
+            Self::Image | Self::Voice | Self::Dictation => &[Self::Standard],
         }
     }
 }
@@ -1118,7 +1137,8 @@ mod tests {
             .insert("platform:p".into(), pin("p", &["q"]));
         c.platform_sources
             .insert("platform:q".into(), pin("q", &["p", "r"]));
-        c.platform_sources.insert("platform:r".into(), pin("r", &[]));
+        c.platform_sources
+            .insert("platform:r".into(), pin("r", &[]));
         let mut roster = c.agent_models["agent-a"].clone();
         roster
             .aliases
@@ -1279,6 +1299,35 @@ mod tests {
             .capabilities
             .remove("decision");
         assert!(c.resolve_role("agent-a", ModelRole::Decision).is_err());
+    }
+    #[test]
+    fn decision_jobs_use_the_decision_default_and_helper_the_system_default() {
+        let mut c = catalog_fixture();
+        c.entries
+            .get_mut("b")
+            .unwrap()
+            .capabilities
+            .insert("decision".into());
+        // No Decision default: Scout has no model; Helper runs on the System default.
+        assert!(c.resolve_role("agent-a", ModelRole::Scout).is_err());
+        let helper = c.resolve_role("agent-a", ModelRole::Helper).unwrap();
+        assert_eq!(helper.candidates[0].entry_id, "a");
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.insert(ModelRole::DecisionDefault, role("b"));
+        for job in [ModelRole::Decision, ModelRole::Scout] {
+            assert_eq!(
+                c.resolve_role("agent-a", job).unwrap().candidates[0].entry_id,
+                "b"
+            );
+        }
+        assert_eq!(
+            c.resolve_guard("agent-a").unwrap()[0].role,
+            ModelRole::Decision
+        );
+        assert_eq!(
+            serde_json::to_value(ModelRole::DecisionDefault).unwrap(),
+            "decision_default"
+        );
     }
     #[test]
     fn the_guard_tries_decision_then_its_aliases_or_falls_back_to_default() {

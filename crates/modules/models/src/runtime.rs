@@ -265,7 +265,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         let capability = match plan.role {
             model_selection::ModelRole::Image => "image",
             model_selection::ModelRole::Voice => "voice",
-            model_selection::ModelRole::Decision => "decision",
+            model_selection::ModelRole::Decision
+            | model_selection::ModelRole::DecisionDefault
+            | model_selection::ModelRole::Scout => "decision",
             model_selection::ModelRole::Dictation => "transcription",
             _ => "text",
         };

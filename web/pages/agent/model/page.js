@@ -72,11 +72,12 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   // The hero's chips: how many models, the Modes and System defaults, how many jobs have their own model.
   paintStats=()=>{
     const roster=bridge.draft.roster()||{};const ids=roster.entry_ids||[];
-    const standard=roster.roles?.standard?.entry_id,system=roster.roles?.system_default?.entry_id;
-    const picked=Object.entries(roster.roles||{}).filter(([role,value])=>role!=='standard'&&role!=='system_default'&&value?.entry_id).length+Object.values(roster.mode_models||{}).filter(Boolean).length;
+    const standard=roster.roles?.standard?.entry_id,system=roster.roles?.system_default?.entry_id,decision=roster.roles?.decision_default?.entry_id;
+    const picked=Object.entries(roster.roles||{}).filter(([role,value])=>!['standard','system_default','decision_default'].includes(role)&&value?.entry_id).length+Object.values(roster.mode_models||{}).filter(Boolean).length;
     hero.setStats([count(ids.length,'model'),
       standard?{text:'Modes default: '+bridge.draft.modelName(standard),tone:'accent'}:(ids.length?{text:'No Modes default',tone:'warning'}:null),
       system&&system!==standard?{text:'System default: '+bridge.draft.modelName(system)}:null,
+      decision?{text:'Decision default: '+bridge.draft.modelName(decision)}:null,
       picked?count(picked,'job')+' on their own model':'Every job uses its default',
       canEdit?null:{text:'Read only',title:'Only the agent\'s owner can change its models.'}]);
   };
