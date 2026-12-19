@@ -43,23 +43,33 @@ impl<
             let start = std::time::Instant::now();
             let action = args["action"].as_str().map(str::to_owned);
             // file_edit `locate` alone runs as its focused file_read (judged as one by policy:
-            // `scout::judged_as`); with edit fields it is refused rather than half-applied.
-            let (name, args) = match tools::scout::locate_read(&args) {
-                Some(Ok(read)) if name == "file_edit" => ("file_read".to_owned(), read),
+            // `scout::judged_as`; `call_inner` swaps it after authorization); with edit fields
+            // it is refused rather than half-applied.
+            let located = match tools::scout::locate_read(&args) {
+                Some(Ok(read)) if name == "file_edit" => Some(read),
                 Some(Err(refusal)) if name == "file_edit" => {
                     return outcome::capture(Box::pin(async move {
                         Ok(json!({"status":"failed","error_kind":"invalid_arguments","output":refusal}))
                     }))
                     .await;
                 }
-                _ => (name, args),
+                _ => None,
             };
             let tool = name.clone();
             // A read call's `focus` narrows its result to the matching part (Scout).
-            let focus = args["focus"]
-                .as_str()
-                .filter(|_| tools::scout::TOOLS.contains(&name.as_str()))
-                .map(str::to_owned);
+            let (scout_tool, focus) = match &located {
+                Some(read) => (
+                    "file_read".to_owned(),
+                    read["focus"].as_str().map(str::to_owned),
+                ),
+                None => (
+                    name.clone(),
+                    args["focus"]
+                        .as_str()
+                        .filter(|_| tools::scout::TOOLS.contains(&name.as_str()))
+                        .map(str::to_owned),
+                ),
+            };
             let scout = focus.as_ref().map(|_| (app.clone(), run_id.clone()));
             let mut outcome = outcome::capture(Box::pin(app.call_inner(
                 sid,
@@ -82,8 +92,13 @@ impl<
             })?;
             match (focus, scout) {
                 (Some(focus), Some((app, run_id))) => {
-                    crate::send_future(app.scout(&run_id, &tool, &focus, &mut outcome.content))
-                        .await;
+                    crate::send_future(app.scout(
+                        &run_id,
+                        &scout_tool,
+                        &focus,
+                        &mut outcome.content,
+                    ))
+                    .await;
                 }
                 _ => tools::scout::strip(&mut outcome.content),
             }
@@ -157,14 +172,6 @@ impl<
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
-            // Only a foreground file_read or build_work passes `focus` on (the worker adds the
-            // whole file, the broker the whole job log, for Scout); other tools and background
-            // calls never see it.
-            if !matches!(name.as_str(), "file_read" | "build_work") || mode == "background" {
-                if let Some(object) = args.as_object_mut() {
-                    object.remove("focus");
-                }
-            }
             // LONG-RUN S1: looked at only (participation), so the shared kept copy.
             let run = crate::send_future(app.run_fields(&run_id))
                 .await
@@ -185,6 +192,13 @@ impl<
                 .context(failure::Step::BackgroundControl);
             }
             if mode == "background" {
+                // Scout narrows only a foreground result (`call`); a background call would
+                // carry the whole text it reads to no one.
+                if args.get("focus").is_some() || tools::scout::judged_as(&name, &args) != name {
+                    return Ok(
+                        json!({"status":"denied","output":"focus and locate work only in the foreground; call again without execution_mode background"}),
+                    );
+                }
                 if !tool_execution::background_capable(&name) {
                     return Ok(
                         json!({"status":"denied","output":"Tool does not support background execution"}),
@@ -280,8 +294,8 @@ impl<
         sid: String,
         run_id: String,
         generation: String,
-        name: String,
-        args: Value,
+        mut name: String,
+        mut args: Value,
         pending_id: String,
         policy_version: u64,
         cancel: CancellationToken,
@@ -337,6 +351,21 @@ impl<
                 return Ok(
                     json!({"status":"denied","output":"Not run: the agent's settings or this user's access changed after the call was requested, and the call is no longer allowed under the current ones; no operation dispatched"}),
                 );
+            }
+            // Authorized as the model sent it; now the Scout forms. file_edit `locate` alone runs
+            // as its focused file_read. Only file_read and build_work pass `focus` on (the worker
+            // adds the whole file, the broker the whole job log, for Scout); other tools never
+            // see it. Background calls with focus or locate were refused in `call_inner`.
+            if name == "file_edit" {
+                if let Some(Ok(read)) = tools::scout::locate_read(&args) {
+                    name = "file_read".to_owned();
+                    args = read;
+                }
+            }
+            if !matches!(name.as_str(), "file_read" | "build_work") {
+                if let Some(object) = args.as_object_mut() {
+                    object.remove("focus");
+                }
             }
             let mut run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
             let mut pending =
@@ -536,13 +565,17 @@ impl<
                     let effective = app
                         .live_tool_decision(
                             &access,
-                            name,
+                            crate::tools::scout::judged_as(name, args),
                             &visibility,
                             &state,
                             &run["loaded_abilities"],
                         )
                         .for_execution_mode(&mode)
-                        .for_schedule_approval(&mode, name, args);
+                        .for_schedule_approval(
+                            &mode,
+                            crate::tools::scout::judged_as(name, args),
+                            args,
+                        );
                     let mut expected_args = pending["arguments"].clone();
                     if let Some(object) = expected_args.as_object_mut() {
                         object.remove("_execution_mode");

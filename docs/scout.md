@@ -57,6 +57,10 @@ the schedule rules and the critical guard judge it as that read (`tools::scout::
 changed; the result gives the kept lines, `scout.kept_lines` and the file's `sha256` for the
 `start_line` / `end_line` / `expected_sha256` edit that follows. `locate` together with
 `old_text`, `new_text`, `start_line`, `end_line` or `edits` is refused in `Runtime::call`.
+The call is authorized as the model sent it; `call_foreground_inner` makes the swap (and
+removes `focus` from tools that do not take it) only after `foreground_authorized`, which
+also judges a `locate` call as the read. A background call with `focus` or `locate` is
+refused: Scout narrows only foreground results.
 
 ## Result
 
