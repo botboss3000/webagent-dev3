@@ -94,3 +94,8 @@ body[data-lab="desk"] .lab-stage {
   border-radius: var(--r-3xl);
   background: var(--bg-0);
 }
+
+/* The framed copy inside the desk view has no bar of its own: the outer page's bar drives it. */
+body[data-lab="framed"] .lab-bar {
+  display: none;
+}
