@@ -2934,6 +2934,16 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("revoked", waiting)
         self.assertTrue(started["revoked"])
 
+    def test_shutdown_leaves_a_running_check_for_the_restart_to_requeue(self):
+        check = {"job_id": "c", "status": "running", "operation": "check"}
+        build = {"job_id": "b", "status": "running", "operation": "build_deploy"}
+        self.broker.jobs.update(c=check, b=build)
+        with patch.object(self.broker, "_save"):
+            self.broker.request_shutdown()
+        self.assertNotIn("revoked", check)
+        self.assertTrue(check["shutdown_requeue"])
+        self.assertTrue(build["revoked"])
+
     def test_replacement_adopts_defaults_keeps_explicit_credentials(self):
         old = {"Env": ["MODE=old", "TOKEN=default"], "Cmd": ["old"], "Labels": {"image": "old"}}
         new = {"Env": ["MODE=new", "ADDED=yes"], "Cmd": ["new"], "Labels": {"image": "new"}}

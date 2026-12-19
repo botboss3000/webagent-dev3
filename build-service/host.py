@@ -11905,7 +11905,9 @@ class Broker:
             restore = (job.get("effects_started") and job.get("phase") in AUTO_RESTORE_PHASES and job["operation"] == "build_deploy"
                        and job.get("publication_policy_version") == 1 and not isinstance(error, PermissionError) and not self.stopping)
             with self.lock:
-                job["status"] = "running" if restore else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
+                # A check the shutdown stopped stays running, so the restarted broker requeues it instead of cancelling it.
+                requeue = job.get("shutdown_requeue") and isinstance(error, PermissionError) and not job.get("effects_started")
+                job["status"] = "running" if restore or requeue else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
                 job["reason"] = scrub(str(error), self.runner.secrets)
                 job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
                            for key, value in failure_fields(error).items()})
@@ -12143,6 +12145,12 @@ class Broker:
                     continue
                 # A queued check that never started is rebuilt after the restart (_restore_queued_check).
                 if job["status"] == "queued" and job.get("operation") == "check" and scheduler_module.never_started(job):
+                    continue
+                # A running check has no live effect: it stays running so the restarted broker queues it again.
+                if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
+                        and not job.get("cancel_request")):
+                    job["shutdown_requeue"] = True
+                    self._save(job)
                     continue
                 if job["status"] in ("queued", "running"):
                     job["revoked"] = True
