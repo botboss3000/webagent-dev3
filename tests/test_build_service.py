@@ -3312,6 +3312,21 @@ class ObservationAuthorizationTests(MaintenanceTests):
   self.assertEqual(restored["status"],"cancelled");self.assertIn("no longer open",restored["reason"])
   self.assertEqual(self.broker.jobs[build["job_id"]]["status"],"interrupted")
 
+ def test_an_install_stop_keeps_a_running_check_for_requeue_but_revokes_release_work(self):
+  check=self.install_job();check.update(status="running",phase="checking_source",operation="check",check_task="test",
+                                        phase_history=[{"phase":"checking_source","at":1}],execution_observation={});self.broker._save(check)
+  asked=self.install_job();asked.update(status="running",phase="checking_source",operation="check",check_task="test",cancel_request=True,
+                                        phase_history=[{"phase":"checking_source","at":1}],execution_observation={});self.broker._save(asked)
+  build=self.install_job();build.update(status="running",phase="build",operation="build_deploy",
+                                        phase_history=[{"phase":"build","at":1}],execution_observation={});self.broker._save(build)
+  self.broker.request_shutdown()
+  # The check is not revoked, so its stop error leaves it running and the restarted broker queues it again.
+  kept=self.broker.jobs[check["job_id"]]
+  self.assertTrue(kept.get("shutdown_requeue"));self.assertFalse(kept.get("revoked"))
+  # A check someone asked to cancel, and release work, are still revoked by the stop.
+  self.assertTrue(self.broker.jobs[asked["job_id"]].get("revoked"));self.assertFalse(self.broker.jobs[asked["job_id"]].get("shutdown_requeue"))
+  self.assertTrue(self.broker.jobs[build["job_id"]].get("revoked"));self.assertFalse(self.broker.jobs[build["job_id"]].get("shutdown_requeue"))
+
  def test_a_refused_install_notes_the_task_holding_the_installed_broker(self):
   if self.broker.events is None:self.skipTest("event log unavailable")
   (self.broker.event_spool/"1-0000000000000000.json").write_text(json.dumps({"kind":"install_refused","at":time.time(),
