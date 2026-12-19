@@ -452,7 +452,10 @@ installed (lifecycle.py install --install-tree), because build_deploy would
 rebuild unchanged app images and leave the old broker running; preflight shows
 the refusal. When a task's host-lane broker files already match the installed
 broker, its other files alone choose the lane (a broker + UI task publishes as
-ui_deploy); the changed paths still list every file. Any other release touching
+ui_deploy); the changed paths still list every file. Host-lane files are the listed
+broker modules, docs and tests plus any top-level `tests/test_*.py` (`in_host_scope`):
+Python tests never enter app images, so a new broker test file no longer sends a
+broker-only change to build_deploy and its plugin compile. Any other release touching
 build-service/ records broker_install.required, and a host_service_deploy
 records the installed service_dir. The local operator and administrator sessions
 both use this lane: once a Host Admin `broker_install` has installed a task's tree,

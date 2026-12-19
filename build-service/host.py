@@ -8280,12 +8280,11 @@ class Broker:
         """Select the release lane once for finish and preflight; reads only, no reservation."""
         # Broker files that already match the installed broker need no app build: the
         # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
-        host_scope=self.host_source_scope()[1]
-        host_part=[p for p in current_changed if p in host_scope]
-        host_split=(bool(host_part)and any(p not in host_scope for p in changed)
+        host_part=[p for p in current_changed if self.in_host_scope(p)]
+        host_split=(bool(host_part)and any(not self.in_host_scope(p) for p in changed)
                     and self.host_source_only(host_part,candidate,trusted))
         all_changed=changed
-        if host_split:changed=[p for p in changed if p not in host_scope]
+        if host_split:changed=[p for p in changed if not self.in_host_scope(p)]
         package_changed=[path for path in changed if not hot_source_path(path) and (
             generic_package_path(path,candidate) or generic_package_path(path,base_blob))]
         docs_changed=any(path.startswith("v3/docs/")and path.endswith(".md")for path in changed)
@@ -8328,13 +8327,13 @@ class Broker:
         leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
         # Broker code the installer runs; docs beside it need no install.
         broker_code=[p for p in broker_paths if p.endswith(".py") or p.rsplit("/",1)[-1] in ("scheduler-defaults.json","ui-test.Dockerfile","compiler.Dockerfile")]
-        if not host_only and not host_split and broker_code and not set(current_changed)<=self.host_source_scope()[1]:
+        if not host_only and not host_split and broker_code and not all(self.in_host_scope(p) for p in current_changed):
             # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
             refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in broker_code[:5])
                      +" while the old broker keeps running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again; the other files then release in their own lane."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again and the other files release in their own lane."))
-        if not host_only and broker_paths and set(current_changed)<=self.host_source_scope()[1]:
+        if not host_only and broker_paths and all(self.in_host_scope(p) for p in current_changed):
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again to publish as host_service_deploy."
@@ -8368,6 +8367,11 @@ class Broker:
                  "v3/docs/boot-supervisor.md","v3/docs/engine-modularization.md","v3/docs/index.md",release.LIVE_MANIFEST}
         return review_modules,allowed
 
+    # Whether the broker-only lane may publish this path: a listed broker file, or a top-level Python test module (never in app images).
+    def in_host_scope(self,path):
+        name=path.removeprefix("v3/tests/")
+        return path in self.host_source_scope()[1] or (name!=path and "/" not in name and name.startswith("test_") and name.endswith(".py"))
+
     def host_source_only(self,changed,blob,trusted):
         # This operator path can publish only already-installed host code and its
         # own docs/tests and paired ownership classifier. Each changed executable
@@ -8375,7 +8379,7 @@ class Broker:
         # An administrator session may use it too: the bytes it publishes were already
         # approved on Host Admin and health-tested by broker_install, so it adds no code.
         review_modules,allowed=self.host_source_scope()
-        if not self.administrator(trusted) or not changed or not set(changed)<=allowed:return False
+        if not self.administrator(trusted) or not changed or not all(self.in_host_scope(p) for p in changed):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
         selected=sorted(n for n in review_modules if "v3/build-service/"+n in changed)+["host.py"]+[name for name in ("ownership.py","boot_host.py")if "v3/build-service/"+name in changed]

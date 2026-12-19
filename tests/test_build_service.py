@@ -756,6 +756,24 @@ class InstalledWorkspacePublicationTests(unittest.TestCase):
      self.assertFalse(broker.host_source_only(changed,blob,{"local_caller":True}))
    finally:broker.shutdown()
 
+ def test_new_python_test_file_keeps_an_installed_broker_change_in_the_host_lane(self):
+  # Release 1b399552 (host.py plus a new tests/test_task_owner_ledger.py) left the lane and compiled plugins.
+  import types
+  with tempfile.TemporaryDirectory()as temporary:
+   root=Path(temporary);(root/"host.py").write_bytes(b"host")
+   blob=fixtures.context(extra={"v3/build-service/host.py":"host"})
+   broker=fixtures.host.Broker(root/"jobs",fixtures.FakeRunner())
+   protected=types.SimpleNamespace(st_mode=0o100644,st_uid=0,st_nlink=1)
+   try:
+    with patch.object(fixtures.host,"CONFIG",{**fixtures.host.CONFIG,"service_dir":str(root)}),patch.object(fixtures.host.os,"fstat",return_value=protected):
+     self.assertTrue(broker.host_source_only(["v3/build-service/host.py","v3/tests/test_task_owner_ledger.py"],blob,{"administrator":True}))
+     self.assertTrue(broker.in_host_scope("v3/tests/test_task_owner_ledger.py"))
+     # Only top-level Python test modules: fixtures, other test assets and app files still build.
+     for path in ("v3/tests/fixtures/data.py","v3/tests/test_x.json","v3/tests/sub/test_x.py","v3/src/test_x.py"):
+      self.assertFalse(broker.in_host_scope(path),path)
+     self.assertFalse(broker.host_source_only(["v3/build-service/host.py","v3/tests/fixtures/data.py"],blob,{"administrator":True}))
+   finally:broker.shutdown()
+
 class InstalledOwnershipPublicationTests(unittest.TestCase):
  def test_changed_ownership_requires_exact_protected_executable(self):
   """A broker-only ownership update requires installed bytes and cannot admit application changes."""
