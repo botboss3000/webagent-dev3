@@ -356,6 +356,8 @@ impl<
             // as its focused file_read. Only file_read and build_work pass `focus` on (the worker
             // adds the whole file, the broker the whole job log, for Scout); other tools never
             // see it. Background calls with focus or locate were refused in `call_inner`.
+            // The call as sent, for the recheck just before execution.
+            let (sent_name, sent_args) = (name.clone(), args.clone());
             if name == "file_edit" {
                 if let Some(Ok(read)) = tools::scout::locate_read(&args) {
                     name = "file_read".to_owned();
@@ -453,8 +455,8 @@ impl<
             Some(tool_execution::acquire_with_budget::<A>(&app.runtime_path,app.store.current_user_id(),&agent_id,&name,&settings,&cancel,total_budget).await.context(failure::Step::ExecutionSlot)?)
         };
         if config::Config::<C>::read(&app.runtime_path)?.tools.max_parallel_calls!=total_budget
-            || tool_execution::resolve::<A>(&app.session_agent_abilities(&sid).await?,&name)?!=settings
-            || !app.foreground_authorized(&sid,&run_id,&generation,&name,&args,&pending_id).await?
+            || tool_execution::resolve::<A>(&app.session_agent_abilities(&sid).await?,&sent_name)?!=settings
+            || !app.foreground_authorized(&sid,&run_id,&generation,&sent_name,&sent_args,&pending_id).await?
             || cancel.is_cancelled() || app.shutoff().await? {
             return Ok(json!({"status":"denied","output":"Authorization changed before execution; no operation dispatched"}));
         }
