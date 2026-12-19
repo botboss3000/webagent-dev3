@@ -61,6 +61,9 @@
 .bubble-md th, .bubble-md td { border: 0 solid var(--border); border-inline-end-width: 1px; border-block-end-width: 1px; padding: 4px 8px; vertical-align: top; text-align: start; }
 .bubble-md .md-pin-start { border-inline-start-width: 1px; }
 .bubble-md th { font-weight: 650; }
+/* Dark mode: the table takes the transcript panels' lighter grey (chat/panels/panels.css), so it
+   reads as a block apart from the page. Pinned cells copy it (rich.js reads it from the table). */
+body:not(.light-mode) .bubble-md .md-table > table:not(:where([data-theme-mode="light"] *)) { background: color-mix(in oklab, var(--fg-1) 6%, var(--ap-misc-fill, var(--bg-elev))); }
 /* The cap is 60% of the transcript's width, at least 16 and at most 45 characters: about 28
    characters on a phone, up to a comfortable reading line in a wide panel. --md-cell-max overrides it. */
 .bubble-md .md-cell { max-width: var(--md-cell-max, clamp(16ch, 60cqi, 45ch)); overflow-wrap: break-word; }

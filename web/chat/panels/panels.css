@@ -143,10 +143,12 @@ body:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file])
 
 /* The cards hide themselves with [hidden]; the chat surface has no global [hidden] rule. */
 #chat-action-panel [hidden] { display: none !important; }
-/* Dark mode: a choice or form panel takes the lighter grey its fields used to have, and its fields
-   (inputs, selects, comments, the attach box, the Dismiss chip) take the panel's old darker fill,
-   so the places to type stand out from the card. Light mode keeps the rules above. */
-body:not(.light-mode) .chat-action.v3-reply-panel:not(:where([data-theme-mode="light"] *)){--v3-panel-fill:var(--ap-misc-fill,var(--bg-elev));background:color-mix(in oklab,var(--fg-1) 6%,var(--v3-panel-fill))}
+/* Dark mode: every panel in the transcript (to-do, status, choice, form) and every presented
+   choice or form takes a lighter grey than the page, the same one chat tables use (messages.css),
+   so they stand apart from the background. A choice or form's fields (inputs, selects, comments,
+   the attach box, the Dismiss chip) take the panel's old darker fill, so the places to type stand
+   out from the card. Light mode keeps the rules above. */
+body:not(.light-mode) :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel):not(:where([data-theme-mode="light"] *)){--v3-panel-fill:var(--ap-misc-fill,var(--bg-elev));background:color-mix(in oklab,var(--fg-1) 6%,var(--v3-panel-fill))}
 body:not(.light-mode) .chat-action.v3-reply-panel:not(:where([data-theme-mode="light"] *)) .v3-reply-form :is(input:not([type=radio],[type=checkbox],[type=file]),select,textarea),
 body:not(.light-mode) .chat-action.v3-reply-panel:not(:where([data-theme-mode="light"] *)) .v3-reply-form .v3-reply-input:has(.v3-reply-attach),
 body:not(.light-mode) .chat-action.v3-reply-panel:not(:where([data-theme-mode="light"] *)) .v3-reply-form .v3-reply-dismiss{background:var(--v3-panel-fill)}

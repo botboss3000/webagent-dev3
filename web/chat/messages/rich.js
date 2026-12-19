@@ -192,7 +192,8 @@ function layoutPins(wrap) {
 function paintPinned(wrap) {
   const layers = [];
   let base = 'var(--bg-0)';
-  for (let node = wrap.parentElement; node; node = node.parentElement) {
+  // From the table itself (it can carry its own fill), out through the scroller and its ancestors.
+  for (let node = wrap.querySelector(':scope > table') || wrap.parentElement; node; node = node.parentElement) {
     const color = getComputedStyle(node).backgroundColor;
     const alpha = colorAlpha(color);
     if (!color || color === 'transparent' || alpha === 0) continue;
