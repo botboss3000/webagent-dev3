@@ -217,8 +217,8 @@ class Resources:
                 disk_wait=check(name,job,phase,profile)if callable(check)else None
                 return disk_wait is None or disk_wait.get("admitted")is True
             while self.enabled and not eligible():
-                # Any other job actively running will free its component and memory, so the queued job's deadline restarts; it times out only when nothing else runs.
-                if deadline is not None and any(r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
+                # A running job on the same component will free it, so a job queued for that component keeps its place; any other wait times out on its own deadline.
+                if deadline is not None and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
                     deadline=time.monotonic()+timeout;deadline_at=time.time()+timeout
                 if deadline is not None and time.monotonic()>=deadline:
                     value=job.pop("resource_waiting",None)

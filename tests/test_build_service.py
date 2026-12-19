@@ -2309,7 +2309,7 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
     self.assertEqual(waiting["owners"][0]["task_id"],"holder-task")
    finally:scheduler.finish("holder",True);thread.join(5)
    self.assertEqual(outcome,["admitted"]);scheduler.finish("queued",True);scheduler.close()
- def test_a_headroom_wait_keeps_waiting_while_another_job_runs_and_times_out_when_none_does(self):
+ def test_a_headroom_wait_times_out_on_its_own_deadline_while_another_job_runs(self):
   import threading
   from test_scheduler_resources import Fake,G
   with tempfile.TemporaryDirectory()as folder:
@@ -2328,10 +2328,9 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
     except BaseException as error:outcome.append(error)
    thread=threading.Thread(target=run);thread.start()
    try:
-    time.sleep(.4)
-    self.assertEqual(outcome,[])
+    thread.join(5)
+    self.assertEqual(scheduler.rows["other"]["state"],"running")
    finally:scheduler.finish("other",True)
-   thread.join(5)
    self.assertEqual(len(outcome),1);self.assertIsInstance(outcome[0],TimeoutError);self.assertIn("headroom",str(outcome[0]))
    scheduler.close()
  def test_engine_component_tests_publish_through_the_host_lane(self):
