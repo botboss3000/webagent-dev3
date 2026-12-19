@@ -71,24 +71,47 @@ export function enrichMarkdown(bubble) {
     wrap.append(pre, iconButton('Copy code', 'copy', (button) => copyWithLabel(button, pre.textContent)));
     if (language && code) void highlight(bubble, code, language);
   }
+  fitTables(bubble);
   const maths = [...bubble.querySelectorAll('.md-math[data-tex]')];
   if (maths.length) void typeset(bubble, maths);
 }
 
-async function highlight(bubble, code, language) {
-  if (!await load(`${VENDOR}highlight/highlight.min.js`) || !bubble.contains(code)) return;
-  const hljs = window.hljs;
-  if (!hljs?.getLanguage(language)) return;
-  hljs.configure({ ignoreUnescapedHTML: true });
-  hljs.highlightElement(code);
+/* Tables: each sits in its own sideways scroller and takes the width its content asks for, so
+   columns are never squeezed to fit the bubble. Each cell's content sits in a box capped at
+   --md-cell-max (messages.css), so a short cell stays on one line and a long one wraps at that
+   width instead of running out in one line. The scroller's edges fade while there is more to
+   scroll toward them. Safe to call again after a refill. */
+export function fitTables(root) {
+  for (const table of root.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('md-table')) continue;
+    const wrap = document.createElement('div');
+    wrap.className = 'md-table';
+    table.replaceWith(wrap);
+    wrap.append(table);
+    for (const cell of table.querySelectorAll('th, td')) {
+      const box = document.createElement('div');
+      box.className = 'md-cell';
+      box.append(...cell.childNodes);
+      cell.append(box);
+    }
+    wrap.addEventListener('scroll', () => edges(wrap), { passive: true });
+    tableSizes?.observe(wrap);
+    edges(wrap);
+  }
 }
 
-async function typeset(bubble, nodes) {
-  const [script] = await Promise.all([load(`${VENDOR}katex/katex.min.js`), load(`${VENDOR}katex/katex.min.css`)]);
-  if (!script || !window.katex) return;
-  for (const node of nodes) {
-    if (!bubble.contains(node)) continue;
-    // trust stays off (KaTeX's default): no \href, \url or \includegraphics output.
-    try { window.katex.render(node.dataset.tex, node, { displayMode: node.dataset.display === 'true', throwOnError: false, output: 'htmlAndMathml' }); } catch { /* The source stays. */ }
-  }
+const tableSizes = typeof ResizeObserver === 'function'
+  ? new ResizeObserver((entries) => { for (const entry of entries) edges(entry.target); })
+  : null;
+
+/* Marks which sides of a table's scroller (left, right) have more to scroll toward. In a
+   right-to-left page scrollLeft runs from 0 at the right edge down to negative values. */
+function edges(wrap) {
+  const max = wrap.scrollWidth - wrap.clientWidth;
+  const at = Math.abs(wrap.scrollLeft);
+  const rtl = getComputedStyle(wrap).direction === 'rtl';
+  const passed = max > 1 && at > 1;
+  const ahead = max > 1 && at < max - 1;
+  wrap.classList.toggle('has-more-left', rtl ? ahead : passed);
+  wrap.classList.toggle('has-more-right', rtl ? passed : ahead);
 }

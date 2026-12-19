@@ -30,7 +30,7 @@
 .bubble.bubble-md { white-space: normal; min-width: 0; }
 .bubble-md > :first-child { margin-top: 0; }
 .bubble-md > :last-child { margin-bottom: 0; }
-.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote, .bubble-md table { margin: 0 0 0.6em; }
+.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote { margin: 0 0 0.6em; }
 .bubble-md ul, .bubble-md ol { padding-inline-start: 1.4em; }
 .bubble-md h1, .bubble-md h2, .bubble-md h3, .bubble-md h4 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: 650; }
 .bubble-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em;
@@ -38,9 +38,23 @@
 .bubble-md pre { overflow-x: auto; background: var(--bg-tint); border-radius: var(--r-2, 8px); padding: 10px 12px; }
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
-.bubble-md table { border-collapse: collapse; display: block; overflow-x: auto; }
-
-.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
+/* Tables (rich.js fitTables): the scroller holds the table at the width its content asks for,
+   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width at
+   --md-cell-max, so short cells stay on one line and long ones wrap there. A table narrower than
+   the bubble keeps its own width. Words break only when a
+   single word is wider than the cap (break-word, unlike the bubble's anywhere, leaves the table's
+   width alone). The scroller's edges fade while there is more to scroll toward them. */
+.bubble-md :where(.md-table) { margin: 0 0 0.6em; }
+.bubble-md .md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  --md-fade: 24px; }
+.bubble-md .md-table > table { margin: 0; width: max-content; }
+.bubble-md .md-table.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
+.bubble-md .md-table.has-more-left { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); }
+.bubble-md .md-table.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); }
+.bubble-md table { border-collapse: collapse; }
+.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; vertical-align: top; text-align: start; }
+.bubble-md th { font-weight: 650; }
+.bubble-md .md-cell { max-width: var(--md-cell-max, 28ch); overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
 .chat-transcript-status { margin: 24px var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); text-align: center; }
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); }
