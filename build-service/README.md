@@ -141,8 +141,12 @@ the live checkout or containers by hand. All commands below run **on the server*
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
-   The Host Admin `broker_install` waits after its drain for running jobs and production releases to end and never
-   kills them; queued jobs do not hold it, and a queued job that never started stays queued across
+   The Host Admin `broker_install` waits after its drain for running release jobs and production releases to end and
+   never kills them. Running checks do not hold it: every container a job starts carries the label
+   `webagent.job=<job id>` (`label_job_container` in `Runner.command`), and at startup the new broker removes a running
+   check's labelled containers (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
+   below; when docker cannot confirm the removal the check is marked interrupted instead, so it never runs twice.
+   Queued checks keep starting while drained; only release work waits. Queued jobs do not hold it, and a queued job that never started stays queued across
    the restart (one with a cancel request is cancelled). A queued check's call lives only in
    memory, so after the restart `_start_next` rebuilds it from the task's draft with a fresh lease
    and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end

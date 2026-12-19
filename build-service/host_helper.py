@@ -382,6 +382,18 @@ class Helper:
         root = Path(self.build_config()["state_root"])
         return {p.name: json.loads(p.read_text()).get("status") for p in root.glob("*.json") if p.name != "maintenance.json"}
 
+    def unsettled_checks(self):
+        """Checks queued or running before the install: the restarted broker may interrupt, requeue or drop them."""
+        root = Path(self.build_config()["state_root"])
+        found = set()
+        for path in root.glob("*.json"):
+            if path.name == "maintenance.json":
+                continue
+            receipt = json.loads(path.read_text())
+            if receipt.get("operation") == "check" and receipt.get("status") in ("queued", "running"):
+                found.add(path.name)
+        return found
+
     def production_releases(self):
         """Production releases the broker is running (production.py): not queue jobs, but a broker
         install would cut them off, so they count as busy too."""
@@ -395,8 +407,17 @@ class Helper:
         return found
 
     def busy(self):
-        """Running jobs and production releases a broker restart would cut off; queued jobs are not busy."""
-        busy = [name for name, status in self.jobs().items() if status in ("running", "needs_decision")]
+        """Running jobs and production releases a broker restart would cut off; queued jobs are not busy, and
+        neither are running checks: the restarted broker removes their containers and queues them again."""
+        root = Path(self.build_config()["state_root"])
+        busy = []
+        for path in root.glob("*.json"):
+            if path.name == "maintenance.json":
+                continue
+            receipt = json.loads(path.read_text())
+            if receipt.get("status") in ("running", "needs_decision") and not (
+                    receipt.get("operation") == "check" and receipt.get("status") == "running"):
+                busy.append(path.name)
         return busy + [name for name, status in self.production_releases().items() if status in ("approved", "running")]
 
     def require_idle(self):
@@ -410,9 +431,10 @@ class Helper:
     # Receipt states a job never leaves; a queued or running receipt may move on while the install runs.
     FINISHED_RECEIPTS = ("completed", "failed", "cancelled", "stale")
 
-    def broker_health(self, before):
+    def broker_health(self, before, checks=()):
         """The unit is active, status answers through the installed CLI, no job receipt was lost and no
-        finished receipt changed. Receipts of jobs queued or running during the install may change."""
+        finished receipt changed. Receipts of jobs queued or running during the install may change, and the
+        restart may drop the receipts of checks that were unsettled before it (checks)."""
         config = self.profile["build_config"]
         deadline, problem = self.clock() + self.profile["health_seconds"], "no answer"
         while self.clock() < deadline:
@@ -422,8 +444,8 @@ class Helper:
                                  capture_output=True, text=True, timeout=60)
             if active == "active" and answer.returncode == 0:
                 after = self.jobs()
-                changed = [name for name, status in before.items()
-                           if name not in after or (status in self.FINISHED_RECEIPTS and after[name] != status)]
+                changed = [name for name, status in before.items() if name not in checks and (
+                           name not in after or (status in self.FINISHED_RECEIPTS and after[name] != status))]
                 if changed:
                     return {"healthy": False, "problem": "job receipts changed: " + ", ".join(changed[:5])}
                 return {"healthy": True, "unit": active, "jobs": len(after)}
@@ -516,7 +538,7 @@ class Helper:
         shutil.copyfile(unit, folder / "unit")
         (folder / "broker.json").write_text(json.dumps({"config": str(config_path), "unit": str(unit), "unit_name": unit_name,
                                                          "release": previous}))
-        before = self.jobs()
+        before, checks = self.jobs(), self.unsettled_checks()
         lifecycle = Path(previous) / "lifecycle.py"
         command = ["python3", "-B", str(lifecycle), "install", "--config", str(config_path), "--install-tree", args["tree_hash"]]
         run(["systemctl", "stop", unit_name], 120)
@@ -528,7 +550,7 @@ class Helper:
             raise
         # lifecycle.py install leaves the unit stopped; start it before the health test.
         run(["systemctl", "start", unit_name], 120)
-        health = self.broker_health(before)
+        health = self.broker_health(before, checks)
         if not health["healthy"]:
             self.log({"event": "broker_reverted", "id": request_id, "problem": health["problem"]})
             self.restore_broker(folder)

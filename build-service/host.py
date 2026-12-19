@@ -558,6 +558,12 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+# Labels a job's docker run/create with its job id, so a restarted broker can find and remove that job's containers.
+def label_job_container(argv, job):
+    if not job or not job.get("job_id") or len(argv) < 3 or argv[:2] not in (["docker", "run"], ["docker", "create"]):
+        return argv
+    return argv[:2] + ["--label", "webagent.job=" + job["job_id"]] + argv[2:]
+
 def scrub(text, secrets=()):
     for value in sorted(set(secrets), key=len, reverse=True):
         if len(value) >= 4:
@@ -2308,6 +2314,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False):
         # Explicit arguments only; the model never supplies argv. Environment
         # has no application tokens, cookies or provider credentials.
+        argv=label_job_container(list(argv),getattr(self.job_context,"job",None))
         if getattr(self,"retention_enabled",False)and len(argv)>2 and argv[:2]in (["docker","create"],["docker","run"]):
             image=next((a for a in argv[2:]if isinstance(a,str)and(re.fullmatch(r"sha256:[a-f0-9]{64}",a)or "@sha256:"in a)),None)
             if image:
@@ -4511,6 +4518,13 @@ class Broker:
                 # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
                 if job["status"] == "queued" and not job.get("cancel_request") and scheduler_module.never_started(job):
                     continue
+                # A check has no live effect: once its old containers are gone it is queued again and
+                # _start_next rebuilds it from the draft, so a broker install never waits for one.
+                if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
+                        and not job.get("cancel_request") and self._remove_job_containers(job["job_id"])):
+                    job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again")
+                    self._save(job)
+                    continue
                 if job["status"] in ("queued", "running") and not (
                         job.get("isolated") and job["status"] == "queued"):
                     # A restart never repeats a build or external mutation.
@@ -4625,6 +4639,13 @@ class Broker:
         if getattr(self,"events",None)is None:return 0
         def owner(detail):
             tree=detail.get("tree")
+            # The installer refused over another task's uncommitted install: note that task's board.
+            holder=detail.get("holder_task")
+            if isinstance(holder,str)and holder:
+                try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":holder,
+                    "text":("A broker install of tree %s was refused because your uncommitted install is live; finish your release so it commits, "
+                            "or abandon the task, to let it proceed."%(str(tree)[:12]))[:1000]})
+                except Exception:pass
             return self.event_owner(self.work.get(tree)if isinstance(tree,str)else None)
         count=self.events.ingest(self.event_spool,resolve=owner)
         self.events.prune()
@@ -5972,6 +5993,18 @@ class Broker:
                         f"or release its claims, or {label} can resolve its job without them. "
                         f"Agree which with a note on the other task (buildctl note)."}
 
+    # Removes every container labelled with this job; False when docker could not confirm, so the job is not rerun.
+    def _remove_job_containers(self, job_id):
+        try:
+            found = subprocess.run(["docker", "ps", "-aq", "--filter", "label=webagent.job=" + job_id],
+                                   capture_output=True, text=True, timeout=30)
+            if found.returncode:
+                return False
+            names = found.stdout.split()
+            return not names or subprocess.run(["docker", "rm", "-f", *names], capture_output=True, text=True,
+                                               timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
     def _maintenance(self):
         if self.maintenance_file.is_symlink():raise PermissionError("Maintenance state replaced")
         try:return json.loads(self.maintenance_file.read_text())
@@ -6012,8 +6045,10 @@ class Broker:
     def _start_next(self):
         self.scheduler.housekeeping()
         controlled=self.scheduler.mode=="enforce"
-        if self.stopping or self._show_queue_hold()or (not controlled and(self.active is not None or self.active_ui is not None)):
+        if self.stopping or (not controlled and(self.active is not None or self.active_ui is not None)):
             return
+        # An uncertain release holds only work with effects (releases, deploys); checks keep starting.
+        held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release.
@@ -6023,8 +6058,8 @@ class Broker:
         reserved=set()
         for job in pending:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
+            # Checks keep starting while a broker install drains: a restart requeues a running one.
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
-                if not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},job):continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
@@ -6039,7 +6074,7 @@ class Broker:
                 continue
             if not job.get("isolated") or job["status"] != "queued":
                 continue
-            if job["job_id"]in self.active_jobs:continue
+            if job["job_id"]in self.active_jobs or held:continue
             if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
@@ -6447,7 +6482,7 @@ class Broker:
             ahead.append(item)
         maintenance = self._maintenance()
         hold = self._queue_hold()
-        if maintenance.get("drained"):
+        if maintenance.get("drained") and job.get("operation") != "check":
             blocker = {"kind": "drain", "detail": "broker maintenance drain"}
         elif hold is not None:
             blocker = {"kind": "uncertain_release", "job_id": hold.get("job_id"), "task_id": hold.get("task_id")}

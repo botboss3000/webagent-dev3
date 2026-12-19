@@ -523,6 +523,14 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(([], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
         self.assertEqual(600, result["drain"]["cap_seconds"])
 
+    def test_running_checks_do_not_hold_the_drain_but_release_builds_do(self):
+        import json
+        # A check has no live effect; the restarted broker requeues it, so the install never waits for it.
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "running", "operation": "check"}))
+        self.assertEqual([], self.helper.busy())
+        (self.state_root / "job3.json").write_text(json.dumps({"status": "running", "operation": "build_deploy"}))
+        self.assertEqual(["job3.json"], self.helper.busy())
+
     def start_writes_receipts(self, writes):
         """Runner whose broker start rewrites receipts, as jobs do while an install runs."""
         import json
@@ -558,6 +566,18 @@ class SupervisorTests(unittest.TestCase):
         self.assertIn("/releases/old", self.config.read_text())
         (self.state_root / "job1.json").unlink()
         self.assertFalse(self.helper.broker_health({"job1.json": "queued"})["healthy"])
+
+    def test_the_restart_may_requeue_interrupt_or_drop_a_check_but_never_a_finished_receipt(self):
+        import json
+        (self.state_root / "done.json").write_text(json.dumps({"status": "completed"}))
+        (self.state_root / "chk.json").write_text(json.dumps({"status": "running", "operation": "check"}))
+        (self.state_root / "chq.json").write_text(json.dumps({"status": "queued", "operation": "check"}))
+        before, checks = self.helper.jobs(), self.helper.unsettled_checks()
+        (self.state_root / "chk.json").unlink()
+        (self.state_root / "chq.json").write_text(json.dumps({"status": "failed", "operation": "check"}))
+        self.assertTrue(self.helper.broker_health(before, checks)["healthy"])
+        (self.state_root / "done.json").write_text(json.dumps({"status": "failed"}))
+        self.assertFalse(self.helper.broker_health(before, checks)["healthy"])
 
     def test_resume_retries_until_the_restarted_broker_answers(self):
         refusals = [2]

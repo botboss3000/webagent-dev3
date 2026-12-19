@@ -136,26 +136,30 @@ def describe_holder(h):
 def stale_refusal(installed,stale):
  """The stale-tree refusal: every holder first, then what clears it."""
  return ("Tree would revert uncommitted installs: "+"; ".join(describe_holder(h) for h in stale)
-         +". They did not merge cleanly. Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback")
-def merge_holders(tree,installed,stale,dest):
- """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
- import tarfile,shutil,tempfile
- tree,installed,dest=Path(tree),Path(installed),Path(dest)
- with tarfile.open(tree/"baseline.tar") as archive:
-  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
-        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
- if dest.exists():shutil.rmtree(dest)
- shutil.copytree(tree/"v3/build-service",dest,symlinks=True)
- failed=[]
- for h in stale:
-  name=h["file"];theirs=installed/("bootstrap.py" if name=="install.py" else name)
-  with tempfile.TemporaryDirectory() as scratch:
-   paths=[Path(scratch,n) for n in ("ours","base","theirs")]
-   for p,body in zip(paths,((dest/name).read_bytes(),base.get(name,b""),theirs.read_bytes())):p.write_bytes(body)
-   out=subprocess.run(["git","merge-file","-p",*map(str,paths)],capture_output=True)
-  if out.returncode!=0:failed.append(h);continue
-  (dest/name).write_bytes(out.stdout)
- return failed
+         +". Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback")
+def task_sessions(state_root):
+ """Each broker task's owning session name by tree hash, read from the broker's task list; empty when unreadable."""
+ try:items=json.loads((Path(state_root)/"coordination/items.json").read_text())
+ except (OSError,ValueError):return {}
+ if not isinstance(items,dict):return {}
+ return {k:(v.get("provenance") or {}).get("session_name") for k,v in items.items() if isinstance(v,dict) and isinstance(v.get("provenance"),dict)}
+# Find another still-open task whose uncommitted install is the broker now running, so installing over it is refused.
+def foreign_install(tree,lineage,tasks,sessions=None):
+ entries=list(lineage or [])
+ if not entries:return None
+ last=entries[-1].get("tree");owner=(tasks or {}).get(last)
+ if not last or last==Path(tree).name or not owner or owner[1] not in ("open","releasing"):return None
+ return {"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
+def foreign_refusal(holder):
+ """The refusal for installing over another open task's uncommitted install, naming that task and its session."""
+ return ("The installed broker is task "+str(holder["task_id"])+"'s uncommitted install ("+str(holder["status"])+", session "
+         +str(holder.get("session") or "unknown")+"). Install after its release commits or it is abandoned; its board has a note.")
+# Whether a job receipt keeps the broker busy for an install: release work does, a running check is requeued instead.
+def holds_install(job):
+ status=job.get("status")
+ if status=="needs_decision":return True
+ if status=="running":return job.get("operation")!="check"
+ return status=="queued" and bool(job.get("effects_started"))
 BOOT_PIN="50-reviewed-broker-release.conf"
 def boot_pin(value,unit_root="/etc/systemd/system"):
  """Plan repointing the boot host's release drop-in at value's release: (unit, drop-in, old, new, boot host), or None when absent.
@@ -257,31 +261,25 @@ def install(args):
  for receipt in Path(value["state_root"]).glob("*.json"):
   if receipt.name=="maintenance.json":continue
   job=json.loads(receipt.read_text())
-  # Jobs queued behind the drain have not started; isolated ones survive the restart.
-  if job.get("status") in {"running","needs_decision"}or(job.get("status")=="queued"and job.get("effects_started")):
+  # Jobs queued behind the drain have not started, and a running check is requeued after the restart.
+  if holds_install(job):
    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"build queue not idle","job":job.get("job_id"),"status":job.get("status")})
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
- replaced=[];merged=None;tree_dir=reviewed.parent.parent
+ replaced=[];tree_dir=reviewed.parent.parent
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
+   # No override reaches past another open task's uncommitted install; the broker notes that task's board.
+   holder=foreign_install(tree_dir,read_lineage(value["install_root"]),task_states(value["state_root"]),task_sessions(value["state_root"]))
+   if holder:
+    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"installed broker belongs to another open task","holder_task":holder["task_id"],"holder_session":holder["session"]})
+    raise RuntimeError(foreign_refusal(holder))
    conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
    if conflict["stale"] and not args.allow_stale_tree:
-    # Another open task's uncommitted install merges into a separate root-owned copy instead of blocking; only a text conflict refuses.
-    secure_dirs(Path(value["install_root"])/"merged");merged=Path(value["install_root"])/"merged"/args.install_tree
-    failed=merge_holders(tree_dir,installed,conflict["stale"],merged)
-    if failed:
-     # Every holder is named, untruncated: the steward notes each owner.
-     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"another task's uncommitted install changes the same lines","holders":failed})
-     raise RuntimeError(stale_refusal(installed.name,failed))
-    # The installer reads task trees as the service account's files; give the merged copy the same owner.
-    svc=pwd.getpwnam(value["service_account"])
-    for p in merged.iterdir():
-     if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
-    reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
-    steward_spool(value["state_root"],"install_merged",{"tree":args.install_tree,"holders":conflict["stale"]})
+    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"tree would revert another task's uncommitted install","holders":conflict["stale"]})
+    raise RuntimeError(stale_refusal(installed.name,conflict["stale"]))
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
@@ -330,16 +328,14 @@ def install(args):
  atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
   installer=module("reviewed_service_installer",installation_entry(source))
-  if merged is None:installer.install(args.install_tree)
-  elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
-  else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
+  installer.install(args.install_tree)
  except BaseException:
   if previous:atomic(config_path,json.loads(previous))
   else:config_path.unlink(missing_ok=True)
   raise
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
-  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None)
+  try:record_lineage(value["install_root"],tree_dir,release,replaced)
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"

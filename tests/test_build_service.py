@@ -1485,14 +1485,24 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.assertEqual(self.broker._view(self.broker.jobs[live["job_id"]])["feature_profile"],"live")
         self.assertFalse(self.runner.calls)
         self.assertEqual(item["status"],"open");self.assertNotIn("job_id",item)
-    def test_drain_holds_a_queued_check_until_resume(self):
+    def test_a_check_starts_while_a_broker_install_drains(self):
+        # A broker restart requeues a running check, so a drain never holds checks.
         item,args=self.request();self.broker.resources.enabled=True
         self.call("build_service_maintenance",{"action":"drain","task_id":"other-maintenance-task"})
         with patch.object(self.broker.pool,"submit")as submit:
             result=self.call("build_work",args)
-            self.assertEqual(result["status"],"queued");submit.assert_not_called()
-            self.call("build_service_maintenance",{"action":"resume"})
             self.assertEqual(self.broker.jobs[result["job_id"]]["status"],"running");submit.assert_called_once()
+    def test_an_uncertain_release_holds_releases_but_checks_still_start(self):
+        # 12-18: uncertain release 63689b49 left six jobs from six sessions queued with none running.
+        item,args=self.request();self.broker.resources.enabled=True
+        self.broker.jobs["held-release"]={"job_id":"held-release","operation":"build_deploy","status":"queued","isolated":True,"created_at":time.time()}
+        hold={"job_id":"uncertain","operation":"build_deploy"}
+        with patch.object(self.broker,"_show_queue_hold",return_value=hold),patch.object(self.broker,"_lease")as lease,\
+             patch.object(self.broker.pool,"submit")as submit:
+            result=self.call("build_work",args)
+            self.assertEqual(self.broker.jobs[result["job_id"]]["status"],"running");submit.assert_called_once()
+            lease.assert_not_called()
+        self.assertEqual(self.broker.jobs["held-release"]["status"],"queued")
     def test_invalid_profiles_never_create_jobs(self):
         item,args=self.request();self.broker.resources.enabled=True
         for value in ["arbitrary","--features all",[],{},True]:
@@ -3209,6 +3219,42 @@ class ObservationAuthorizationTests(MaintenanceTests):
   # A check interrupted while still queued for a worker (phase queued_check) never started either.
   self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'check','phase':'queued_check'}))
   self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'check','phase':'building_api'}))
+
+ def test_restart_requeues_a_running_check_after_removing_its_containers(self):
+  check=self.install_job();check.update(status="running",phase="checking_source",operation="check",check_task="check",
+                                        phase_history=[{"phase":"checking_source","at":1}],execution_observation={});self.broker._save(check)
+  build=self.install_job();build.update(status="running",phase="build",operation="build_deploy",
+                                        phase_history=[{"phase":"build","at":1}],execution_observation={});self.broker._save(build)
+  calls=[]
+  def run(argv,**kw):
+   calls.append(list(argv))
+   return fixtures.host.subprocess.CompletedProcess(argv,0,stdout="c1\nc2\n" if argv[:2]==["docker","ps"] else "",stderr="")
+  self.broker.shutdown()
+  with patch.object(fixtures.host.subprocess,"run",run):
+   self.broker=fixtures.host.Broker(self.state,self.runner)
+  # The old container is removed before the check can run again, so it never runs twice.
+  self.assertIn(["docker","ps","-aq","--filter","label=webagent.job="+check["job_id"]],calls)
+  self.assertIn(["docker","rm","-f","c1","c2"],calls)
+  restored=self.broker.jobs[check["job_id"]]
+  # Its task is gone in this fixture, so the queued-check rebuild ends it with a reason, never as interrupted.
+  self.assertEqual(restored["status"],"cancelled");self.assertIn("no longer open",restored["reason"])
+  self.assertEqual(self.broker.jobs[build["job_id"]]["status"],"interrupted")
+
+ def test_a_refused_install_notes_the_task_holding_the_installed_broker(self):
+  if self.broker.events is None:self.skipTest("event log unavailable")
+  (self.broker.event_spool/"1-0000000000000000.json").write_text(json.dumps({"kind":"install_refused","at":time.time(),
+   "detail":{"tree":"b"*64,"reason":"installed broker belongs to another task","holder_task":"task-a","holder_session":"Chat form tool"}}))
+  with patch.object(self.broker.scheduler.board,"call") as call:
+   self.broker.steward_tick()
+  posted=[c.args[0] for c in call.call_args_list if c.args and c.args[0].get("action")=="post"]
+  self.assertEqual([p["to_task"] for p in posted],["task-a"]);self.assertIn("refused",posted[0]["text"])
+
+ def test_job_containers_carry_their_job_label(self):
+  label=fixtures.host.label_job_container
+  self.assertEqual(label(["docker","run","--rm","img"],{"job_id":"j1"}),["docker","run","--label","webagent.job=j1","--rm","img"])
+  self.assertEqual(label(["docker","create","img"],{"job_id":"j1"}),["docker","create","--label","webagent.job=j1","img"])
+  self.assertEqual(label(["docker","ps"],{"job_id":"j1"}),["docker","ps"])
+  self.assertEqual(label(["docker","run","img"],None),["docker","run","img"])
 
  def test_concurrent_saves_of_one_job_never_fail(self):
   from concurrent.futures import ThreadPoolExecutor

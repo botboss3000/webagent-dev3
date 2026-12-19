@@ -89,17 +89,30 @@ class StaleTreeGuardTests(unittest.TestCase):
         self.assertTrue(refusal.startswith("Tree would revert uncommitted installs: host.py=task task-a (open); scheduler.py=tree ffffffffffff. "),refusal)
         lifecycle.record_lineage(root,b,"r2",report.get("replaced",[{"file":"host.py"}]))
         self.assertEqual(lifecycle.read_lineage(root)[-1]["replaced"],[{"file":"host.py"}])
-    def test_an_open_holders_install_merges_into_a_copy_and_only_a_conflict_refuses(self):
-        """#229: another open task's uncommitted install merges into a separate copy; the task tree is untouched."""
+    def test_an_install_over_another_open_tasks_uncommitted_install_is_refused(self):
+        """12-18: broker-rebase-live-base2 installed over broker-draft-live-files' uncommitted install and cancelled its release."""
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
-        holder={"file":"host.py","tree":None,"task_id":"task-a","status":"open"}
-        b,release=self.layout(base={"host.py":b"one\ntwo\nthree\n"},tree={"host.py":b"one\ntwo\nthree\nfrom B\n"},installed={"host.py":b"from A\none\ntwo\nthree\n"})
-        self.assertEqual(lifecycle.merge_holders(b,release,[holder],root/"merged"),[])
-        self.assertEqual((root/"merged"/"host.py").read_bytes(),b"from A\none\ntwo\nthree\nfrom B\n")
-        self.assertEqual((b/"v3/build-service/host.py").read_bytes(),b"one\ntwo\nthree\nfrom B\n")
-        c,release2=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"B\n"},installed={"host.py":b"A\n"})
-        self.assertEqual(lifecycle.merge_holders(c,release2,[holder],root/"conflict"),[holder])
-        self.assertIn("begin a fresh task from checkout HEAD",lifecycle.stale_refusal("e08dee74abcd",[holder]))
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        # B carries all of A's lines, so the stale check alone lets it through.
+        b,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom B\n"},installed={})
+        for status in ("open","releasing"):
+            holder=lifecycle.foreign_install(b,lineage,{a.name:("task-a",status)},{a.name:"Chat form tool"})
+            self.assertEqual(holder,{"tree":a.name,"task_id":"task-a","status":status,"session":"Chat form tool"})
+            text=lifecycle.foreign_refusal(holder)
+            self.assertIn("task-a",text);self.assertIn("Chat form tool",text)
+        # A takeover is allowed once the holder is closed (release committed) or abandoned.
+        for status in ("closed","abandoned"):
+            self.assertIsNone(lifecycle.foreign_install(b,lineage,{a.name:("task-a",status)}))
+        # The holder's own task may reinstall; an unrecorded tree (operator install) holds nothing.
+        self.assertIsNone(lifecycle.foreign_install(a,lineage,{a.name:("task-a","open")}))
+        self.assertIsNone(lifecycle.foreign_install(b,lineage,{}))
+    def test_a_running_check_does_not_hold_the_install_but_release_work_does(self):
+        self.assertFalse(lifecycle.holds_install({"status":"running","operation":"check"}))
+        self.assertFalse(lifecycle.holds_install({"status":"queued"}))
+        self.assertTrue(lifecycle.holds_install({"status":"running","operation":"build_deploy"}))
+        self.assertTrue(lifecycle.holds_install({"status":"needs_decision","operation":"check"}))
+        self.assertTrue(lifecycle.holds_install({"status":"queued","effects_started":True}))
     def test_install_conflict_reads_the_broker_task_list(self):
         import json
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
@@ -128,6 +141,9 @@ class StaleTreeGuardTests(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)
         self.assertIn('if conflict["stale"] and not args.allow_stale_tree:',source)
+        # The override never reaches past another open task's uncommitted install.
+        self.assertLess(source.index("foreign_install("),source.index('if conflict["stale"] and not args.allow_stale_tree:'))
+        self.assertNotIn("merge_holders",source)
 
 class BootPinTests(unittest.TestCase):
     """Broker installs repoint the boot host's reviewed-release drop-in instead of leaving it stale."""
