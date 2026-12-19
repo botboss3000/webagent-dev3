@@ -55,6 +55,32 @@ class StaleTreeGuardTests(unittest.TestCase):
         tree,release=self.layout(base={"host.py":b"newer"},tree={"host.py":b"newer"},installed={"host.py":b"theirs"})
         self.assertEqual(lifecycle.stale_tree(tree,release,lambda name:{blob} if name=="host.py" else set()),[])
         self.assertEqual(lifecycle.stale_tree(tree,release,lambda name:set()),["host.py"])
+    def test_tree_cut_before_the_installed_committed_release_is_stale(self):
+        """Install A and commit it; B cut from the commit before A must not put A's older bytes back (12-19 setfacl over 2acec2fe)."""
+        blob=lifecycle.git_blob
+        tree,release=self.layout(base={"host.py":b"older"},tree={"host.py":b"older"},installed={"host.py":b"theirs"})
+        newest_first=lambda name:[blob(b"theirs"),blob(b"older")] if name=="host.py" else []
+        self.assertEqual(lifecycle.stale_tree(tree,release,newest_first),["host.py"])
+        oldest_first=lambda name:[blob(b"older"),blob(b"theirs")] if name=="host.py" else []
+        self.assertEqual(lifecycle.stale_tree(tree,release,oldest_first),[])
+        # The installing task closed when it committed; its committed bytes still block an older tree.
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,_=self.layout(base={"host.py":b"older"},tree={"host.py":b"theirs"},installed={})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        report={}
+        self.assertEqual(lifecycle.stale_tree(tree,release,newest_first,lineage=lineage,tasks={a.name:("task-a","closed")},report=report),["host.py"])
+        self.assertNotIn("replaced",report)
+    def test_an_install_approved_before_a_commit_is_judged_against_it_when_it_starts(self):
+        """4477ac4d: B approved, then A installs and commits, then B starts; the checkout read at start refuses B."""
+        import subprocess
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        checkout=root/"checkout";(checkout/"build-service").mkdir(parents=True)
+        git=lambda *a:subprocess.run(["git","-c","user.name=t","-c","user.email=t@t","-C",str(checkout),*a],check=True,capture_output=True)
+        git("init","-q");(checkout/"build-service/host.py").write_bytes(b"older");git("add","-A");git("commit","-qm","base")
+        b,release=self.layout(base={"host.py":b"older"},tree={"host.py":b"older"},installed={"host.py":b"older"})
+        self.assertEqual(lifecycle.install_conflict(b,release,checkout,root/"install",root/"state")["stale"],[])
+        (checkout/"build-service/host.py").write_bytes(b"theirs");git("commit","-qam","A");(release/"host.py").write_bytes(b"theirs")
+        self.assertEqual([h["file"] for h in lifecycle.install_conflict(b,release,checkout,root/"install",root/"state")["stale"]],["host.py"])
     def test_an_installed_uncommitted_tree_is_a_base_only_for_trees_carrying_its_lines(self):
         """Install A, its finish cancelled: B cut from HEAD passes once it carries A's added lines (hints item 1)."""
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)

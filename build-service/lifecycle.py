@@ -49,10 +49,12 @@ def steward_spool(state_root,kind,detail):
  finally:
   for fd in fds:os.close(fd)
 def committed_blobs(checkout,name):
- """Git blob ids build-service/<name> has had in the checkout's history up to HEAD; empty when git fails."""
+ """Git blob ids build-service/<name> has had in the checkout's history up to HEAD, newest first; empty when git fails."""
  out=subprocess.run(["git","-c","safe.directory="+str(checkout),"-C",str(checkout),"log","--format=","--raw","--no-abbrev",
                      "HEAD","--","build-service/"+name],capture_output=True,text=True)
- return {field for line in out.stdout.splitlines() for field in line.split()[2:4]} if out.returncode==0 else set()
+ if out.returncode:return []
+ # Each raw line is ":mode mode old new status"; keep the new blob before the old one so the list stays newest first.
+ return list(dict.fromkeys(f for line in out.stdout.splitlines() for f in line.split()[3:1:-1]))
 def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
 LINEAGE="install-lineage.json"
 def record_lineage(install_root,tree,release,replaced=(),files_dir=None):
@@ -108,8 +110,10 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
   current=path.read_bytes()
   # A release can commit broker files without installing them; a tree cut after that commit
   # moves forward from the installed bytes when they are an earlier committed version.
-  blob=git_blob(current)
-  if candidate.read_bytes()!=current and base.get(name)!=current and blob not in history(name):
+  blob=git_blob(current);committed=list(history(name))
+  # A tree whose base is an older commit than the installed bytes would put that older version back.
+  older_base=name in base and blob in committed and git_blob(base[name]) in committed and committed.index(git_blob(base[name]))>committed.index(blob)
+  if candidate.read_bytes()!=current and base.get(name)!=current and (blob not in committed or older_base):
    # Installed but never committed: the tree moves forward when it carries every line that install added.
    entry=next((e for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
    lines={l.strip() for l in candidate.read_bytes().decode("utf-8","replace").splitlines()}
@@ -119,7 +123,8 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    owner=(tasks or {}).get(entry.get("tree")) if entry else None
    holder={"file":name,"tree":entry.get("tree") if entry else None,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
    # Bytes a closed or abandoned task installed and never committed are dead: replace them, never block on them.
-   if owner and owner[1] in ("closed","abandoned"):
+   # Committed bytes are never dead, even when the task that installed them has since closed.
+   if owner and owner[1] in ("closed","abandoned") and not older_base:
     if report is not None:report.setdefault("replaced",[]).append(holder)
     continue
    stale.append(name)
