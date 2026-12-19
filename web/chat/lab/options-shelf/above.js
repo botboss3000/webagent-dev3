@@ -45,9 +45,10 @@ export const VIEWS = [
     guard: { line: 'No message from you in this chat asked for this command.' },
   })],
   ['messaging', 'Agent message, with saved permissions', 'Tool approvals', async (context) => {
+    // Opening the permissions list resets its pending flag, so it opens before the approval shows.
+    context.ui.messagingRoutes.open(context.session, true);
     approval({ name: 'message_session', arguments: { text: 'The weekly numbers are in.' },
       messaging_binding: { source_title: 'Options shelf lab', target_title: 'Weekly report', target_agent_id: 'reporter', delivery: 'queue' } })(context);
-    context.ui.messagingRoutes.open(context.session, true);
     await context.ui.messagingRoutes.refresh();
   }],
   // Access the agent asks for.
@@ -84,9 +85,17 @@ export const VIEWS = [
   }],
 ];
 
+/* The band's server lines (chat/session/server-notices.js); made here, as that module makes them,
+   where the lab's session has not mounted them. */
 function hint(band, name, text) {
-  const node = band?.querySelector('#' + name);
-  if (!node) return;
+  if (!band) return;
+  let node = band.querySelector('#' + name);
+  if (!node) {
+    node = Object.assign(document.createElement('p'), { id: name, className: 'chat-band-hint' });
+    node.setAttribute('role', 'status');
+    node.dataset.labMade = '';
+    band.prepend(node);
+  }
   node.textContent = text;
   node.hidden = false;
   node.dataset.lab = '';
@@ -123,7 +132,10 @@ export async function showAbove(host, viewId, session) {
     ui.destroy();
     slot.remove();
     document.querySelectorAll('[data-notification-key="lab-notification"]').forEach((node) => node.remove());
-    band?.querySelectorAll('.chat-band-hint[data-lab]').forEach((node) => { node.textContent = ''; node.hidden = true; delete node.dataset.lab; });
+    band?.querySelectorAll('.chat-band-hint[data-lab]').forEach((node) => {
+      if ('labMade' in node.dataset) { node.remove(); return; }
+      node.textContent = ''; node.hidden = true; delete node.dataset.lab;
+    });
   };
   try {
     await view[3]({ ui, slot, root, band, session });
