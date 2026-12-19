@@ -432,6 +432,9 @@ AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "f
               "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note")
 DETAIL_PAGE = 25
 DETAIL_PAGE_BYTES = 4096
+# A build_work status detail=log call with focus also hands the engine's Scout step this much of
+# the log's end (the engine removes it before any model sees the result).
+SCOUT_LOG_BYTES = 1024 * 1024  # the engine reads at most 2 MiB of reply
 COMPACT_PHASES = 24
 # _view scrubs each job's full stored log; projecting all receipts made every poll take ~14 s.
 DASHBOARD_JOBS = 50
@@ -8292,7 +8295,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
+            "expected_sync_digest", "offset", "detail", "focus", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if "paths" in args and action != "begin":
@@ -8302,8 +8305,10 @@ class Broker:
         def call(tool, arguments):
             return self.handle({**request, "name": tool, "arguments": arguments})
         if action == "status" and args.get("job_id"):
+            # focus (engine Scout) on a log read: the whole log rides along for Scout to narrow.
             result = call("v3_worker_job", {"job_id": args["job_id"],
-                **{key: args[key] for key in ("detail", "offset") if key in args}})
+                **{key: args[key] for key in ("detail", "offset") if key in args},
+                **({"whole_log": True} if args.get("focus") and args.get("detail") == "log" else {})})
             # In-app agents are woken by the job's end notice; without saying so here they poll.
             with self.lock:
                 hold = self._queue_hold(args["job_id"]) if result.get("status") == "queued" else None
@@ -11362,8 +11367,8 @@ class Broker:
                     value["wait_cycles"] = self.wait_cycles(item["key"])
                 return value
             if name == "v3_worker_job":
-                if "job_id" not in args or set(args) - {"job_id", "log_cursor", "detail", "offset"}:
-                    raise ValueError("job_id with optional log_cursor, detail and offset required")
+                if "job_id" not in args or set(args) - {"job_id", "log_cursor", "detail", "offset", "whole_log"}:
+                    raise ValueError("job_id with optional log_cursor, detail, offset and whole_log required")
                 if "log_cursor" in args and (type(args["log_cursor"]) is not int or not 0 <= args["log_cursor"] <= 2**63-1):
                     raise ValueError("Invalid log cursor")
                 if "detail" in args and args["detail"] not in DETAIL_SECTIONS:
@@ -11378,7 +11383,11 @@ class Broker:
                     raise ValueError("job not available to this session")
                 self._incoming_lease(trusted)
                 self._touch_job_task(job, trusted, workspace)
-                return self._view(job, log_cursor=args.get("log_cursor"), detail=args.get("detail"), offset=offset)
+                view = self._view(job, log_cursor=args.get("log_cursor"), detail=args.get("detail"), offset=offset)
+                if args.get("whole_log") is True and args.get("detail") == "log":
+                    raw = scrub(job.get("log", ""), self.runner.secrets)
+                    view = {**view, "scout_source": raw[-SCOUT_LOG_BYTES:]}
+                return view
             operation = ("build_deploy" if name == "administrator_auto_build_deploy"
                          else "build" if name == "v3_build_image" else args.get("operation"))
             allowed = {"request_id", "expected_inputs_sha256"} | ({"operation", "job_id"} if name == "v3_worker_submit" else set())

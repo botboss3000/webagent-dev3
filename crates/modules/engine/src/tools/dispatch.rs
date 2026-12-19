@@ -145,9 +145,10 @@ impl<
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
-            // Only a foreground file_read passes `focus` on (the worker then adds the whole
-            // text for Scout); other tools and background calls never see it.
-            if name != "file_read" || mode == "background" {
+            // Only a foreground file_read or build_work passes `focus` on (the worker adds the
+            // whole file, the broker the whole job log, for Scout); other tools and background
+            // calls never see it.
+            if !matches!(name.as_str(), "file_read" | "build_work") || mode == "background" {
                 if let Some(object) = args.as_object_mut() {
                     object.remove("focus");
                 }

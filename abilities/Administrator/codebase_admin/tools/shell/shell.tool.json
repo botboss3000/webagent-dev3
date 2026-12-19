@@ -11,6 +11,11 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 600
+      },
+      "focus": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300
       }
     },
     "required": [
@@ -30,5 +35,10 @@
     "operator": "off",
     "member": "off",
     "visitor": "off"
+  },
+  "hints": {
+    "arguments": {
+      "focus": "A sentence naming what you need from a long output (for example the first compile error). The result keeps only the matching lines; scout.picked_by says how they were picked. The command runs the same either way."
+    }
   }
 }

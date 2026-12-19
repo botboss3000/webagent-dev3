@@ -1,5 +1,5 @@
-//! Scout: when a `file_read`, `file_search` or `web_read` call carries `focus`, the result
-//! keeps only the part that matches it, word for word, with the rest listed by line range.
+//! Scout: when a `file_read`, `file_search`, `web_read`, `shell` or `build_work` (job log)
+//! call carries `focus`, the result keeps only the part that matches it, word for word, with the rest listed by line range.
 //! These are the pure rules; `runtime::scout` asks the models. Steps, cheapest first: a plain
 //! word search that leaves exactly one section, the agent's Scout (decision) model choosing
 //! a section, then its Helper (text) model naming line ranges with a short summary. Every
@@ -10,7 +10,13 @@ use std::collections::BTreeMap;
 use webagent_models::decision::Question;
 
 /// The tools whose results Scout narrows.
-pub const TOOLS: [&str; 3] = ["file_read", "file_search", "web_read"];
+pub const TOOLS: [&str; 5] = [
+    "file_read",
+    "file_search",
+    "web_read",
+    "shell",
+    "build_work",
+];
 /// A section never returns more lines than a `file_read` page may hold.
 const MAX_SECTION_LINES: usize = 200;
 /// Lines no named block covers are offered in windows of this many lines.
@@ -60,6 +66,8 @@ pub struct Source {
     pub sections: Vec<Section>,
     /// `file_read`: the result keeps `file_read`'s page fields for the returned span.
     pub file: bool,
+    /// `build_work`: the kept lines replace the job view's `log` page, not the whole output.
+    pub log: bool,
 }
 
 /// How a pick was made, for the result and the measurements.
@@ -70,14 +78,27 @@ pub enum Step {
     Helper { model: String, summary: String },
 }
 
-/// The source of a successful result, or `None` when it is too short to narrow or has no text.
-/// `file_read` offers the worker's whole text (`scout_source`); the others their `output`.
+/// The source of a result, or `None` when it is too short to narrow or has no text.
+/// `file_read` offers the worker's whole text (`scout_source`); `build_work` the broker's
+/// whole job log (`output.scout_source`, only for `detail=log`); the others their `output`.
 pub fn source(name: &str, content: &Value) -> Option<Source> {
-    let (text, blocks, file) = if name == "file_read" {
-        let source = &content["scout_source"];
-        (source["text"].as_str()?, source["blocks"].as_array(), true)
-    } else {
-        (content["output"].as_str()?, None, false)
+    let (text, blocks, file, log) = match name {
+        "file_read" => {
+            let source = &content["scout_source"];
+            (
+                source["text"].as_str()?,
+                source["blocks"].as_array(),
+                true,
+                false,
+            )
+        }
+        "build_work" => (
+            content["output"]["scout_source"].as_str()?,
+            None,
+            false,
+            true,
+        ),
+        _ => (content["output"].as_str()?, None, false, false),
     };
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     if lines.len() < MIN_LINES {
@@ -91,6 +112,7 @@ pub fn source(name: &str, content: &Value) -> Option<Source> {
         lines,
         sections,
         file,
+        log,
     })
 }
 
@@ -379,7 +401,13 @@ pub fn narrowed(
             }
         }
     }
-    content["output"] = json!(output);
+    if source.log {
+        content["output"]["log"] = json!(output);
+        content["output"]["offset"] = Value::Null;
+        content["output"]["next_offset"] = Value::Null;
+    } else {
+        content["output"] = json!(output);
+    }
     content["scout"] = scout;
     if source.file {
         let (start, end) = ranges[0];
@@ -410,10 +438,24 @@ pub fn unchanged(content: &mut Value, focus: &str, reason: &str) {
     }
 }
 
-/// Drops the worker's whole-file text so it never reaches a model.
+/// Drops the whole text handed to Scout (the worker's file, the broker's job log) so it never
+/// reaches a model.
 pub fn strip(content: &mut Value) {
     if let Some(object) = content.as_object_mut() {
         object.remove("scout_source");
+    }
+    if let Some(output) = content.get_mut("output").and_then(Value::as_object_mut) {
+        output.remove("scout_source");
+    }
+}
+
+/// Whether Scout reads this result: a success, or a `shell` command that failed or timed out
+/// (its log is usually what the agent needs narrowed).
+pub fn readable(name: &str, content: &Value) -> bool {
+    match content["status"].as_str() {
+        Some("success") => true,
+        Some("failed" | "timeout") => name == "shell",
+        _ => false,
     }
 }
 
@@ -525,5 +567,26 @@ mod tests {
         unchanged(&mut plain, "x", "small");
         assert!(plain.get("scout_source").is_none());
         assert_eq!(plain["scout"]["picked_by"], "none");
+    }
+
+    #[test]
+    fn job_logs_replace_only_the_log_page_and_failed_shell_logs_are_read() {
+        let log: String = (1..=100).map(|i| format!("step {i}\n")).collect();
+        let content = json!({"status":"success","output":{"job_id":"j","detail":"log",
+            "log":"page","offset":0,"next_offset":4096,"scout_source":log}});
+        let job = source("build_work", &content).unwrap();
+        assert!(job.log && !job.file);
+        let result = narrowed(content, &job, "x", &[(50, 52)], &Step::Search);
+        assert_eq!(result["output"]["log"], "step 50\nstep 51\nstep 52\n");
+        assert_eq!(result["output"]["job_id"], "j");
+        assert!(result["output"].get("scout_source").is_none());
+        assert!(result["output"]["next_offset"].is_null());
+        let mut page = json!({"status":"success","output":{"log":"x","scout_source":"y"}});
+        strip(&mut page);
+        assert!(page["output"].get("scout_source").is_none());
+        assert!(source("build_work", &json!({"output":{"log":"page"}})).is_none());
+        let failed = json!({"status":"failed","output":log});
+        assert!(readable("shell", &failed) && !readable("web_read", &failed));
+        assert!(source("shell", &failed).is_some());
     }
 }

@@ -1,5 +1,5 @@
-//! Runs the Scout step (rules in `tools::scout`) on a finished `file_read`, `file_search` or
-//! `web_read` result whose call carried `focus`: a plain search first, then the agent's Scout
+//! Runs the Scout step (rules in `tools::scout`) on a finished result of a Scout tool
+//! (`tools::scout::TOOLS`) whose call carried `focus`: a plain search first, then the agent's Scout
 //! decision model (else its Decision default), then its Helper text model (else its System
 //! default). Any failure returns the tool's normal result; nothing Scout asks enters chat.
 use super::lane::LaneError;
@@ -48,7 +48,7 @@ impl<
     /// matching the focus. Leaves the normal result (without the worker's whole text) when the
     /// result is short, not a success, or no step finds a part.
     pub async fn scout(&self, run_id: &str, name: &str, focus: &str, content: &mut Value) {
-        if content["status"] != "success" {
+        if !rules::readable(name, content) {
             rules::strip(content);
             return;
         }

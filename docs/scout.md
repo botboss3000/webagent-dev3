@@ -1,11 +1,11 @@
 ---
 status: living
-summary: Scout narrows a focused file_read, file_search or web_read result to the matching lines using search, the Scout decision model and the Helper text model
+summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result to the matching lines using search, the Scout decision model and the Helper text model
 ---
 
 # Scout
 
-When a `file_read`, `file_search` or `web_read` call carries `focus` (a sentence naming
+When a `file_read`, `file_search`, `web_read`, `shell` or `build_work` (`status`, `detail=log`) call carries `focus` (a sentence naming
 what the agent needs, 3–300 characters), its result keeps only the matching lines, word for
 word, instead of a page or the whole text. Rules: `crates/modules/engine/src/tools/scout.rs`;
 model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call` in
@@ -16,13 +16,19 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
 - `file_read`: the worker (`crates/modules/worker/src/files/mod.rs`, `scout_source`) adds
   the whole file (up to 2 MiB) and its named blocks from the outline scanner to a `focus`
   read. Only a foreground `file_read` passes `focus` to the worker; other tools and
-  background calls have it removed in `call_inner`. Sections are the named blocks that fit a
+  background calls have it removed in `call_inner` (`build_work` also keeps it; see below). Sections are the named blocks that fit a
   page (under 200 lines) and hold no other fitting block (so a Markdown title or an `impl`
   does not swallow its sections), plus 120-line windows over
   every line no such block covers.
-- `file_search`, `web_read`: the result's `output` text, cut into chunks of at most 60
+- `build_work` `status` with `job_id` and `detail=log`: the broker (`build-service/host.py`,
+  `SCOUT_LOG_BYTES`) adds the last 1 MiB of the scrubbed job log (the engine reads at most 2 MiB of
+  reply) as `output.scout_source`; the
+  kept lines replace the 4 KB `output.log` page, the job fields stay. Cut into chunks like
+  `shell`.
+- `file_search`, `web_read`, `shell`: the result's `output` text, cut into chunks of at most 60
   lines, ending at a blank line where one comes soon enough.
-- A result under 40 lines, a failed result or one with no text is returned unchanged.
+- A result under 40 lines, a failed result (except a failed or timed-out `shell` command) or
+  one with no text is returned unchanged.
 
 ## Steps, cheapest first
 
@@ -51,8 +57,7 @@ the first kept range, so the agent can read neighbouring lines by offset.
 
 ## Planned
 
-- `build_work` and `shell` log chunk picking, and `locate` on `file_edit` (later steps of
-  the same plan).
+- `locate` on `file_edit` (a later step of the same plan).
 - Scout without `focus`, automatically above a size limit (roadmap).
 - A text model standing in when no decision model is assigned (roadmap).
 - Scout limits and the confidence bar as live settings; measurements on the performance

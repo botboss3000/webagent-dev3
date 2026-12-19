@@ -363,6 +363,11 @@
           "minLength": 1,
           "maxLength": 200
         }
+      },
+      "focus": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300
       }
     },
     "required": [
@@ -413,7 +418,8 @@
       "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable.",
       "detail": "detail pages one part of a job per call, with optional offset (default 0): tests, artifacts, preparation or phases (up to 25 entries a page), log (the build log, 4 KB a page) or record (the whole job record as JSON text, 4 KB a page). Each page returns total, offset and next_offset. The default status result is compact: summary, counts, short reason and log; fields too big for it are listed in omitted_fields with their size; the whole report is on the Builds page for the user.",
       "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end.",
-      "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does."
+      "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does.",
+      "focus": "Only with action=status, job_id and detail=log: a sentence naming what you need from the build log (for example why the release build failed). The result's log holds only the matching lines of the whole log, not one 4 KB page; scout.picked_by says how they were picked."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, plus optional paths (1 to 128 intended source paths whose current holders are returned), nothing else. It opens one independently deployable outcome; it never builds or deploys.",

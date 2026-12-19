@@ -324,3 +324,7 @@ and short `notes`). It only records the request: an administrator approves it on
 Admin page and you cannot, so tell the user to approve it there, then end your turn; do not
 poll. A background notice reports approval, denial, alerts, and the published release
 or its failure; check with `production_status` and the returned `release_id`.
+
+## Reading a long build log
+
+`status` with `job_id`, `detail=log` and `focus` (a sentence naming what you need, for example why the release build failed) returns only the matching lines of the whole log in `log`, instead of one 4 KB page; `scout.kept_lines` and `scout.other_sections` give line ranges. `scout.picked_by: none` means the normal page came back, with the reason.
