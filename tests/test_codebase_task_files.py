@@ -183,8 +183,8 @@ class TaskFileTests(unittest.TestCase):
                  "limit, offset, path, plus broker_id. Only published source takes outline: "
                  "omit broker_id to read published source instead."),
                 ("file_search", {"query": "fn", "regex": True, "file_glob": "*.rs", "comments_only": False},
-                 "unsupported task file argument for file_search: file_glob, regex. A private-draft file_search "
-                 "accepts limit, path, query, plus broker_id. Only published source takes file_glob, regex: "
+                 "unsupported task file argument for file_search: file_glob. A private-draft file_search "
+                 "accepts limit, path, query, regex, plus broker_id. Only published source takes file_glob: "
                  "omit broker_id to search published source instead."),
                 ("file_read", {"path": "docs/example.md", "bogus": 1},
                  "unsupported task file argument for file_read: bogus. A private-draft file_read accepts "
@@ -317,7 +317,7 @@ class TaskFileTests(unittest.TestCase):
         result=self.call("file_write", {"task_id":read["task_id"],"path":read["path"],"delete":True,"content":None,
             "request_id":"delete-request-01","expected_inputs_sha256":read["workspace_inputs_sha256"]})
         self.assertEqual(result["status"],"success")
-        self.assertIn("deleted file mode 100644\n",result["diff"])
+        self.assertIn("deleted docs/example.md (3 lines)",result["diff"])
         folder=Path(next(iter(self.broker.work.values()))["workspace_path"])
         self.assertFalse((folder/"docs/example.md").exists())
         empty=self.call("file_write", {"task_id":read["task_id"],"path":"docs/empty.md","content":"",

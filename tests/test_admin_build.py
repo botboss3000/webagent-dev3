@@ -833,6 +833,11 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([d["stage"] for d in value["finished_stages"]], ["dependencies", "compile tests"])
         self.assertTrue(value["remaining_seconds"][0] > 0 and value["verdict"] == "on track")
         self.assertNotIn("private build output", json.dumps(value))
+        # A unique leading part of a job ID names the job; an unknown one says so plainly.
+        self.broker.jobs["0123abcd-0000-0000-0000-000000000000"] = dict(self.broker.jobs["done-0"], job_id="0123abcd-0000-0000-0000-000000000000")
+        self.assertEqual(self.call("v3_worker_job", {"job_id": "0123abcd"})["job_id"], "0123abcd-0000-0000-0000-000000000000")
+        with self.assertRaisesRegex(ValueError, "unknown job ID"):
+            self.call("v3_worker_job", {"job_id": "fedcba98"})
         done = self.call("v3_build_progress", {"job_id": "done-0"})
         self.assertEqual((done["job_seconds"], done["remaining_seconds"]), (1900, [0, 0]))
         other = dict(self.trusted, user_id="someone-else")
@@ -1596,6 +1601,11 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([1, 3], [entry["line"] for entry in single["matches"]])
         with self.assertRaisesRegex(ValueError, "bounded"):
             self.call("v3_source_search", {"task_id": "search-task", "query": "needle", "path": "../x"})
+        pattern = self.call("v3_source_search", {"task_id": "search-task", "query": r"needle (first|second)",
+            "path": "src/sample.rs", "regex": True})
+        self.assertEqual([1, 3], [entry["line"] for entry in pattern["matches"]])
+        with self.assertRaisesRegex(ValueError, "invalid regex"):
+            self.call("v3_source_search", {"task_id": "search-task", "query": "(", "regex": True})
         batch = self.call("v3_source_read_batch", {"task_id": "search-task",
             "requests": [{"path": "src/sample.rs", "offset": 1, "limit": 1},
                          {"path": "src/sample.rs", "offset": 3, "limit": 1}]})

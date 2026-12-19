@@ -2081,6 +2081,43 @@ def ui_check_summary(result):
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
 
+# Python's re can backtrack for a very long time on some patterns, so a draft regex search runs in a
+# child process that is killed at its time limit; the broker itself never runs the pattern.
+REGEX_SEARCH_CHILD = r"""
+import json, re, sys
+request = json.load(sys.stdin)
+pattern = re.compile(request["pattern"])
+found = []
+for index, name in enumerate(request["files"]):
+    try:
+        with open(name, "rb") as stream:
+            data = stream.read(1024 * 1024 + 1)
+    except OSError:
+        continue
+    if len(data) > 1024 * 1024 or b"\0" in data:
+        continue
+    for line_no, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        if pattern.search(line):
+            found.append([index, line_no, line[:200]])
+            if len(found) > request["limit"]:
+                json.dump(found, sys.stdout)
+                sys.exit(0)
+json.dump(found, sys.stdout)
+"""
+
+def regex_search(pattern, files, limit, timeout=10):
+    """Lines of files matching pattern, as (file index, line number, text) rows, and whether the limit cut them."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", REGEX_SEARCH_CHILD], capture_output=True, text=True,
+                              input=json.dumps({"pattern": pattern, "files": [str(f) for f in files], "limit": limit}),
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError("regex search stopped after %d seconds; use a simpler pattern or narrow path" % timeout) from None
+    if done.returncode != 0:
+        raise ValueError("regex search failed: " + done.stderr.strip()[-300:])
+    found = json.loads(done.stdout)
+    return found[:limit], len(found) > limit
+
 def checked_digests(item, current, kind=None):
     """Input digests whose passing check of this kind counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over for that kind."""
     carried = item.get("checks_carried") or {}
@@ -7016,6 +7053,18 @@ class Broker:
         """The local operator, or a caller whose runtime vouches for a live Administrator role."""
         return trusted.get("local_caller") is True or trusted.get("administrator") is True
 
+    def _job_lookup(self, job_id):
+        """The job a full ID or a unique leading part of one (at least 8 characters) names."""
+        job = self.jobs.get(job_id) if isinstance(job_id, str) else None
+        if job is None and isinstance(job_id, str) and re.fullmatch(r"[0-9a-f-]{8,36}", job_id):
+            found = [j for key, j in self.jobs.items() if key.startswith(job_id)]
+            if len(found) > 1:
+                raise ValueError("job ID " + job_id + " matches " + str(len(found)) + " jobs; send more of it")
+            job = found[0] if found else None
+        if job is None:
+            raise ValueError("unknown job ID " + str(job_id)[:40] + "; send the full job_id from status or the release reply")
+        return job
+
     def _owned(self, job, trusted, workspace):
         return job.get("user_id") == trusted.get("user_id") or self.administrator(trusted)
 
@@ -7909,7 +7958,7 @@ class Broker:
         }
         # What only the published-source readers can do; a private draft refuses it when asked for.
         published = {"file_list": {"pattern"}, "file_read": {"outline"},
-            "file_search": {"find", "regex", "file_glob", "comments_only"}}.get(name, set())
+            "file_search": {"find", "file_glob", "comments_only"}}.get(name, set())
         rejected = (set(args) - allowed[name]) | {key for key in published if args.get(key)}
         if rejected:
             elsewhere = ", ".join(sorted(rejected & published))
@@ -7963,7 +8012,8 @@ class Broker:
             return result
         if name == "file_search":
             result = call("v3_source_search", {"task_id": task_id, "query": args.get("query"),
-                "limit": args.get("limit", 30), **({"path": path} if path else {})})
+                "limit": args.get("limit", 30), **({"path": path} if path else {}),
+                **({"regex": True} if args.get("regex") else {})})
             result["workspace_inputs_sha256"] = context_digest(release.snapshot(
                 self.work_dir / "trees" / key, TASK_CONTEXT, context_digest))[0]
             result["task_created"] = created
@@ -10264,8 +10314,11 @@ class Broker:
                     raise ValueError("batch source read exceeds result bound")
                 return {"task_id": args["task_id"], "results": results}
             if name == "v3_source_search":
-                if set(args) - {"task_id", "query", "limit", "path"} or not {"task_id", "query"} <= set(args):
-                    raise ValueError("task_id and literal query required")
+                if set(args) - {"task_id", "query", "limit", "path", "regex"} or not {"task_id", "query"} <= set(args):
+                    raise ValueError("task_id and query required")
+                regex = args.get("regex", False)
+                if type(regex) is not bool:
+                    raise ValueError("regex must be true or false")
                 task_id, query = args["task_id"], args["query"]
                 limit, scope = args.get("limit", 30), args.get("path", "")
                 if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id)
@@ -10283,7 +10336,13 @@ class Broker:
                 key = item.get("key", key)
                 root = self.work_dir / "trees" / key
                 source = root / "v3"
+                if regex:
+                    try:
+                        re.compile(query)
+                    except re.error as error:
+                        raise ValueError("invalid regex: " + str(error)) from None
                 matches = []
+                regex_files = []
                 scanned = skipped = 0
                 # A path narrows the walk to one file or folder; otherwise every source folder.
                 folders = (scope,) if scope else ("src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service")
@@ -10309,6 +10368,9 @@ class Broker:
                         scanned += 1
                         if scanned > 3000:
                             raise ValueError("task source search exceeds file bound")
+                        if regex:
+                            regex_files.append(path)
+                            continue
                         data = path.read_bytes()
                         if len(data) > 1024 * 1024 or b"\0" in data:
                             continue
@@ -10321,6 +10383,11 @@ class Broker:
                 if not scanned and skipped:
                     raise ValueError("unsupported task search path: no searchable source file under "
                                      + (scope or ".") + "; use file_read for other file types")
+                if regex:
+                    found, truncated = regex_search(query, regex_files, limit)
+                    matches = [{"path": regex_files[index].relative_to(source).as_posix(), "line": line_no, "text": text}
+                               for index, line_no, text in found]
+                    return {"task_id": task_id, "matches": matches, "truncated": truncated}
                 return {"task_id": task_id, "matches": matches, "truncated": False}
             if name == "v3_source_list":
                 if set(args) - {"task_id", "path", "offset", "limit"} or "task_id" not in args:
@@ -11484,10 +11551,10 @@ class Broker:
                 offset = args.get("offset", 0)
                 if type(offset) is not int or offset < 0:
                     raise ValueError("Invalid detail offset")
-                job = self.jobs.get(args["job_id"])
-                participant = any(self._owned(item, trusted, workspace) and item.get("job_id") == args["job_id"]
+                job = self._job_lookup(args["job_id"])
+                participant = any(self._owned(item, trusted, workspace) and item.get("job_id") == job["job_id"]
                                   for item in self.work.values())
-                if not job or not (self._owned(job, trusted, workspace) or participant):
+                if not (self._owned(job, trusted, workspace) or participant):
                     raise ValueError("job not available to this session")
                 self._incoming_lease(trusted)
                 self._touch_job_task(job, trusted, workspace)

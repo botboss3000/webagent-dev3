@@ -115,6 +115,13 @@ class ReleaseGateTests(unittest.TestCase):
             publish.assert_not_called()
             self.assertFalse(job.get("effects_started"))
 
+    def test_a_regex_search_that_backtracks_forever_is_stopped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            sample = Path(temp, "a.rs"); sample.write_text("a" * 40 + "!\n")
+            self.assertEqual(host.regex_search("a+!", [sample], 5), ([[0, 1, "a" * 40 + "!"]], False))
+            with self.assertRaisesRegex(ValueError, "simpler pattern"):
+                host.regex_search("(a+)+$", [sample], 5, timeout=1)
+
     def test_a_test_that_hangs_and_ignores_signals_is_stopped_after_its_own_limit(self):
         with tempfile.TemporaryDirectory() as temp:
             Path(temp, "test_hang.py").write_text(
