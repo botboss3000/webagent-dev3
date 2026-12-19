@@ -9054,7 +9054,7 @@ class Broker:
         # time limit instead of the fixed 10-minute check timeout.
         if task=="test" and selected is None and timeout<=600:timeout=3600
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
-        if selected is not None and task!="test":raise ValueError("Test filters apply only to test checks")
+        if selected is not None and task!="test":raise ValueError("Test filters apply only to check=test; check="+task+" runs no filtered Rust tests"+(" (it compiles the changed packages' tests without running them)"if task=="crate"else""))
         selection=None
         if "ui_tests"in args:
             # Explicit fixtures (FILE or FILE::exact test name) for a partial ui_test check; releases ignore it.
@@ -9263,7 +9263,7 @@ class Broker:
                         summary=executor_module.test_summary(log);log+=summary
                         # A filter that matched nothing proves nothing: Python tests use check=python_test.
                         if job.get("test_filter")and summary.startswith("Tests: 0 run"):
-                            raise ValueError("The test filter matched no Rust test, so nothing was checked; broker Python tests use check=python_test")
+                            raise ValueError("The test filter matched no Rust test, so nothing was checked. A list whose names all contain :: matches whole test paths exactly (tests::name); use a bare test name or a substring to match part of a path. Broker Python tests use check=python_test")
             else:log=self.runner.cargo_task(root,self.state/"checks"/job_id,task,timeout)
             status="completed"
         except Exception as error:

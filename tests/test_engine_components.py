@@ -141,6 +141,15 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(runs[0],["cargo","test","--locked","--offline","--","--exact","a::tests::one","b::tests::two","c::tests::three","--test-threads=4","--nocapture"])
             self.assertEqual(runs[1],["cargo","test","--locked","--offline","--","--exact","b::tests::two","--test-threads=1","--nocapture"])
             self.assertEqual(job["rerun_passed_alone"],["b::tests::two"])
+            # Issue 326: bare test function names never equal a full path, so a list with one matches by substring.
+            failure=RuntimeError("fixed command failed");failure.failed_tests=["tests::resolve_skips"]
+            worker.phase=Mock(side_effect=["compiled",failure,"passed alone"])
+            job={"job_id":str(uuid.uuid4()),"test_filter":"revise_refiles,resolve_skips"}
+            worker.check(job,blob,"test",60,lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest))
+            runs=[call.args[5]for call in worker.phase.call_args_list[1:]]
+            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--","revise_refiles","resolve_skips","--test-threads=4","--nocapture"])
+            self.assertEqual(runs[1],["cargo","test","--locked","--offline","--","--exact","tests::resolve_skips","--test-threads=1","--nocapture"])
+            self.assertEqual(job["rerun_passed_alone"],["tests::resolve_skips"])
     def test_fmt_and_clippy_report_only_the_task_changed_files(self):
         import uuid
         import test_admin_build as fixtures

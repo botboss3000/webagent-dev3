@@ -1622,7 +1622,7 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         self.broker.resources.enabled=False
         with self.assertRaisesRegex(PermissionError,"resource admission"):self.call("build_work",test)
         self.broker.resources.enabled=True
-        with self.assertRaisesRegex(ValueError,"only to test checks"):self.call("build_work",{**args,"test_filter":"startup_requeues_restart_cancelled"})
+        with self.assertRaisesRegex(ValueError,"only to check=test"):self.call("build_work",{**args,"test_filter":"startup_requeues_restart_cancelled"})
         with self.assertRaisesRegex(PermissionError,"compiler cap"):self.call("build_work",{**test,"compiler_memory_cap":4026531840})
         self.assertFalse(self.broker.jobs)
         with patch.object(self.broker,"_start_next"):result=self.call("build_work",test)

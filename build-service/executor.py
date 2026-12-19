@@ -153,22 +153,27 @@ RERUN_TESTS_LIMIT=16
 RERUN_TEST_THREADS=4
 
 def test_filter(value):
-    """Allow a bounded Rust unit-name substring, or a comma-separated list of up to 16 exact test names
-    (a failed release's failing_tests), never command options or arbitrary arguments."""
+    """Allow a bounded Rust unit-name substring, or a comma-separated list of up to 16 test names
+    (a failed release's failing_tests, or bare test function names), never command options or arbitrary arguments."""
     if value is None:return None
     names=value.split(",")if isinstance(value,str)else[]
     if(not names or len(names)>RERUN_TESTS_LIMIT
             or not all(re.fullmatch(r"[A-Za-z0-9_:]{1,160}",name)for name in names)):
-        raise ValueError("Invalid bounded Rust test filter: one name, or up to %d comma-separated exact test names"%RERUN_TESTS_LIMIT)
+        raise ValueError("Invalid bounded Rust test filter: one name, or up to %d comma-separated test names"%RERUN_TESTS_LIMIT)
     return value
 
 def test_run_argv(selected,threads=1,names=None):
-    """cargo test argv: a single filter as a substring; a list as exact names run side by side."""
+    """cargo test argv: a single filter as a substring; a list run side by side.
+
+    A list whose names are all test paths (tests::name, as failing_tests gives them) and the
+    rerun-alone names match exactly; a list with any bare name (a test function name, which never
+    equals its full path tests::name) matches every name as a substring (issue 326)."""
     base=["cargo","test","--locked","--offline"]
     if selected is None:return base+["--","--test-threads=1"]
     listed=names if names is not None else selected.split(",")
     if names is None and len(listed)==1:return base+[selected,"--","--test-threads=1","--nocapture"]
-    return base+["--","--exact",*listed,"--test-threads=%d"%threads,"--nocapture"]
+    exact=["--exact"]if names is not None or all("::"in name for name in listed)else[]
+    return base+["--",*exact,*listed,"--test-threads=%d"%threads,"--nocapture"]
 
 # Opt-in test groups: tests too slow or load-sensitive for every release's suite, run on request
 # (buildctl test-group) and nightly (buildctl nightly-tests). Each entry fixes the whole cargo
@@ -1605,7 +1610,7 @@ class Executor:
             try:
                 log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
             except RuntimeError as error:
-                failed=[n for n in(getattr(error,"failed_tests",None)or[])if n in listed]
+                failed=[n for n in(getattr(error,"failed_tests",None)or[])if any(name in n for name in listed)]
                 if len(listed)<2 or not failed:raise
                 # Tests run side by side can disturb each other (shared statics); a failure counts
                 # only if it also fails alone, so rerun just those, one at a time, once.
