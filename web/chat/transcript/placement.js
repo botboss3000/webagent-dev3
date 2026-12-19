@@ -2,7 +2,8 @@
 // after the run's row at or before its stored position (`after_seq`), else the run's last row.
 // A run with no drawn row (its user message was itself a panel's answer and it wrote no reply)
 // places the panel after the last row of any run at or before `after_seq`. A panel with no place
-// yet waits hidden while older rows are still undrawn. An answered panel stands in for its answer
+// yet stays hidden, so it never shows out of sequence, until a row after `after_seq` is drawn;
+// it then sits just before that row. An answered panel stands in for its answer
 // message (left out of the transcript), so it sits just before the first row of the answer's run.
 
 // Whether the field with focus sits inside this card (false where there is no document).
@@ -45,7 +46,13 @@ export function placeCards(list, hasEarlier = () => false) {
     if (!after && afterSeq > 0) {
       for (const node of list.children) if (!node.dataset.componentId && Number(node.dataset.seq) <= afterSeq) after = node;
     }
-    if (!after) { card.hidden = hasEarlier(); continue; }
+    if (!after) {
+      const next = afterSeq > 0 && !hasEarlier()
+        && [...list.children].find((node) => !node.dataset.componentId && Number(node.dataset.seq) > afterSeq);
+      card.hidden = !next;
+      if (next && next.previousElementSibling !== card && !holdsFocus(card)) next.before(card);
+      continue;
+    }
     card.hidden = false;
     const anchor = chained.get(after) || after;
     // Moving a node drops the focus inside it, so a card someone is typing in stays where it is.

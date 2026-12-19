@@ -47,9 +47,14 @@ function fakeList(specs) {
   const make = (dataset) => {
     const node = { dataset, hidden: false };
     Object.defineProperty(node, 'nextElementSibling', { get: () => list.children[list.children.indexOf(node) + 1] || null });
+    Object.defineProperty(node, 'previousElementSibling', { get: () => list.children[list.children.indexOf(node) - 1] || null });
     node.after = (other) => {
       list.children.splice(list.children.indexOf(other), 1);
       list.children.splice(list.children.indexOf(node) + 1, 0, other);
+    };
+    node.before = (other) => {
+      list.children.splice(list.children.indexOf(other), 1);
+      list.children.splice(list.children.indexOf(node), 0, other);
     };
     return node;
   };
@@ -67,6 +72,21 @@ test('a panel whose run drew no row sits by its stored position, not at the end'
   placeCards(list);
   assert.deepEqual(list.children.map((node) => node.dataset.componentId || node.dataset.seq), ['1', '2', 'p', '9']);
   assert.equal(list.children[2].hidden, false);
+});
+
+test('a panel with no drawn row at or before its position stays hidden, then sits before the next row', () => {
+  const list = fakeList([{ componentId: 'p', componentRun: 'b', componentAfter: '4', componentCreated: '1' }]);
+  placeCards(list);
+  assert.equal(list.children[0].hidden, true);
+  // Once a later row is drawn the panel shows just before it.
+  const later = fakeList([
+    { componentId: 'p', componentRun: 'b', componentAfter: '4', componentCreated: '1' },
+    { runId: 'c', seq: '7' }, { runId: 'c', seq: '8' },
+  ]);
+  later.children.push(later.children.shift());
+  placeCards(later);
+  assert.deepEqual(later.children.map((node) => node.dataset.componentId || node.dataset.seq), ['p', '7', '8']);
+  assert.equal(later.children[0].hidden, false);
 });
 
 const order = (list) => list.children.map((node) => node.dataset.componentId || node.dataset.seq || node.dataset.group);
