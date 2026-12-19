@@ -11,6 +11,8 @@ class CacheTests(unittest.TestCase):
     """Use real archives/files to distinguish runtime assets from compiled dependencies."""
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.job={"job_id":str(uuid.uuid4())}
+        # The check sandbox's disk is far below the executor's 5 GiB reserve; report a build host's free space (tests that need a short disk patch their own).
+        disk=unittest.mock.patch.object(module.shutil,"disk_usage",return_value=types.SimpleNamespace(total=2**40,used=0,free=2**40));disk.start();self.addCleanup(disk.stop)
         self.extra={"v3/src/main.rs":"fn main() {}","v3/config/embedded.json":"compiled value",
             "v3/abilities/Core/example/example.skill.md":"guidance"}
         self.blob=fixtures.context(extra=self.extra)
@@ -1050,8 +1052,12 @@ class HostFocusedVerificationTests(unittest.TestCase):
         self.assertEqual(self.calls[0][5],["cargo","test","--locked","--offline","-p","webagent-accounts-host","--","--test-threads=1"])
         self.assertEqual(run["recipe"],"engine:rust1.90:focused-v2:webagent-accounts-host");self.assertNotIn("reuse",run)
     def test_package_replay_runs_each_binary_in_the_package_directory_and_stops_at_failure(self):
-        import subprocess
-        with tempfile.TemporaryDirectory()as directory:
+        import subprocess,os
+        # The check sandbox mounts /tmp noexec; run the scripts from the first writable folder that allows execution.
+        homes=[tempfile.gettempdir(),str(Path(__file__).resolve().parent),"/dev/shm","/var/tmp",os.path.expanduser("~")]
+        home=next((h for h in homes if os.path.isdir(h)and os.access(h,os.W_OK)and not os.statvfs(h).f_flag&getattr(os,"ST_NOEXEC",8)),None)
+        if home is None:self.skipTest("no writable folder allows execution here: "+", ".join(homes))
+        with tempfile.TemporaryDirectory(dir=home)as directory:
             folder=Path(directory);record=folder/"record"
             for name,status in (("a",0),("b",3),("c",0)):
                 script=folder/name;script.write_text("#!/bin/sh\necho "+name+" \"$PWD\" \"$@\" >> "+str(record)+"\nexit "+str(status)+"\n");script.chmod(0o755)

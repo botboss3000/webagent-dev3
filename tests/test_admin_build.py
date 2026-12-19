@@ -454,8 +454,9 @@ class BuildTests(unittest.TestCase):
                              {"ui/app.js": "export const showSite = true;\n"}, mode="isolated")
         # B begins on that base; only isolated tasks get their own workspace path.
         task_b = self.call("v3_build_work", {"action":"begin", "task_id":"task-reader-b", "summary":"b", "mode":"isolated"})
-        # The report counts a file as read when the task's edit names it.
-        Path(task_b["workspace_path"], "README.md").write_text("b edit that relies on app.js")
+        # The report counts a file as read when the task's code edit names it (Markdown only mentions files).
+        Path(task_b["workspace_path"], "src").mkdir(exist_ok=True)
+        Path(task_b["workspace_path"], "src", "reader_b.rs").write_text("// b edit that relies on app.js\n")
         digest_b = self.call("v3_build_work", {"action":"status", "task_id":"task-reader-b"})["own"][0]["workspace_inputs_sha256"]
         # A publishes a file B reads but did not edit.
         self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "task-release-a",
