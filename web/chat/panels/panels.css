@@ -42,6 +42,13 @@
 .chat-action-more[open]>summary{color:var(--fg-1)}
 .chat-action-more>summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
 .chat-action-more>.chat-action-access-group+.chat-action-access-group{margin-top:8px}
+.chat-action-more>summary{list-style:none;gap:6px}
+.chat-action-more>summary::-webkit-details-marker{display:none}
+.chat-action-more>summary::after{content:'';width:6px;height:6px;flex-shrink:0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 3px 3px}
+.chat-action-more[open]>summary::after{transform:rotate(225deg);margin-top:5px}
+/* Two short access choices sit side by side; an empty status line takes no room. */
+.chat-action-access-group:has(input[name=access]){flex-direction:row;flex-wrap:wrap;column-gap:20px}
+.chat-action-access>.chat-action-message:empty{display:none}
 .chat-action-action{margin:0;min-height:32px;padding:0 14px;border:var(--border-width) solid var(--border);border-radius:999px;background:transparent;color:var(--fg-1);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .chat-action-approve{background:var(--accent,var(--brand));border-color:var(--accent,var(--brand));color:var(--bg-0)}
 .chat-action-deny{color:var(--danger)}
