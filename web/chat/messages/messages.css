@@ -42,11 +42,11 @@
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
 /* Tables (rich.js fitTables): the scroller holds the table at the width its content asks for,
-   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width (see .md-cell),
-   so short cells stay on one line and long ones wrap there. A table narrower than
-   the bubble keeps its own width. Words break only when a
-   single word is wider than the cap (break-word, unlike the bubble's anywhere, leaves the table's
-   width alone). The scroller's edges fade while there is more to scroll toward them. */
+   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width (see
+   .md-cell), so short cells stay on one line and long ones wrap there. A table narrower than the
+   bubble keeps its own width. Words break only when a single word is wider than the cap
+   (break-word, unlike the bubble's anywhere, leaves the table's width alone). The scroller's
+   edges fade while there is more to scroll toward them. */
 .bubble-md :where(.md-table) { margin: 0 0 0.6em; }
 .bubble-md .md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
   --md-fade: 24px; }
