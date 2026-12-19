@@ -16,7 +16,7 @@ is what each action takes besides `broker_id`.
 | Action | Takes |
 | --- | --- |
 | `begin` | `label` (lowercase hyphenated slug naming the outcome, unique), `summary` (one plain sentence), with `broker_id` `new` |
-| `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation or phases, plus `offset`, pages that list), or `task_id` (label or 64-hex id) to read another task |
+| `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation, phases, log or record, plus `offset`, pages that part), or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
@@ -74,8 +74,9 @@ action's fields (`inputs_sha256`, `job_id`, ...). When a call failed, was held
 `inputs_sha256` from the top level (`call_id` there is the background call).
 
 A `status` result for one job is compact: `summary`, `counts` (tests, artifacts,
-phases, log bytes) and a short log excerpt. Page a long list with `detail` and
-`offset`; the user sees the whole report on the Builds page, so do not try to print
+phases, log bytes) and a short reason and log excerpt. A field too big for it is named in
+`omitted_fields` with its size; read it with `detail=record` (the whole record as JSON
+text, paged by `offset`). Page a long list with `detail` and `offset`; the user sees the whole report on the Builds page, so do not try to print
 it in chat.
 
 ## Checks before finish

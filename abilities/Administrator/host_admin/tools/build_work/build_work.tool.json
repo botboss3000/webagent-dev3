@@ -138,7 +138,9 @@
           "tests",
           "artifacts",
           "preparation",
-          "phases"
+          "phases",
+          "log",
+          "record"
         ]
       },
       "expected_epoch": {
@@ -409,13 +411,13 @@
       "ui_tests": "ui_tests is for check=ui_test only: 1-16 entries, each a fixture path under web/ or ui/ (web/x.test.mjs) or one exact test (web/x.test.mjs::full test name). A path that is not a UI fixture is refused by name. The result is a PARTIAL run listing skipped fixtures: use it to retry quickly, never as evidence that the change passed; run check=ui_test without ui_tests (or the release) for that.",
       "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass.",
       "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable.",
-      "detail": "detail pages a job's long lists, one section per call: tests, artifacts, preparation or phases, with optional offset (default 0). Each page returns total, offset, next_offset and up to 25 entries (about 4 KB). The default status result is compact: summary, counts and a short log; the whole report is on the Builds page for the user.",
+      "detail": "detail pages one part of a job per call, with optional offset (default 0): tests, artifacts, preparation or phases (up to 25 entries a page), log (the build log, 4 KB a page) or record (the whole job record as JSON text, 4 KB a page). Each page returns total, offset and next_offset. The default status result is compact: summary, counts, short reason and log; fields too big for it are listed in omitted_fields with their size; the whole report is on the Builds page for the user.",
       "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end.",
       "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, plus optional paths (1 to 128 intended source paths whose current holders are returned), nothing else. It opens one independently deployable outcome; it never builds or deploys.",
-      "status": "status takes broker_id, plus optional job_id to inspect one job (optional detail and offset page its long lists), or optional task_id (label or 64-hex id) to read another task.",
+      "status": "status takes broker_id, plus optional job_id to inspect one job (optional detail and offset page its long lists, log or whole record), or optional task_id (label or 64-hex id) to read another task.",
       "preflight": "preflight takes broker_id only (offset pages a long result). Drift needs an explicit decide.",
       "check": "check takes check, expected_inputs_sha256 (do not edit the task until it ends: an edit makes the result stale); optional timeout_seconds, request_id, compiler_memory_cap, feature_profile (check only), test_filter (test only), ui_tests (ui_test only; partial run), source ('published' for ui_test probe against live source; check-only).",
       "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review, and optional if_checked true to admit only when the latest full check passed on the same inputs; it refuses summary, since the begin summary is the release note. When the task changes web/ files, pass check ui_test on the same digest first, so a UI failure costs a check instead of closing the task. It freezes those inputs and starts the release; end your turn and wait for the notice.",
