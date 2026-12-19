@@ -19,13 +19,39 @@
 .chat-action-remember legend{padding:0;color:var(--fg-3);font-size:.9em}
 .chat-action-remember-manage{flex-basis:100%;font-size:.9em;color:var(--accent,inherit);-webkit-tap-highlight-color:transparent}
 .chat-action-plan{margin:8px 0 0;padding:10px 12px;border:var(--border-width) solid var(--border-soft,var(--border));border-radius:var(--ap-radius-inner,10px);color:var(--fg-1)}
-.chat-action-plan summary{font-weight:600;cursor:pointer;min-height:32px;display:flex;align-items:center;-webkit-tap-highlight-color:transparent}
+.chat-action-plan summary{font-weight:600;cursor:pointer;min-height:32px;display:flex;align-items:center;gap:10px;list-style:none;-webkit-tap-highlight-color:transparent}
+.chat-action-plan summary::-webkit-details-marker{display:none}
+.chat-action-plan-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-action-plan[open] .chat-action-plan-title{white-space:normal;overflow-wrap:anywhere}
 .chat-action-plan summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-.chat-action-plan-more{color:var(--fg-3);font-weight:500;margin-left:4px}
-.chat-action-plan[open] .chat-action-plan-more{display:none}
+.chat-action-plan[open] summary{align-items:baseline;padding-block:6px}
+.chat-action-plan-more{flex:none;color:var(--fg-3);font-weight:500;font-size:.92em;white-space:nowrap}
+@media (hover:hover){.chat-action-plan summary:hover .chat-action-plan-more{color:var(--fg-1)}}
 .chat-action-plan ol{margin:6px 0 0;padding-left:20px}
 .chat-action-plan li+li{margin-top:2px}
-.chat-action-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
+/* One row of buttons at the card's right edge, each its own width; a row wider than the card scrolls
+   sideways (chat-action-panel.js starts it at its end, where the main act is). The first button's
+   auto margin right-aligns the row without hiding what overflows. */
+.chat-action-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-top:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+.chat-action-actions::-webkit-scrollbar{display:none}
+.chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:end}
+.chat-action-actions>:first-child{margin-left:auto}
+/* A tool name in a card's title moves to its own line rather than breaking mid-word. */
+.chat-action-heading{flex-wrap:wrap}
+.chat-action-heading .chat-action-detail-toggle{overflow-wrap:break-word}
+/* The access card's rarely changed choices, behind "More options". */
+.chat-action-more{margin:0}
+.chat-action-more>summary{cursor:pointer;min-height:32px;display:flex;align-items:center;color:var(--fg-2);font-weight:600;-webkit-tap-highlight-color:transparent}
+.chat-action-more[open]>summary{color:var(--fg-1)}
+.chat-action-more>summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+.chat-action-more>.chat-action-access-group+.chat-action-access-group{margin-top:8px}
+.chat-action-more>summary{list-style:none;gap:6px}
+.chat-action-more>summary::-webkit-details-marker{display:none}
+.chat-action-more>summary::after{content:'';width:6px;height:6px;flex-shrink:0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 3px 3px}
+.chat-action-more[open]>summary::after{transform:rotate(225deg);margin-top:5px}
+/* Two short access choices sit side by side; an empty status line takes no room. */
+.chat-action-access-group:has(input[name=access]){flex-direction:row;flex-wrap:wrap;column-gap:20px}
+.chat-action-access>.chat-action-message:empty{display:none}
 .chat-action-action{margin:0;min-height:32px;padding:0 14px;border:var(--border-width) solid var(--border);border-radius:999px;background:transparent;color:var(--fg-1);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .chat-action-approve{background:var(--accent,var(--brand));border-color:var(--accent,var(--brand));color:var(--bg-0)}
 .chat-action-deny{color:var(--danger)}
@@ -105,9 +131,12 @@
 .v3-reply-form .v3-reply-input:has(.v3-reply-attach) :is(input,textarea),.v3-reply-form .v3-reply-input:has(.v3-reply-attach) :is(input,textarea):focus{flex:1 1 auto;border:none;border-radius:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;outline:none;resize:none;min-height:32px}
 .v3-reply-form .v3-reply-input .v3-reply-attach{align-self:flex-start;border:none;border-radius:8px;background:none;color:var(--fg-2)}
 @media (hover:hover){.v3-reply-form .v3-reply-attach:hover:not(:disabled){color:var(--fg-1)}}
-.v3-reply-panel .message-content{position:relative;font-size:13px;line-height:1.45}
+.v3-reply-panel .message-content{font-size:13px;line-height:1.45}
 .v3-reply-panel .message-content>strong{display:block;padding-right:80px}
-.v3-reply-form .v3-reply-dismiss{position:absolute;top:8px;right:8px;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
+.v3-reply-panel .chat-action-heading{padding-right:80px}
+/* Dismiss sits on the card's title line (the card is its positioned box), in the space the title
+   keeps free, clear of the question. */
+.v3-reply-form .v3-reply-dismiss{position:absolute;top:12px;right:14px;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
 .v3-reply-form .v3-reply-dismiss::after{content:'';position:absolute;inset:-8px -4px}
 @media (hover:hover){.v3-reply-form .v3-reply-dismiss:hover:not(:disabled){color:var(--fg-1);background:color-mix(in oklab,var(--fg-1) 10%,transparent)}}
 .v3-reply-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding-top:6px}
@@ -129,14 +158,18 @@
 .v3-reply-complete{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;border:var(--border-width) solid var(--border-soft);color:var(--fg-3);font-size:13px}
 /* Only the phone keyboard hides the composer while a panel field is typed in; desktop keeps it. */
 body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file]),textarea,select):focus) #composer{display:none!important}
+[data-profile="mobile"] #composer:has(.chat-footer-notices :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),textarea,select):focus) > .composer-zones{display:none!important}
 /* Choice and form cards show only their questions: the title is for screen readers and the agent. */
 .v3-reply-panel > .chat-action-heading{display:none}
 .v3-reply-prompt{margin:4px 0 0}
-/* In the transcript a presented panel sits in the agent column at the card width. */
-.chat-panel-card { display: flex; justify-content: flex-start; }
+/* In the transcript a presented panel sits in the agent column at the card width, its edge in
+   line with the agent's text and tables (the agent row's edge plus the bubble's padding), so a
+   form or choice no longer touches the side of the chat. */
+.chat-panel-card { display: flex; justify-content: flex-start; padding-inline: calc(var(--bubble-edge-agent, 0px) + var(--bubble-pad, 12px)); }
 /* An answered panel is the user's reply: it sits on the user side, greyed out. */
 .chat-panel-card.is-user { justify-content: flex-end; }
 .chat-panel-card.is-user > .chat-action { opacity: .75; }
+
 /* A panel waiting for older rows to be drawn keeps its place hidden; display above would show it. */
 .chat-panel-card[hidden] { display: none; }
 .chat-panel-card > .chat-action { margin: 6px 0; }
@@ -165,3 +198,19 @@ body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[typ
 #chat-action-panel .chat-action[aria-busy="true"] .chat-action-actions {
   opacity: 0.6;
 }
+/* Panel surfaces. Every panel in the transcript (to-do, status, choice, form) and every card above
+   the composer (approvals, mode switches, access requests, recovery, notices) takes a fill that
+   stands apart from the page, the same one chat tables use (chat/messages/messages.css), and the
+   containers inside it (fields, selects, code, the plan box, the attach box, the Dismiss chip, a
+   nested card) take the other side of it, so the places to type and read stand out from the card.
+   Dark mode: the card is a lighter grey than the page and its containers the darker card fill.
+   Light mode, the opposite: the card is a little darker than the page and its containers the
+   lighter shade. Both shades come from the design's own panel colour and ink (--ap-misc-fill and
+   --ap-misc-ink, set by components/appearance/chat-look.js), so a themed agent's panels are tints of
+   its theme in either mode; with no design they fall back to the app's page colour (light) or raised
+   surface (dark). */
+:is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-ink:var(--ap-misc-ink,var(--fg-1));--panel-well:var(--ap-misc-fill,var(--bg-elev));--panel-fill:color-mix(in oklab,var(--panel-ink) 6%,var(--panel-well));background:var(--panel-fill)}
+body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action):not(:where([data-theme-mode="dark"] *)),
+[data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--ap-misc-fill,var(--bg-0))}
+:is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),select,textarea,pre,.chat-action-plan,.chat-action,.v3-reply-dismiss,.v3-reply-input:has(.v3-reply-attach)){background:var(--panel-well)}
+:is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) .v3-reply-input:has(.v3-reply-attach) :is(input,textarea){background:none}

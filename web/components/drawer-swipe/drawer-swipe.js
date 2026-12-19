@@ -1,12 +1,15 @@
 // Phone drawer swipe: the one touch gesture that opens and closes the sidebar and the chat
-// shelves. A drawer follows the finger: a swipe in from its screen edge pulls it out as far
+// shelves, and opens the chat's bottom sheet (Chat options) with a swipe up from the lower edge. A drawer follows the finger: a swipe in from its screen edge pulls it out as far
 // as the finger goes, and a swipe on an open drawer (anywhere on screen, its backdrop
 // included) pushes it back. On release it settles the way the finger was last moving: on
 // toward open, or back toward closed to cancel. The backdrop fades with the drawer, and a
 // drawer pulled past fully open stretches on the shared rubber band's overswipe profile.
 //
 // Drawers register with addDrawer(spec), and the newest open one takes a touch:
-//   { side: 'left' | 'right',              the screen edge the drawer lives on
+//   { side: 'left' | 'right' | 'bottom',   the screen edge the drawer lives on (a bottom drawer
+//                                           opens by a swipe up from the lower edge and follows the
+//                                           finger up; once open it closes by its own grip, so a
+//                                           swipe on it scrolls its content)
 //     isOpen: () => bool,                   (default: open while registered)
 //     panel, backdrop: element or () => element,
 //     close: () => void,
@@ -32,6 +35,8 @@
 // config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
 // cannot hide it; a sideways drag is claimed (preventDefault) so it neither scrolls nor lets
 // Chrome go back, and an up-down one is left to scroll.
+// Bottom: the up-down part must be at least horizontal_ratio of the sideways part, and only an
+// upward swipe opens (a downward one from the edge is left alone).
 // A row marked [data-swipe-row] (the session shelf's swipe actions) keeps its own leftward
 // swipe, and every swipe while its actions show (data-swipe-row="open").
 
@@ -48,6 +53,10 @@ const isMobile = () => {
 };
 const openDrawer = (side) => [...drawers].reverse()
   .find((spec) => (!side || spec.side === side) && value(spec.panel) && (spec.isOpen ? spec.isOpen() : true));
+const vertical = (side) => side === 'bottom';
+// An edge opener on `side` that may open now.
+const openerFor = (side) => [...drawers].reverse()
+  .find((spec) => spec.side === side && (spec.open || spec.trigger) && (spec.enabled ? spec.enabled() : true));
 
 export function addDrawer(spec) {
   drawers.push(spec);
@@ -69,24 +78,27 @@ function hold(spec, startClosed) {
   const panel = value(spec.panel);
   const backdrop = value(spec.backdrop);
   const sign = spec.side === 'left' ? -1 : 1;
-  const width = panel.offsetWidth || 280;
+  const axis = vertical(spec.side) ? 'Y' : 'X';
+  // `width` is the drawer's travel: its width, or a bottom drawer's height.
+  const width = (axis === 'Y' ? panel.offsetHeight : panel.offsetWidth) || 280;
   panel.style.transition = 'none';
   if (backdrop) backdrop.style.transition = 'none';
   // The edge side of the panel, filled with its own background as far as it can stretch.
   const style = getComputedStyle(panel);
   const base = style.boxShadow === 'none' ? '' : `, ${style.boxShadow}`;
-  panel.style.boxShadow = `${sign * Math.max(width, 200)}px 0 0 0 ${style.backgroundColor}${base}`;
-  return { spec, panel, backdrop, sign, width, from: startClosed ? sign * width : 0, at: 0 };
+  const fill = sign * Math.max(width, 200);
+  panel.style.boxShadow = `${axis === 'Y' ? `0 ${fill}px` : `${fill}px 0`} 0 0 ${style.backgroundColor}${base}`;
+  return { spec, panel, backdrop, sign, axis, width, from: startClosed ? sign * width : 0, at: 0 };
 }
 
 function place(held, dx) {
-  const { panel, backdrop, sign, width, from } = held;
+  const { panel, backdrop, sign, axis, width, from } = held;
   let at = from + dx;
   // Past fully open (offset 0) it stretches; past fully closed it stops.
   if (sign * at < 0) at = rubberBand().overswipe.enabled ? band(at, 'overswipe') : 0;
   else if (sign * at > width) at = sign * width;
   held.at = at;
-  panel.style.transform = `translateX(${at}px)`;
+  panel.style.transform = `translate${axis}(${at}px)`;
   if (backdrop) backdrop.style.opacity = String(Math.min(1, 1 - Math.abs(at) / width));
 }
 
@@ -110,17 +122,19 @@ function onStart(event) {
   if (!isMobile() || !event.touches || event.touches.length !== 1) return;
   const touch = event.touches[0];
   const open = openDrawer();
+  // An open bottom drawer handles its own touches (its grip closes it, its content scrolls).
+  if (open && vertical(open.side)) return;
   const { start_zone_px: zone } = rubberBand().edge_swipe;
-  let side = null;
+  let across = null;
+  let up = null;
   if (!open) {
-    if (touch.clientX <= zone) side = 'left';
-    else if (touch.clientX >= window.innerWidth - zone) side = 'right';
-    else return;
+    // A corner start may be either: the direction of travel picks once the swipe locks.
+    if (touch.clientX <= zone) across = openerFor('left');
+    else if (touch.clientX >= window.innerWidth - zone) across = openerFor('right');
+    if (touch.clientY >= window.innerHeight - zone) up = openerFor('bottom');
+    if (!across && !up) return;
   }
-  const opener = open ? null : [...drawers].reverse()
-    .find((spec) => spec.side === side && (spec.open || spec.trigger) && (spec.enabled ? spec.enabled() : true));
-  if (!open && !opener) return;
-  gesture = { open, opener, target: event.target, startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, dir: 0, locked: false, held: null };
+  gesture = { open, opener: across, up, target: event.target, startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, lastY: touch.clientY, dir: 0, locked: false, held: null };
 }
 
 function onMove(event) {
@@ -132,7 +146,11 @@ function onMove(event) {
   const { lock_px: lock, horizontal_ratio: ratio, reverse_px: reverse, distance_px: distance } = rubberBand().edge_swipe;
   if (!gesture.locked) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) < lock) return;
-    if (Math.abs(dx) < Math.abs(dy) * ratio) { gesture = null; return; }
+    const sideways = Math.abs(dx) >= Math.abs(dy) * ratio;
+    const upward = dy < 0 && Math.abs(dy) >= Math.abs(dx) * ratio;
+    // A swipe up from the lower edge opens the bottom drawer; it travels on the up-down axis.
+    if (gesture.up && upward && !(gesture.opener && sideways)) { gesture.opener = gesture.up; gesture.axis = 'Y'; }
+    else if (!sideways || (!gesture.open && !gesture.opener)) { gesture = null; return; }
     const swipeRow = gesture.open && gesture.target?.closest?.('[data-swipe-row]');
     if (swipeRow && (dx < 0 || swipeRow.dataset.swipeRow === 'open')) { gesture = null; return; }
     gesture.locked = true;
@@ -147,12 +165,16 @@ function onMove(event) {
     }
   }
   if (event.cancelable) event.preventDefault();
-  gesture.dx = dx;
+  const onY = gesture.axis === 'Y';
+  const d = onY ? dy : dx;
+  gesture.dx = d;
   // The way the finger is going, once it has gone reverse_px that way.
-  const step = touch.clientX - gesture.lastX;
-  if (Math.abs(step) >= reverse) { gesture.dir = Math.sign(step); gesture.lastX = touch.clientX; }
-  else if (Math.sign(step) === gesture.dir) gesture.lastX = touch.clientX;
-  if (gesture.held) { place(gesture.held, dx); return; }
+  const pos = onY ? touch.clientY : touch.clientX;
+  const step = pos - (onY ? gesture.lastY : gesture.lastX);
+  const keep = () => { if (onY) gesture.lastY = pos; else gesture.lastX = pos; };
+  if (Math.abs(step) >= reverse) { gesture.dir = Math.sign(step); keep(); }
+  else if (Math.sign(step) === gesture.dir) keep();
+  if (gesture.held) { place(gesture.held, d); return; }
   if (gesture.waiting) return;
   const inward = gesture.opener.side === 'left' ? dx : -dx;
   // A page switch slides the views under the finger and decides on release. One view, or a

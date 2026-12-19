@@ -3,13 +3,18 @@
 // chat-footer.json sets it: controls.chat-options.icon is "avatar" (the open chat's agent, a
 // coloured circle with its initial) or any icon name such as "plus"; controls.chat-options.context_ring
 // (default true) draws the session's context usage around either face; controls.chat-options.items lists the
-// rows in order. The avatar is ringed by the session's context usage (controls/context-summary).
+// rows in order; controls.chat-options.phone_surface is "shelf" (default: in a mobile mount the
+// panel is a sheet rising from the chat's lower edge) or "popover" (the desktop's popover there
+// too). The avatar is ringed by the session's context usage (controls/context-summary).
+// On a phone the sheet also opens by a swipe up from the screen's lower edge, as the session
+// shelf opens from the right edge (components/drawer-swipe).
 
 import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
 import { icon } from '../../../components/icon/icon.js';
 import { contextRing, paintContextRing } from '../context-summary/context-summary.js';
 import { loadControl } from '../registry.js';
-import { openOptionsPanel } from './panel.js';
+import { addDrawer } from '../../../components/drawer-swipe/drawer-swipe.js';
+import { inMobileMount, openOptionsPanel } from './panel.js';
 
 const AVATAR_SIZE = 24;
 const DEFAULT_ITEMS = ['attach', 'mode', 'models', 'details', 'context-summary', 'chat-configurator'];
@@ -43,6 +48,7 @@ export function create(settings = {}) {
   const glyph = typeof settings.icon === 'string' && settings.icon ? settings.icon : 'avatar';
   const ring = settings.context_ring !== false;
   const items = Array.isArray(settings.items) ? settings.items.filter((id) => typeof id === 'string') : DEFAULT_ITEMS;
+  const phoneSurface = settings.phone_surface === 'popover' ? 'popover' : 'shelf';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'composer-btn composer-btn-chat-options';
@@ -69,6 +75,7 @@ export function create(settings = {}) {
         label: 'Chat options',
         build: async (context) => (await Promise.all(items.map((id) => itemFor(id, context)))).flat(),
         onClose: () => { panel = null; },
+        phoneSurface,
       });
     } catch (error) {
       button.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
@@ -76,6 +83,24 @@ export function create(settings = {}) {
       opening = false;
     }
   });
+  // A swipe up from the lower edge opens the sheet, while the button shows and no keyboard,
+  // dialog or other panel is up. The registration drops itself once the button leaves the page.
+  if (phoneSurface === 'shelf') {
+    let placed = false;
+    const removeEdge = addDrawer({
+      side: 'bottom',
+      open: () => { if (!panel && !opening) button.click(); },
+      enabled: () => {
+        if (!button.isConnected) { if (placed) removeEdge(); return false; }
+        placed = true;
+        if (!inMobileMount(button) || !button.offsetParent || panel || opening) return false;
+        if (document.body.classList.contains('kb-open')) return false;
+        const focused = document.activeElement;
+        if (focused?.matches?.('input, textarea, select, [contenteditable="true"]')) return false;
+        return !document.querySelector('[aria-modal="true"], dialog[open]');
+      },
+    });
+  }
   // A button mounted after the chat learned its agent (a config reload) picks the avatar up.
   setTimeout(() => button.showAgent(button.closest('[data-chat-mount]')?.chatAgentMeta), 0);
   return button;

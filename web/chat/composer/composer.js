@@ -494,14 +494,19 @@ function wireComposerState(host) {
   // fire mousedown only after the finger lifts, so pointerdown is cancelled too (that suppresses
   // the compatibility mousedown and its focus change, never the click). Send blurs the field
   // itself (chat/session/session.js) so the keyboard drops and the messages show.
+  // A field in a panel above the bar (the notices strip) takes the focus as any field does.
+  const panelField = (target) => target.closest?.('.chat-footer-notices')
+    && target.closest('input:not([type=radio],[type=checkbox],[type=file],[type=range]), textarea, select, [contenteditable]');
   const keepFocus = (event) => {
     const field = host.querySelector('.composer-input');
-    if (field && event.target !== field && document.activeElement === field) event.preventDefault();
+    if (field && event.target !== field && document.activeElement === field && !panelField(event.target)) event.preventDefault();
   };
   host.addEventListener('pointerdown', keepFocus);
   host.addEventListener('mousedown', keepFocus);
   host.addEventListener('click', (event) => {
-    if (event.target.closest('button, a, input, textarea, select')) return;
+    // Panels above the bar (plan, approvals, sign-in) are not the bar: a tap there, even on a
+    // "Show more" row, never brings up the keyboard.
+    if (event.target.closest('button, a, input, textarea, select, summary, label, .chat-footer-notices')) return;
     host.querySelector('.composer-input')?.focus({ preventScroll: true });
   });
   // The mode panel (controls/mode) holds the composer open and tells it when it lets go.

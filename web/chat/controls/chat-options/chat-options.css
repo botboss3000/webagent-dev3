@@ -105,3 +105,65 @@
    (40px and the view's gap), so its pinned footer stays on screen. */
 .chat-options-head + .control-popover-panel { max-height: calc(min(80vh, 640px) - 68px); }
 .control-popover-panel.chat-options-models { padding: 0; }
+
+/* The phone's sheet (panel.js, a mobile mount): the shared shelf's bottom side inside the chat
+   card. The grip on top drags it down; the rows and every drilled-in view scroll under it within
+   the height cap, and the views take the sheet's full width instead of a popover's. */
+.chat-options-sheet-backdrop { background: rgb(0 0 0 / 0.35); -webkit-tap-highlight-color: transparent; }
+
+.chat-options-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(85%, 640px);
+  background: var(--ap-misc-fill, var(--bg-elev, var(--bg-0)));
+  color: var(--fg-1);
+  border-top: var(--border-width, 1px) solid var(--border-soft);
+  border-radius: var(--ap-misc-radius, 20px) var(--ap-misc-radius, 20px) 0 0;
+  box-shadow: 0 -8px 28px rgba(var(--shadow-rgb, 0, 0, 0), 0.18);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-options-sheet:not(.is-contained) { max-height: min(85dvh, 640px); }
+
+/* The handle: a short bar centred in a strip tall enough to catch a thumb. */
+.chat-options-sheet-grip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 28px;
+  cursor: grab;
+  touch-action: none;
+}
+.chat-options-sheet-grip span {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fg-3);
+  opacity: 0.45;
+}
+
+.chat-options-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-options-sheet .chat-options-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 8px 8px; }
+.chat-options-sheet .chat-options-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-options-sheet .chat-options-row { min-height: 48px; padding: 0 12px; }
+.chat-options-sheet .chat-options-row-value { max-width: 50%; }
+
+/* Drilled in, the list and the panels use the sheet's height, not the popover's caps. */
+.chat-options-sheet .chat-options-head { min-height: 44px; }
+.chat-options-sheet .chat-options-list { max-height: none; min-height: 0; }
+.chat-options-sheet .control-popover-panel,
+.chat-options-sheet .chat-options-head + .control-popover-panel { max-height: none; min-height: 0; flex: 1 1 auto; width: auto; }
+.chat-options-sheet .chat-details-body { min-height: 0; }
+
+/* A step's swipe: the leaving view slides out over the arriving one, clipped at the sheet's sides. */
+.chat-options-sheet .chat-options-panel { position: relative; overflow-x: clip; }
+.chat-options-sheet .chat-options-leaving { pointer-events: none; }

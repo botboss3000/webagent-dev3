@@ -1,4 +1,7 @@
-.chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); }
+/* The transcript is the size container its tables measure their cells against (cqi below), so a
+   cell's width follows the chat panel's width, not the screen's: a narrowed desktop panel gets
+   the phone's cells. Its width comes from its parent (chat.css), so containing it changes nothing. */
+.chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); container: chat-transcript / inline-size; }
 .bubble-row { display: flex; }
 /* Each side's space to its panel edge. User bubbles default to the bubble padding, so a bubble's
    edge sits as far in from the right as an unfilled agent reply's text sits from the left. */
@@ -30,7 +33,7 @@
 .bubble.bubble-md { white-space: normal; min-width: 0; }
 .bubble-md > :first-child { margin-top: 0; }
 .bubble-md > :last-child { margin-bottom: 0; }
-.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote, .bubble-md table { margin: 0 0 0.6em; }
+.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote { margin: 0 0 0.6em; }
 .bubble-md ul, .bubble-md ol { padding-inline-start: 1.4em; }
 .bubble-md h1, .bubble-md h2, .bubble-md h3, .bubble-md h4 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: 650; }
 .bubble-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em;
@@ -38,9 +41,35 @@
 .bubble-md pre { overflow-x: auto; background: var(--bg-tint); border-radius: var(--r-2, 8px); padding: 10px 12px; }
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
-.bubble-md table { border-collapse: collapse; display: block; overflow-x: auto; }
-
-.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
+/* Tables (rich.js fitTables): the scroller holds the table at the width its content asks for,
+   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width (see
+   .md-cell), so short cells stay on one line and long ones wrap there. A table narrower than the
+   bubble keeps its own width. Words break only when a single word is wider than the cap
+   (break-word, unlike the bubble's anywhere, leaves the table's width alone). The scroller's
+   edges fade while there is more to scroll toward them. */
+.bubble-md :where(.md-table) { margin: 0 0 0.6em; }
+.bubble-md .md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  --md-fade: 24px; }
+.bubble-md .md-table > table { margin: 0; width: max-content; }
+.bubble-md .md-table.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
+.bubble-md .md-table.has-more-left { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade)); }
+.bubble-md .md-table.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); }
+/* Separate borders, each cell drawing its own end and bottom edge, so a pinned cell keeps its
+   borders as it holds still (collapsed borders belong to the table and would scroll away). The
+   first column (rich.js marks it .md-pin-start) draws the table's start edge. */
+.bubble-md table { border-collapse: separate; border-spacing: 0; border-block-start: 1px solid var(--border); }
+.bubble-md th, .bubble-md td { border: 0 solid var(--border); border-inline-end-width: 1px; border-block-end-width: 1px; padding: 4px 8px; vertical-align: top; text-align: start; }
+.bubble-md .md-pin-start { border-inline-start-width: 1px; }
+.bubble-md th { font-weight: 650; }
+/* The table takes the panels' fill (chat/panels/panels.css), so it reads as a block apart from the
+   page: a lighter grey in dark mode, a little darker than the page in light mode. Pinned cells copy
+   it (rich.js reads it from the table). */
+.bubble-md .md-table > table { background: color-mix(in oklab, var(--ap-misc-ink, var(--fg-1)) 6%, var(--ap-misc-fill, var(--bg-elev))); }
+body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"] *)),
+[data-theme-mode="light"] .bubble-md .md-table > table { background: color-mix(in oklab, var(--ap-misc-ink, var(--fg-1)) 6%, var(--ap-misc-fill, var(--bg-0))); }
+/* The cap is 60% of the transcript's width, at least 16 and at most 45 characters: about 28
+   characters on a phone, up to a comfortable reading line in a wide panel. --md-cell-max overrides it. */
+.bubble-md .md-cell { max-width: var(--md-cell-max, clamp(16ch, 60cqi, 45ch)); overflow-wrap: break-word; }
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
 .chat-transcript-status { margin: 24px var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); text-align: center; }
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); }
@@ -73,3 +102,21 @@
 .bubble-md .hljs-comment, .bubble-md .hljs-quote, .bubble-md .hljs-meta { color: var(--fg-2); font-style: italic; }
 .bubble-md .hljs-title, .bubble-md .hljs-section, .bubble-md .hljs-name, .bubble-md .hljs-function .hljs-title { color: var(--fg-1); font-weight: 600; }
 .bubble-md .hljs-deletion { color: var(--danger); }
+/* Pins on the heading cells (rich.js addPins): each held column's, filled, and the next column's,
+   while the table scrolls. Held columns stay in place over the paint behind the table
+   (--md-pin-fill) at the offsets rich.js sets, with a line after the last once something has gone
+   under them; the start side no longer fades. */
+.bubble-md .md-cell-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.bubble-md .md-pin { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -4px -6px -4px 0;
+  position: relative; padding: 0; border: 0; border-radius: var(--r-sm, 6px); background: transparent; color: var(--fg-3); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.bubble-md .md-pin[hidden] { display: none; }
+.bubble-md .md-pin:hover { color: var(--fg-1); background: var(--bg-tint); }
+.bubble-md .md-pin:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: 0; }
+.bubble-md .md-pin[aria-pressed="true"] { color: var(--fg-1); }
+.bubble-md .md-pin[aria-pressed="true"] svg { fill: currentColor; }
+.bubble-md .md-pin::after { content: ''; position: absolute; inset: -8px; }
+.bubble-md .md-table .md-pinned { position: sticky; z-index: 1; background: var(--md-pin-fill, var(--bg-0)); }
+.bubble-md .md-table.has-more-left .md-pinned-last { box-shadow: 1px 0 0 var(--border-strong, var(--border)); }
+.bubble-md .md-table.is-pinned.has-more-left:not(.has-more-right) { -webkit-mask-image: none; mask-image: none; }
+.bubble-md .md-table.is-pinned.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
+.bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: -2px; }

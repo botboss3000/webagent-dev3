@@ -1,10 +1,12 @@
 // Session details: what the open session has beyond its messages (its sub-agent sessions, task
 // list, broker builds, artifacts, recorded actions and Main Notes), each a section that a Chat
-// options row opens in its own popover (web/chat/controls/details). A section's contents are the
-// old chat's header panel for it (web/chat/controls/*-chip.js and web/chat/elements/main-notes).
+// options row opens in its own popover, or on the phone in place on the Chat options sheet
+// (web/chat/controls/details). A section's contents are the old chat's header panel for it
+// (web/chat/controls/*-chip.js and web/chat/elements/main-notes).
 //
 //   mountDetails(...)   per attached session: keeps every section's data current
 //   openSection(...)    one section's popover, opened from its Chat options row
+//   pushSection(...)    the same section drilled in on the phone's Chat options sheet
 
 import { createControlPanel } from '../../components/control-popover-panel/control-popover-panel.js';
 import { openPopover } from '../../components/popover/popover.js';
@@ -195,17 +197,36 @@ export function closeDetails() {
   open?.close();
 }
 
+/* The section's panel: the shared panel shell with the section scrolling in its body, and the
+   title pinned on top unless the caller shows its own (the phone sheet's Back heading). */
+function sectionPanel(section, { titled = true } = {}) {
+  const styles = [];
+  for (const href of STYLES) {
+    if (document.querySelector(`link[href="${href}"]`)) continue;
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
+    styles.push(new Promise((resolve) => { link.onload = resolve; link.onerror = resolve; }));
+    document.head.append(link);
+  }
+  const panel = createControlPanel({ className: 'chat-details-panel' });
+  if (titled) panel.head.append(make('h2', 'chat-details-title', section.title));
+  panel.body.append(section.host);
+  section.host.hidden = false;
+  const filled = Promise.resolve().then(() => section.panel()).catch(() => {});
+  return { element: panel.element, ready: Promise.all([...styles, filled]) };
+}
+
+/** Shows `section` as a view of the Chat options sheet (context, panel.js) under its Back heading,
+ *  once its styles and first content are in (or after a short wait), so the sheet swipes to a
+ *  filled view instead of an empty one that then grows. */
+export async function pushSection(section, context) {
+  const { element, ready } = sectionPanel(section, { titled: false });
+  await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 350))]);
+  context.push(section.title, element);
+}
+
 /** Opens `section` (one of mountDetails' sections) in its own popover beside `anchor`. */
 export function openSection(section, anchor) {
-  for (const href of STYLES) {
-    if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
-  }
-  // The shared panel shell: the title pinned on top, the section scrolling under it.
-  const panel = createControlPanel({ className: 'chat-details-panel' });
-  panel.head.append(make('h2', 'chat-details-title', section.title));
-  panel.body.append(section.host);
-  const content = panel.element;
-  section.host.hidden = false;
+  const content = sectionPanel(section).element;
   // The phone's back press closes the popover before it leaves the chat.
   let releaseBack = null;
   const popover = openPopover({
@@ -224,5 +245,4 @@ export function openSection(section, anchor) {
   // Closing Chat options drops its back entry with a queued history.back(); claim once that lands.
   if (history.state?.webagentBack) window.addEventListener('popstate', claim, { once: true });
   else claim();
-  void section.panel();
 }

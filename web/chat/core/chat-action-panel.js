@@ -41,9 +41,20 @@ export function createChatAction({title,message,details,body,actions=[],document
   if(details)heading.append(details.toggle);node.append(heading);
   if(message!=null){const text=documentObject.createElement('p');text.className='chat-action-message';text.textContent=message;node.append(text);}
   if(details)node.append(details.body);if(body)node.append(body);
+  // Every card's buttons sit on one row at the card's right edge, each its own width, the main act
+  // (the approve-kind action) last so it is the right-most. A row wider than the card scrolls
+  // sideways and starts scrolled to its end, so the main act shows first and the other choices are a
+  // swipe away.
+  const lead=actions.length>1?actions.findIndex(item=>item.kind==='approve'):-1;
   const buttons=documentObject.createElement('div');buttons.className='chat-action-actions';
-  for(const item of actions)buttons.append(createChatActionButton(item,{documentObject,guard}));
-  node.append(buttons);return node;
+  const ordered=lead<0?actions:[...actions.filter((_,index)=>index!==lead),actions[lead]];
+  ordered.forEach(item=>buttons.append(createChatActionButton(item,{documentObject,guard})));
+  node.append(buttons);
+  if(typeof globalThis.ResizeObserver==='function'){
+    let moved=false;buttons.addEventListener?.('pointerdown',()=>{moved=true;},{passive:true});
+    new globalThis.ResizeObserver(()=>{if(!moved&&buttons.scrollWidth>buttons.clientWidth)buttons.scrollLeft=buttons.scrollWidth;}).observe(buttons);
+  }
+  return node;
 }
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
@@ -248,7 +259,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     accessKey=key;accessSaved=false;
     const endpoint='/git-hosts/grants';
     const provider=detail.provider==='gitlab'?'GitLab':'GitHub';
-    const title=detail.mode==='revoke'?provider+' access — remove':provider+' access';
+    const title=detail.mode==='revoke'?'Remove '+provider+' access':provider+' access';
     const body=document.createElement('form');body.className='chat-action-access';
     const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const split=value=>value.split(/[\s,]+/).map(item=>item.trim()).filter(Boolean).slice(0,32);
@@ -317,7 +328,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(createRepo.disabled)createRepo.firstChild.checked=false;
     };
     for(const input of body.querySelectorAll('input[name=reach]'))input.addEventListener('change',sync);
-    body.append(reason,reach,access,extras,options,status);
+    // The rarely changed choices wait behind one disclosure, so the card opens on what the agent asked.
+    const more=document.createElement('details');more.className='chat-action-more';
+    const moreHead=document.createElement('summary');moreHead.textContent='More options';more.append(moreHead,extras,options);
+    body.append(reason,reach,access,more,status);
     sync();
     const grant=async()=>{
       const scopeKind=body.querySelector('input[name=reach]:checked')?.value||'account';
@@ -417,7 +431,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const toggle=document.createElement('button');
     toggle.type='button';
     toggle.className='chat-action-detail-toggle';
-    toggle.textContent=approval.repeat_of ? 'Repeat: '+approval.name : approval.new_intent_confirmation ? 'Additional action: '+approval.name : approval.name;
+    toggle.textContent=approval.name;
     toggle.title='Show tool call details';
     toggle.setAttribute('aria-controls',details.id);
     toggle.setAttribute('aria-expanded',String(!details.hidden));
@@ -456,7 +470,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:'Deny',kind:'deny',run:pending(()=>decide('deny'))}
     ];
     if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
-    node=card({title:plan?'Start this plan? Auto stops asking for tool approvals; Ask keeps them.':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:{toggle,body:details},actions});
+    node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:toAuto?undefined:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -499,7 +513,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // Collapsed to its title; the summary row expands the goal, criteria, notes and steps.
     const box=document.createElement('details');box.className='chat-action-plan';
     const text=(tag,value)=>{const el=document.createElement(tag);el.textContent=String(value);return el;};
-    const head=text('summary',typeof plan.title==='string'&&plan.title?plan.title:'Plan');head.append(text('span',' · details'));head.lastChild.className='chat-action-plan-more';box.append(head);
+    // One line while closed: the title gives way (ellipsis) so "Show more" always shows; open, the
+    // title wraps whole and the hint reads "Show less".
+    const head=document.createElement('summary');const title=text('span',typeof plan.title==='string'&&plan.title?plan.title:'Plan');title.className='chat-action-plan-title';
+    const more=text('span','Show more');more.className='chat-action-plan-more';head.append(title,more);box.append(head);
+    box.addEventListener('toggle',()=>{more.textContent=box.open?'Show less':'Show more';});
     for(const [label,key] of [['Goal','goal'],['Done when','criteria'],['Notes','notes']])if(typeof plan[key]==='string'&&plan[key])box.append(text('p',label+': '+plan[key]));
     const steps=document.createElement('ol');
     for(const step of Array.isArray(plan.checklist)?plan.checklist.slice(0,32):[])if(typeof step?.label==='string')steps.append(text('li',step.label));

@@ -43,5 +43,7 @@ Templates are static web files in `web/pages/new-agent/templates/`:
 The first seven were copied on 2026-12-16 from the admin user's landing-page demo agents:
 Basil & Ember, Brightwater Tutoring, Manager console, Halftone Paper Co., Marlow Hair Studio,
 Fernhill Animal Clinic and Juniper Hale. Editing those agents later does not change the
-templates. To add a template, save the agent's overlay as a new `<id>.json` and add its row to
+templates. On 2026-12-19 each template's message bar gained the Chat options button
+(`chat-options`) at the left of the row that holds Send, in every composer stage, because the
+demo agents' bars predate it and the footer lets an agent's rows drop controls. To add a template, save the agent's overlay as a new `<id>.json` and add its row to
 `index.json`.

@@ -20,7 +20,7 @@ for(const mobile of [false,true])for(const light of [false,true])test(`reply pan
   const {buildReplyForm,answerText,answeredPanelRuns}=await import('/web/chat/core/reply-panel.js');window.answerText=answerText;window.answeredPanelRuns=answeredPanelRuns;
   const fields=[{name:'layout',label:'Layout',type:'radio',options:['Cards','List'],other:true,required:true},{name:'extras',label:'Extras',type:'multi',options:['Skip labels','Step counter']},{name:'notes',label:'Notes',type:'textarea',attach:true},{name:'name',label:'Name',type:'text',required:true}];
   // Mirror the transcript: the panel's content holds the bold title, then the form.
-  const card=(id,form)=>{const panel=document.createElement('div');panel.className='v3-reply-panel';if(id)panel.id=id;const body=document.createElement('div');body.className='message-content';const title=document.createElement('strong');title.textContent='Panel setup';body.append(title,form);panel.append(body);return panel;};
+  const card=(id,form)=>{const panel=document.createElement('div');panel.className='chat-action v3-reply-panel';if(id)panel.id=id;const body=document.createElement('div');body.className='message-content';const title=document.createElement('strong');title.textContent='Panel setup';body.append(title,form);panel.append(body);return panel;};
   const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';
   const live=card('',buildReplyForm({fields,paged:true,dismiss,addFiles:async files=>{staged.push(...files.map(file=>file.name));return staged.length;},send:async answers=>{sent.push(answers);}}));
   const done=card('answered',buildReplyForm({fields,paged:true,state:'answered',values:{layout:'List',name:'Bo'},comments:{layout:'chosen for clarity'},dismiss:document.createElement('button')}));
@@ -35,8 +35,8 @@ for(const mobile of [false,true])for(const light of [false,true])test(`reply pan
  // An empty first page offers Skip even though its question is marked required.
  assert.deepEqual(await nav(),[false,true,true,false,false,true]);
  // Dismiss is a short chip above the first question, at the card's top right.
- const chip=await live.locator('.v3-reply-dismiss').boundingBox(),q=await live.locator('.v3-reply-q').first().boundingBox(),body=await live.locator('.message-content').boundingBox();
- assert.ok(chip.y<q.y&&chip.height<=30,'dismiss chip sits above the question');assert.ok(body.x+body.width-(chip.x+chip.width)<=12,'dismiss chip sits at the right edge');
+ const chip=await live.locator('.v3-reply-dismiss').boundingBox(),q=await live.locator('.v3-reply-q').first().boundingBox(),body=await live.boundingBox();
+ assert.ok(chip.y<q.y&&chip.height<=30,'dismiss chip sits above the question');assert.ok(body.x+body.width-(chip.x+chip.width)<=16,'dismiss chip sits at the right edge');
  // The single-choice mark is a round 16 px circle; the checkbox mark is a rounded square.
  const marks=await live.locator('.v3-reply-mark').evaluateAll(nodes=>nodes.map(n=>{const s=getComputedStyle(n);return [n.previousElementSibling.type,s.width,s.height,s.borderTopLeftRadius];}));
  assert.deepEqual(marks.find(m=>m[0]==='radio'),['radio','16px','16px','50%']);assert.deepEqual(marks.find(m=>m[0]==='checkbox'),['checkbox','16px','16px','4px']);
