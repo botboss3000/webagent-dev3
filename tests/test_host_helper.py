@@ -9,7 +9,10 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("host_helper", Path(__file__).resolve().parents[1] / "build-service" / "host_helper.py")
 helper_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper_module)
-APP, OPERATOR, OTHER, ROOT = 1100, os.getuid(), 4242, 0
+# Fixed caller uids, never the process uid: a check sandbox may itself run as the app uid (1100),
+# which would make every "operator" call a trusted app call.
+APP, OPERATOR, OTHER, ROOT = 1100, 2001, 4242, 0
+TEST_OPERATOR = "webagent-test-operator"
 
 
 # The running user's account name; build sandboxes may run as a uid with no passwd entry, so fall back
@@ -17,7 +20,7 @@ APP, OPERATOR, OTHER, ROOT = 1100, os.getuid(), 4242, 0
 def operator_name():
     import pwd
     try:
-        return pwd.getpwuid(OPERATOR).pw_name
+        return pwd.getpwuid(os.getuid()).pw_name
     except KeyError:
         return "root"
 
@@ -30,10 +33,15 @@ class HelperTests(unittest.TestCase):
         self.now = 1000.0
         import pwd
         profile = {**helper_module.DEFAULTS, "state": self.temp.name, "app_uid": APP,
-                   "operator_account": operator_name(), "window_openers": ["app", "host"],
+                   "operator_account": TEST_OPERATOR, "window_openers": ["app", "host"],
                    "approvers": ["app", "host"]}
-        self.helper = helper_module.Helper(profile, clock=lambda: self.now,
-                                           runner=lambda *a, **k: type("R", (), {"stdout": "up"})())
+        # The test host has no operator account; only its name-to-uid lookup is stood in for.
+        real = pwd.getpwnam
+        account = lambda name: type("P", (), {"pw_uid": OPERATOR, "pw_gid": OPERATOR, "pw_name": name})() if name == TEST_OPERATOR else real(name)
+        with mock.patch.object(helper_module.pwd, "getpwnam", side_effect=account):
+            self.helper = helper_module.Helper(profile, clock=lambda: self.now,
+                                               runner=lambda *a, **k: type("R", (), {"stdout": "up"})())
+        assert (self.helper.operator_uid, self.helper.app_uid) == (OPERATOR, APP)
 
     def tearDown(self):
         self.temp.cleanup()
