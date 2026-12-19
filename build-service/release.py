@@ -607,6 +607,19 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
+# Build a rebased draft's new base: live source, with live files at their checkout bytes.
+def rebased_base(live_blob, checkout_blob, validate):
+    """Release admission merges live files against the checkout, so a base holding the release
+    snapshot's stale live-file bytes would make every later delete or edit of them a conflict."""
+    if checkout_blob is None:
+        return live_blob
+    live, current = _parsed_once(live_blob, validate)[0], _parsed_once(checkout_blob, validate)[0]
+    patterns = live_patterns(live)
+    base = {name: value for name, value in live.items() if not retired(name) and not is_live(name, patterns)}
+    base.update({name: value for name, value in current.items() if not retired(name) and is_live(name, patterns)})
+    return archive(base, validate)
+
+
 def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True, checkout=None,
               keep_deletes=False):
     """Merge a task onto live source; `checkout` (the checkout's bytes) is the live side of live files.

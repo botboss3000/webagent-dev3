@@ -7007,7 +7007,7 @@ class Broker:
                 if active:
                     # A sealed release is not rewritten; it merges again at its own turn.
                     continue
-                self._swap_draft_base(tree, merged, live)
+                self._swap_draft_base(tree, merged, live, checkout)
                 other["base_inputs_sha256"] = context_digest(live)[0]
                 drafts[other["task_id"]] = changed
                 self._carry_checks(other, item, released, changed, draft)
@@ -7024,13 +7024,14 @@ class Broker:
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.")
 
     # Replace a draft tree with its merged files and make the live release its new base.
-    def _swap_draft_base(self, tree, merged, live):
+    def _swap_draft_base(self, tree, merged, live, checkout=None):
         temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
         for folder in (temporary, previous):
             if folder.exists():
                 shutil.rmtree(folder)
         release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
-        (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(live, tree))
+        base = release.rebased_base(live, checkout, context_digest)
+        (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(base, tree))
         tree.rename(previous)
         temporary.rename(tree)
         shutil.rmtree(previous)
@@ -7050,7 +7051,8 @@ class Broker:
             olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
             dropped = sorted(name.removeprefix("v3/") for name in olds
                              if name not in drafts and name in lives and lives[name] != olds[name])
-            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=self._checkout_live(),
+            checkout = self._checkout_live()
+            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
                                           keep_deletes=True)
         except release.SourceConflict as conflict:
             files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
@@ -7059,7 +7061,7 @@ class Broker:
                                + ". Edit those files so they hold the current version plus your change."}
         except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
             return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
-        self._swap_draft_base(tree, merged, live)
+        self._swap_draft_base(tree, merged, live, checkout)
         onto = context_digest(live)[0]
         item["base_inputs_sha256"] = onto
         item.pop("checks_carried", None)

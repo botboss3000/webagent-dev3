@@ -71,6 +71,21 @@ class CandidateTests(unittest.TestCase):
         merged, _ = release.candidate(base, task, live, NOOP, keep_deletes=True)
         self.assertEqual(read(merged), {keep: b"b"})
 
+    def test_a_rebased_delete_of_a_changed_live_file_passes_release_admission(self):
+        manifest = (release.LIVE_MANIFEST, b'{"version": 1, "files": ["abilities/x.skill.md"]}')
+        gone, keep = "v3/abilities/x.skill.md", "v3/abilities/y.rs"
+        live = blob({manifest[0]: manifest[1], gone: b"stale", keep: b"a"})
+        checkout = blob({manifest[0]: manifest[1], gone: b"changed", keep: b"a"})
+        task = blob({manifest[0]: manifest[1], keep: b"b"})
+        # The old base (the release snapshot) still conflicts against the checkout at admission.
+        with self.assertRaises(release.SourceConflict):
+            release.candidate(live, task, live, NOOP, checkout=checkout)
+        base = release.rebased_base(live, checkout, NOOP)
+        self.assertEqual(read(base)[gone], b"changed")
+        merged, _ = release.candidate(base, task, live, NOOP, checkout=checkout)
+        self.assertNotIn(gone, read(merged))
+        self.assertEqual(read(merged)[keep], b"b")
+
 class ImageWindowTests(unittest.TestCase):
     def history(self, *names):
         return [{"phase": name, "at": index * 10} for index, name in enumerate(names)]
