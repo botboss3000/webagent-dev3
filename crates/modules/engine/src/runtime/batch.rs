@@ -391,7 +391,6 @@ impl<
                 Some(Ok(v)) if v.is_object() => v,
                 _ => json!({"invalid_arguments":true}),
             };
-            let (name, args) = tools::scout::locate_call(name, args);
             run["call_index"] = json!(idx);
             workflow::record(
                 &mut run,
@@ -415,7 +414,7 @@ impl<
             let mut effective = app
                 .live_tool_decision(
                     access,
-                    &name,
+                    tools::scout::judged_as(&name, &args),
                     &visibility,
                     &ability_state,
                     &run["loaded_abilities"],
@@ -444,7 +443,12 @@ impl<
                 let mut view = run.clone();
                 view["pending"] = pending.clone();
                 if let Some(record) = app
-                    .critical_guard(&view, &name, &args, &visibility["settings"])
+                    .critical_guard(
+                        &view,
+                        tools::scout::judged_as(&name, &args),
+                        &args,
+                        &visibility["settings"],
+                    )
                     .await?
                 {
                     if record["mode"] == "enforce" && record["passed"] != true {
@@ -627,7 +631,7 @@ impl<
             let effective = app
                 .live_tool_decision(
                     &fresh_access,
-                    &name,
+                    tools::scout::judged_as(&name, &args),
                     &visibility,
                     &ability_state,
                     &run["loaded_abilities"],

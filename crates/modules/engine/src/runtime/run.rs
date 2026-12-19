@@ -2251,7 +2251,6 @@ impl<
             Some(Ok(v)) if v.is_object() => v,
             _ => json!({"invalid_arguments":true}),
         };
-        let (name, args) = tools::scout::locate_call(name, args);
         if name == "publish_main_message" {
             // NATIVE-CONTROL-DISPATCH: reserved calls never request approval
             // or enter the Python worker. Rust checks activation and arguments.
@@ -2384,7 +2383,7 @@ impl<
         } else {
             app.live_tool_decision(
                 &access,
-                &name,
+                tools::scout::judged_as(&name, &args),
                 &visibility,
                 &ability_state,
                 &run["loaded_abilities"],
@@ -2392,7 +2391,11 @@ impl<
         };
         effective = effective
             .for_execution_mode(&authorization_mode)
-            .for_schedule_approval(&authorization_mode, &name, &args);
+            .for_schedule_approval(
+                &authorization_mode,
+                tools::scout::judged_as(&name, &args),
+                &args,
+            );
         workflow::record(
             &mut run,
             &workflow_policy,
@@ -2605,7 +2608,12 @@ impl<
             && run["pending"]["decision"] != "approve"
         {
             if let Some(record) = app
-                .critical_guard(&run, &name, &args, &visibility["settings"])
+                .critical_guard(
+                    &run,
+                    tools::scout::judged_as(&name, &args),
+                    &args,
+                    &visibility["settings"],
+                )
                 .await?
             {
                 if record["mode"] == "enforce" && record["passed"] != true {

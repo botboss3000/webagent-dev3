@@ -450,12 +450,13 @@ pub fn locate_read(args: &Value) -> Option<Result<Value, &'static str>> {
     Some(Ok(read))
 }
 
-/// A model call as it runs: `file_edit` with `locate` alone becomes its focused `file_read`,
-/// so policy, approval and the critical guard treat it as the read it is.
-pub fn locate_call(name: String, args: Value) -> (String, Value) {
-    match locate_read(&args) {
-        Some(Ok(read)) if name == "file_edit" => ("file_read".to_owned(), read),
-        _ => (name, args),
+/// The tool a call is judged as by policy, approval and the critical guard: `file_edit` with
+/// `locate` alone is the focused `file_read` it runs as (`Runtime::call` makes the swap; the
+/// call keeps its `file_edit` name in the run and the chat history).
+pub fn judged_as<'a>(name: &'a str, args: &Value) -> &'a str {
+    match locate_read(args) {
+        Some(Ok(_)) if name == "file_edit" => "file_read",
+        _ => name,
     }
 }
 
@@ -633,12 +634,10 @@ mod tests {
             Some(Err(_))
         ));
         assert_eq!(locate_read(&json!({"path":"a.rs","old_text":"x"})), None);
-        let (name, args) = locate_call("file_edit".into(), json!({"path":"a.rs","locate":"x"}));
-        assert_eq!(
-            (name.as_str(), args["focus"].as_str()),
-            ("file_read", Some("x"))
-        );
-        let (name, _) = locate_call("file_write".into(), json!({"path":"a.rs","locate":"x"}));
-        assert_eq!(name, "file_write");
+        let locate = json!({"path":"a.rs","locate":"x"});
+        assert_eq!(judged_as("file_edit", &locate), "file_read");
+        assert_eq!(judged_as("file_write", &locate), "file_write");
+        let mixed = json!({"path":"a.rs","locate":"x","edits":[]});
+        assert_eq!(judged_as("file_edit", &mixed), "file_edit");
     }
 }

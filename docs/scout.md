@@ -50,12 +50,13 @@ The whole-file text (`scout_source`) is always removed before a result reaches a
 ## `locate` on `file_edit`
 
 A `file_edit` call with `path` and `locate` (3–300 characters) and no edit fields runs as the
-`file_read` with `focus` = `locate` (keeping `broker_id`): `tools::scout::locate_call`, applied
-where the run loop (`runtime/run.rs`) and the batch path (`runtime/batch.rs`) read a model
-call, so policy, approval and the critical guard see a read. Nothing is changed; the result
-gives the kept lines, `scout.kept_lines` and the file's `sha256` for the `start_line` /
-`end_line` / `expected_sha256` edit that follows. `locate` together with `old_text`,
-`new_text`, `start_line`, `end_line` or `edits` is refused in `Runtime::call`.
+`file_read` with `focus` = `locate` (keeping `broker_id`). The call keeps its `file_edit` name
+in the run and the chat history (so its stored result matches the call), but policy, approval,
+the schedule rules and the critical guard judge it as that read (`tools::scout::judged_as`, in
+`runtime/run.rs` and `runtime/batch.rs`), and `Runtime::call` runs the read. Nothing is
+changed; the result gives the kept lines, `scout.kept_lines` and the file's `sha256` for the
+`start_line` / `end_line` / `expected_sha256` edit that follows. `locate` together with
+`old_text`, `new_text`, `start_line`, `end_line` or `edits` is refused in `Runtime::call`.
 
 ## Result
 
