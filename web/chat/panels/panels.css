@@ -29,14 +29,13 @@
 @media (hover:hover){.chat-action-plan summary:hover .chat-action-plan-more{color:var(--fg-1)}}
 .chat-action-plan ol{margin:6px 0 0;padding-left:20px}
 .chat-action-plan li+li{margin-top:2px}
-.chat-action-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
-/* A card with a main act beside other choices (chat-action-panel.js): the choices on one row that
-   scrolls sideways when the card is narrow, then the main act across the card under them. */
-.chat-action-split .chat-action-actions{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
-.chat-action-split .chat-action-actions::-webkit-scrollbar{display:none}
-.chat-action-split .chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:start}
-.chat-action-primary{display:flex;margin-top:8px}
-.chat-action-primary>.chat-action-action{flex:1 1 auto}
+/* One row of buttons at the card's right edge, each its own width; a row wider than the card scrolls
+   sideways (chat-action-panel.js starts it at its end, where the main act is). The first button's
+   auto margin right-aligns the row without hiding what overflows. */
+.chat-action-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-top:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+.chat-action-actions::-webkit-scrollbar{display:none}
+.chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:end}
+.chat-action-actions>:first-child{margin-left:auto}
 /* A tool name in a card's title moves to its own line rather than breaking mid-word. */
 .chat-action-heading{flex-wrap:wrap}
 .chat-action-heading .chat-action-detail-toggle{overflow-wrap:break-word}
@@ -181,9 +180,10 @@
    containers inside it (fields, selects, code, the plan box, the attach box, the Dismiss chip, a
    nested card) take the other side of it, so the places to type and read stand out from the card.
    Dark mode: the card is a lighter grey than the page and its containers the darker card fill.
-   Light mode, the opposite: the card is a little darker than the page and its containers lighter. */
+   Light mode, the opposite: the card is a little darker than the page and its containers the page's
+   own light grey (not white), the same in every panel. */
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--ap-misc-fill,var(--bg-elev));--panel-fill:color-mix(in oklab,var(--fg-1) 6%,var(--panel-well));background:var(--panel-fill)}
 body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action):not(:where([data-theme-mode="dark"] *)),
-[data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-fill:color-mix(in oklab,var(--fg-1) 6%,var(--bg-0))}
+[data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--bg-0);--panel-fill:color-mix(in oklab,var(--fg-1) 6%,var(--bg-0))}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),select,textarea,pre,.chat-action-plan,.chat-action,.v3-reply-dismiss,.v3-reply-input:has(.v3-reply-attach)){background:var(--panel-well)}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) .v3-reply-input:has(.v3-reply-attach) :is(input,textarea){background:none}

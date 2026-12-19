@@ -41,17 +41,19 @@ export function createChatAction({title,message,details,body,actions=[],document
   if(details)heading.append(details.toggle);node.append(heading);
   if(message!=null){const text=documentObject.createElement('p');text.className='chat-action-message';text.textContent=message;node.append(text);}
   if(details)node.append(details.body);if(body)node.append(body);
-  // A card whose main act (the approve-kind action) has other choices beside it puts those choices on
-  // one row that scrolls sideways when the card is narrow, and the main act across the card under them.
-  // Both rows sit in one footer, so content inserted before the card's last child stays above them.
+  // Every card's buttons sit on one row at the card's right edge, each its own width, the main act
+  // (the approve-kind action) last so it is the right-most. A row wider than the card scrolls
+  // sideways and starts scrolled to its end, so the main act shows first and the other choices are a
+  // swipe away.
   const lead=actions.length>1?actions.findIndex(item=>item.kind==='approve'):-1;
   const buttons=documentObject.createElement('div');buttons.className='chat-action-actions';
-  actions.forEach((item,index)=>{if(index!==lead)buttons.append(createChatActionButton(item,{documentObject,guard}));});
-  if(lead<0){node.append(buttons);return node;}
-  node.className+=' chat-action-split';
-  const primary=documentObject.createElement('div');primary.className='chat-action-primary';
-  primary.append(createChatActionButton(actions[lead],{documentObject,guard}));
-  const foot=documentObject.createElement('div');foot.className='chat-action-foot';foot.append(buttons,primary);node.append(foot);
+  const ordered=lead<0?actions:[...actions.filter((_,index)=>index!==lead),actions[lead]];
+  ordered.forEach(item=>buttons.append(createChatActionButton(item,{documentObject,guard})));
+  node.append(buttons);
+  if(typeof globalThis.ResizeObserver==='function'){
+    let moved=false;buttons.addEventListener?.('pointerdown',()=>{moved=true;},{passive:true});
+    new globalThis.ResizeObserver(()=>{if(!moved&&buttons.scrollWidth>buttons.clientWidth)buttons.scrollLeft=buttons.scrollWidth;}).observe(buttons);
+  }
   return node;
 }
 // Shared notices for any page: shown above the chat composer while it is on screen,
