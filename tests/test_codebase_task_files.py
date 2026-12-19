@@ -105,6 +105,10 @@ class TaskFileTests(unittest.TestCase):
         self.broker.scheduler.failed_release=lambda work:False
         with self.assertRaisesRegex(ValueError,"task is no longer open; use a new Broker ID"):
             self.read()
+        # While its release runs the task reads as releasing, not as a closed task to replace.
+        item["job_id"]="releasing-job";self.broker.jobs["releasing-job"]={"job_id":"releasing-job","status":"running","phase":"building_api"}
+        with self.assertRaisesRegex(ValueError,"task is releasing \\(job releasing-job, building_api\\)"):
+            self.read()
 
     def test_cargo_helper_refuses_only_new_unpinned_crates(self):
         lock='[[package]]\nname = "ring"\nversion = "0.17.0"\n'

@@ -7995,7 +7995,13 @@ class Broker:
             # A closed generation may return its exact committed receipt, never edit again.
             receipt=item.get("applies",{}).get(args.get("request_id"))if mutating else None
             if receipt and receipt.get("file_request_sha256")==hashlib.sha256(canonical(args)).hexdigest():return dict(receipt)
-            raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "task is no longer open; use a new Broker ID")
+            if self.scheduler.failed_release(item):raise ValueError(failed_release_reopen(self.scheduler.store,item))
+            live=self.jobs.get(item.get("job_id")or"")
+            if live and live.get("status")in{"queued","running","needs_decision"}:
+                # One state word on every surface while the release runs (#130).
+                raise ValueError("task is releasing (job "+live["job_id"]+", "+str(live.get("phase")or live["status"])
+                                 +"): its draft is frozen. Read published source (omit broker_id) or wait for the release's end notice")
+            raise ValueError("task is no longer open; use a new Broker ID")
         forwarded = {"task_id": task_id, "path": path}
         if name in ("file_list", "file_read"):
             forwarded.update({k: args[k] for k in ("offset", "limit") if k in args})
