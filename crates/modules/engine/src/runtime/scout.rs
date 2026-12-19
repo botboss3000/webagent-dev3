@@ -56,7 +56,7 @@ impl<
             rules::unchanged(
                 content,
                 focus,
-                "The result is short or has no text to narrow.",
+                "The result is short, too large for Scout, or has no text to narrow.",
             );
             return;
         };

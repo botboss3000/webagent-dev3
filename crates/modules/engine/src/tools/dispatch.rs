@@ -100,7 +100,10 @@ impl<
                     ))
                     .await;
                 }
-                _ => tools::scout::strip(&mut outcome.content),
+                _ => {
+                    tools::scout::strip(&mut outcome.content);
+                    tools::scout::suggest(&scout_tool, &mut outcome.content);
+                }
             }
             if let Some(definition) = webagent_abilities::tool_definitions::get(&tool) {
                 tools::arguments::add_action_hint(

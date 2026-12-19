@@ -3,6 +3,7 @@
 ## Usage
 
 - Execute a shell command in this session workspace; reads any container file, writes only the workspace; source changes use broker task tools; policy-gated
+- A build, a test run, a log or any command with long output: pass `focus` on the first call, naming what you need (for example "the first compile error"). Do not run a command again just to read more of its output.
 
 Run approved shell commands in the current session workspace. They may read system folders and the checkout's source files (Git history included) and write only this workspace. Application state, other sessions' workspaces, control sockets and the checkout's runtime folders (data/, workspaces/, build-jobs/, target/, runtime/) are unreadable; use the app's APIs for app data. Source writes use broker task file tools. Control sockets stay excluded. Live runtime policy determines approval and authorization.
 
@@ -12,4 +13,4 @@ The /code folder itself cannot be listed, only its source subfolders: run `rg pa
 
 The result also gives `cpu_seconds`, the processor time the command and its processes used. A run's commands and an account's commands each share a processor-time budget (per run, and per account per day) and a limit on commands going at once (the app's run limits). A call past one is not run: it returns status `denied` with a reason starting "Command budget used" or "Command limit reached". Do not repeat it; finish with what you have, or wait for the running command to end.
 
-A command with long output (a build, a test run, a big log): pass `focus` with a sentence naming what you need, for example the first compile error. The result keeps only the matching lines, word for word, with `scout.kept_lines` and the other sections by line range; failed and timed-out commands are narrowed too. `scout.picked_by: none` means the whole output came back, with the reason.
+`focus` keeps only the matching lines, word for word, with `scout.kept_lines` and the other sections by line range; failed and timed-out commands are narrowed too. `scout.picked_by: none` means the whole output came back, with the reason.

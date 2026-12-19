@@ -44,6 +44,10 @@ const LIMIT: usize = 1024 * 1024;
 const READ_LIMIT: usize = 16000;
 /// Largest file whose whole text a `focus` read hands the engine's Scout step.
 const SCOUT_SOURCE_LIMIT: usize = 2 * LIMIT;
+/// A file longer than this, paged without `focus`, gets a hint to use `focus` or `outline`.
+const FOCUS_HINT_LINES: i64 = 400;
+const TOO_LARGE: &str = "file exceeds the 32 MiB read limit; use file_search on this path to find \
+                         the lines you need";
 /// Byte budget of a page read without an explicit `limit`, kept under the 8192-byte
 /// big-result report threshold so a short document comes back in pages, not whole.
 const DEFAULT_PAGE_BYTES: usize = 6000;
@@ -1001,7 +1005,9 @@ fn closest_line_hint(text: &str, old: &str) -> String {
 }
 
 const LINE_EDIT_HINT: &str = " Or replace by line number instead: start_line and end_line \
-                              with new_text, plus expected_sha256 from your file_read.";
+                              with new_text, plus expected_sha256 from your file_read. Not sure \
+                              where the code is now: call file_edit with only path and locate (a \
+                              sentence naming the code) for its current lines and sha256.";
 
 /// Where one old_text edit applies: an exact single match, else the same text with one
 /// level of escaping removed (new_text unescaped too), else a match that ignores leading
@@ -1431,7 +1437,7 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         ));
     }
     if stat.st_size > (32 * LIMIT) as i64 {
-        return Err(rejected("file exceeds inspection limit"));
+        return Err(rejected(TOO_LARGE));
     }
     if args.get("outline") == Some(&Value::Bool(true)) {
         return outline_of(file, leaf);
@@ -1461,7 +1467,7 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         hasher.update(&line);
         size += line.len();
         if size > 32 * LIMIT || line.len() > LIMIT {
-            return Err(rejected("file exceeds inspection limit"));
+            return Err(rejected(TOO_LARGE));
         }
         total += 1;
         if total < offset || next_offset.is_some() {
@@ -1494,6 +1500,21 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     if let Some(line) = cut_line {
         result["hint"] = json!(format!(
             "Line {line} was cut at {READ_LIMIT} bytes; for single-line files use file_search or python to extract fields."
+        ));
+    } else if args.get("focus").is_some() && stat.st_size > SCOUT_SOURCE_LIMIT as i64 {
+        result["hint"] = json!(
+            "This file is over 2 MiB, too large for focus: use file_search on this path, then read \
+             the matching lines with offset and limit."
+        );
+    } else if let (Some(next), true, false) = (
+        next_offset,
+        total > FOCUS_HINT_LINES,
+        args.contains_key("focus"),
+    ) {
+        result["hint"] = json!(format!(
+            "This file has {total} lines. To find one part, call again with focus (a sentence \
+             naming it), or outline: true for its layout, instead of paging; to read on, continue \
+             with offset {next}."
         ));
     } else if let (Some(next), false) = (next_offset, args.contains_key("limit")) {
         result["hint"] = json!(format!(

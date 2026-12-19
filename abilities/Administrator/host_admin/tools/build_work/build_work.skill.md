@@ -16,7 +16,7 @@ is what each action takes besides `broker_id`.
 | Action | Takes |
 | --- | --- |
 | `begin` | `label` (lowercase hyphenated slug naming the outcome, unique), `summary` (one plain sentence), with `broker_id` `new` |
-| `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation, phases, log or record, plus `offset`, pages that part), or `task_id` (label or 64-hex id) to read another task |
+| `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation, phases, log or record, plus `offset`, pages that part; for a log pass `detail=log` with `focus` rather than paging), or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |

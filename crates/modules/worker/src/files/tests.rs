@@ -168,7 +168,8 @@ fn edits_replace_several_blocks_at_once_or_none() {
             "edits[2].old_text must match exactly once but matched 0 times; no edit was applied. \
              Reread the file and copy old_text exactly, including whitespace. Or replace by \
              line number instead: start_line and end_line with new_text, plus expected_sha256 \
-             from your file_read.",
+             from your file_read. Not sure where the code is now: call file_edit with only path \
+             and locate (a sentence naming the code) for its current lines and sha256.",
         ),
         (
             json!([{"old_text":"first\nbeta","new_text":"x"},{"old_text":"beta","new_text":"y"}]),
@@ -581,6 +582,12 @@ fn reads_page_beyond_the_first_mebibyte() {
         .expect("text")
         .contains("line-60003"));
     assert_eq!(next["next_offset"], 60006);
+    assert!(
+        page["hint"].as_str().expect("hint").contains("70000 lines"),
+        "{page}"
+    );
+    let focused = fixture.call("file_read", json!({"path":path,"limit":3,"focus":"line 5"}));
+    assert!(focused["hint"].is_null(), "{focused}");
     let bad = fixture.call("file_read", json!({"path":path,"limit":2001}));
     assert_eq!(bad["output"], "limit must be between 1 and 2000 lines");
 }
@@ -1028,7 +1035,7 @@ fn a_zero_match_names_the_closest_line_and_its_backslashes() {
         "{output}"
     );
     assert!(
-        output.ends_with("plus expected_sha256 from your file_read."),
+        output.ends_with("with only path and locate (a sentence naming the code) for its current lines and sha256."),
         "{output}"
     );
 }

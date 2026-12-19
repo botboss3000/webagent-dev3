@@ -70,6 +70,21 @@ none), the `model` and `confidence` of a decision pick, a helper's `summary_unch
 up to 60 `other_sections` by line range. A `file_read` result's `offset` and `limit` describe
 the first kept range, so the agent can read neighbouring lines by offset.
 
+## Hints toward `focus`
+
+A call without `focus` whose result was cut or paged gets a `hint` naming the next step
+(`tools::scout::suggest`, and the worker for `file_read`):
+
+- `file_read` page of a file over 400 lines with more to read: call again with `focus` or
+  `outline: true` instead of paging. A `focus` read of a file over 2 MiB (too large for Scout):
+  use `file_search` on the path. A file over the 32 MiB read limit is refused with the same advice.
+- `shell` output cut (`truncated`): for a command that only reads, run it again with `focus`.
+- `web_read` page cut at `max_chars`: pass `focus`.
+- `build_work` log page with more left: pass `focus` to search the whole log.
+- `file_edit` `old_text` matching nothing: call it with only `path` and `locate`.
+
+A result that already carries a hint keeps it.
+
 ## Planned
 
 - Scout without `focus`, automatically above a size limit (roadmap).

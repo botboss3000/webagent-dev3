@@ -479,6 +479,35 @@ pub fn strip(content: &mut Value) {
     }
 }
 
+/// A Scout tool's result from a call without `focus` that was cut or paged: a hint naming
+/// `focus` as the next step (`file_read` gets its own from the worker). Leaves a result that
+/// already has a hint.
+pub fn suggest(name: &str, content: &mut Value) {
+    if !content.is_object() || !content["hint"].is_null() {
+        return;
+    }
+    let cut = content["truncated"] == true || content["output"]["truncated"] == true;
+    let hint = match name {
+        "shell" if cut => {
+            "Output was cut. For a command that only reads, run it again with focus (a sentence \
+             naming what you need) to get the matching lines of the whole output."
+        }
+        "web_read" if cut => {
+            "The page was cut at max_chars. Pass focus (a sentence naming what you need) to get \
+             the matching part of the whole page."
+        }
+        "build_work"
+            if content["output"]["detail"] == "log"
+                && !content["output"]["next_offset"].is_null() =>
+        {
+            "This is one page of the log. Pass focus (a sentence naming what you need, for \
+             example why the build failed) to search the whole log instead of paging by offset."
+        }
+        _ => return,
+    };
+    content["hint"] = json!(hint);
+}
+
 /// Whether Scout reads this result: a success, or a `shell` command that failed or timed out
 /// (its log is usually what the agent needs narrowed).
 pub fn readable(name: &str, content: &Value) -> bool {
@@ -492,6 +521,22 @@ pub fn readable(name: &str, content: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_or_paged_results_name_focus() {
+        let mut shell = json!({"status":"success","output":"x","truncated":true});
+        suggest("shell", &mut shell);
+        assert!(shell["hint"].as_str().unwrap().contains("focus"));
+        let mut whole = json!({"status":"success","output":"x","truncated":false});
+        suggest("shell", &mut whole);
+        assert!(whole["hint"].is_null());
+        let mut log = json!({"status":"success","output":{"detail":"log","next_offset":4096}});
+        suggest("build_work", &mut log);
+        assert!(log["hint"].as_str().unwrap().contains("whole log"));
+        let mut page = json!({"status":"success","output":"x","truncated":true,"hint":"kept"});
+        suggest("web_read", &mut page);
+        assert_eq!(page["hint"], "kept");
+    }
 
     fn file(lines: usize, blocks: Value) -> Value {
         let text: String = (1..=lines).map(|n| format!("line {n}\n")).collect();
