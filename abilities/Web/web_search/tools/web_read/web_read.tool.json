@@ -19,6 +19,11 @@
         "type": "integer",
         "minimum": 500,
         "maximum": 50000
+      },
+      "focus": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300
       }
     },
     "required": [
@@ -35,5 +40,10 @@
       "url",
       "web page"
     ]
+  },
+  "hints": {
+    "arguments": {
+      "focus": "A sentence naming what you need. The result then keeps only the matching part of the page text and says which lines it kept. Omit for the whole page."
+    }
   }
 }

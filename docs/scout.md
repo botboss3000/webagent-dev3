@@ -1,0 +1,58 @@
+---
+status: living
+summary: Scout narrows a focused file_read, file_search or web_read result to the matching lines using search, the Scout decision model and the Helper text model
+---
+
+# Scout
+
+When a `file_read`, `file_search` or `web_read` call carries `focus` (a sentence naming
+what the agent needs, 3–300 characters), its result keeps only the matching lines, word for
+word, instead of a page or the whole text. Rules: `crates/modules/engine/src/tools/scout.rs`;
+model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call` in
+`crates/modules/engine/src/tools/dispatch.rs`. Verified against the code on 2026-12-19.
+
+## Source and sections
+
+- `file_read`: the worker (`crates/modules/worker/src/files/mod.rs`, `scout_source`) adds
+  the whole file (up to 2 MiB) and its named blocks from the outline scanner to a `focus`
+  read. Only a foreground `file_read` passes `focus` to the worker; other tools and
+  background calls have it removed in `call_inner`. Sections are the named blocks that fit a
+  page (under 200 lines) and are not inside another fitting block, plus 120-line windows over
+  every line no such block covers.
+- `file_search`, `web_read`: the result's `output` text, cut into chunks of at most 60
+  lines, ending at a blank line where one comes soon enough.
+- A result under 40 lines, a failed result or one with no text is returned unchanged.
+
+## Steps, cheapest first
+
+1. **Search.** The focus's words (lower case, 3+ characters, no stop words). When exactly
+   one section contains any of them and it contains all of them, that section is kept.
+2. **Scout model** (`ModelRole::Scout`, else the Decision default; see
+   [model-assignment.md](model-assignment.md)). One `choice` question over at most 16
+   sections (most focus words first), each offered as its line range and label with 600
+   characters of its text; a `local` model (Laya) gets only ranges and labels. 20 s limit. A
+   pick under confidence 0.5 goes on to step 3.
+3. **Helper** (`ModelRole::Helper`, else the System default). One bounded lane call with the
+   focus and up to 120,000 characters of numbered text; it answers JSON with a summary and at
+   most 3 line ranges. Each range is checked against the source (inside it, cut to 200
+   lines) and its lines are copied from the source, never from the answer. 60 s limit.
+
+If no step picks, the normal result comes back with `scout.picked_by: "none"` and the reason.
+The whole-file text (`scout_source`) is always removed before a result reaches a model.
+
+## Result
+
+`output` holds the kept lines (several ranges are separated by `--- lines a-b ---`).
+`scout` holds `focus`, `kept_lines`, `total_lines`, `picked_by` (search, decision, helper or
+none), the `model` and `confidence` of a decision pick, a helper's `summary_unchecked`, and
+up to 60 `other_sections` by line range. A `file_read` result's `offset` and `limit` describe
+the first kept range, so the agent can read neighbouring lines by offset.
+
+## Planned
+
+- `build_work` and `shell` log chunk picking, and `locate` on `file_edit` (later steps of
+  the same plan).
+- Scout without `focus`, automatically above a size limit (roadmap).
+- A text model standing in when no decision model is assigned (roadmap).
+- Scout limits and the confidence bar as live settings; measurements on the performance
+  tracker page.

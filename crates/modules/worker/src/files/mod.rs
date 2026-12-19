@@ -42,6 +42,8 @@ pub(crate) const IMPLEMENTATION_VERSION: &str = "2.0.0";
 const LIMIT: usize = 1024 * 1024;
 /// Matches the broker read bound so one file_read cannot flood the model context.
 const READ_LIMIT: usize = 16000;
+/// Largest file whose whole text a `focus` read hands the engine's Scout step.
+const SCOUT_SOURCE_LIMIT: usize = 2 * LIMIT;
 /// Byte budget of a page read without an explicit `limit`, kept under the 8192-byte
 /// big-result report threshold so a short document comes back in pages, not whole.
 const DEFAULT_PAGE_BYTES: usize = 6000;
@@ -1434,6 +1436,15 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     if args.get("outline") == Some(&Value::Bool(true)) {
         return outline_of(file, leaf);
     }
+    // A `focus` read also hands the engine the whole text and its named blocks; the engine's
+    // Scout step keeps only the part matching the focus and drops this field before the
+    // result reaches a model.
+    let scout_source = match args.get("focus") {
+        Some(Value::String(_)) if stat.st_size <= SCOUT_SOURCE_LIMIT as i64 => {
+            Some(scout_source(&file, leaf)?)
+        }
+        _ => None,
+    };
     let mut reader = BufReader::new(file);
     let (mut output, mut output_size, mut total, mut size) = (Vec::new(), 0, 0_i64, 0);
     let (mut next_offset, mut truncated, mut cut_line) = (None, false, None);
@@ -1477,6 +1488,9 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         "offset":offset,"limit":limit,"total_lines":total,"next_offset":next_offset,
         "truncated":truncated,"returned_bytes":output_size,"full_bytes":size,
         "sha256":hex::encode(hasher.finalize())});
+    if let Some(source) = scout_source {
+        result["scout_source"] = source;
+    }
     if let Some(line) = cut_line {
         result["hint"] = json!(format!(
             "Line {line} was cut at {READ_LIMIT} bytes; for single-line files use file_search or python to extract fields."
@@ -1487,6 +1501,28 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         ));
     }
     Ok(result)
+}
+
+/// The whole text of `file` (read from its start without moving its offset) and its named
+/// blocks, for the engine's Scout step.
+fn scout_source(file: &File, leaf: &OsStr) -> Outcome<Value> {
+    use std::os::unix::fs::FileExt;
+    let mut data = vec![0; SCOUT_SOURCE_LIMIT];
+    let mut read = 0;
+    while read < data.len() {
+        let count = file.read_at(&mut data[read..], read as u64)?;
+        if count == 0 {
+            break;
+        }
+        read += count;
+    }
+    data.truncate(read);
+    let text = String::from_utf8_lossy(&data).into_owned();
+    let blocks: Vec<Value> = outline::blocks(&leaf.to_string_lossy(), &text)
+        .iter()
+        .map(|block| json!({"start":block.start,"end":block.end,"name":block.name}))
+        .collect();
+    Ok(json!({"text":text,"blocks":blocks}))
 }
 
 /// The file's named blocks with line ranges instead of its lines, so a read can target one span.

@@ -130,6 +130,21 @@ fn reads_page_by_lines_and_report_the_next_offset() {
 }
 
 #[test]
+fn a_focus_read_hands_the_whole_text_and_blocks_to_scout() {
+    let fixture = fixture();
+    let path = fixture.path("lib.rs");
+    let content = "fn a() {\n    1\n}\nfn b() {\n    2\n}\n";
+    fixture.call("file_write", json!({"path":path,"content":content}));
+    let page = fixture.call("file_read", json!({"path":path,"limit":1,"focus":"b"}));
+    assert_eq!(page["output"], "fn a() {\n");
+    assert_eq!(page["scout_source"]["text"], content);
+    assert_eq!(page["scout_source"]["blocks"][1]["start"], 4);
+    assert_eq!(page["scout_source"]["blocks"][1]["end"], 6);
+    let plain = fixture.call("file_read", json!({"path":path}));
+    assert!(plain.get("scout_source").is_none());
+}
+
+#[test]
 fn edits_replace_several_blocks_at_once_or_none() {
     let fixture = fixture();
     let path = fixture.path("multi.txt");

@@ -11,6 +11,7 @@
 
 - `find` returns the best-matching named blocks as `path:start-end  name`, each with one line from the comment above it. Read the best one or two with `file_read` offset and limit before searching again: the answer is often already in the list. `find` can miss a string inside a long block, so use a literal query for exact text.
 - A match line names its enclosing block and line range (`⟨#chat-pill-stats-strip 165-174⟩`): read that range instead of a wide page.
+- With many matches, add `focus` (a sentence naming what you need): the result keeps only the matching part and lists `scout.kept_lines`; call again without `focus` for every match.
 - A bounded result does not prove absence.
 - Searches show published source; your own edits are only in the draft.
 - A folder search reads up to 48 MiB in 5 s and shows up to 200 matches. A "Search incomplete" line means it stopped early, so a match may still exist: it says which budget ran out, lists the top-level entries not searched (or only partly), and ends with the `Next:` call that continues. Binaries and files over 1 MiB are skipped and listed under "Not searched"; read those directly if needed.

@@ -46,6 +46,7 @@ pub mod tools {
     pub mod failure;
     pub mod outcome;
     pub mod retry_guard;
+    pub mod scout;
     pub mod transport;
 }
 pub use context::{

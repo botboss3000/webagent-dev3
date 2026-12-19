@@ -1,0 +1,528 @@
+//! Scout: when a `file_read`, `file_search` or `web_read` call carries `focus`, the result
+//! keeps only the part that matches it, word for word, with the rest listed by line range.
+//! These are the pure rules; `runtime::scout` asks the models. Steps, cheapest first: a plain
+//! word search that leaves exactly one section, the agent's Scout (decision) model choosing
+//! a section, then its Helper (text) model naming line ranges with a short summary. Every
+//! range a model names is checked against the source and its lines are copied from it, so a
+//! wrong pick can only leave something out; the Helper's summary is marked unchecked.
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use webagent_models::decision::Question;
+
+/// The tools whose results Scout narrows.
+pub const TOOLS: [&str; 3] = ["file_read", "file_search", "web_read"];
+/// A section never returns more lines than a `file_read` page may hold.
+const MAX_SECTION_LINES: usize = 200;
+/// Lines no named block covers are offered in windows of this many lines.
+const WINDOW: usize = 120;
+/// Plain text (search results, web pages) is cut into chunks of at most this many lines.
+const CHUNK: usize = 60;
+/// A result shorter than this is returned whole: there is nothing worth narrowing.
+const MIN_LINES: usize = 40;
+/// At most this many sections are offered to the decision model.
+const MAX_OPTIONS: usize = 16;
+/// Characters of a section's text shown beside its label in a decision option.
+pub const EXCERPT: usize = 600;
+/// At most this many other sections are listed by line range.
+const MAX_LISTED: usize = 60;
+/// The Helper reads at most this many characters of numbered source.
+const HELPER_CHARS: usize = 120_000;
+/// The Helper may name at most this many ranges.
+const HELPER_RANGES: usize = 3;
+/// A decision pick below this confidence goes on to the Helper.
+pub const MIN_CONFIDENCE: f64 = 0.5;
+
+/// Words a focus sentence uses without saying what to find.
+const STOPWORDS: [&str; 24] = [
+    "the", "and", "for", "with", "that", "this", "from", "into", "where", "what", "which", "how",
+    "does", "are", "its", "find", "show", "code", "part", "section", "about", "file", "line",
+    "lines",
+];
+
+/// One candidate span; lines are 1-based and inclusive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+}
+
+impl Section {
+    fn name(&self) -> String {
+        format!("{}-{} {}", self.start, self.end, self.label)
+    }
+}
+
+/// The text Scout narrows and its candidate sections.
+#[derive(Debug)]
+pub struct Source {
+    pub lines: Vec<String>,
+    pub sections: Vec<Section>,
+    /// `file_read`: the result keeps `file_read`'s page fields for the returned span.
+    pub file: bool,
+}
+
+/// How a pick was made, for the result and the measurements.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Search,
+    Decision { model: String, confidence: f64 },
+    Helper { model: String, summary: String },
+}
+
+/// The source of a successful result, or `None` when it is too short to narrow or has no text.
+/// `file_read` offers the worker's whole text (`scout_source`); the others their `output`.
+pub fn source(name: &str, content: &Value) -> Option<Source> {
+    let (text, blocks, file) = if name == "file_read" {
+        let source = &content["scout_source"];
+        (source["text"].as_str()?, source["blocks"].as_array(), true)
+    } else {
+        (content["output"].as_str()?, None, false)
+    };
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if lines.len() < MIN_LINES {
+        return None;
+    }
+    let sections = match blocks {
+        Some(blocks) => file_sections(&lines, &parse_blocks(blocks)),
+        None => chunks(&lines),
+    };
+    Some(Source {
+        lines,
+        sections,
+        file,
+    })
+}
+
+fn parse_blocks(blocks: &[Value]) -> Vec<Section> {
+    blocks
+        .iter()
+        .filter_map(|block| {
+            let start = block["start"].as_u64()? as usize;
+            let end = block["end"].as_u64()? as usize;
+            (start >= 1 && end >= start).then(|| Section {
+                start,
+                end,
+                label: block["name"].as_str().unwrap_or("").to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The named blocks that fit a page and are not inside another fitting block, then windows
+/// over every line none of them covers, ordered by start line.
+fn file_sections(lines: &[String], blocks: &[Section]) -> Vec<Section> {
+    let total = lines.len();
+    let fits = |b: &Section| b.end <= total && b.end - b.start < MAX_SECTION_LINES;
+    let mut picked: Vec<Section> = blocks
+        .iter()
+        .filter(|b| fits(b))
+        .filter(|b| {
+            !blocks
+                .iter()
+                .any(|o| fits(o) && o != *b && o.start <= b.start && b.end <= o.end)
+        })
+        .cloned()
+        .collect();
+    let mut covered = vec![false; total + 1];
+    for section in &picked {
+        covered[section.start..=section.end].fill(true);
+    }
+    let mut line = 1;
+    while line <= total {
+        if covered[line] {
+            line += 1;
+            continue;
+        }
+        let start = line;
+        while line <= total && !covered[line] && line - start < WINDOW {
+            line += 1;
+        }
+        picked.push(Section {
+            start,
+            end: line - 1,
+            label: first_line(&lines[start - 1..line - 1]),
+        });
+    }
+    picked.sort_by_key(|s| s.start);
+    picked
+}
+
+/// Plain text in chunks that end at a blank line where one comes soon enough.
+fn chunks(lines: &[String]) -> Vec<Section> {
+    let mut sections = Vec::new();
+    let mut start = 0;
+    while start < lines.len() {
+        let mut end = (start + CHUNK).min(lines.len());
+        if end < lines.len() {
+            if let Some(blank) = (start + CHUNK / 2..end)
+                .rev()
+                .find(|&i| lines[i].trim().is_empty())
+            {
+                end = blank + 1;
+            }
+        }
+        sections.push(Section {
+            start: start + 1,
+            end,
+            label: first_line(&lines[start..end]),
+        });
+        start = end;
+    }
+    sections
+}
+
+fn first_line(lines: &[String]) -> String {
+    let line = lines
+        .iter()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    clip(line, 80)
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    let mut out: String = text.chars().take(chars).collect();
+    if text.chars().count() > chars {
+        out.push('…');
+    }
+    out
+}
+
+/// The focus's search words: lower case, at least three characters, no stop words.
+pub fn words(focus: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in focus
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(str::to_lowercase)
+    {
+        if word.chars().count() >= 3
+            && !STOPWORDS.contains(&word.as_str())
+            && !found.contains(&word)
+        {
+            found.push(word);
+        }
+    }
+    found
+}
+
+fn text_of(source: &Source, section: &Section) -> String {
+    source.lines[section.start - 1..section.end].join("\n")
+}
+
+/// How many of the focus words section `index` contains (in its label or its text).
+fn hits(source: &Source, index: usize, words: &[String]) -> usize {
+    let section = &source.sections[index];
+    let text = format!("{}\n{}", section.label, text_of(source, section)).to_lowercase();
+    words.iter().filter(|w| text.contains(w.as_str())).count()
+}
+
+/// Step 1: the one section containing every focus word, when no other section has any.
+pub fn search_pick(source: &Source, focus: &str) -> Option<usize> {
+    let words = words(focus);
+    if words.is_empty() {
+        return None;
+    }
+    let mut matching = (0..source.sections.len()).filter(|&i| hits(source, i, &words) > 0);
+    let only = matching.next()?;
+    (matching.next().is_none() && hits(source, only, &words) == words.len()).then_some(only)
+}
+
+/// The sections to offer the decision model: the most focus words first, then file order.
+pub fn ranked(source: &Source, focus: &str) -> Vec<usize> {
+    let words = words(focus);
+    let mut order: Vec<(usize, usize)> = (0..source.sections.len())
+        .map(|i| (hits(source, i, &words), i))
+        .collect();
+    order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut picked: Vec<usize> = order
+        .into_iter()
+        .take(MAX_OPTIONS)
+        .map(|(_, i)| i)
+        .collect();
+    picked.sort_unstable();
+    picked
+}
+
+/// Step 2's request parts: the state and one choice question whose options are the offered
+/// sections (`s<index>`), each its line range and label with `excerpt` characters of text.
+pub fn question(
+    source: &Source,
+    focus: &str,
+    offered: &[usize],
+    excerpt: usize,
+) -> (Value, BTreeMap<String, Question>) {
+    let options: Map<String, Value> = offered
+        .iter()
+        .map(|&i| {
+            let section = &source.sections[i];
+            let shown = if excerpt == 0 {
+                section.name()
+            } else {
+                format!(
+                    "{}: {}",
+                    section.name(),
+                    clip(&text_of(source, section), excerpt)
+                )
+            };
+            (format!("s{i}"), json!(shown))
+        })
+        .collect();
+    let state = json!({"task":"Pick the section of the text that best matches the focus.",
+        "focus": focus});
+    let question = Question {
+        instructions: "Which section best matches the focus?".into(),
+        options,
+    };
+    (state, BTreeMap::from([("section".to_owned(), question)]))
+}
+
+/// The section index named by a decision answer's option key.
+pub fn chosen(option: &str, source: &Source) -> Option<usize> {
+    let index: usize = option.strip_prefix('s')?.parse().ok()?;
+    (index < source.sections.len()).then_some(index)
+}
+
+/// Instructions for the Helper's one bounded call.
+pub const HELPER_INSTRUCTIONS: &str = "You find the lines of a numbered text that answer a \
+    focus. Reply with JSON only: {\"summary\": \"one or two sentences\", \"ranges\": \
+    [[first_line, last_line]]} naming at most 3 line ranges of the text, each at most 200 lines.";
+
+/// Step 3's message: the focus and the numbered text, cut to the Helper's budget.
+pub fn helper_input(source: &Source, focus: &str) -> String {
+    let mut text = format!("Focus: {focus}\n\nText:\n");
+    for (number, line) in source.lines.iter().enumerate() {
+        if text.len() + line.len() > HELPER_CHARS {
+            text.push_str("[text cut]\n");
+            break;
+        }
+        text.push_str(&format!("{}: {line}\n", number + 1));
+    }
+    text
+}
+
+/// The Helper's summary and line ranges, each checked against the source: inside it and at
+/// most a page long (a longer range is cut). `None` when nothing usable came back.
+pub fn helper_answer(answer: &str, source: &Source) -> Option<(String, Vec<(usize, usize)>)> {
+    let start = answer.find('{')?;
+    let end = answer.rfind('}')?;
+    let value: Value = serde_json::from_str(answer.get(start..=end)?).ok()?;
+    let total = source.lines.len();
+    let ranges: Vec<(usize, usize)> = value["ranges"]
+        .as_array()?
+        .iter()
+        .filter_map(|range| {
+            let first = range.get(0)?.as_u64()? as usize;
+            let last = range.get(1)?.as_u64()? as usize;
+            (1 <= first && first <= last && first <= total)
+                .then(|| (first, last.min(total).min(first + MAX_SECTION_LINES - 1)))
+        })
+        .take(HELPER_RANGES)
+        .collect();
+    if ranges.is_empty() {
+        return None;
+    }
+    let summary = clip(value["summary"].as_str().unwrap_or("").trim(), 600);
+    Some((summary, ranges))
+}
+
+/// `content` narrowed to `ranges` of `source`: their lines word for word, how they were
+/// picked, and the other sections by line range. `scout_source` is dropped.
+pub fn narrowed(
+    mut content: Value,
+    source: &Source,
+    focus: &str,
+    ranges: &[(usize, usize)],
+    step: &Step,
+) -> Value {
+    strip(&mut content);
+    let output = if let [(start, end)] = ranges {
+        source.lines[start - 1..*end].join("\n") + "\n"
+    } else {
+        ranges
+            .iter()
+            .map(|(start, end)| {
+                format!(
+                    "--- lines {start}-{end} ---\n{}\n",
+                    source.lines[start - 1..*end].join("\n")
+                )
+            })
+            .collect()
+    };
+    let inside = |s: &Section| ranges.iter().any(|(a, b)| s.start <= *b && *a <= s.end);
+    let others: Vec<String> = source
+        .sections
+        .iter()
+        .filter(|s| !inside(s))
+        .take(MAX_LISTED)
+        .map(Section::name)
+        .collect();
+    let mut scout = json!({
+        "focus": focus,
+        "kept_lines": ranges.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>(),
+        "total_lines": source.lines.len(),
+        "other_sections": others,
+    });
+    match step {
+        Step::Search => scout["picked_by"] = json!("search"),
+        Step::Decision { model, confidence } => {
+            scout["picked_by"] = json!("decision");
+            scout["model"] = json!(model);
+            scout["confidence"] = json!((confidence * 100.0).round() / 100.0);
+        }
+        Step::Helper { model, summary } => {
+            scout["picked_by"] = json!("helper");
+            scout["model"] = json!(model);
+            if !summary.is_empty() {
+                scout["summary_unchecked"] = json!(summary);
+            }
+        }
+    }
+    content["output"] = json!(output);
+    content["scout"] = scout;
+    if source.file {
+        let (start, end) = ranges[0];
+        content["offset"] = json!(start);
+        content["limit"] = json!(end - start + 1);
+        content["next_offset"] = Value::Null;
+        content["truncated"] = json!(false);
+        content["returned_bytes"] = json!(output.len());
+        content["hint"] = json!(
+            "Scout kept only the lines matching focus (scout.kept_lines); the other sections are \
+             listed in scout.other_sections. Read any of them with offset and limit. Read the \
+             exact lines again before editing them if scout.picked_by is helper."
+        );
+    } else {
+        content["hint"] = json!(
+            "Scout kept only the lines of the full result matching focus (scout.kept_lines); \
+             call again without focus for the whole result."
+        );
+    }
+    content
+}
+
+/// Records that Scout returned the result unchanged, and why; drops `scout_source`.
+pub fn unchanged(content: &mut Value, focus: &str, reason: &str) {
+    strip(content);
+    if content.is_object() {
+        content["scout"] = json!({"focus": focus, "picked_by": "none", "reason": reason});
+    }
+}
+
+/// Drops the worker's whole-file text so it never reaches a model.
+pub fn strip(content: &mut Value) {
+    if let Some(object) = content.as_object_mut() {
+        object.remove("scout_source");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(lines: usize, blocks: Value) -> Value {
+        let text: String = (1..=lines).map(|n| format!("line {n}\n")).collect();
+        json!({"status":"success","output":"line 1\n","scout_source":{"text":text,"blocks":blocks}})
+    }
+
+    #[test]
+    fn short_results_and_missing_text_are_not_narrowed() {
+        assert!(source("file_read", &file(10, json!([]))).is_none());
+        assert!(source("file_search", &json!({"output":{"matches":[]}})).is_none());
+        assert!(source("file_read", &json!({"output":"x"})).is_none());
+    }
+
+    #[test]
+    fn file_sections_take_fitting_outer_blocks_and_window_the_rest() {
+        let content = file(
+            400,
+            json!([
+                {"start":1,"end":300,"name":"mod big"},
+                {"start":10,"end":50,"name":"fn a"},
+                {"start":20,"end":30,"name":"fn inner"},
+                {"start":60,"end":90,"name":"fn b"}
+            ]),
+        );
+        let source = source("file_read", &content).unwrap();
+        let spans: Vec<(usize, usize)> = source.sections.iter().map(|s| (s.start, s.end)).collect();
+        assert_eq!(
+            spans,
+            [
+                (1, 9),
+                (10, 50),
+                (51, 59),
+                (60, 90),
+                (91, 210),
+                (211, 330),
+                (331, 400)
+            ]
+        );
+    }
+
+    #[test]
+    fn search_picks_only_a_single_full_match() {
+        let mut lines: Vec<String> = (1..=80).map(|n| format!("filler {n}")).collect();
+        lines[44] = "fn render_footer() {".into();
+        let text = lines.join("\n");
+        let content = json!({"output": text});
+        let source = source("web_read", &content).unwrap();
+        assert_eq!(search_pick(&source, "where is render_footer"), Some(0));
+        assert_eq!(search_pick(&source, "filler"), None);
+        assert_eq!(search_pick(&source, "render_footer missing"), None);
+        assert_eq!(words("How does the Footer render?"), ["footer", "render"]);
+    }
+
+    #[test]
+    fn helper_ranges_are_checked_and_cut_to_a_page() {
+        let source = source("file_read", &file(500, json!([]))).unwrap();
+        let (summary, ranges) = helper_answer(
+            "Sure: {\"summary\":\"It is here.\",\"ranges\":[[0,3],[10,20],[400,900],[600,601],[5,1]]}",
+            &source,
+        )
+        .unwrap();
+        assert_eq!(summary, "It is here.");
+        assert_eq!(ranges, [(10, 20), (400, 500)]);
+        assert!(helper_answer("no json", &source).is_none());
+        assert!(helper_answer("{\"ranges\":[[900,901]]}", &source).is_none());
+    }
+
+    #[test]
+    fn narrowed_results_copy_lines_and_drop_the_whole_text() {
+        let content = file(100, json!([{"start":41,"end":60,"name":"fn x"}]));
+        let source = source("file_read", &content).unwrap();
+        let index = source
+            .sections
+            .iter()
+            .position(|s| s.label == "fn x")
+            .unwrap();
+        let (state, questions) = question(&source, "x", &[index], EXCERPT);
+        assert_eq!(state["focus"], "x");
+        let option = format!("s{index}");
+        assert!(questions["section"].options[&option]
+            .as_str()
+            .unwrap()
+            .starts_with("41-60 fn x: line 41"));
+        assert_eq!(chosen(&option, &source), Some(index));
+        let section = &source.sections[index];
+        let result = narrowed(
+            content,
+            &source,
+            "x",
+            &[(section.start, section.end)],
+            &Step::Decision {
+                model: "jev".into(),
+                confidence: 0.914,
+            },
+        );
+        assert!(result.get("scout_source").is_none());
+        assert!(result["output"].as_str().unwrap().starts_with("line 41\n"));
+        assert_eq!(result["offset"], 41);
+        assert_eq!(result["limit"], 20);
+        assert_eq!(result["scout"]["confidence"], 0.91);
+        assert_eq!(result["scout"]["other_sections"][0], "1-40 line 1");
+        let mut plain = json!({"status":"success","scout_source":{}});
+        unchanged(&mut plain, "x", "small");
+        assert!(plain.get("scout_source").is_none());
+        assert_eq!(plain["scout"]["picked_by"], "none");
+    }
+}

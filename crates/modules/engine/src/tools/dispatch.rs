@@ -43,6 +43,12 @@ impl<
             let start = std::time::Instant::now();
             let action = args["action"].as_str().map(str::to_owned);
             let tool = name.clone();
+            // A read call's `focus` narrows its result to the matching part (Scout).
+            let focus = args["focus"]
+                .as_str()
+                .filter(|_| tools::scout::TOOLS.contains(&name.as_str()))
+                .map(str::to_owned);
+            let scout = focus.as_ref().map(|_| (app.clone(), run_id.clone()));
             let mut outcome = outcome::capture(Box::pin(app.call_inner(
                 sid,
                 run_id,
@@ -62,6 +68,13 @@ impl<
                     start,
                 )
             })?;
+            match (focus, scout) {
+                (Some(focus), Some((app, run_id))) => {
+                    crate::send_future(app.scout(&run_id, &tool, &focus, &mut outcome.content))
+                        .await;
+                }
+                _ => tools::scout::strip(&mut outcome.content),
+            }
             if let Some(definition) = webagent_abilities::tool_definitions::get(&tool) {
                 tools::arguments::add_action_hint(
                     &mut outcome.content,
@@ -131,6 +144,13 @@ impl<
             };
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
+            }
+            // Only a foreground file_read passes `focus` on (the worker then adds the whole
+            // text for Scout); other tools and background calls never see it.
+            if name != "file_read" || mode == "background" {
+                if let Some(object) = args.as_object_mut() {
+                    object.remove("focus");
+                }
             }
             // LONG-RUN S1: looked at only (participation), so the shared kept copy.
             let run = crate::send_future(app.run_fields(&run_id))

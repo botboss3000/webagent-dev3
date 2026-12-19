@@ -33,6 +33,11 @@
         "enum": [
           "sandbox"
         ]
+      },
+      "focus": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300
       }
     },
     "required": [
@@ -57,7 +62,8 @@
       "outline": "true or false. true lists the file's named blocks with line ranges instead of its lines; published source only, so omit broker_id.",
       "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
       "broker_id": "A returned Broker ID reads that task's private draft (path, offset and limit only); new is not for reads and is treated as published source. Omit to read published source; never invent an ID.",
-      "root": "Only \"sandbox\": reads this conversation's sandbox folder; send path relative to it and no source fields."
+      "root": "Only \"sandbox\": reads this conversation's sandbox folder; send path relative to it and no source fields.",
+      "focus": "A sentence naming what you need (\"where the guard picks its model\"). The result then keeps only the matching lines of the whole file, word for word, and lists the other sections by line range. Omit to read a normal page. Published source only, not with outline."
     }
   }
 }

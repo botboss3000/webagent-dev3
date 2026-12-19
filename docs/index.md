@@ -44,6 +44,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Recovery policy](recovery-policy.md) | Failure classes, retries, bridge route model detection and timers, and a build finish that got no broker reply | living |
 | [Optional service modules](removable-modules.md) | Removable module lifecycle | product |
 | [Recreate the development installation from Git](restore-development.md) | Recreate the dev installation from Git | runbook |
+| [Scout](scout.md) | Scout narrows a focused file_read, file_search or web_read result to the matching lines using search, the Scout decision model and the Helper text model | living |
 | [WebAgent v3 security specification](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) |
 | [Session creation and retry recovery](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract |
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
