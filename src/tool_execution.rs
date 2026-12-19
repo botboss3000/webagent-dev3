@@ -90,7 +90,7 @@ mod tests {
         assert!(result["output"]
             .as_str()
             .unwrap()
-            .contains("unexpected app restart"));
+            .contains("unexpected stop"));
     }
     #[test]
     fn repeat_policy_defaults_follow_tool_class() {

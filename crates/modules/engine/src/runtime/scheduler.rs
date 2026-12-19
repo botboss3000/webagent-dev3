@@ -946,6 +946,7 @@ impl<
                             let watcher_generation = generation.clone();
                             let watcher_cancel = cancel.clone();
                             let watcher = tokio::spawn(async move {
+                                let mut renewed_at = std::time::Instant::now();
                                 loop {
                                     crate::send_future(tokio::time::sleep(Duration::from_secs(5)))
                                         .await;
@@ -959,9 +960,17 @@ impl<
                                             &lease_owner,
                                             epoch,
                                         ))
-                                        .await
-                                        .unwrap_or(false);
-                                    if !renewed {
+                                        .await;
+                                    match &renewed {
+                                        Ok(true) => renewed_at = std::time::Instant::now(),
+                                        Ok(false) => {}
+                                        Err(error) => tracing::warn!(
+                                            run_id = %watcher_id,
+                                            %error,
+                                            "Run lease renewal failed; retrying while the lease holds"
+                                        ),
+                                    }
+                                    if lease_lost(&renewed, renewed_at.elapsed()) {
                                         watcher_cancel.cancel();
                                         break;
                                     }
@@ -1201,6 +1210,36 @@ fn note_interrupt(run: &mut Value, error: &str) -> bool {
         ));
     }
     true
+}
+
+/// How long after its last successful renewal a run survives failed renewals. The lease
+/// lasts 30 seconds and is renewed every 5, so this leaves one last attempt before it lapses.
+const LEASE_RENEWAL_GRACE: Duration = Duration::from_secs(20);
+
+/// Whether the lease watcher must stop its run: a renewal that found the run no longer
+/// owned stops it at once; a renewal that failed (a busy database) stops it only once the
+/// last successful renewal is too old for the lease to still hold.
+fn lease_lost(renewed: &anyhow::Result<bool>, since_renewed: Duration) -> bool {
+    match renewed {
+        Ok(owned) => !owned,
+        Err(_) => since_renewed >= LEASE_RENEWAL_GRACE,
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::lease_lost;
+    use std::time::Duration;
+
+    #[test]
+    fn a_failed_renewal_keeps_the_run_until_the_lease_would_lapse() {
+        let busy = || Err(anyhow::anyhow!("database is locked"));
+        assert!(!lease_lost(&Ok(true), Duration::from_secs(0)));
+        assert!(lease_lost(&Ok(false), Duration::from_secs(0)));
+        assert!(!lease_lost(&busy(), Duration::from_secs(5)));
+        assert!(!lease_lost(&busy(), Duration::from_secs(15)));
+        assert!(lease_lost(&busy(), Duration::from_secs(20)));
+    }
 }
 
 #[cfg(test)]

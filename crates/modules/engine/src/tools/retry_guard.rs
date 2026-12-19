@@ -45,6 +45,17 @@ const READ_ACTIONS: &[(&str, &[&str])] = &[
     ("host_admin", &["check", "status"]),
 ];
 
+/// Write actions whose repeat duplicates only a harmless record (another occurrence note on
+/// an issue), so a named repeat runs like a low-risk one without the user's approval.
+const LOW_RISK_ACTIONS: &[(&str, &[&str])] = &[("issue_write", &["occurrence"])];
+
+fn low_risk_action(name: &str, args: &Value) -> bool {
+    let action = args["action"].as_str().unwrap_or("");
+    LOW_RISK_ACTIONS
+        .iter()
+        .any(|(tool, actions)| *tool == name && actions.contains(&action))
+}
+
 fn read_action(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     READ_ACTIONS
@@ -174,6 +185,16 @@ pub fn admit(
     if matches!(retry.risk, Risk::None | Risk::Exempt) || read_action(name, args) {
         return Admission::Run;
     }
+    let lowered;
+    let retry = if retry.risk == Risk::High && low_risk_action(name, args) {
+        lowered = Retry {
+            risk: Risk::Low,
+            ..retry.clone()
+        };
+        &lowered
+    } else {
+        retry
+    };
     let key = key(name, args);
     let (prior, state) = match run["retry_guard"]["actions"].get(&key) {
         Some(entry) => (
@@ -239,6 +260,40 @@ pub fn admit(
     }
     decide(run, name, call_id, &prior, retry.risk, "approval_required");
     Admission::Approve
+}
+
+#[cfg(test)]
+mod low_risk_action_tests {
+    use super::{admit, key, Admission, Retry};
+    use serde_json::json;
+
+    #[test]
+    fn a_named_repeat_of_an_issue_occurrence_runs_without_approval_but_a_comment_does_not() {
+        let occurrence = json!({"action":"occurrence","entry":287,"note":"again"});
+        let comment = json!({"action":"comment","entry":287,"body":"again"});
+        let mut run = json!({"retry_guard":{"actions":{
+            key("issue_write", &occurrence): {"call_id":"c1","state":"uncertain"},
+            key("issue_write", &comment): {"call_id":"c2","state":"uncertain"}}}});
+        let mut repeat = occurrence.clone();
+        repeat["_repeat_of"] = json!("c1");
+        let retry = Retry::default();
+        assert_eq!(
+            admit(&mut run, "issue_write", &repeat, "c3", &retry, None),
+            Admission::Run
+        );
+        let mut again = comment.clone();
+        again["_repeat_of"] = json!("c2");
+        again["_repeat_reason"] = json!("read-back shows no comment");
+        assert_eq!(
+            admit(&mut run, "issue_write", &again, "c4", &retry, None),
+            Admission::Approve
+        );
+        // Without _repeat_of the occurrence is still held as a possible duplicate.
+        assert!(matches!(
+            admit(&mut run, "issue_write", &occurrence, "c5", &retry, None),
+            Admission::Held(_)
+        ));
+    }
 }
 
 /// Whether a pending call needs the user's own approval whatever the execution mode: a

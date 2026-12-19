@@ -242,7 +242,10 @@ The app runs as an API process and a separate agent-loop process (`webagent-dev-
 
 **Who owns a run.** The loop claims a queued run with a 30-second lease, renewed every 5 seconds. A
 run saved by a process whose lease has expired is refused, so two processes never advance the same
-run.
+run. A renewal that finds the run no longer owned stops it at once. A renewal that fails (a busy
+database) is logged and retried; the run stops only once no renewal has succeeded for 20 seconds
+(`lease_lost` in `runtime/scheduler.rs`), so a briefly busy database no longer cuts off tool calls
+in flight and turns their results into unknown outcomes.
 
 **Planned restart (deploy or update).** The loop stops taking new work, records that the restart
 was planned, and waits up to `scheduler.drain_timeout_seconds` = 180 for running runs to pause

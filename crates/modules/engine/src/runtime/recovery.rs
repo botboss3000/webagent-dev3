@@ -591,6 +591,40 @@ impl<
         "lease_until":now()+30,"access_fingerprint":fingerprint});
         Ok((trusted, app.native.recovery_build_socket(app.native_view())))
     }
+    /// The session IDs the broker lists as blocking this session's own tasks. The broker
+    /// names a blocker's session only when its task belongs to the same user; any failure
+    /// gives an empty list, so the critical guard's hold stays.
+    pub(super) async fn blocking_sessions(app: &Self, run: &Value) -> Vec<String> {
+        let Some(sid) = run["session_id"].as_str() else {
+            return Vec::new();
+        };
+        let Ok((trusted, socket)) = Self::broker_identity(app, run).await else {
+            return Vec::new();
+        };
+        let Ok(read) = crate::tools::transport::execute_host_trusted(
+            "build_work",
+            &json!({"action":"reservations"}),
+            sid,
+            &socket,
+            Some(trusted),
+            CancellationToken::new(),
+        )
+        .await
+        else {
+            return Vec::new();
+        };
+        if read["status"] != "success" {
+            return Vec::new();
+        }
+        read["output"]["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["owned_by_caller"] == true)
+            .flat_map(|row| row["linked_sessions"].as_array().into_iter().flatten())
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect()
+    }
     /// The broker summary of one of the run's tasks, for the Broker chip's task name.
     async fn task_summary(app: &Self, run: &Value, task: &str) -> Result<Option<String>> {
         let sid = run["session_id"]

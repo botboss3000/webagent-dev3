@@ -139,7 +139,7 @@ async fn recovery_settles_cut_off_writes_and_requeues_safe_reads() {
     let run = app.run(&id).await.unwrap();
     assert_eq!(run["status"], "queued");
     assert_eq!(run["uncertain"], false);
-    assert!(run.to_string().contains("unexpected app restart"));
+    assert!(run.to_string().contains("unexpected stop"));
     assert_eq!(run["workflow"]["receipts"]["pre_tool"], receipt);
     let sid2 = conversation(&app).await;
     let id2 = queued(&app, &sid2).await;

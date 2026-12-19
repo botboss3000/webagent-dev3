@@ -2612,6 +2612,17 @@ impl<
                 }
                 run["pending"]["guard"] = record;
             }
+            // Broker coordination between one user's own chats skips the guard's hold.
+            if run["pending"]["guard_hold"] == true && name == "message_session" {
+                let blocking = Self::blocking_sessions(app, &run).await;
+                if crate::tools::critical_guard::coordination_message(
+                    &run["pending"]["messaging_binding"],
+                    &blocking,
+                ) {
+                    run["pending"]["guard_hold"] = json!(false);
+                    run["pending"]["guard"]["coordination"] = json!(true);
+                }
+            }
         }
         if effective.permission != access::Permission::Off {
             match app
@@ -6804,7 +6815,10 @@ fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
 /// Whether this turn showed the user a choice or form panel still awaiting an answer: one
 /// drawn since the user's last message (an answer arrives as a new user message).
 fn open_panel(run: &Value) -> bool {
-    let input = run["input"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let input = run["input"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let start = input
         .iter()
         .rposition(|item| item["role"] == "user")

@@ -434,6 +434,51 @@ pub fn approval_line(record: &Value) -> String {
     }
 }
 
+/// Whether a held `message_session` is broker coordination between one user's own chats:
+/// `binding` (resolved in the sender's own store) names a different session on the same
+/// agent, and that session is in `blocking`, the server-issued session IDs the broker lists
+/// as blocking the sender's own tasks. Every other cross-session message keeps the hold.
+#[must_use]
+pub fn coordination_message(binding: &Value, blocking: &[String]) -> bool {
+    let (Some(source), Some(target)) = (
+        binding["source_session_id"].as_str(),
+        binding["target_session_id"].as_str(),
+    ) else {
+        return false;
+    };
+    let agent = binding["source_agent_id"].as_str();
+    source != target
+        && agent.is_some()
+        && agent == binding["target_agent_id"].as_str()
+        && blocking.iter().any(|sid| sid == target)
+}
+
+#[cfg(test)]
+mod coordination_tests {
+    use super::coordination_message;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_message_to_a_same_agent_session_blocking_the_sender_skips_the_hold() {
+        let binding = json!({"source_session_id":"s1","target_session_id":"s2",
+            "source_agent_id":"shared_default","target_agent_id":"shared_default"});
+        let blocking = vec!["s2".to_owned()];
+        assert!(coordination_message(&binding, &blocking));
+        // Not blocking the sender: held.
+        assert!(!coordination_message(&binding, &["s3".to_owned()]));
+        assert!(!coordination_message(&binding, &[]));
+        // Another agent: held.
+        let mut other = binding.clone();
+        other["target_agent_id"] = json!("other");
+        assert!(!coordination_message(&other, &blocking));
+        // To itself, or with no resolved binding: held.
+        let mut own = binding.clone();
+        own["target_session_id"] = json!("s1");
+        assert!(!coordination_message(&own, &["s1".to_owned()]));
+        assert!(!coordination_message(&json!(null), &blocking));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

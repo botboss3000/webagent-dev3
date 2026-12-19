@@ -130,8 +130,21 @@ pub fn uncertain_count(run: &Value) -> usize {
 /// (`restart_interruption`) so the agent checks for a partial effect instead of resending.
 #[must_use]
 pub fn cut_off_result(run: &Value, retry: &tools::retry_guard::Retry) -> Value {
+    let cause = interruption_cause(run);
+    let mut result = tools::retry_guard::outcome_unknown(retry);
+    result["output"] = json!(format!(
+        "Interrupted by {cause} while this call was running; its outcome is unknown. \
+         Check whether it made a partial change that needs reversing before continuing; \
+         do not simply resend it. {}",
+        result["output"].as_str().unwrap_or("")
+    ));
+    result
+}
+/// What cut a run off, in words: a recorded deploy or planned restart, otherwise a stop the
+/// engine cannot attribute (an unplanned restart, or a run lease that lapsed while the app ran).
+fn interruption_cause(run: &Value) -> String {
     let interruption = &run["restart_interruption"];
-    let cause = match (
+    match (
         interruption["kind"].as_str(),
         interruption["cause"]["job_id"].as_str(),
     ) {
@@ -142,16 +155,27 @@ pub fn cut_off_result(run: &Value, retry: &tools::retry_guard::Retry) -> Value {
                 .unwrap_or("unknown")
         ),
         (Some("runtime_restart"), None) => "a planned app restart".to_owned(),
-        _ => "an unexpected app restart".to_owned(),
-    };
-    let mut result = tools::retry_guard::outcome_unknown(retry);
-    result["output"] = json!(format!(
-        "Interrupted by {cause} while this call was running; its outcome is unknown. \
-         Check whether it made a partial change that needs reversing before continuing; \
-         do not simply resend it. {}",
-        result["output"].as_str().unwrap_or("")
-    ));
-    result
+        _ => "an unexpected stop (an app restart, or this run's lease lapsing while the app kept running)"
+            .to_owned(),
+    }
+}
+#[cfg(test)]
+mod interruption_cause_tests {
+    use super::interruption_cause;
+    use serde_json::json;
+    #[test]
+    fn an_unattributed_stop_does_not_claim_an_app_restart() {
+        let lapsed = json!({"restart_interruption":{"kind":"unexpected_restart"}});
+        let cause = interruption_cause(&lapsed);
+        assert!(!cause.starts_with("an unexpected app restart"));
+        assert!(cause.contains("lease"));
+        assert_eq!(
+            interruption_cause(&json!({"restart_interruption":{"kind":"runtime_restart"}})),
+            "a planned app restart"
+        );
+        let deploy = json!({"restart_interruption":{"kind":"runtime_restart","cause":{"job_id":"j1","session":"s"}}});
+        assert!(interruption_cause(&deploy).contains("deploy job j1"));
+    }
 }
 /// Restart recovery: every parallel write cut off by the restart, or still held as
 /// uncertain, completes with `cut_off_result` whatever its risk. Nothing waits for review.
@@ -458,6 +482,17 @@ impl<
                     }
                 }
                 pending = view["pending"].clone();
+            }
+            // Broker coordination between one user's own chats skips the guard's hold.
+            if result.is_none() && pending["guard_hold"] == true && name == "message_session" {
+                let blocking = Self::blocking_sessions(app, &run).await;
+                if tools::critical_guard::coordination_message(
+                    &pending["messaging_binding"],
+                    &blocking,
+                ) {
+                    pending["guard_hold"] = json!(false);
+                    pending["guard"]["coordination"] = json!(true);
+                }
             }
             if result.is_none() {
                 let retry = A::retry(&name);

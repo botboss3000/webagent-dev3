@@ -188,7 +188,10 @@ are unchanged and negative zero stays distinct. A high-risk repeat also needs th
 agent's short `_repeat_reason` before the user is shown the card; the card shows that
 reason and the full arguments in a collapsed, openable details block and is not capped
 to a fraction of the viewport. Read-only actions of write tools (`build_work` status and
-reviews, `host_admin` `check`/`status`) are not held. Calls that would ask wait for the
+reviews, `host_admin` `check`/`status`) are not held. A few write actions whose repeat only
+adds a harmless record (`issue_write` `occurrence`; `LOW_RISK_ACTIONS` in
+`tools/retry_guard.rs`) count as low risk: a repeat naming `_repeat_of` runs without the
+user's approval, and one without it is still held. Calls that would ask wait for the
 user's approval card; after an approval the step runs again and passes every check a
 second time. Schema-aware normalization beyond these representation-independent rules is
 planned in `docs/roadmap/schema-aware-repeat-normalization.md`.
@@ -286,6 +289,17 @@ asked for this action and which of their messages did
   (`pending.guard_hold`): Auto mode does not convert it and only a human approval
   dispatches it. The approval card shows the verdict line. An approved call is not checked
   again.
+- **Broker coordination exception:** a held `message_session` is released without approval
+  only when, after its destination is resolved in the sender's own store
+  (`pending.messaging_binding`), the target is a different session on the same agent and
+  is one of the server-issued session IDs the broker lists in `linked_sessions` for the
+  sender's own tasks (`reservations`): the same user's open tasks that share a claimed
+  draft path with it (the case behind an automatic overlap note), block it, or wait
+  behind it. Docs edits share one advisory docs claim, so two tasks that only share a
+  doc are not linked; queue and install holds are not linked either. The rule is `coordination_message` in
+  `tools/critical_guard.rs`, applied in `runtime/batch.rs` and `runtime/run.rs`. The guard
+  record is kept with `coordination: true`. Every other cross-session message, and any
+  case where the broker cannot be read, keeps the hold.
 - **Record:** the verdict, confidence, linked request and model are kept on the pending
   call (`pending.guard`) and in the ledger record (`guard`, `request_link: guard`).
 - **Mode:** the agent's Task Progress setting `critical_guard`: `enforce` (default),
