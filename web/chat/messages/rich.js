@@ -123,7 +123,7 @@ function addPin(wrap, box) {
     button.setAttribute('aria-pressed', String(pinned));
     button.setAttribute('aria-label', pinned ? 'Unpin first column' : 'Pin first column');
     button.title = pinned ? 'Unpin first column' : 'Pin first column';
-    if (pinned) paintPinned(wrap);
+    if (pinned) { paintPinned(wrap); watchTheme(); }
   };
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -158,6 +158,19 @@ function colorAlpha(color) {
   if (part === undefined) return 1;
   const value = part.trim();
   return value.endsWith('%') ? parseFloat(value) / 100 : parseFloat(value);
+}
+
+/* A theme switch (a class or style on the page's root or body, or the system's scheme) repaints
+   the pinned columns, which sample their colours once. */
+let themeWatch = null;
+function watchTheme() {
+  if (themeWatch || typeof MutationObserver !== 'function') return;
+  const repaint = () => { for (const wrap of document.querySelectorAll('.md-table.is-pinned')) paintPinned(wrap); };
+  themeWatch = new MutationObserver(repaint);
+  for (const node of [document.documentElement, document.body]) {
+    if (node) themeWatch.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+  }
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
 }
 
 const tableSizes = typeof ResizeObserver === 'function'
