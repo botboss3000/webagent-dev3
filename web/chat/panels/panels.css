@@ -107,7 +107,8 @@
 @media (hover:hover){.v3-reply-form .v3-reply-attach:hover:not(:disabled){color:var(--fg-1)}}
 .v3-reply-panel .message-content{position:relative;font-size:13px;line-height:1.45}
 .v3-reply-panel .message-content>strong{display:block;padding-right:80px}
-.v3-reply-form .v3-reply-dismiss{position:absolute;top:8px;right:8px;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
+/* Dismiss sits on the title line, in the space the title keeps free, clear of the question. */
+.v3-reply-form .v3-reply-dismiss{position:absolute;top:-2px;right:0;min-height:0;height:24px;padding:0 10px;font-size:12px;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:color-mix(in oklab,var(--fg-1) 6%,transparent);color:var(--fg-2)}
 .v3-reply-form .v3-reply-dismiss::after{content:'';position:absolute;inset:-8px -4px}
 @media (hover:hover){.v3-reply-form .v3-reply-dismiss:hover:not(:disabled){color:var(--fg-1);background:color-mix(in oklab,var(--fg-1) 10%,transparent)}}
 .v3-reply-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding-top:6px}
