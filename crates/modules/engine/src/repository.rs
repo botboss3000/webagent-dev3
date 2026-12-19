@@ -1687,7 +1687,7 @@ impl<
             let until = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs() as i64
-                + 30;
+                + Self::RUN_LEASE_SECONDS;
             // RUN-SAVE A1: the active-session and participation checks `write_document` makes for
             // a running run already ran above, in this transaction and before any write (a failed
             // participation check returns before this point). They checked `previous`; they hold
@@ -1748,6 +1748,9 @@ impl<
         }
     }
 
+    /// How long a run's lease lasts after its claim or last renewal (renewed every 5 seconds).
+    pub const RUN_LEASE_SECONDS: i64 = 90;
+
     /// A claimed run's lease from the plain run index alone (no decrypt): when it ends (unix
     /// seconds) and which loop process holds it. Recovery reads it before taking back a
     /// `running` run, so it never requeues one whose owning loop is alive and renewing it.
@@ -1761,6 +1764,9 @@ impl<
         Ok(RunLease { until, owner })
     }
 
+    /// Extend a running run's lease on the renewal connection: check the run's generation,
+    /// status and epoch with a plain read (no writer lock), then one small UPDATE fenced on
+    /// owner, epoch and `running`; the epoch moves with the generation at every claim.
     pub async fn renew_run_lease(
         &self,
         rid: &str,
@@ -1768,18 +1774,10 @@ impl<
         owner: &str,
         epoch: i64,
     ) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
-        let _held = crate::runtime::held_write::start("renew_run_lease");
-        // Reserve the SQLite writer before reading authority. Otherwise a queue
-        // commit can stale this WAL snapshot and its later UPDATE fails with
-        // BUSY_SNAPSHOT, which the lease watcher treats as lost ownership.
-        sqlx::query("UPDATE run_index SET lease_expires_at=lease_expires_at WHERE id=?")
-            .bind(rid)
-            .execute(&mut *tx)
-            .await?;
+        let pool = self.renewal_pool().await?;
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(format!("run:{rid}"))
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&pool)
             .await?;
         let Some(raw) = raw else { return Ok(false) };
         let run = self.records.unseal(&raw)?;
@@ -1789,11 +1787,47 @@ impl<
         {
             return Ok(false);
         }
-        let changed=sqlx::query("UPDATE run_index SET lease_expires_at=? WHERE id=? AND lease_owner=? AND lease_epoch=?")
-            .bind(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64+30).bind(rid).bind(owner).bind(epoch)
-            .execute(&mut *tx).await?.rows_affected();
-        tx.commit().await?;
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64
+            + Self::RUN_LEASE_SECONDS;
+        let changed = sqlx::query(
+            "UPDATE run_index SET lease_expires_at=? WHERE id=? AND lease_owner=? AND lease_epoch=? AND status='running'",
+        )
+        .bind(until)
+        .bind(rid)
+        .bind(owner)
+        .bind(epoch)
+        .execute(&pool)
+        .await?
+        .rows_affected();
         Ok(changed == 1)
+    }
+
+    /// A one-connection pool to this user's database used only for lease renewal, so a renewal
+    /// queues for the writer lock on its own connection and waits up to the lease length instead
+    /// of failing behind the shared pool's short busy wait while other runs write.
+    async fn renewal_pool(&self) -> Result<SqlitePool> {
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+        use std::sync::{Mutex, OnceLock};
+        static POOLS: OnceLock<Mutex<HashMap<PathBuf, SqlitePool>>> = OnceLock::new();
+        let options =
+            (*self.pool.connect_options())
+                .clone()
+                .busy_timeout(std::time::Duration::from_secs(
+                    Self::RUN_LEASE_SECONDS as u64,
+                ));
+        let path = options.get_filename().to_path_buf();
+        let pools = POOLS.get_or_init(Default::default);
+        if let Some(pool) = pools.lock().unwrap().get(&path) {
+            return Ok(pool.clone());
+        }
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        Ok(pools.lock().unwrap().entry(path).or_insert(pool).clone())
     }
 
     /// A dedicated connection to the application database for loop liveness. The heartbeat and

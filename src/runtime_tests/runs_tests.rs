@@ -353,7 +353,7 @@ async fn startup_resume_setting_stops_safe_runs_and_settled_writes() {
     // Start-up recovery of loop 0 also leaves another live loop's run alone.
     recover(&app, true).await.unwrap();
     assert_eq!(app.run(&lease_id).await.unwrap()["status"], "running");
-    sqlx::query("UPDATE run_index SET lease_expires_at=lease_expires_at-60 WHERE id=?")
+    sqlx::query("UPDATE run_index SET lease_expires_at=lease_expires_at-120 WHERE id=?")
         .bind(&lease_id)
         .execute(&app.store.pool)
         .await

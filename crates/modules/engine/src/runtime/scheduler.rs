@@ -1213,8 +1213,8 @@ fn note_interrupt(run: &mut Value, error: &str) -> bool {
 }
 
 /// How long after its last successful renewal a run survives failed renewals. The lease
-/// lasts 30 seconds and is renewed every 5, so this leaves one last attempt before it lapses.
-const LEASE_RENEWAL_GRACE: Duration = Duration::from_secs(20);
+/// lasts 90 seconds and is renewed every 5, so this leaves room for a last attempt before it lapses.
+const LEASE_RENEWAL_GRACE: Duration = Duration::from_secs(80);
 
 /// Whether the lease watcher must stop its run: a renewal that found the run no longer
 /// owned stops it at once; a renewal that failed (a busy database) stops it only once the
@@ -1237,8 +1237,8 @@ mod lease_tests {
         assert!(!lease_lost(&Ok(true), Duration::from_secs(0)));
         assert!(lease_lost(&Ok(false), Duration::from_secs(0)));
         assert!(!lease_lost(&busy(), Duration::from_secs(5)));
-        assert!(!lease_lost(&busy(), Duration::from_secs(15)));
-        assert!(lease_lost(&busy(), Duration::from_secs(20)));
+        assert!(!lease_lost(&busy(), Duration::from_secs(75)));
+        assert!(lease_lost(&busy(), Duration::from_secs(80)));
     }
 }
 

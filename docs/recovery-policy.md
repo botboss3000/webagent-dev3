@@ -240,12 +240,18 @@ each tool's `tool.json`. Code: `crates/modules/engine/src/tools/retry_guard.rs`,
 The app runs as an API process and a separate agent-loop process (`webagent-dev-v3` and
 `webagent-dev-v3-loop`), sharing the same databases.
 
-**Who owns a run.** The loop claims a queued run with a 30-second lease, renewed every 5 seconds. A
-run saved by a process whose lease has expired is refused, so two processes never advance the same
-run. A renewal that finds the run no longer owned stops it at once. A renewal that fails (a busy
-database) is logged and retried; the run stops only once no renewal has succeeded for 20 seconds
-(`lease_lost` in `runtime/scheduler.rs`), so a briefly busy database no longer cuts off tool calls
-in flight and turns their results into unknown outcomes.
+**Who owns a run.** The loop claims a queued run with a 90-second lease (`RUN_LEASE_SECONDS` in the
+engine repository), renewed every 5 seconds. A run saved by a process whose lease has expired is
+refused, so two processes never advance the same run. Renewal reads the run record to check its
+generation, status and lease epoch (a plain read that takes no writer lock), then makes one `UPDATE`
+of the run index matched on owner, lease epoch and `running`. It runs on its own one-connection pool to the user's
+database that waits up to the lease length for the writer lock, so other runs of the same user
+holding long write transactions delay a renewal instead of failing it. The lease stays in the
+user's database because the write fences elsewhere check it inside their own transactions; moving
+it to a separate file is tracked in issue #299. A renewal that finds the run no longer owned stops
+it at once. A renewal that fails is logged and retried; the run stops only once no renewal has
+succeeded for 80 seconds (`lease_lost` in `runtime/scheduler.rs`), so a busy database no longer
+cuts off tool calls in flight and turns their results into unknown outcomes.
 
 **Planned restart (deploy or update).** The loop stops taking new work, records that the restart
 was planned, and waits up to `scheduler.drain_timeout_seconds` = 180 for running runs to pause
@@ -286,7 +292,7 @@ listed. Code: `crates/modules/engine/src/runtime/run.rs` (the transport-error br
 
 While running, the loop repeats this check every `scheduler.recovery_interval_ms` = 10000 for runs
 marked running that no process is executing: a running run is taken back only when its lease has
-lapsed (the owning loop renews it every 5 s for 30 s) or its lease owner is not a live loop member.
+lapsed (the owning loop renews it every 5 s for 90 s) or its lease owner is not a live loop member.
 Start-up recovery takes back every running run of the loop's own accounts except one leased to a
 live loop of another index. A run whose processing errors three times on the same
 turn pauses with "Paused after 3 failed attempts".

@@ -843,3 +843,44 @@ async fn recovery_reads_a_claimed_runs_lease_from_the_plain_index() {
     let lease = r.run_lease("r").await.unwrap();
     assert!(crate::runtime::recovery::lease_lost(&lease, now, &live));
 }
+
+#[tokio::test]
+async fn renewal_waits_out_a_long_writer_on_the_user_database_and_extends_the_lease_90_seconds() {
+    let f = Fixture::new().await;
+    let mut run = f.initial().await;
+    let r = f.repo();
+    assert!(r
+        .claim_run(&mut run, "loop-a", "generation-a")
+        .await
+        .unwrap());
+    let epoch = run["lease_epoch"].as_i64().unwrap();
+    // Another run holds the user's writer longer than the shared pool's busy wait (2 s).
+    let mut writer = f.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        sqlx::query("COMMIT").execute(&mut *writer).await.unwrap();
+    });
+    let renewed = r
+        .renew_run_lease("r", "generation-a", "loop-a", epoch)
+        .await;
+    release.await.unwrap();
+    assert!(
+        renewed.unwrap(),
+        "renewal must wait for the writer, not fail"
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let lease = r.run_lease("r").await.unwrap();
+    assert!(lease.until.is_some_and(|until| until >= now + 85));
+    // A stale epoch still loses the lease.
+    assert!(!r
+        .renew_run_lease("r", "generation-a", "loop-a", epoch - 1)
+        .await
+        .unwrap());
+}
