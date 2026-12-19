@@ -26,13 +26,22 @@
 .chat-action-plan ol{margin:6px 0 0;padding-left:20px}
 .chat-action-plan li+li{margin-top:2px}
 .chat-action-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
-/* Starting a plan (chat-action-panel.js): Ask, Keep planning and Cancel on one row that scrolls sideways
-   when the card is narrow, then Authorize Auto across the card under them. */
-.chat-action-plan-start .chat-action-actions{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
-.chat-action-plan-start .chat-action-actions::-webkit-scrollbar{display:none}
-.chat-action-plan-start .chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:start}
+/* A card with a main act beside other choices (chat-action-panel.js): the choices on one row that
+   scrolls sideways when the card is narrow, then the main act across the card under them. */
+.chat-action-split .chat-action-actions{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+.chat-action-split .chat-action-actions::-webkit-scrollbar{display:none}
+.chat-action-split .chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:start}
 .chat-action-primary{display:flex;margin-top:8px}
 .chat-action-primary>.chat-action-action{flex:1 1 auto}
+/* A tool name in a card's title moves to its own line rather than breaking mid-word. */
+.chat-action-heading{flex-wrap:wrap}
+.chat-action-heading .chat-action-detail-toggle{overflow-wrap:break-word}
+/* The access card's rarely changed choices, behind "More options". */
+.chat-action-more{margin:0}
+.chat-action-more>summary{cursor:pointer;min-height:32px;display:flex;align-items:center;color:var(--fg-2);font-weight:600;-webkit-tap-highlight-color:transparent}
+.chat-action-more[open]>summary{color:var(--fg-1)}
+.chat-action-more>summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+.chat-action-more>.chat-action-access-group+.chat-action-access-group{margin-top:8px}
 .chat-action-action{margin:0;min-height:32px;padding:0 14px;border:var(--border-width) solid var(--border);border-radius:999px;background:transparent;color:var(--fg-1);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .chat-action-approve{background:var(--accent,var(--brand));border-color:var(--accent,var(--brand));color:var(--bg-0)}
 .chat-action-deny{color:var(--danger)}

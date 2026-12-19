@@ -41,9 +41,18 @@ export function createChatAction({title,message,details,body,actions=[],document
   if(details)heading.append(details.toggle);node.append(heading);
   if(message!=null){const text=documentObject.createElement('p');text.className='chat-action-message';text.textContent=message;node.append(text);}
   if(details)node.append(details.body);if(body)node.append(body);
+  // A card whose main act (the approve-kind action) has other choices beside it puts those choices on
+  // one row that scrolls sideways when the card is narrow, and the main act across the card under them.
+  // Both rows sit in one footer, so content inserted before the card's last child stays above them.
+  const lead=actions.length>1?actions.findIndex(item=>item.kind==='approve'):-1;
   const buttons=documentObject.createElement('div');buttons.className='chat-action-actions';
-  for(const item of actions)buttons.append(createChatActionButton(item,{documentObject,guard}));
-  node.append(buttons);return node;
+  actions.forEach((item,index)=>{if(index!==lead)buttons.append(createChatActionButton(item,{documentObject,guard}));});
+  if(lead<0){node.append(buttons);return node;}
+  node.className+=' chat-action-split';
+  const primary=documentObject.createElement('div');primary.className='chat-action-primary';
+  primary.append(createChatActionButton(actions[lead],{documentObject,guard}));
+  const foot=documentObject.createElement('div');foot.className='chat-action-foot';foot.append(buttons,primary);node.append(foot);
+  return node;
 }
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
@@ -247,7 +256,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     accessKey=key;accessSaved=false;
     const endpoint='/git-hosts/grants';
     const provider=detail.provider==='gitlab'?'GitLab':'GitHub';
-    const title=detail.mode==='revoke'?provider+' access — remove':provider+' access';
+    const title=detail.mode==='revoke'?'Remove '+provider+' access':provider+' access';
     const body=document.createElement('form');body.className='chat-action-access';
     const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const split=value=>value.split(/[\s,]+/).map(item=>item.trim()).filter(Boolean).slice(0,32);
@@ -316,7 +325,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(createRepo.disabled)createRepo.firstChild.checked=false;
     };
     for(const input of body.querySelectorAll('input[name=reach]'))input.addEventListener('change',sync);
-    body.append(reason,reach,access,extras,options,status);
+    // The rarely changed choices wait behind one disclosure, so the card opens on what the agent asked.
+    const more=document.createElement('details');more.className='chat-action-more';
+    const moreHead=document.createElement('summary');moreHead.textContent='More options';more.append(moreHead,extras,options);
+    body.append(reason,reach,access,more,status);
     sync();
     const grant=async()=>{
       const scopeKind=body.querySelector('input[name=reach]:checked')?.value||'account';
@@ -416,7 +428,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const toggle=document.createElement('button');
     toggle.type='button';
     toggle.className='chat-action-detail-toggle';
-    toggle.textContent=approval.repeat_of ? 'Repeat: '+approval.name : approval.new_intent_confirmation ? 'Additional action: '+approval.name : approval.name;
+    toggle.textContent=approval.name;
     toggle.title='Show tool call details';
     toggle.setAttribute('aria-controls',details.id);
     toggle.setAttribute('aria-expanded',String(!details.hidden));
@@ -443,7 +455,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:'Deny',kind:'deny',run:()=>decide('deny')}
     ];
     if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:cancel});
-    const node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode? Tools will no longer ask for approval.':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Repeat an action the agent already ran?' : approval.new_intent_confirmation ? 'Confirm a separate action after '+approval.separate_from+':' : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:plan?undefined:{toggle,body:details},actions});
+    const node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:toAuto?undefined:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -453,13 +465,6 @@ export function mountChatActionPanel({root,guard,request,note}) {
     if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
     if(saved)node.insertBefore(saved.node,node.lastChild);
     if(plan)node.insertBefore(planSummary(plan),node.lastChild);
-    // Starting a plan: the other choices sit on one row that scrolls sideways when the card is narrow,
-    // and the Auto button takes its own full-width row under it.
-    if(plan){
-      node.classList.add('chat-action-plan-start');
-      const row=node.querySelector('.chat-action-actions'),start=row.querySelector('.chat-action-approve');
-      const primary=document.createElement('div');primary.className='chat-action-primary';primary.append(start);row.after(primary);
-    }
     return node;
   }
   // "Remember this approval": a checkbox, closed by default, that opens two pickers: Match (these
