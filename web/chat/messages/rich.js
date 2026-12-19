@@ -81,11 +81,20 @@ export function enrichMarkdown(bubble) {
    columns are never squeezed to fit the bubble. Each cell's content sits in a box capped at a
    share of the chat panel's width (.md-cell in messages.css), so a short cell stays on one line
    and a long one wraps at that width instead of running out in one line. The scroller's edges
-   fade while there is more to scroll toward them. A table that scrolls shows a pin on its first
-   heading cell, which keeps the first column in place while the rest scrolls under it; the last
-   choice is the default for tables shown after it. Safe to call again after a refill. */
+   fade while there is more to scroll toward them. Safe to call again after a refill.
+
+   Pinning: a table that scrolls shows a pin on its first heading cell. Pinned, that column stays
+   in place while the rest scrolls under it, and the next heading cell gains a pin to hold it too,
+   and so on, as long as the held columns together take no more than half the scroller's width
+   (PIN_SHARE), so a phone may hold one or two and a wide panel more. Pressing a held column's
+   pin lets it and every column after it go. The number held is the default for tables shown
+   after it; where a narrower panel can hold fewer, it holds as many as fit until it widens. */
 const PIN_KEY = 'webagent.chat.table-pin';
-const pinDefault = () => { try { return localStorage.getItem(PIN_KEY) === '1'; } catch { return false; } };
+const PIN_SHARE = 0.5;
+const pinDefault = () => {
+  try { return Math.max(0, parseInt(localStorage.getItem(PIN_KEY) || '0', 10) || 0); } catch { return 0; }
+};
+const pinning = new WeakMap();
 
 export function fitTables(root) {
   for (const table of root.querySelectorAll('table')) {
@@ -104,39 +113,81 @@ export function fitTables(root) {
       box.append(...cell.childNodes);
       cell.append(box);
     }
-    for (const row of table.rows) row.cells[0]?.classList.add('md-pin-col');
-    const head = table.tHead?.rows[0]?.cells[0] || null;
-    if (head && table.rows[0]?.cells.length > 1) addPin(wrap, head.querySelector('.md-cell'));
+    for (const row of table.rows) row.cells[0]?.classList.add('md-pin-start');
+    addPins(wrap, table);
     wrap.addEventListener('scroll', () => edges(wrap), { passive: true });
     tableSizes?.observe(wrap);
     edges(wrap);
   }
 }
 
-function addPin(wrap, box) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'md-pin';
-  button.innerHTML = icon('pin', 14);
-  const set = (pinned) => {
-    wrap.classList.toggle('is-pinned', pinned);
-    button.setAttribute('aria-pressed', String(pinned));
-    button.setAttribute('aria-label', pinned ? 'Unpin first column' : 'Pin first column');
-    button.title = pinned ? 'Unpin first column' : 'Pin first column';
-    if (pinned) { paintPinned(wrap); watchTheme(); }
-  };
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const pinned = !wrap.classList.contains('is-pinned');
-    set(pinned);
-    try { localStorage.setItem(PIN_KEY, pinned ? '1' : '0'); } catch { /* The choice holds for this table only. */ }
+function addPins(wrap, table) {
+  const heads = [...(table.tHead?.rows[0]?.cells || [])];
+  if (heads.length < 2) return;
+  const state = { table, heads, wanted: pinDefault(), held: -1, buttons: [] };
+  // Every heading cell but the last can take a pin: the last column has nothing to scroll under it.
+  heads.slice(0, -1).forEach((head, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'md-pin';
+    button.innerHTML = icon('pin', 14);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // A held column's pin lets it and the columns after it go; the next one's pin holds it too.
+      state.wanted = index < state.held ? index : index + 1;
+      try { localStorage.setItem(PIN_KEY, String(state.wanted)); } catch { /* The choice holds for this table only. */ }
+      layoutPins(wrap);
+    });
+    const box = head.querySelector('.md-cell');
+    box.classList.add('md-cell-head');
+    box.append(button);
+    state.buttons.push(button);
   });
-  box.classList.add('md-cell-head');
-  box.append(button);
-  set(pinDefault());
+  pinning.set(wrap, state);
 }
 
-/* The pinned column covers the cells that scroll under it, so it takes the paint behind the
+/* Holds the wanted number of columns, or as many as fit in PIN_SHARE of the scroller, and shows
+   the pins that apply: each held column's (to let go) and the next column's (to hold it too). */
+function layoutPins(wrap) {
+  const state = pinning.get(wrap);
+  if (!state) return;
+  const widths = state.heads.map((head) => head.offsetWidth);
+  const room = wrap.clientWidth * PIN_SHARE;
+  let fits = 0;
+  for (let sum = 0; fits < widths.length - 1 && sum + widths[fits] <= room; fits += 1) sum += widths[fits];
+  const scrolls = wrap.scrollWidth - wrap.clientWidth > 1;
+  const held = scrolls ? Math.min(state.wanted, fits) : 0;
+  // Positions follow the held count and the column widths (fonts and panel size can change them).
+  const key = `${held}:${widths.join(',')}`;
+  if (key !== state.key) {
+    state.key = key;
+    state.held = held;
+    wrap.classList.toggle('is-pinned', held > 0);
+    let at = 0;
+    for (let column = 0; column < widths.length; column += 1) {
+      const pinned = column < held;
+      for (const row of state.table.rows) {
+        const cell = row.cells[column];
+        if (!cell) continue;
+        cell.classList.toggle('md-pinned', pinned);
+        cell.classList.toggle('md-pinned-last', pinned && column === held - 1);
+        cell.style.insetInlineStart = pinned ? `${at}px` : '';
+      }
+      at += widths[column];
+    }
+    if (held > 0) { paintPinned(wrap); watchTheme(); }
+  }
+  state.buttons.forEach((button, column) => {
+    const name = state.heads[column].textContent.trim() || `column ${column + 1}`;
+    const pinned = column < held;
+    button.hidden = !scrolls || column > held || column >= fits;
+    button.setAttribute('aria-pressed', String(pinned));
+    button.setAttribute('aria-label', pinned ? `Unpin ${name}` : `Pin ${name}`);
+    button.title = pinned ? `Unpin ${name}` : `Pin ${name}`;
+  });
+}
+
+/* The pinned columns cover the cells that scroll under it, so it takes the paint behind the
    table: every fill from the bubble outward, stacked, down to the first opaque one. */
 function paintPinned(wrap) {
   const layers = [];
@@ -189,7 +240,8 @@ function edges(wrap) {
   wrap.classList.toggle('has-more-left', rtl ? ahead : passed);
   wrap.classList.toggle('has-more-right', rtl ? passed : ahead);
   wrap.classList.toggle('can-scroll', max > 1);
-  // The theme may have changed since the column was pinned.
+  layoutPins(wrap);
+  // The theme may have changed since the columns were pinned.
   if (wrap.classList.contains('is-pinned')) paintPinned(wrap);
 }
 
