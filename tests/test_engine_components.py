@@ -122,6 +122,25 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(certificate["binding"]["test_filter"],"engine_components::")
             # A check's own resource component lets it admit beside a release's engine phases.
             self.assertEqual(job["artifact_component"],"engine-check")
+    def test_a_list_of_failing_tests_compiles_once_runs_side_by_side_and_retries_failures_alone(self):
+        import uuid
+        import test_admin_build as fixtures
+        from unittest.mock import Mock
+        names="a::tests::one,b::tests::two,c::tests::three"
+        self.assertEqual(executor.test_filter(names),names)
+        for invalid in ("a,", ",".join(["x"]*17), "a,--ignored"):
+            with self.assertRaises(ValueError):executor.test_filter(invalid)
+        failure=RuntimeError("fixed command failed");failure.failed_tests=["b::tests::two"]
+        with tempfile.TemporaryDirectory()as temporary:
+            runner=types.SimpleNamespace(**{name:getattr(fixtures.host.Runner,name)for name in ("execution_entries","execution_application_blob","execution_source_digest")},compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64})
+            worker=executor.Executor(runner,None,{"state_root":temporary});worker.dependencies=Mock(return_value="offline ready\n")
+            worker.phase=Mock(side_effect=["compiled",failure,"passed alone"])
+            job={"job_id":str(uuid.uuid4()),"test_filter":names};blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}"})
+            worker.check(job,blob,"test",60,lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest))
+            runs=[call.args[5]for call in worker.phase.call_args_list[1:]]
+            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--","--exact","a::tests::one","b::tests::two","c::tests::three","--test-threads=4","--nocapture"])
+            self.assertEqual(runs[1],["cargo","test","--locked","--offline","--","--exact","b::tests::two","--test-threads=1","--nocapture"])
+            self.assertEqual(job["rerun_passed_alone"],["b::tests::two"])
     def test_fmt_and_clippy_report_only_the_task_changed_files(self):
         import uuid
         import test_admin_build as fixtures

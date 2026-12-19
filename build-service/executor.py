@@ -149,11 +149,26 @@ def package_cap(value):
     if value is not None and(type(value)is not int or value!=COMPILER_MEMORY_CAP):raise ValueError("Unsupported package memory cap")
     return value
 
+RERUN_TESTS_LIMIT=16
+RERUN_TEST_THREADS=4
+
 def test_filter(value):
-    """Allow a bounded Rust unit-name substring, never command options or arbitrary arguments."""
+    """Allow a bounded Rust unit-name substring, or a comma-separated list of up to 16 exact test names
+    (a failed release's failing_tests), never command options or arbitrary arguments."""
     if value is None:return None
-    if not isinstance(value,str)or not re.fullmatch(r"[A-Za-z0-9_:]{1,160}",value):raise ValueError("Invalid bounded Rust test filter")
+    names=value.split(",")if isinstance(value,str)else[]
+    if(not names or len(names)>RERUN_TESTS_LIMIT
+            or not all(re.fullmatch(r"[A-Za-z0-9_:]{1,160}",name)for name in names)):
+        raise ValueError("Invalid bounded Rust test filter: one name, or up to %d comma-separated exact test names"%RERUN_TESTS_LIMIT)
     return value
+
+def test_run_argv(selected,threads=1,names=None):
+    """cargo test argv: a single filter as a substring; a list as exact names run side by side."""
+    base=["cargo","test","--locked","--offline"]
+    if selected is None:return base+["--","--test-threads=1"]
+    listed=names if names is not None else selected.split(",")
+    if names is None and len(listed)==1:return base+[selected,"--","--test-threads=1","--nocapture"]
+    return base+["--","--exact",*listed,"--test-threads=%d"%threads,"--nocapture"]
 
 # Opt-in test groups: tests too slow or load-sensitive for every release's suite, run on request
 # (buildctl test-group) and nightly (buildctl nightly-tests). Each entry fixes the whole cargo
@@ -1580,13 +1595,23 @@ class Executor:
         log+=self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
             selected=test_filter(job.get("test_filter"))
-            runtime=["cargo","test","--locked","--offline"]+([selected]if selected is not None else[])+["--","--test-threads=1"]+(["--nocapture"]if selected is not None else[])
+            listed=selected.split(",")if selected else[]
+            runtime=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
             # A compile slowed by other jobs can use the whole check budget, which left the test run
             # a 1-2 s budget and a cancel ("authorization expired") while it waited for the engine.
             # The run keeps at least half the budget, and the check's authority covers it.
             budget=max(timeout-int(time.monotonic()-start),max(1,timeout//2))
             if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+budget+120)
-            log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
+            try:
+                log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
+            except RuntimeError as error:
+                failed=[n for n in(getattr(error,"failed_tests",None)or[])if n in listed]
+                if len(listed)<2 or not failed:raise
+                # Tests run side by side can disturb each other (shared statics); a failure counts
+                # only if it also fails alone, so rerun just those, one at a time, once.
+                budget=max(timeout-int(time.monotonic()-start),60)
+                log+=self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",budget)
+                job["rerun_passed_alone"]=failed
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         self.record_check_result(job,binding,key,log)
         return log
