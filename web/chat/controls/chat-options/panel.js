@@ -118,17 +118,37 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   const kind = phoneSurface !== 'popover' && inMobileMount(anchor) ? 'sheet' : 'popover';
   let state = null;
   let popover = null;
-  // Swaps the shown view. In the sheet the height glides to the new view's and the view slides
-  // in from the side it comes from (forward from the right, back from the left).
+  // Swaps the shown view. In the sheet a step is a quick swipe: the old view slides out one way
+  // while the new one slides in from the other (forward from the right, back from the left), and
+  // the sheet's height glides to the new view's.
+  const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+  let sheetHeight = 0;
   const show = (view, direction = 0) => {
     const sheet = kind === 'sheet' ? content.closest('.chat-options-sheet') : null;
     const before = sheet?.offsetHeight || 0;
-    content.replaceChildren(view);
-    if (!sheet || !before || reducedMotion()) return;
+    const old = content.firstElementChild;
+    if (!sheet || !before || !direction || !old || reducedMotion()) {
+      content.replaceChildren(view);
+      if (sheet) sheetHeight = sheet.offsetHeight;
+      return;
+    }
+    // The old view leaves the flow where it stands, so the panel takes the new view's height.
+    const box = { top: old.offsetTop, left: old.offsetLeft, width: old.offsetWidth };
+    content.querySelectorAll('.chat-options-leaving').forEach((node) => node.remove());
+    old.classList.add('chat-options-leaving');
+    old.setAttribute('aria-hidden', 'true');
+    old.inert = true;
+    Object.assign(old.style, { position: 'absolute', top: box.top + 'px', left: box.left + 'px', width: box.width + 'px', margin: '0' });
+    content.append(view);
+    const scroller = sheet.querySelector('.chat-options-sheet-body');
+    if (scroller) scroller.scrollTop = 0;
     const after = sheet.offsetHeight;
-    const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-    if (after !== before) sheet.animate([{ height: before + 'px' }, { height: after + 'px' }], { duration: 240, easing: ease });
-    if (direction) view.animate([{ transform: `translateX(${direction * 28}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: ease });
+    sheetHeight = after;
+    const timing = { duration: 260, easing: ease };
+    if (after !== before) sheet.animate([{ height: before + 'px' }, { height: after + 'px' }], timing);
+    view.animate([{ transform: `translateX(${direction * 100}%)` }, { transform: 'none' }], timing);
+    old.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-direction * 35}%)`, opacity: 0 }], timing)
+      .finished.catch(() => {}).then(() => old.remove());
   };
   // A phone's back press closes one level at a time: a drilled-in list first, then the panel.
   // Each open level owns a history entry, claimed only where the app shell answers back presses.
@@ -238,8 +258,10 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     void context.back();
   };
   window.addEventListener('keydown', stepBack, true);
+  let resized = null;
   const closed = () => {
     window.removeEventListener('keydown', stepBack, true);
+    resized?.disconnect();
     release();
     const level = levelBack;
     const root = rootBack;
@@ -253,5 +275,19 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     ? openSheet({ anchor, content, label, onClose: closed })
     : openPopover({ anchor, content, label, role: 'dialog', width: 288, onClose: closed });
   rootBack = claim(() => { rootBack = null; popover?.close(); return true; });
+  // A view whose content arrives after it is shown (a section still loading, a topic opened in
+  // place) grows or shrinks the sheet with the same glide instead of a jump.
+  if (kind === 'sheet' && typeof ResizeObserver === 'function') {
+    const sheet = popover.element;
+    sheetHeight = sheet.offsetHeight;
+    resized = new ResizeObserver(() => {
+      const now = sheet.offsetHeight;
+      if (now && sheetHeight && now !== sheetHeight && !reducedMotion()) {
+        sheet.animate([{ height: sheetHeight + 'px' }, { height: now + 'px' }], { duration: 220, easing: ease });
+      }
+      sheetHeight = now;
+    });
+    resized.observe(content);
+  }
   return popover;
 }

@@ -200,25 +200,33 @@ export function closeDetails() {
 /* The section's panel: the shared panel shell with the section scrolling in its body, and the
    title pinned on top unless the caller shows its own (the phone sheet's Back heading). */
 function sectionPanel(section, { titled = true } = {}) {
+  const styles = [];
   for (const href of STYLES) {
-    if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+    if (document.querySelector(`link[href="${href}"]`)) continue;
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
+    styles.push(new Promise((resolve) => { link.onload = resolve; link.onerror = resolve; }));
+    document.head.append(link);
   }
   const panel = createControlPanel({ className: 'chat-details-panel' });
   if (titled) panel.head.append(make('h2', 'chat-details-title', section.title));
   panel.body.append(section.host);
   section.host.hidden = false;
-  void section.panel();
-  return panel.element;
+  const filled = Promise.resolve().then(() => section.panel()).catch(() => {});
+  return { element: panel.element, ready: Promise.all([...styles, filled]) };
 }
 
-/** Shows `section` as a view of the Chat options sheet (context, panel.js) under its Back heading. */
-export function pushSection(section, context) {
-  context.push(section.title, sectionPanel(section, { titled: false }));
+/** Shows `section` as a view of the Chat options sheet (context, panel.js) under its Back heading,
+ *  once its styles and first content are in (or after a short wait), so the sheet swipes to a
+ *  filled view instead of an empty one that then grows. */
+export async function pushSection(section, context) {
+  const { element, ready } = sectionPanel(section, { titled: false });
+  await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 350))]);
+  context.push(section.title, element);
 }
 
 /** Opens `section` (one of mountDetails' sections) in its own popover beside `anchor`. */
 export function openSection(section, anchor) {
-  const content = sectionPanel(section);
+  const content = sectionPanel(section).element;
   // The phone's back press closes the popover before it leaves the chat.
   let releaseBack = null;
   const popover = openPopover({

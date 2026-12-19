@@ -163,3 +163,7 @@
 .chat-options-sheet .control-popover-panel,
 .chat-options-sheet .chat-options-head + .control-popover-panel { max-height: none; min-height: 0; flex: 1 1 auto; width: auto; }
 .chat-options-sheet .chat-details-body { min-height: 0; }
+
+/* A step's swipe: the leaving view slides out over the arriving one, clipped at the sheet's sides. */
+.chat-options-sheet .chat-options-panel { position: relative; overflow-x: clip; }
+.chat-options-sheet .chat-options-leaving { pointer-events: none; }
