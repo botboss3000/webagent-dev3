@@ -809,6 +809,18 @@ reported, so the source it releases is the one it has read, and it runs the iden
 lane, tests, health checks and promotion. `scheduler.session_reconcile` (below) decides
 whether sessions may use it at all.
 
+## Web cache stamps
+
+Nobody bumps `?v=` stamps by hand. When `stage_assets` freezes a UI release
+(`release.stamp_web_assets`), every `/web/<file>?v=<anything>` in `web/index.html` and
+`web/embed/embed.html` becomes `?v=` plus the first 12 hex digits of that file's SHA-256,
+so a release refetches only files whose bytes changed; a reference to a file the release
+lacks keeps its source stamp. `WEB_ASSET_VERSION` in `web/shell/version.js` (also used for
+the chat partial in `web/chat/chat.js`) becomes the first 12 hex digits of a SHA-256 over
+every `web/` file's path and content hash, taken before stamping. Source keeps a
+placeholder stamp for development and draft previews. Only the frozen copy is stamped, and
+the shell check below compares `/app` with that stamped copy.
+
 ## Served app shell verification
 
 After a UI switch the broker requests `/app` and each changed `/ui/` asset and

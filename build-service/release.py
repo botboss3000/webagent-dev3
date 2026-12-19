@@ -925,10 +925,49 @@ def checkout_matches(root, after_blob, changed, validate, standalone=False):
     return True
 
 
+WEB_STAMPED = ("v3/web/index.html", "v3/web/embed/embed.html")
+WEB_VERSION_FILE = "v3/web/shell/version.js"
+_WEB_REFERENCE = re.compile(rb"(/web/[A-Za-z0-9._/-]+)\?v=[A-Za-z0-9._-]*")
+_WEB_VERSION = re.compile(rb"(WEB_ASSET_VERSION\s*=\s*')[^']*(')")
+
+
+def _stamp(data):
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+# Set the web UI cache stamps from content hashes when freezing a release copy.
+def stamp_web_assets(files):
+    """Each `/web/<file>?v=` in the release pages becomes the first 12 hex digits of that
+    file's SHA-256, so only changed files refetch; WEB_ASSET_VERSION becomes the same
+    length of SHA-256 over every web/ file's name and bytes (sorted, before stamping).
+    A reference to a file the release lacks keeps its source stamp. Source is untouched."""
+    web = sorted(name for name in files if name.startswith("v3/web/"))
+    if not web:
+        return files
+    files = dict(files)
+    whole = hashlib.sha256()
+    for name in web:
+        whole.update(name.encode() + b"\0" + hashlib.sha256(files[name][1]).digest())
+    for name in WEB_STAMPED:
+        if name not in files:
+            continue
+        mode, data = files[name]
+        def replace(match):
+            target = files.get("v3" + match.group(1).decode())
+            return match.group(0) if target is None else match.group(1) + b"?v=" + _stamp(target[1]).encode()
+        files[name] = (mode, _WEB_REFERENCE.sub(replace, data))
+    if WEB_VERSION_FILE in files:
+        mode, data = files[WEB_VERSION_FILE]
+        version = whole.hexdigest()[:12].encode()
+        files[WEB_VERSION_FILE] = (mode, _WEB_VERSION.sub(lambda m: m.group(1) + version + m.group(2), data, count=1))
+    return files
+
+
 def stage_assets(root, job_id, blob, validate):
-    """Freeze the tested source, including served UI and workspace templates."""
+    """Freeze the tested source, including served UI and workspace templates, with the
+    web/ cache stamps set from content hashes (stamp_web_assets)."""
     uuid.UUID(job_id)
-    files = entries(blob, validate)
+    files = stamp_web_assets(entries(blob, validate))
     if "v3/web/index.html" not in files:
         raise ValueError("UI release has no application entrypoint")
     if root.is_symlink():
