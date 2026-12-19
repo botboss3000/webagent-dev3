@@ -638,6 +638,23 @@ class Scheduler:
                         status.append({"scope":scope,"granted":held,
                             "blocked_by":[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"]}for b in blockers]})
                 r["requested_status"]=status
+        # The caller's own tasks name the server-issued session IDs of the same user's open tasks linked to them
+        # (a shared draft path, a blocker or a waiter), so the app can tell a coordination message by ID.
+        for r in result:
+            if not r["owned_by_caller"]:continue
+            mine=full[r["id"]];own={s for s in mine["scopes"]if s.startswith("path:")};linked=set()
+            with self.store.transaction()as db:
+                if mine["requested"]:linked|={b["task_id"]for b in self.store.blockers(mine,mine["requested"],db)}
+                for w in rows:
+                    if w["id"]==r["id"]or w["state"]in {"complete","abandoned"}:continue
+                    if own&{s for s in w["scopes"]if s.startswith("path:")}:linked.add(w["id"])
+                    elif w["requested"]and any(b["task_id"]==r["id"]for b in self.store.blockers(w,w["requested"],db)):linked.add(w["id"])
+            sessions=set()
+            for key in linked:
+                item=next((i for i in self.broker.work.values()if i.get("key")==key),None)
+                sid=((item or{}).get("provenance")or{}).get("session_id")
+                if item and sid and item.get("user_id")==trusted.get("user_id"):sessions.add(sid)
+            r["linked_sessions"]=sorted(sessions)
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:

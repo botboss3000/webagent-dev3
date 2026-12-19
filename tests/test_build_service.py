@@ -2561,6 +2561,29 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
         self.assertEqual([b["task"]for b in rows["owned-waiter"]["blocked_by"]],["owned-holder"])
         self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
+    def test_linked_sessions_name_only_the_callers_own_tasks_linked_by_a_shared_path_or_a_blocker(self):
+        # path: claims are advisory; only the exclusive module:workspace claim (root build files) queues a task.
+        holder=self.begin("sid-holder");self.write(holder,"README.md","holder\n");store=self.broker.scheduler.store
+        h=store.get(holder["key"])
+        self.assertTrue(store.acquire(holder["key"],h["owner"],h["revision"],h["epoch"],["module:workspace"],"sid-hold")["acquired"])
+        # Docs hold only the shared advisory docs claim, so the overlap uses a code path.
+        waiter=self.begin("sid-waiter");self.write(waiter,"tools/shared.txt","mine\n")
+        v=store.get(waiter["key"])
+        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["module:workspace"],"sid-wait")["acquired"])
+        overlap=self.begin("sid-overlap");self.write(overlap,"tools/shared.txt","theirs\n")
+        alone=self.begin("sid-alone");self.write(alone,"tools/alone.txt","alone\n")
+        works={}
+        for task,sid in ((holder,"holder-session"),(overlap,"overlap-session"),(alone,"alone-session")):
+            works[sid]=next(i for i in self.broker.work.values()if i.get("key")==task["key"])
+            works[sid]["provenance"]={"origin":"webagent","session_id":sid,"session_name":sid}
+        def linked():
+            rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
+            return rows["sid-waiter"]["linked_sessions"]
+        # A blocker and a task sharing a draft path are linked; an unrelated task is not.
+        self.assertEqual(linked(),["holder-session","overlap-session"])
+        # Another user's task is never named, whatever links it.
+        works["holder-session"]["user_id"]="another-user"
+        self.assertEqual(linked(),["overlap-session"])
     def test_requested_status_says_which_paths_are_granted_and_which_are_blocked(self):
         """A claim-wait notice can name a partial grant path by path instead of claiming the whole request."""
         holder=self.begin("status-holder");self.write(holder,"Dockerfile","holder\n")
