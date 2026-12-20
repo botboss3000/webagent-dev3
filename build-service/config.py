@@ -13,11 +13,11 @@ def memory_policy_digest(policy):
  return hashlib.sha256(json.dumps(memory_policy(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
 CPU_KEYS={"cpu_budget_millis","cpu_priority"}
 # Build tuning (see build-service/README.md "Tuning settings"); read when the broker starts.
-TUNING_KEYS={"cargo_build_jobs","test_threads","release_cpu_shares","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
+TUNING_KEYS={"cargo_build_jobs","test_threads","suite_side_threads","release_cpu_shares","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
 def validate_tuning(policy):
  """Bound build parallelism and CPU sharing; values outside these ranges are refused."""
  cores=os.cpu_count()or 1
- for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("release_cpu_shares",2,1024),("phase_pids_limit",256,16384)]:
+ for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("suite_side_threads",0,64),("release_cpu_shares",2,1024),("phase_pids_limit",256,16384)]:
   if type(policy.get(key))is not int or not low<=policy[key]<=high:raise ValueError("Invalid build tuning: "+key)
  floors=policy.get("cpu_floor_millis")
  if not isinstance(floors,dict)or "default"not in floors or any(not isinstance(k,str)or type(v)is not int or not 100<=v<=cores*1000 for k,v in floors.items()):raise ValueError("Invalid build tuning: cpu_floor_millis")

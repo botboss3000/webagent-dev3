@@ -3754,7 +3754,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 artifacts=image_reuse_module.packaging_artifacts(self,job,blob)
                 tests=self.executor.finished("Verified frozen compiler artifacts reused for packaging; compilation and tests were not repeated.\n")
             else:
-                # A replay of retained tests runs beside packaging; nothing is recorded until it passes.
+                # Retained tests replayed, or on a dev compile the test half still running, run beside
+                # packaging; nothing is recorded until they pass (the receipts below wait for tests.result()).
                 artifacts,tests=self.executor.engine(job,blob,lambda root,data:release.extract(root,data,context_digest),lambda data:context_digest(data)[0],defer_tests=True)
             self.resource_progress(job)
             failure=None
@@ -12410,12 +12411,7 @@ class Broker:
                 # API readiness depends on the loop heartbeat. Start both
                 # replacements before waiting for either, retaining a durable
                 # checkpoint and live lease check for every health phase.
-                for role, name in zip(("api", "loop"), TARGETS):
-                    self._phase(job, "checking_" + role)
-                    with host_phase(job,"checking_"+role):
-                        if not self.runner.healthy(name, job["images"][role]):
-                            raise RuntimeError("replacement V3 " + role + " not healthy; rollback material retained")
-                self._sync_browser(job)
+                self._check_health_and_browser(job)
                 self._sync_worker(job)
                 if self.runner.ui_hot_swappable():
                     self.runner.promote_live_ui(self._current_release_blob(), blob, job.get("changed_paths", ()), self._task_base(job))
@@ -12514,6 +12510,26 @@ class Broker:
                     self.active=next(iter(self.active_jobs),None)
                 if job["status"] not in ("uncertain", "interrupted"):
                     self._start_next()
+
+    def _check_health_and_browser(self, job):
+        """The API and loop health checks, with the browser moving to the new API image beside them (B5).
+
+        The browser follows the image the API container now runs and readiness does not read the browser,
+        so the two are independent. The browser sync never raises and is joined before a failed check goes
+        on, so an automatic restore never races it (the restore moves it back)."""
+        executor = getattr(self.runner, "executor", None)
+        browser = executor.background(lambda: self._sync_browser(job), "browser-sync") if executor is not None else None
+        try:
+            for role, name in zip(("api", "loop"), TARGETS):
+                self._phase(job, "checking_" + role)
+                with host_phase(job, "checking_" + role):
+                    if not self.runner.healthy(name, job["images"][role]):
+                        raise RuntimeError("replacement V3 " + role + " not healthy; rollback material retained")
+        finally:
+            if browser is not None:
+                browser.result()
+        if browser is None:
+            self._sync_browser(job)
 
     def _sync_worker(self, job):
         """Make the worker container follow the API (stream D4): on the API's image while the API runs

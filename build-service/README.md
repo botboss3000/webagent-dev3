@@ -307,6 +307,7 @@ compare stage times. The build-speed keys:
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
+| `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
@@ -1032,11 +1033,36 @@ path (identical registry paths keep its fingerprints); with one shared home the
 two took turns.
 
 When compiled artifacts are reused, the retained-test replay runs beside
-packaging instead of before it. The API build packages the loop image too: both
-image builds run at once on the one BuildKit daemon that owns the package cache,
-and `verified.json`, the compiler checkpoint and both image receipts are written
-only after the replay passes (a packaging failure after passing tests keeps the
-checkpoint for a resumed retry).
+packaging instead of before it. On a dev release that compiles, packaging also
+starts before the tests end: once the release compile and the linked proof are
+done, the live smoke, artifact collection, metadata and linker proof run on the
+compile's private source and Cargo copies (still mounted by no test container),
+and packaging starts while the test half runs on (`early_packaging` in the job:
+`beside_tests`, `after_tests` when the test half ended without the linked proof,
+or `failed`, reported after the tests in the usual order). After the tests the
+captured sources must still match their digest and the collected artifacts their
+hashes. Stable releases keep the old order. The API build packages the loop
+image too, one image after the other on the one BuildKit daemon that owns the
+package cache (built at the same time they lost their BuildKit session on the
+shared dependency read; see `_build_packaged`). In every case `verified.json`, the
+compiler cache entry, the compiler checkpoint and both image receipts are written
+only after the tests pass, so a test failure leaves images no release can deploy
+and a compile kept only without a test proof, as before (a packaging failure after
+passing tests keeps the checkpoint for a resumed retry).
+
+The suite itself runs in lanes (`suite_side_threads`, default 3; 0 runs one
+lane): the top-level package's test executable (about 145 s, most of the suite,
+and not CPU-bound) starts first with `test_threads` and its output in a file,
+while the doctests and every other executable run one after another beside it
+with `suite_side_threads`. Its step is the script's last: its output and pass
+marker print when it ends, a failing step stops the script and the lane with it,
+so the markers, the kept steps after a disconnect and the one re-run of failing
+tests (alone, at `test_threads`) work as before. Sidekick and server suites both
+use lanes; a re-run's remaining steps and replays of retained tests run in one lane.
+
+At deployment the browser container moves to the new API image beside the API
+and loop health checks (readiness does not read the browser); it is joined before
+a failed check goes on, and an automatic restore moves it back as before.
 
 A `build_deploy` also starts two pieces of work the build does not feed: saving
 the live images for rollback and running the candidate's selected UI fixtures.

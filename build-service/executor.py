@@ -81,6 +81,13 @@ TEST_THREADS=8
 CARGO_BUILD_JOBS="10"
 SIDEKICK_PROTOCOL=4  # sidekick.py VERSION this broker requires
 SUITE_MARK="@@sidekick-step-passed "
+# Suite lanes (B2): the top-level package's test executable alone takes about 145 s of a 222 s suite and is not
+# CPU-bound (147 s on the server beside a full release compile). It runs in its own lane from the start with the
+# usual test_threads, while the doctests and every other executable (about 31 s of tests plus 46 s of doctest
+# passes) run one after another beside it with suite_side_threads (0 runs the suite in one lane, as before).
+# Its step is the script's last, so the pass markers and the one-rerun rule keep naming the right executable.
+SUITE_LANE_STEMS=("webagent_v3",)
+SUITE_SIDE_THREADS=3
 # The Core tier (desktop and phone installers, crates/app-shell/package.py) builds the root without the
 # Administrator pack or the local worker. Checking it in every Rust release keeps those feature gates from
 # breaking unseen; the log line gives its cost.
@@ -756,14 +763,42 @@ class Executor:
         found=re.match(r"cd \S+ && /output/artifacts/(tests/[a-z0-9_]+-[a-f0-9]{16}) ",line)
         return found[1]if found else None
     @staticmethod
-    def sidekick_suite_argv(selection):
+    def lane_step(step):
+        """Whether a suite step is one that runs in its own lane (SUITE_LANE_STEMS)."""
+        return bool(step)and step.startswith("tests/")and step.removeprefix("tests/").rsplit("-",1)[0]in SUITE_LANE_STEMS
+    @staticmethod
+    def sidekick_suite_argv(selection,side_threads=0):
         """The selection's script with a marker after each step, so steps that passed survive a disconnect.
-        A whole-workspace fallback selection (no script) has no steps."""
+        A whole-workspace fallback selection (no script) has no steps.
+
+        With side_threads, each lane step (SUITE_LANE_STEMS, last in the script) starts first in the
+        background with its own thread count and output file; the other steps run one after another beside
+        it with side_threads; at the end its output is printed whole, then its marker. A failing step stops
+        the script (set -e) and the lane with it, so markers still name exactly the steps that passed, in
+        script order."""
         if selection["argv"][:2]!=["sh","-c"]:return selection["argv"],[]
-        lines=[];steps=[]
-        for line in selection["argv"][2].split("\n"):
-            lines.append(line);step=Executor.suite_step(line)
+        script=selection["argv"][2].split("\n")
+        export=next((line for line in script if line.startswith("export LD_LIBRARY_PATH=")),None)
+        lanes=[line for line in script if Executor.lane_step(Executor.suite_step(line))]if side_threads and export else[]
+        order=[Executor.lane_step(step)for step in map(Executor.suite_step,script)if step]
+        if order!=sorted(order):lanes=[]  # a lane step before another step: its marker would print out of order
+        lines=[];steps=[];starts=[];joins=[]
+        for line in script:
+            step=Executor.suite_step(line)
+            if line in lanes:
+                n=len(joins);log="/tmp/suite-lane-%d.log"%n
+                cd,command=line.split(" && ",1)
+                starts+=["("+export+"; "+cd+" && exec "+command+") >"+log+" 2>&1 &","lane_%d=$!"%n]
+                joins.append(("if wait $lane_%d; then cat %s; else lane_status=$?; cat %s; exit $lane_status; fi"%(n,log,log),step))
+                continue
+            if lanes and step:line=re.sub(r"--test-threads=\d+$","--test-threads=%d"%side_threads,line)
+            lines.append(line)
             if step:lines.append("echo "+shlex.quote(SUITE_MARK+step));steps.append(step)
+        if starts:
+            # The lanes start first (after set -e) and stop with the script, whatever ends it.
+            at=1 if lines[:1]==["set -e"]else 0
+            lines[at:at]=starts+["trap 'kill "+" ".join("$lane_%d"%i for i in range(len(joins)))+" 2>/dev/null || :' EXIT"]
+        for join,step in joins:lines+=[join,"echo "+shlex.quote(SUITE_MARK+step)];steps.append(step)
         return ["sh","-c","\n".join(lines)],steps
     @staticmethod
     def sidekick_partial(text,steps):
@@ -868,7 +903,9 @@ class Executor:
         # if the staged hashes equal the manifest built here and its script equals the one that manifest gives.
         staged=self.sidekick_json(settings,"stage",jid,stdin=json.dumps([[row["source"],row["file"]]for row in rows]).encode(),timeout=300)
         early={"argv":self.early_suite_argv(output,rows)}
-        argv,steps=self.sidekick_suite_argv(early);state["script"]=argv[2].split("\n")if argv[:2]==["sh","-c"]else[]
+        argv,steps=self.sidekick_suite_argv(early,self.tuning("suite_side_threads",SUITE_SIDE_THREADS))
+        # Step order for a re-run (failed_step_command) is the script's own, which the markers follow.
+        state["script"]=early["argv"][2].split("\n")if early["argv"][:2]==["sh","-c"]else[]
         def suite_run():
             try:return self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",sidekick=remote)
             except PermissionError:raise
@@ -1477,8 +1514,8 @@ class Executor:
         return {"policy":"exact-source-tests-v1","source_sha256":self.verification_source(blob),"toolchain":RUST,
             "compiler_recipe":self.compiler_recipe(),"architecture":platform.machine(),"kernel":platform.release(),"executor_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "identities":{k:self.config.get(k)for k in ("service_uid","service_gid","app_uid","app_gid","worker_uid","worker_gid")},
-            # The configured thread count is part of how the suite ran.
-            "test_threads":self.tuning("test_threads",TEST_THREADS)}
+            # The configured thread counts are part of how the suite ran.
+            "test_threads":self.tuning("test_threads",TEST_THREADS),"suite_side_threads":self.tuning("suite_side_threads",SUITE_SIDE_THREADS)}
 
     def verification_binding(self,job,blob,task,profile):
         return {**self.test_proof(blob),"task":task,"feature_profile":profile,"test_filter":job.get("test_filter"),"lint_paths":job.get("lint_paths"),
@@ -2309,7 +2346,8 @@ class Executor:
     def suite_script(run,skipped,threads):
         script=["set -e","cargo test --workspace --locked --offline --doc -- "+threads,
                 'export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"']
-        for entry in run:
+        # Lane steps last: in lanes their markers print last (sidekick_suite_argv).
+        for entry in sorted(run,key=lambda entry:Executor.lane_step(entry["file"])):
             script.append("cd "+shlex.quote(entry["directory"])+" && /output/artifacts/"+entry["file"]+" "+threads)
         for entry in skipped:
             script.append("echo "+shlex.quote("skipped "+entry["file"].removeprefix("tests/")+": identical executable and inputs already passed"))
@@ -2596,7 +2634,8 @@ exit 0
         """Compile/test once, retain input attestations and produce the complete existing image artifact set.
 
         With defer_tests the second value is a handle whose result() returns the log: a replay of
-        retained tests then runs beside packaging, and verified.json exists only after result()."""
+        retained tests, or on a dev compile the test half still running, then runs beside packaging, and
+        verified.json and the compiler cache entry exist only after result() passed."""
         job["artifact_component"]="engine"
         context_blob=blob;self.attest_release_base(job,context_blob)
         blob=self.runner.execution_application_blob(blob);legacy_automation=self.validate_compiler_recipe(blob)
@@ -2693,15 +2732,27 @@ exit 0
             # the same /output/cargo path, keeping registry source paths (and fingerprints) unchanged.
             release_cargo=output/"cargo-release";shutil.rmtree(release_cargo,ignore_errors=True);shutil.copytree(cargo,release_cargo,symlinks=True)
             return release_cargo
+        # B4: a dev release with deferred tests finishes the compile (live smoke, artifacts, metadata, linker
+        # proof) as soon as the compile and the linked proof are done, on the compile's own private source and
+        # Cargo copies (no test container mounts them), so packaging starts beside the tests still running.
+        # Nothing is recorded before the tests pass: the compiler cache entry and verified.json wait in the
+        # deferred result, and host.build writes the checkpoint and image receipts only after it.
+        early_wanted=defer_tests and not stable_release
         def release(release_cargo):
             # live_recipe() stays byte-identical (snapshot keys bind it); --timings is added only to the run here.
             argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"]),"compile_release")
-            try:return self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
+            compiled=False
+            try:
+                result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
+                compiled=True;return result
             finally:
                 self.record_timings(job,output,"compile_release")
-                shutil.rmtree(linked_source,ignore_errors=True)
-                shutil.rmtree(release_cargo,ignore_errors=True)
-        state={};test_failure=None;core_log,core_error="",None
+                # A finished compile keeps both copies for the early finish, which removes them.
+                if not(compiled and early_wanted):
+                    shutil.rmtree(linked_source,ignore_errors=True)
+                    shutil.rmtree(release_cargo,ignore_errors=True)
+        state={};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
+        side_threads=self.tuning("suite_side_threads",SUITE_SIDE_THREADS)
         def note_fallback(error):
             step="claim"if not state.get("held")else"suite"if state.get("selection")else"compile"
             return self.sidekick_note(job,sidekick,error,state,step,failed_step=step)
@@ -2739,27 +2790,38 @@ exit 0
                     return state.get("partial","")+self.phase(job,"test","test",application,output,self.suite_remainder(selection,done)if done else selection["argv"],"engine:rust1.90:test")
                 self.sidekick_outcome(sidekick);self.sidekick_release(sidekick,job,"passed")
                 return result
+            half_done=threading.Event()
+            def half_run():
+                try:return half_work()
+                finally:half_done.set()
             # The whole test half runs on the sidekick while the release compiles here at once.
-            half=self.background(half_work,"sidekick-tests")
-            try:live_log=release(release_inputs())
-            except BaseException:
+            half=self.background(half_run,"sidekick-tests")
+            def stop_tests():
                 # Stop the sidekick's work, then let its thread finish before this job's folders are reused.
                 self.sidekick_release(sidekick,job,"cancelled")
                 try:half.result()
                 except BaseException:pass
-                raise
-            try:suite_output=half.result()
-            except PermissionError:
-                self.sidekick_release(sidekick,job,"cancelled");raise
-            except Exception as error:
-                if not Executor.suite_test_failure(error):raise
-                test_failure=error;suite_output=""
-            logs+=state.pop("logs","")
-            selection=state.get("selection")
-            core_log,core_error=state.get("core")or("",ValueError("Core features check did not finish on the sidekick"))
-            if core_error is not None and test_failure is None:
-                # It failed or never finished there (a fallback): the check here decides.
-                core_log,core_error=self.core_check(job,application,output)
+            try:release_cargo=release_inputs();live_log=release(release_cargo)
+            except BaseException:
+                stop_tests();raise
+            def linked_ready():
+                # The linked proof comes from the test half: wait for it, or for the half to end without one.
+                while state.get("proof")is None and not half_done.wait(1):pass
+                return state.get("proof")is not None
+            def join_tests():
+                nonlocal suite_output,test_failure,logs,selection,core_log,core_error
+                try:suite_output=half.result()
+                except PermissionError:
+                    self.sidekick_release(sidekick,job,"cancelled");raise
+                except Exception as error:
+                    if not Executor.suite_test_failure(error):raise
+                    test_failure=error;suite_output=""
+                logs+=state.pop("logs","")
+                selection=state.get("selection")
+                core_log,core_error=state.get("core")or("",ValueError("Core features check did not finish on the sidekick"))
+                if core_error is not None and test_failure is None:
+                    # It failed or never finished there (a fallback): the check here decides.
+                    core_log,core_error=self.core_check(job,application,output)
         else:
             local_test_half();logs+=state.pop("logs","")
             logs+=self.linked_reference(job,application,output,state)
@@ -2767,12 +2829,12 @@ exit 0
             release_cargo=release_inputs()
             selection=self.test_selection(job,blob,application,output,state["manifest"])
             # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
-            argv,steps=self.sidekick_suite_argv(selection)
+            argv,steps=self.sidekick_suite_argv(selection,side_threads)
             suite=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
             # A stable release ran the core-features check inside its test compile; a dev one runs it beside the suite.
             core=None if stable_release else self.background(lambda:self.core_check(job,application,output),"core-check")
-            try:live_log=release(release_cargo)
-            finally:
+            def join_suite():
+                nonlocal suite_output,test_failure,core_log,core_error
                 try:
                     try:suite_output=suite.result()
                     except Exception as error:
@@ -2780,43 +2842,39 @@ exit 0
                         test_failure=error;suite_output=""
                 finally:
                     if core is not None:core_log,core_error=core.result()
-            if test_failure is not None and steps:
-                try:suite_output,test_failure=self.local_recheck(job,application,output,selection,steps,test_failure),None
-                except PermissionError:raise
-                except Exception as again:
-                    if not Executor.suite_test_failure(again):raise
-                    test_failure=again
-        logs+=core_log
-        # A suite failure is reported first; otherwise a failed core-features check fails the release here.
-        if core_error is not None and test_failure is None:raise core_error
-        if test_failure is not None and any(state.get(key)is None for key in ("manifest","linked","proof")):raise test_failure
-        manifest,linked,proof=state["manifest"],state["linked"],state["proof"]
+            stop_tests=join_suite
+            try:live_log=release(release_cargo)
+            except BaseException:
+                join_suite();raise
+            def linked_ready():return True
+            def join_tests():
+                nonlocal suite_output,test_failure
+                join_suite()
+                if test_failure is not None and steps:
+                    try:suite_output,test_failure=self.local_recheck(job,application,output,selection,steps,test_failure),None
+                    except PermissionError:raise
+                    except Exception as again:
+                        if not Executor.suite_test_failure(again):raise
+                        test_failure=again
         stable=output/"stable"
-        logs+=suite_output
-        if test_failure is None:
-            counts=Executor.suite_totals(suite_output)
-            if not any(counts)and not selection["skipped"]:raise ValueError("Suite executed no tests")
-            job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
-            self.record_test_passes(job,selection)
-        def finish_compile():
-            """The steps after the suite that complete and attest the compiled artifacts; returns (artifacts, dependencies)."""
-            nonlocal logs
-            if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests left changed application inputs")
-            logs+=live_log
-            logs+=self.phase(job,"live_smoke","test",application,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
+        def finish_compile(base,cargo_home,registry):
+            """The steps after the compile that complete and attest its artifacts, reading the source tree at base
+            (the captured source, or the compile's private copy); returns (artifacts, dependencies, log)."""
+            app=base/"v3";text=live_log;linked,proof=state["linked"],state["proof"]
+            text+=self.phase(job,"live_smoke","test",app,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
             live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
             job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
             (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
             getattr(self.runner,"resource_progress",lambda _:None)(job)
-            if self.runner.execution_source_digest(source)!=before:raise ValueError("Compilation changed application inputs")
+            if self.runner.execution_source_digest(base)!=before:raise ValueError("Compilation changed application inputs")
             artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
-            self.collect_runtime_artifacts(application,output,artifacts,legacy_automation,self.context_component_recipe(blob),live_profile(stable_release))
+            self.collect_runtime_artifacts(app,output,artifacts,legacy_automation,self.context_component_recipe(blob),live_profile(stable_release))
             shutil.copytree(stable,artifacts/"stable")
             # Preserve the offline optimization registry independently of optional abilities.
-            registry=artifacts/"optimization-cargo/registry";registry.parent.mkdir()
-            shutil.copytree(cargo/"registry",registry)
+            target=artifacts/"optimization-cargo/registry";target.parent.mkdir()
+            shutil.copytree(registry,target)
             dependencies=self.compiler_dependencies(output/"target")
-            self.phase(job,"engine_metadata","dependency",application,output,["sh","-c","cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"],"engine:rust1.90:metadata")
+            self.phase(job,"engine_metadata","dependency",app,output,["sh","-c","cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"],"engine:rust1.90:metadata",cargo_home=cargo_home)
             metadata=self.metadata_receipt(output/"core-metadata.json")
             core=self.core_dependencies(metadata,output/"target",live_profile(stable_release))
             (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
@@ -2831,8 +2889,8 @@ exit 0
             job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":proof,"deployed":False}
             (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
             if "v3/src/main.rs"not in {self.local_dependency(name)for name in dependencies}:raise ValueError("Compiler dependency attestation missing")
-            logs+=self.phase(job,"engine_metadata","dependency",application,output,
-                ["sh","-c","set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+live_profile(stable_release)+"/webagent-v3 > /output/live-comment.txt\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/"],"engine:rust1.90:mold-proof",60)
+            text+=self.phase(job,"engine_metadata","dependency",app,output,
+                ["sh","-c","set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+live_profile(stable_release)+"/webagent-v3 > /output/live-comment.txt\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/"],"engine:rust1.90:mold-proof",60,cargo_home=cargo_home)
             comments={}
             for mode in ("linked","live"):
                 body=(output/(mode+"-comment.txt")).read_bytes()
@@ -2844,36 +2902,81 @@ exit 0
                 "linked_sha256":hashlib.sha256((output/linked.removeprefix("/output/")).read_bytes()).hexdigest(),"linked_profile":"debug","linked_binary":linked,
                 "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
             (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
-            return artifacts,dependencies
-        if test_failure is not None:
-            # Tests ran and failed: keep the compile for reuse, with no test proof, so a retry or the next
-            # job with the same inputs skips compiling but still runs every test (cached_engine replays them).
-            # Anything going wrong here still reports the test failure itself.
+            return artifacts,dependencies,text
+        early=None;early_error=None
+        if early_wanted:
             try:
-                # A compile whose core-features check did not pass is never kept: a reuse would skip that check.
-                if core_error is not None:raise ValueError("Core features check did not pass")
-                artifacts,dependencies=finish_compile()
-                self.retain_engine(job,blob,dependencies,self.artifact_hashes(artifacts),None)
-                job["compile_kept"]={"decision":"kept_without_test_proof"}
+                if linked_ready():
+                    started=time.time()
+                    artifacts,dependencies,text=finish_compile(linked_source,release_cargo,release_cargo/"registry")
+                    early=(artifacts,dependencies,text,self.artifact_hashes(artifacts))
+                    job["early_packaging"]={"decision":"beside_tests","finished_at":round(time.time(),3),"seconds":round(time.time()-started,3)}
+                else:job["early_packaging"]={"decision":"after_tests","reason":"the test half ended without the linked proof"}
+            except PermissionError:
+                stop_tests();raise
             except Exception as error:
-                job["compile_kept"]={"decision":"not_kept","reason":str(error)[:200]}
-            try:
-                report=test_failure_report(getattr(test_failure,"log",None)or str(test_failure))
-                names=list(dict.fromkeys(getattr(test_failure,"failed_tests",None)or report.get("failed_tests")or[]))
-                if job.get("compile_kept",{}).get("decision")=="kept_without_test_proof":
-                    job["rust_test_rerun"]=self.rerun_failed_tests_alone(job,names,application,output,artifacts)
-                job["rust_test_base"]=self.compare_failed_tests_to_base(job,names,root,extract)
-            except Exception as error:
-                job["rust_test_base"]={"status":"unavailable","tests":{},
-                    "reason":("base comparison error: "+str(error))[:300]}
-            raise test_failure
-        artifacts,dependencies=finish_compile()
-        hashes=self.artifact_hashes(artifacts);self.retain_engine(job,blob,dependencies,hashes,logs)
-        # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
-        self.prune_execution_targets(job)
-        receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob)}
-        temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
-        return artifacts,(Executor.finished(logs)if defer_tests else logs)
+                # Reported after the tests, in the usual order (a suite failure first).
+                early_error=error;job["early_packaging"]={"decision":"failed","reason":str(error)[:200]}
+            finally:
+                shutil.rmtree(linked_source,ignore_errors=True);shutil.rmtree(release_cargo,ignore_errors=True)
+        def finish():
+            """(artifacts, dependencies, hashes) once the suite ended: the early finish checked again, or the usual order."""
+            nonlocal logs
+            if early_error is not None:raise early_error
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests left changed application inputs")
+            if early is None:
+                artifacts,dependencies,text=finish_compile(root/"source",None,cargo/"registry");hashes=self.artifact_hashes(artifacts)
+            else:
+                artifacts,dependencies,text,hashes=early
+                if self.artifact_hashes(artifacts)!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
+            logs+=text
+            return artifacts,dependencies,hashes
+        def settle():
+            """Join the tests, then attest, retain and record; nothing is kept with a test proof before they pass."""
+            nonlocal logs
+            join_tests()
+            logs+=core_log
+            # A suite failure is reported first; otherwise a failed core-features check fails the release here.
+            if core_error is not None and test_failure is None:raise core_error
+            if test_failure is not None and any(state.get(key)is None for key in ("manifest","linked","proof")):raise test_failure
+            logs+=suite_output
+            if test_failure is None:
+                counts=Executor.suite_totals(suite_output)
+                if not any(counts)and not selection["skipped"]:raise ValueError("Suite executed no tests")
+                job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
+                self.record_test_passes(job,selection)
+            if test_failure is not None:
+                # Tests ran and failed: keep the compile for reuse, with no test proof, so a retry or the next
+                # job with the same inputs skips compiling but still runs every test (cached_engine replays them).
+                # Anything going wrong here still reports the test failure itself.
+                try:
+                    # A compile whose core-features check did not pass is never kept: a reuse would skip that check.
+                    if core_error is not None:raise ValueError("Core features check did not pass")
+                    artifacts,dependencies,hashes=finish()
+                    self.retain_engine(job,blob,dependencies,hashes,None)
+                    job["compile_kept"]={"decision":"kept_without_test_proof"}
+                except Exception as error:
+                    job["compile_kept"]={"decision":"not_kept","reason":str(error)[:200]}
+                try:
+                    report=test_failure_report(getattr(test_failure,"log",None)or str(test_failure))
+                    names=list(dict.fromkeys(getattr(test_failure,"failed_tests",None)or report.get("failed_tests")or[]))
+                    if job.get("compile_kept",{}).get("decision")=="kept_without_test_proof":
+                        job["rust_test_rerun"]=self.rerun_failed_tests_alone(job,names,application,output,artifacts)
+                    job["rust_test_base"]=self.compare_failed_tests_to_base(job,names,root,extract)
+                except Exception as error:
+                    job["rust_test_base"]={"status":"unavailable","tests":{},
+                        "reason":("base comparison error: "+str(error))[:300]}
+                raise test_failure
+            artifacts,dependencies,hashes=finish()
+            self.retain_engine(job,blob,dependencies,hashes,logs)
+            # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
+            self.prune_execution_targets(job)
+            receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob)}
+            temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
+            return logs
+        if early is not None:return early[0],self.background(settle,"engine-tests")
+        logs=settle()
+        return output/"artifacts",(Executor.finished(logs)if defer_tests else logs)
     @staticmethod
     def finished(value):
         """A result() handle for work that already completed."""
