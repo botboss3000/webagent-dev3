@@ -2145,6 +2145,26 @@ for index, name in enumerate(request["files"]):
 json.dump(found, sys.stdout)
 """
 
+SOURCE_OUTLINE_RE = re.compile(r"^(\s*)(?:(?:pub(?:\([^)]*\))?|export|default|async|unsafe|const|static|abstract)\s+)*"
+                               r"(?:fn|struct|enum|trait|impl|mod|type|def|class|function|interface)\b")
+
+# The named blocks of a draft file (definitions, or Markdown headings) as 1-based {start, end, name} line ranges.
+def source_outline(path, lines):
+    starts = []
+    markdown = path.endswith(".md")
+    for number, line in enumerate(lines, 1):
+        heading = re.match(r"(#{1,6}) ", line) if markdown else None
+        found = None if markdown else SOURCE_OUTLINE_RE.match(line)
+        if heading:
+            starts.append((number, len(heading.group(1)), line.strip()[:120]))
+        elif found:
+            starts.append((number, len(found.group(1)), line.strip().rstrip("{:").strip()[:120]))
+    blocks = []
+    for index, (start, depth, name) in enumerate(starts):
+        end = next((later - 1 for later, deeper, _ in starts[index + 1:] if deeper <= depth), len(lines))
+        blocks.append({"start": start, "end": end, "name": name})
+    return blocks[:2000]
+
 def regex_search(pattern, files, limit, timeout=10):
     """Lines of files matching pattern, as (file index, line number, text) rows, and whether the limit cut them."""
     try:
@@ -8061,15 +8081,14 @@ class Broker:
         if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
             raise ValueError("task_id must be 8-80 letters, digits, underscores or hyphens")
         allowed = {
-            "file_list": {"task_id", "path", "offset", "limit"},
-            "file_read": {"task_id", "path", "offset", "limit"},
+            "file_list": {"task_id", "path", "offset", "limit", "pattern"},
+            "file_read": {"task_id", "path", "offset", "limit", "outline", "focus"},
             "file_search": {"task_id", "path", "query", "regex", "file_glob", "comments_only", "limit"},
             "file_edit": {"task_id", "path", "old_text", "new_text", "start_line", "end_line", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
             "file_write": {"task_id", "path", "content", "delete", "mode", "expected_inputs_sha256", "request_id"},
         }
         # What only the published-source readers can do; a private draft refuses it when asked for.
-        published = {"file_list": {"pattern"}, "file_read": {"outline"},
-            "file_search": {"find", "file_glob", "comments_only"}}.get(name, set())
+        published = {"file_search": {"find", "file_glob", "comments_only"}}.get(name, set())
         rejected = (set(args) - allowed[name]) | {key for key in published if args.get(key)}
         if rejected:
             elsewhere = ", ".join(sorted(rejected & published))
@@ -8115,7 +8134,7 @@ class Broker:
             raise ValueError("task is no longer open; use a new Broker ID")
         forwarded = {"task_id": task_id, "path": path}
         if name in ("file_list", "file_read"):
-            forwarded.update({k: args[k] for k in ("offset", "limit") if k in args})
+            forwarded.update({k: args[k] for k in ("offset", "limit", "pattern", "outline", "focus") if k in args})
             result = call("v3_source_list" if name == "file_list" else "v3_source_read", forwarded)
             if name == "file_read":
                 source = self.work_dir / "trees" / key / "v3" / path
@@ -10568,8 +10587,8 @@ class Broker:
                     return {"task_id": task_id, "matches": matches, "truncated": truncated}
                 return {"task_id": task_id, "matches": matches, "truncated": False}
             if name == "v3_source_list":
-                if set(args) - {"task_id", "path", "offset", "limit"} or "task_id" not in args:
-                    raise ValueError("source list requires task_id and optional directory path")
+                if set(args) - {"task_id", "path", "offset", "limit", "pattern"} or "task_id" not in args:
+                    raise ValueError("source list requires task_id and optional directory path and pattern")
                 task_id, name_path = args["task_id"], args.get("path", "")
                 offset, limit = args.get("offset", 0), args.get("limit", 100)
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
@@ -10600,6 +10619,34 @@ class Broker:
                     raise ValueError("source directory does not exist")
                 if not source.is_dir() or not source.resolve().is_relative_to(source_root.resolve()):
                     raise ValueError("source path is not a directory")
+                pattern = args.get("pattern")
+                if pattern is not None:
+                    # A pattern lists matching files at any depth below path, by whole file name.
+                    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200:
+                        raise ValueError("source list pattern must be a 1-200 character glob")
+                    import fnmatch
+                    entries, scanned = [], 0
+                    for child in source.rglob("*"):
+                        scanned += 1
+                        if scanned > 200000:
+                            raise ValueError("source list pattern scan exceeds the 200000-entry bound; narrow path")
+                        relative = child.relative_to(source_root).as_posix()
+                        segments = relative.split("/")
+                        if (child.is_symlink() or not child.is_file() or not fnmatch.fnmatchcase(child.name, pattern)
+                                or (not parts and segments[0] not in SOURCE_LIST_DIRS | SOURCE_LIST_FILES)
+                                or any(s in (".git", "target", "node_modules", "__pycache__") for s in segments)
+                                or not re.fullmatch(r"[A-Za-z0-9_./-]{1,240}", relative)):
+                            continue
+                        entries.append({"name": child.name, "path": relative, "kind": "file"})
+                        if len(entries) > 3000:
+                            raise ValueError("source list pattern matches exceed the 3000-entry bound; narrow path or pattern")
+                    entries.sort(key=lambda entry: entry["path"])
+                    page = entries[offset:offset + limit]
+                    return {"task_id": task_id, "path": name_path, "pattern": pattern, "entries": page,
+                            "offset": offset, "next_offset": offset + len(page),
+                            "has_more": offset + len(page) < len(entries),
+                            "workspace_inputs_sha256": context_digest(
+                                release.snapshot(root, TASK_CONTEXT, context_digest))[0]}
                 # The broker task owns these files; session workspace seeding is unrelated.
                 entries = []
                 for child in source.iterdir():
@@ -10627,8 +10674,13 @@ class Broker:
                         "workspace_inputs_sha256": context_digest(
                             release.snapshot(root, TASK_CONTEXT, context_digest))[0]}
             if name == "v3_source_read":
-                if set(args) - {"task_id", "path", "offset", "limit"} or not {"task_id", "path"} <= set(args):
+                if set(args) - {"task_id", "path", "offset", "limit", "outline", "focus"} or not {"task_id", "path"} <= set(args):
                     raise ValueError("source read requires task_id and path")
+                if args.get("outline") not in (None, True, False) or args.get("focus") is not None and not (
+                        isinstance(args["focus"], str) and 3 <= len(args["focus"]) <= 300):
+                    raise ValueError("source read outline must be true or false and focus a 3-300 character sentence")
+                if args.get("outline") is True and args.get("focus") is not None:
+                    raise ValueError("source read takes outline or focus, not both")
                 task_id, name_path = args["task_id"], args["path"]
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                     raise ValueError("bounded task ID required")
@@ -10666,17 +10718,34 @@ class Broker:
                             **result, "workspace_inputs_sha256": context_digest(
                                 release.snapshot(root, TASK_CONTEXT, context_digest))[0]}
                 data = source.read_bytes()
-                if len(data) > 1024 * 1024 or b"\0" in data:
-                    raise ValueError("source read exceeds text bound")
-                lines = data.decode("utf-8").splitlines()
+                if b"\0" in data:
+                    raise ValueError("source read refused: %s is binary (contains NUL bytes); only text files are read" % name_path)
+                if len(data) > 1024 * 1024:
+                    raise ValueError("source read exceeds the 1 MiB (1048576-byte) text bound: %s is %d bytes; use file_search "
+                                     "on this path, then read the matching lines" % (name_path, len(data)))
+                text = data.decode("utf-8")
+                lines = text.splitlines()
+                digest = context_digest(release.snapshot(root, TASK_CONTEXT, context_digest))[0]
+                if args.get("outline") is True:
+                    return {"task_id": task_id, "path": name_path, "outline": source_outline(name_path, lines),
+                            "total_lines": len(lines), "workspace_inputs_sha256": digest}
                 selected = lines[offset - 1:offset - 1 + limit]
-                if len(canonical(selected)) > 16000:
-                    raise ValueError("source read result exceeds bound; request fewer lines")
-                return {"task_id": task_id, "path": name_path, "offset": offset,
-                        "lines": selected,
-                        "total_lines": len(lines),
-                        "workspace_inputs_sha256": context_digest(
-                            release.snapshot(root, TASK_CONTEXT, context_digest))[0]}
+                focus = args.get("focus")
+                # A focus read trims its plain page to the bound: Scout narrows the whole text instead.
+                while focus is not None and selected and len(canonical(selected)) > 16000:
+                    selected.pop()
+                size = len(canonical(selected))
+                if size > 16000:
+                    raise ValueError("source read result exceeds the 16000-byte page bound (%d bytes for %d lines): "
+                                     "request fewer lines with limit, or pass focus" % (size, len(selected)))
+                result = {"task_id": task_id, "path": name_path, "offset": offset,
+                          "lines": selected,
+                          "total_lines": len(lines),
+                          "workspace_inputs_sha256": digest}
+                if focus is not None:
+                    # The worker read's shape: the engine's Scout step keeps only the part matching the focus.
+                    result["scout_source"] = {"text": text, "blocks": source_outline(name_path, lines)}
+                return result
             if name == "v3_source_receipt":
                 if set(args) != {"task_id", "request_id"}:
                     raise ValueError("bridge source receipt request denied")

@@ -13,15 +13,15 @@
 
 file_list pages use offset from 0 and limit a whole number at most 100.
 
-`pattern` works on published source only: it is refused with `"root": "sandbox"` and with
-`broker_id` (list those folders by `path` and page them). It is a glob matched against the
+`pattern` works on published source and on a broker draft (`broker_id`); it is refused with
+`"root": "sandbox"` (list that folder by `path` and page it). It is a glob matched against the
 whole file name, so tool definitions are found with `*.tool.json`, not `tool.json`; `{a,b}`
 braces are refused, so call once per pattern.
 
 With `pattern` (for example `*composer*` or `*.test.mjs`), file_list returns the file
 paths under `path` that match, recursively, without reading them: use it to find
 files by name. Without `pattern` it pages one directory. Search file contents with
-file_search. A pattern applies to live-checkout and container paths, not to a
+file_search. A pattern applies to live-checkout and container paths and to a
 broker draft (`broker_id`).
 
 Paths are source-relative (src/example.rs). Writes without task_id create or reuse an isolated task and return its ID; reuse it. Writes need a stable request_id and the latest expected_inputs_sha256; reread after a stale-input error. No task write may modify data/. Pass the task ID to read or search the private draft; reads without it see published source.

@@ -179,21 +179,13 @@ class TaskFileTests(unittest.TestCase):
 
     def test_unsupported_argument_refusal_names_it_and_the_alternative(self):
         for name, extra, expected in (
-                ("file_list", {"pattern": "*sample*"},
-                 "unsupported task file argument for file_list: pattern. A private-draft file_list accepts "
-                 "limit, offset, path, plus broker_id. Only published source takes pattern: "
-                 "omit broker_id to list published source instead."),
-                ("file_read", {"path": "docs/example.md", "outline": True},
-                 "unsupported task file argument for file_read: outline. A private-draft file_read accepts "
-                 "limit, offset, path, plus broker_id. Only published source takes outline: "
-                 "omit broker_id to read published source instead."),
                 ("file_search", {"query": "fn", "regex": True, "file_glob": "*.rs", "comments_only": False},
                  "unsupported task file argument for file_search: file_glob. A private-draft file_search "
                  "accepts limit, path, query, regex, plus broker_id. Only published source takes file_glob: "
                  "omit broker_id to search published source instead."),
                 ("file_read", {"path": "docs/example.md", "bogus": 1},
                  "unsupported task file argument for file_read: bogus. A private-draft file_read accepts "
-                 "limit, offset, path, plus broker_id.")):
+                 "focus, limit, offset, outline, path, plus broker_id.")):
             with self.assertRaises(ValueError) as refused:
                 self.call(name, {"task_id": "refusal-task-01", **extra})
             self.assertEqual(str(refused.exception), expected)
@@ -203,6 +195,40 @@ class TaskFileTests(unittest.TestCase):
         result = self.call("file_search", {"task_id": "refusal-task-01", "query": "fn main",
                                            "regex": False, "comments_only": False})
         self.assertEqual(result["matches"][0]["path"], "src/sample.rs")
+
+    def test_draft_reads_take_outline_focus_and_pattern(self):
+        task = "draft-args-01"
+        outline = self.call("file_read", {"task_id": task, "path": "src/sample.rs", "outline": True})
+        self.assertEqual(outline["outline"], [{"start": 1, "end": 1, "name": "fn main() {}"}])
+        self.call("file_write", {"task_id": task, "path": "docs/head.md", "content": "# A\ntext\n## B\nx\n# C\n",
+                                 "request_id": "draft-args-write-01"})
+        outline = self.call("file_read", {"task_id": task, "path": "docs/head.md", "outline": True})
+        self.assertEqual([(b["start"], b["end"], b["name"]) for b in outline["outline"]],
+                         [(1, 4, "# A"), (3, 4, "## B"), (5, 5, "# C")])
+        focused = self.call("file_read", {"task_id": task, "path": "docs/head.md", "focus": "the B section"})
+        self.assertEqual(focused["scout_source"]["text"], "# A\ntext\n## B\nx\n# C\n")
+        self.assertEqual(focused["scout_source"]["blocks"][1], {"start": 3, "end": 4, "name": "## B"})
+        self.assertNotIn("scout_source", self.call("file_read", {"task_id": task, "path": "docs/head.md"}))
+        with self.assertRaisesRegex(ValueError, "outline or focus, not both"):
+            self.call("file_read", {"task_id": task, "path": "docs/head.md", "outline": True, "focus": "the B section"})
+        listed = self.call("file_list", {"task_id": task, "pattern": "*.md"})
+        paths = [entry["path"] for entry in listed["entries"]]
+        self.assertIn("docs/head.md", paths)
+        self.assertIn("docs/example.md", paths)
+        self.assertNotIn("src/sample.rs", paths)
+        self.assertEqual(self.call("file_list", {"task_id": task, "path": "src", "pattern": "sample.rs"})["entries"],
+                         [{"name": "sample.rs", "path": "src/sample.rs", "kind": "file"}])
+
+    def test_draft_read_page_refusal_names_its_bound_and_focus_trims_instead(self):
+        task = "draft-bound-01"
+        self.call("file_write", {"task_id": task, "path": "docs/wide.md", "content": ("x" * 100 + "\n") * 200,
+                                 "request_id": "draft-bound-write-01"})
+        with self.assertRaisesRegex(ValueError, "exceeds the 16000-byte page bound"):
+            self.call("file_read", {"task_id": task, "path": "docs/wide.md"})
+        focused = self.call("file_read", {"task_id": task, "path": "docs/wide.md", "focus": "the last line"})
+        self.assertLess(len(focused["lines"]), 200)
+        self.assertEqual(focused["total_lines"], 200)
+        self.assertEqual(len(focused["scout_source"]["text"]), 101 * 200)
 
     def test_sessions_do_not_share_tasks(self):
         import uuid
@@ -364,7 +390,7 @@ class TaskFileTests(unittest.TestCase):
         self.read();item=next(iter(self.broker.work.values()))
         folder=Path(item["workspace_path"])
         (folder/"docs/binary.md").write_bytes(b"binary\0content")
-        with self.assertRaisesRegex(ValueError,"text bound"):
+        with self.assertRaisesRegex(ValueError,"docs/binary.md is binary"):
             self.read(path="docs/binary.md")
         with self.assertRaisesRegex(ValueError,"task_id"):
             self.read(task="bad")
