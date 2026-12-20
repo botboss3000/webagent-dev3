@@ -4,6 +4,9 @@ use crate::access::capabilities::Exposure;
 use crate::access::Permission;
 use crate::capabilities::CapabilityLevel;
 use axum::Extension;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 fn denied() -> ApiError {
     ApiError(
         StatusCode::FORBIDDEN,

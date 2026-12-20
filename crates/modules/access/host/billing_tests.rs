@@ -8,6 +8,9 @@ use crate::runtime_tests::fixture;
 use std::os::unix::fs::MetadataExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_notifications_host_storage::UserNotices;
 
 async fn add_plus(app: &App) {
     app.store

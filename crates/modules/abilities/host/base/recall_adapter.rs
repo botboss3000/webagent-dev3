@@ -3,6 +3,8 @@
 use crate::App;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::CapabilityStore;
 async fn recall_fixture() -> (tempfile::TempDir, App, String, String) {
     let (root, app) = crate::runtime_tests::fixture().await;
     let mut level = app

@@ -2289,6 +2289,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-access-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "webagent-access",
+ "webagent-accounts-host",
+ "webagent-storage-host",
+]
+
+[[package]]
 name = "webagent-accounts"
 version = "0.1.0"
 dependencies = [
@@ -2337,6 +2349,20 @@ dependencies = [
  "uuid",
  "webagent-chat",
  "webagent-configuration",
+]
+
+[[package]]
+name = "webagent-actions-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "webagent-actions",
+ "webagent-chat",
+ "webagent-chat-host-storage",
+ "webagent-host-core",
+ "webagent-storage-host",
 ]
 
 [[package]]
@@ -2781,6 +2807,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-files-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "webagent-storage",
+ "webagent-storage-host",
+]
+
+[[package]]
 name = "webagent-gate"
 version = "0.1.0"
 dependencies = [
@@ -3024,6 +3062,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-notifications-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "webagent-host-core",
+ "webagent-storage-host",
+]
+
+[[package]]
 name = "webagent-platform"
 version = "0.1.0"
 dependencies = [
@@ -3092,6 +3141,8 @@ dependencies = [
  "tracing",
  "webagent-access",
  "webagent-accounts-host",
+ "webagent-agents",
+ "webagent-chat",
  "webagent-configuration",
  "webagent-context-contracts",
  "webagent-engine",
@@ -3195,9 +3246,11 @@ dependencies = [
  "webagent-abilities",
  "webagent-abilities-host",
  "webagent-access",
+ "webagent-access-host-storage",
  "webagent-accounts",
  "webagent-accounts-host",
  "webagent-actions",
+ "webagent-actions-host-storage",
  "webagent-administration",
  "webagent-administration-host",
  "webagent-agent-management",
@@ -3223,6 +3276,7 @@ dependencies = [
  "webagent-engine",
  "webagent-extensions",
  "webagent-files",
+ "webagent-files-host-storage",
  "webagent-gate",
  "webagent-git-hosts",
  "webagent-git-hosts-host",
@@ -3236,6 +3290,7 @@ dependencies = [
  "webagent-module-service",
  "webagent-native-tools",
  "webagent-notifications",
+ "webagent-notifications-host-storage",
  "webagent-platform",
  "webagent-provider-contracts",
  "webagent-provider-projection",

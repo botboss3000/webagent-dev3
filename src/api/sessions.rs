@@ -1,6 +1,7 @@
 //! Session-scoped tool and inspection handlers owned outside Chat: state inspection, prompt slots, ability controls,
 //! source review and background-task metadata. Conversation lifecycle handlers live in the Chat module.
 use super::*;
+use webagent_access_host_storage::AccessRepositoryStore;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InspectArgs {

@@ -13,6 +13,7 @@ use webagent_abilities::{
     tool_definitions,
     tool_retention::{self, OutputLevel},
 };
+use webagent_files_host_storage::CompressionUpkeep;
 
 /// Each account is swept at most this often; the loop's cleanup worker calls every few seconds.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(600);

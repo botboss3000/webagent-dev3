@@ -2,6 +2,9 @@
 use super::*;
 use axum::extract::Query;
 use serde::Deserialize;
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_system_host::{DashboardHost, Pending};
 
 mod capacity;

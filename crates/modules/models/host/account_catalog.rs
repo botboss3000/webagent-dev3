@@ -7,6 +7,8 @@ use serde_json::Value;
 #[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 pub use webagent_models::account_catalog::*;
 impl Store {

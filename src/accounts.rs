@@ -3,6 +3,7 @@
 //! Accounts-only storage lives in `webagent_accounts_host::AccountsStore`.
 use crate::store::Store;
 use anyhow::Result;
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 impl Store {
     pub async fn init_accounts(&self) -> Result<()> {

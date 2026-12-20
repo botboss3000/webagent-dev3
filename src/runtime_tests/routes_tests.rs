@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Authenticated HTTP routes: auth, CSRF, sessions, messaging, diagnostics and state views.
 use super::*;
+use webagent_access_host_storage::AccessRepositoryStore;
 
 #[tokio::test]
 async fn ui_config_serves_app_ui_without_chat_ui_and_requires_auth() {

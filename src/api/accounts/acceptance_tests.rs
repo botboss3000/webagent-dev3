@@ -3,6 +3,7 @@ use crate::runtime_tests::{fixture, fixture_uninitialized};
 use crate::*;
 use axum::body::Body;
 use tower::ServiceExt;
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat_host_storage::SharedChatStore;
 #[tokio::test]
 async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {

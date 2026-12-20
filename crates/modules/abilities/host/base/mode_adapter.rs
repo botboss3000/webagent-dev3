@@ -3,6 +3,8 @@
 //! `webagent_native_tools::mode`.
 use crate::api;
 use serde_json::json;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::CapabilityStore;
 mod tests {
     use super::*;
     #[tokio::test]

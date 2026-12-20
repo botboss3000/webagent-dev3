@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Run lifecycle: queue, stops, recovery after restart, background work and late tool results.
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
 
 // A new message replaces paused work and releases its held queue; uncertain work stays.
 #[tokio::test]

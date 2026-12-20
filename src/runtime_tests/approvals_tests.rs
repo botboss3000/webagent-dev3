@@ -1,5 +1,9 @@
 //! Runtime acceptance tests: Approvals, saved approvals, tool policy gates, parallel batches and the critical tool guard.
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
+use webagent_actions_host_storage::ActionStore;
 use webagent_chat_host_storage::{ArtifactStore, TaskListStore};
 
 #[tokio::test]

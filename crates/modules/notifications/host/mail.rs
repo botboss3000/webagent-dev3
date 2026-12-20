@@ -7,6 +7,8 @@ use axum::{Extension, Json};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::mail::outbox::{self, NewMail, Outcome, Queued};
 use webagent_notifications::mail::{self, smtp, Message, Settings};

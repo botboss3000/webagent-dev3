@@ -1,15 +1,16 @@
 //! Additive split of nondefault agent records from the original shared agent DB.
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
-use crate::{
-    access,
-    store::{open_pool, Store},
-};
+use crate::{access, store::Store};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use std::path::Path;
+#[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
 
 const MARKER: &str = "storage:agent_split_v1";
@@ -64,43 +65,7 @@ struct Snapshot {
     docs: Vec<DocRow>,
 }
 
-pub(crate) async fn open_agent_pool(root: &Path, agent_id: &str) -> Result<SqlitePool> {
-    if !access::valid_agent_id(agent_id) {
-        bail!("Invalid agent identity");
-    }
-    let path = root
-        .join("agent_data")
-        .join(agent_id)
-        .join(format!("{agent_id}.db"));
-    let pool = open_pool(&path, false, false).await?;
-    sqlx::raw_sql("CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
-        CREATE TABLE IF NOT EXISTS agents(
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
-        provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
-        metadata BLOB NOT NULL, revision INTEGER NOT NULL,
-        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-        avatar_color TEXT NOT NULL DEFAULT '');
-        CREATE TABLE IF NOT EXISTS agent_connections(
-        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
-        connection_type TEXT NOT NULL, section TEXT NOT NULL,
-        enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), config BLOB NOT NULL,
-        revision INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-        CREATE INDEX IF NOT EXISTS agent_connections_agent ON agent_connections(agent_id,section);
-        CREATE TABLE IF NOT EXISTS agent_prompts(
-        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
-        slot_name TEXT NOT NULL, order_index INTEGER NOT NULL,
-        lock INTEGER NOT NULL CHECK(lock IN (0,1)),
-        merge_mode TEXT NOT NULL CHECK(merge_mode IN ('replace','append')),
-        content BLOB NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-        UNIQUE(agent_id,slot_name));
-        CREATE INDEX IF NOT EXISTS agent_prompts_order ON agent_prompts(agent_id,order_index,slot_name);
-        -- Former recycling-bin statuses become archive statuses on first open.
-        UPDATE agents SET status=replace(status,'deleted','archived') WHERE status IN ('deleted','deleted_disabled');")
-        .execute(&pool).await?;
-    webagent_storage::revisions::install_agent(&pool).await?;
-    webagent_agents::avatar::install(&pool).await?;
-    Ok(pool)
-}
+pub(crate) use webagent_storage_host::agent_plane::open_agent_pool;
 
 async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
     let row = sqlx::query("SELECT id,name,description,provider,model,status,metadata,revision,created_at,updated_at FROM agents WHERE id=?")
@@ -444,13 +409,6 @@ impl Store {
                 .await?;
         }
         Ok(())
-    }
-
-    pub async fn agent_ids(&self) -> Result<Vec<String>> {
-        let rows = sqlx::query("SELECT id FROM agent_directory ORDER BY id")
-            .fetch_all(&self.app_pool)
-            .await?;
-        Ok(rows.into_iter().map(|row| row.get("id")).collect())
     }
 
     pub async fn register_agent(&self, id: &str, owner: &str) -> Result<()> {

@@ -1,5 +1,7 @@
 //! Tool-owned account authorization is never a participant or agent-policy grant.
 use crate::*;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 pub(crate) fn declaration(name: &str) -> Option<Value> {
     tools::schemas()
         .into_iter()

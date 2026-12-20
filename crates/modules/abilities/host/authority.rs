@@ -1,5 +1,9 @@
 //! Recheck a native Core invocation against its persisted run and current caller policy.
 use crate::*;
+#[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 pub async fn check(
     app: &App,
     sid: &str,

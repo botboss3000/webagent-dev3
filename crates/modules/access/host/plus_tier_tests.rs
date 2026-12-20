@@ -7,6 +7,9 @@ use crate::runtime_tests::fixture;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 
 /// A tier above Free (inserted just above it, as the Tiers page does), with every catalog
 /// model and the Plus run limit.

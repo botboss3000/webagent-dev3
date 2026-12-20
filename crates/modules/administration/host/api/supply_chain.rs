@@ -251,6 +251,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use serde_json::{json, Value};
     use tower::ServiceExt;
+    use webagent_access_host_storage::AccessRepositoryStore;
     use webagent_accounts_host::AccountsStore;
 
     #[tokio::test]
@@ -327,14 +328,20 @@ mod tests {
             }
             builder.body(Body::empty()).unwrap()
         };
-        let signed_out = crate::router(app.clone()).oneshot(opt_in(None)).await.unwrap();
+        let signed_out = crate::router(app.clone())
+            .oneshot(opt_in(None))
+            .await
+            .unwrap();
         assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
         let member = crate::router(app.clone())
             .oneshot(opt_in(Some(&token)))
             .await
             .unwrap();
         assert_eq!(member.status(), StatusCode::NOT_FOUND);
-        let allowed = crate::router(app).oneshot(opt_in(Some(&admin))).await.unwrap();
+        let allowed = crate::router(app)
+            .oneshot(opt_in(Some(&admin)))
+            .await
+            .unwrap();
         assert_eq!(allowed.status(), StatusCode::OK);
         let body = axum::body::to_bytes(allowed.into_body(), 65536)
             .await

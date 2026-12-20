@@ -1,5 +1,8 @@
 //! Runtime acceptance tests: Ability catalog, tool schemas, skills, prompt slots and their revocation.
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 
 /// The core catalog without the optional Administrator pack, as a non-coding installation
 /// loads it: it validates, and no core ability offers checkout or Administrator tools.

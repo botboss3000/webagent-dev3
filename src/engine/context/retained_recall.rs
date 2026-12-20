@@ -2,6 +2,8 @@
 #[cfg(test)]
 use crate::*;
 #[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
 pub async fn restore(
     app: &App,
     sid: &str,

@@ -26,6 +26,11 @@
 //! because the lock is the database's, not a process's. A count before it is the designed case of a resumed run
 //! taking its slot back without the limits' check (it waits its turn at claim).
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 /// Test-only fault: taking back the slot of a run named here fails (as `app.db` busy past its
 /// timeout would).
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! measured minimum. The failed run stays immutable; the decision is its own record, read back
 //! onto the run's notice when the session loads.
 use super::{bad, conflict, json, now, ApiError, App, Json, StatusCode, Value};
+use webagent_access_host_storage::AccessRepositoryStore;
 
 type Answer = std::result::Result<Json<Value>, ApiError>;
 

@@ -7,6 +7,8 @@ use super::{
     model_selection, now, provider, public_run, required, session_agent_id, status, uploads, uuid,
     workflow, ApiError, App, Json, Path, State, StatusCode, Value,
 };
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
 /// compaction-only run (`/compact` on an idle chat).

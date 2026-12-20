@@ -10,6 +10,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use webagent_access::identity::Identity;
 use webagent_access::Role;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_webapp::configuration::{app_settings, LIVE_SETTINGS};
 use webagent_webapp::feedback::{self, Limiter, Settings, Submission};
 

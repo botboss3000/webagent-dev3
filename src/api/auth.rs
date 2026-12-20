@@ -15,6 +15,7 @@ pub(crate) use crate::account_authentication::{
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;
+use webagent_access_host_storage::AccessRepositoryStore;
 pub(crate) use webagent_accounts::message_api_token_hash;
 use webagent_accounts_host::AccountsStore;
 pub(crate) fn message_api_authorized(expected: Option<&[u8; 32]>, headers: &HeaderMap) -> bool {

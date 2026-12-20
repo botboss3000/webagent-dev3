@@ -4,6 +4,8 @@ use crate::tool_execution::Settings;
 #[cfg(test)]
 use crate::*;
 #[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
 use webagent_engine::runtime::background::owns;
 #[cfg(test)]
 fn identity(rid: &str, call_id: &str) -> String {

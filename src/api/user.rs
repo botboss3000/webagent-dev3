@@ -11,7 +11,9 @@ use axum::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat_host_storage::SharedChatStore;
+use webagent_notifications_host_storage::UserNotices;
 
 async fn session_app(app: App, session_id: &str) -> Result<App, crate::ApiError> {
     session_app_lifecycle(app, session_id, false).await
@@ -1536,6 +1538,7 @@ mod session_statistics_tests {
 #[cfg(test)]
 mod shared_observer_mutation_tests {
     use serde_json::json;
+    use webagent_access_host_storage::AccessRepositoryStore;
     use sqlx::Row;
     use tower::ServiceExt;
     use webagent_accounts_host::AccountsStore;

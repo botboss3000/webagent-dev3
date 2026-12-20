@@ -1,6 +1,7 @@
 //! Caller-scoped undo/fork; source history never grants runtime authority.
 use super::*;
 use crate::store::{conversation_history::HistoryRequest, session::SessionPatchOutcome};
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat_host_storage::SharedChatStore;
 async fn register_fork(app: &App, result: &Value) -> Result<(), ApiError> {
     let child = result["session_id"]

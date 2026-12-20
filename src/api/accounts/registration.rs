@@ -1,6 +1,9 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
 use crate::*;
 pub(crate) use access::configuration::{page_allowed, validate_configuration, validate_pages};
+#[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
 pub(crate) async fn mode(app: &App) -> Result<String> {
     Ok(
         webagent_accounts::RegistrationMode::from_policy(&app.store.read_access_policy()?)?

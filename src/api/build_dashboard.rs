@@ -3,6 +3,8 @@
 //! administrator authentication and CSRF first.
 use super::*;
 use crate::tools::administrator::Host;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_administration::dashboard::{
     CancelRequest, ReconcileRequest, SchedulerRequest, TaskControlRequest,
 };
@@ -223,9 +225,18 @@ mod tests {
         };
         let status = |request: Request<Body>| {
             let app = app.clone();
-            async move { crate::api::router(app).oneshot(request).await.unwrap().status() }
+            async move {
+                crate::api::router(app)
+                    .oneshot(request)
+                    .await
+                    .unwrap()
+                    .status()
+            }
         };
-        assert_eq!(status(request(false, "expected")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(request(false, "expected")).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(status(request(true, "wrong")).await, StatusCode::FORBIDDEN);
     }
 

@@ -6,6 +6,7 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use webagent_access::{authority::LiveAccess, Relationship, ToolDecision};
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_assets_contracts as assets;
 use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};
 use webagent_context_contracts::context_compaction::Config as CompactionConfig;

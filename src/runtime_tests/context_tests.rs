@@ -1,5 +1,7 @@
 //! Runtime acceptance tests: Context assembly, compaction, folds, mode guidance and lifetime-scoped memory.
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::TaskListStore;
 
 /// Record `run`'s model as the chat's last call, just now: its cache is warm, so it writes

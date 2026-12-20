@@ -3,6 +3,8 @@ use super::*;
 use axum::{extract::DefaultBodyLimit, routing::post};
 use package::background::IssueEvent;
 #[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 async fn configuration(Extension(app): Extension<crate::App>) -> crate::Api {
     Ok(Json(package::background::configuration(

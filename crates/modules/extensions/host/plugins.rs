@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 use webagent_abilities::package::RequestsPlugin;
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_extensions::plugin::Request;
 use webagent_extensions::providers::{self, Method, ProviderCall, Providers};
 use webagent_extensions::requests::{self, Declaration, Kind, ReviewAction, SkillAction};

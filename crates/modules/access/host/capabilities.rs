@@ -2,43 +2,17 @@
 pub use crate::access::capabilities::*;
 #[cfg(test)]
 use crate::access::{self, Permission};
+#[cfg(test)]
 use crate::store::Store;
-use anyhow::Result;
 #[cfg(test)]
 use serde_json::json;
-use serde_json::Value;
-impl Store {
-    pub async fn capability_levels(&self, agent: &str) -> Result<CapabilityLevels> {
-        let view = self.for_agent(agent).await?;
-        view.access_repository().capability_levels(agent).await
-    }
-    pub async fn save_capability_level(
-        &self,
-        agent: &str,
-        level: CapabilityLevel,
-        expected: u64,
-    ) -> Result<CapabilityLevels> {
-        level.validate()?;
-        let view = self.for_agent(agent).await?;
-        view.access_repository()
-            .save_capability_level(agent, level, expected)
-            .await
-    }
-    pub async fn assign_capability_level(
-        &self,
-        actor: &str,
-        user: &str,
-        agent: &str,
-        level: &str,
-        expected: u64,
-    ) -> Result<Value> {
-        crate::access::capabilities::validate_level_id(level)?;
-        let view = self.for_agent(agent).await?;
-        view.access_repository()
-            .assign_capability_level(actor, user, agent, level, expected)
-            .await
-    }
-}
+#[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
+
 #[cfg(test)]
 mod tests {
     use super::*;

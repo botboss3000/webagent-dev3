@@ -10,6 +10,8 @@ use crate::runtime_tests::fixture;
 use axum::{body::Body, http::Request};
 use std::time::Duration;
 use tower::ServiceExt;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 
 const SHORT: Duration = Duration::from_millis(20);
 

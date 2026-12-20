@@ -10,6 +10,9 @@ use crate::{
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 use webagent_administration_host::{AdministrationHost, Pending, SessionAccess};
 use webagent_chat_host_storage::TaskListStore;
 use webagent_configuration::digest;

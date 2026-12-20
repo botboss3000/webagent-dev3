@@ -23,6 +23,10 @@ use axum::Extension;
 use serde::Deserialize;
 use webagent_abilities::scripts::{self, Param, Script, Step};
 use webagent_abilities_host::AbilitiesStore;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 
 pub fn owns(name: &str) -> bool {
     scripts::TOOLS.contains(&name)

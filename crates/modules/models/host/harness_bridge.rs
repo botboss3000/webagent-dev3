@@ -13,6 +13,8 @@
 //! harness had written as a `late` reply, which the run shows the user (never the model).
 use crate::*;
 use axum::{extract::Query, http::HeaderMap, Extension};
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::digest;
 use webagent_models::settings::{Bridge, Settings};
 use webagent_models::{

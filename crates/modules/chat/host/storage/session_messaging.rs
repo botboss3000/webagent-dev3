@@ -1,6 +1,7 @@
 //! Atomic cross-session queue admission and owner-controlled route revocation.
 use super::*;
 use anyhow::bail;
+use webagent_access_host_storage::AccessPolicyStore;
 impl Store {
     /// [`Store::live_session_count`] on the caller's connection only (here the commit's own
     /// transaction), so the count needs no second account connection.

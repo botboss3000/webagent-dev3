@@ -8,6 +8,8 @@ use axum::{
 use serde_json::Value;
 use std::path::Path;
 use tower::ServiceExt;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 
 /// Whether this browser request carries a signed-in administrator's own sign-in. Bearer callers

@@ -8,6 +8,9 @@ use axum::{
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
 #[path = "bridge.rs"]
 mod super_bridge;

@@ -1,6 +1,7 @@
 //! Statement reduction S2 item 2: one `live_access` reads each database with one statement.
 use super::*;
 use std::sync::atomic::Ordering;
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_storage::statement_trace;
 
 #[tokio::test]

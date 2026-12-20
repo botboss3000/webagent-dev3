@@ -12,7 +12,9 @@ use webagent_host_core::StoreCore;
 
 pub mod account_levels;
 pub mod activity;
+pub mod agent_memberships;
 pub mod agent_pages;
+pub mod agent_plane;
 pub mod app_pages;
 pub mod base_task;
 pub mod execution_metadata;
@@ -38,6 +40,26 @@ impl Deref for StorageStore {
 impl DerefMut for StorageStore {
     fn deref_mut(&mut self) -> &mut StoreCore {
         &mut self.core
+    }
+}
+
+// Chat-codec consumers (Actions receipts, links and intents) seal through this handle's codec.
+impl webagent_chat::RecordCodec for StorageStore {
+    fn seal(&self, value: &Value) -> Result<Vec<u8>> {
+        StoreCore::seal(self, value)
+    }
+    fn unseal(&self, value: &[u8]) -> Result<Value> {
+        StoreCore::unseal(self, value)
+    }
+    fn encode_user_record(&self, value: &Value) -> Result<Vec<u8>> {
+        StoreCore::encode_user_record(self, value)
+    }
+    fn session_record_in<'a>(
+        &'a self,
+        connection: &'a mut sqlx::SqliteConnection,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
+        StoreCore::session_record_in(self, connection, sid)
     }
 }
 

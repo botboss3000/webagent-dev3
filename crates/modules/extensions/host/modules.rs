@@ -12,6 +12,10 @@ use std::{
     process::Stdio,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::{SessionSearch, SharedChatStore};
 use webagent_platform::fs::{MetadataExt, PermissionsExt};
 const IDS: [&str; 2] = ["automation", "outbound_notifications"];

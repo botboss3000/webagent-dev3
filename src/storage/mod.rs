@@ -1,11 +1,14 @@
 //! Durable storage for the three owners: application, agent, and user.
 //! A run revision and a time-limited lease stop stale processes from replacing
 //! newer progress. See docs/code-tour.md before following the SQL below.
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_actions_host_storage::ActionStore;
 use webagent_chat_host_storage::{ArtifactStore, SharedChatStore, TaskListStore};
 #[cfg(test)]
 mod activity_tests;
 mod agent_encryption;
-mod agent_memberships;
+#[cfg(test)]
+mod agent_memberships_tests;
 mod background_tasks;
 #[cfg(test)]
 mod base_task_tests;
@@ -486,72 +489,9 @@ impl Store {
     }
     /// Select a registered agent database without changing the canonical conversation user authority.
     pub async fn for_agent(&self, agent_id: &str) -> Result<Self> {
-        if !access::valid_agent_id(agent_id) {
-            return Err(anyhow!("Invalid agent identity"));
-        }
-        // RUN-STEP-RECORDS T1: a handle already scoped to `agent_id` passed this registry check
-        // (or is the shared default) when it was made, and holds that agent's pool and key.
-        // Reuse it while the pool is still registered: deleting an agent removes its pool from
-        // `agent_states`, so a deleted agent falls through to the full check below. Any other
-        // id always queries `agent_directory`. Not an access decision: every decision still
-        // reads the registry itself (`live_access`), and the run step's own `for_agent` starts
-        // from the account's default-scoped handle, so it still queries the registry.
-        if self.agent_id == agent_id
-            && self.agent_cipher.is_some()
-            && self.agent_states.read().await.contains_key(agent_id)
-        {
-            return Ok(self.clone());
-        }
-        if agent_id != "shared_default" {
-            let found: Option<String> =
-                sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
-                    .bind(agent_id)
-                    .fetch_optional(&self.app_pool)
-                    .await?;
-            if found.is_none() {
-                return Err(anyhow!("Agent not found"));
-            }
-        }
-        let existing = self.agent_states.read().await.get(agent_id).cloned();
-        let pool = match existing {
-            Some(pool) => pool,
-            None => {
-                let mut states = self.agent_states.write().await;
-                if let Some(pool) = states.get(agent_id) {
-                    pool.clone()
-                } else {
-                    let pool = crate::agent_storage::open_agent_pool(&self.root, agent_id).await?;
-                    states.insert(agent_id.to_owned(), pool.clone());
-                    pool
-                }
-            }
-        };
-        let mut view = Self {
-            storage: StorageStore {
-                core: StoreCore {
-                    app_pool: self.app_pool.clone(),
-                    models_pool: self.models_pool.clone(),
-                    models_cipher: self.models_cipher.clone(),
-                    user_models: self.user_models.clone(),
-                    pool: self.pool.clone(),
-                    agent_pool: pool,
-                    review_pool: self.review_pool.clone(),
-                    root: self.root.clone(),
-                    user_id: self.user_id.clone(),
-                    agent_id: agent_id.to_owned(),
-                    user_states: self.user_states.clone(),
-                    agent_states: self.agent_states.clone(),
-                    codec: self.codec.clone(),
-                    agent_cipher: None,
-                    agent_keys: self.agent_keys.clone(),
-                    context_cache: self.context_cache.clone(),
-                    context_gate: self.context_gate.clone(),
-                    plane_use: self.plane_use.clone(),
-                },
-            },
-        };
-        view.initialize_agent_encryption().await?;
-        Ok(view)
+        Ok(Self {
+            storage: self.storage.for_agent(agent_id).await?,
+        })
     }
     /// Create agent-owned tables and migrate the legacy default agent and prompt slots once.
     async fn init_agent_tables(&self) -> Result<()> {

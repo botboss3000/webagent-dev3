@@ -8,6 +8,7 @@ use webagent_abilities::tool_definitions::{self, Window};
 use webagent_actions::intent::{self, field, valid_id};
 use webagent_actions::outcome;
 pub(crate) use webagent_actions::{response, strip, summary, Protection};
+use webagent_actions_host_storage::ActionStore;
 
 /// Whether the ledger handles `name`: its `tool.json` declares repeat protection or marks it
 /// critical (or it is the owner-purchase fixture).

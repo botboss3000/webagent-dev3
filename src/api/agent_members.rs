@@ -4,6 +4,9 @@ use axum::Extension;
 use serde_json::Map;
 use sqlx::Row;
 use std::collections::{BTreeMap, HashSet};
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 async fn operator(app: &App, identity: &Value, agent: &str) -> Result<Store, ApiError> {
     let actor = identity["_user_id"]
         .as_str()

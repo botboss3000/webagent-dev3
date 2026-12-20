@@ -3,6 +3,7 @@ use crate::*;
 use axum::Extension;
 use serde::Deserialize;
 use webagent_abilities_host::AbilitiesStore;
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_native_tools::vault::valid_name;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

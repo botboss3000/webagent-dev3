@@ -1,5 +1,9 @@
 //! Atomic session creation and first-message admission for the authenticated caller.
 use super::*;
+#[cfg(test)]
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat_host_storage::SharedChatStore;
 
 pub(crate) async fn send(

@@ -4,6 +4,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use webagent_access::{Principal, Relationship};
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_chat_host_storage::SharedChatStore;
 
@@ -13,7 +14,7 @@ pub(super) struct Bridge<'a> {
 }
 impl webagent_agents::service::Storage for Store {
     async fn agent_ids(&self) -> Result<Vec<String>> {
-        Store::agent_ids(self).await
+        crate::store::StorageStore::agent_ids(self).await
     }
     async fn agent_pool(&self, agent: &str) -> Result<SqlitePool> {
         Ok(self.for_agent(agent).await?.agent_pool.clone())

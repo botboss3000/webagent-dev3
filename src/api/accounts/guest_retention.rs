@@ -5,6 +5,7 @@
 use crate::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts::guest_retention::{self as rules, GuestChat, GUEST_EXPIRY_DUE};
 
 /// Guests one deleting pass visits, so a pass stays short.

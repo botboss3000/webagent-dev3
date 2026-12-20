@@ -2,6 +2,9 @@
 use crate::{ability_controls, live_tool_decision, session_agent_id, session_mode, App};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+use webagent_access_host_storage::AccessPolicyStore;
+#[cfg(test)]
+use webagent_access_host_storage::CapabilityStore;
 
 pub(crate) fn user_text(run: &Value) -> String {
     run["input"]

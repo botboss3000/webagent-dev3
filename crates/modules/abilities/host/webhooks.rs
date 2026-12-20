@@ -8,6 +8,7 @@ use axum::{
     Extension,
 };
 use webagent_abilities_host::AbilitiesStore;
+use webagent_access_host_storage::AccessPolicyStore;
 /// The tool logic lives in the native tools crate; the root keeps the HTTP routes.
 fn unavailable() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Receiver unavailable".into())

@@ -2,6 +2,8 @@
 //! allocator memory, and the watch that raises one `memory_high` alert when a container's
 //! program memory stays near its limit. Numbers only; nothing about accounts.
 use super::*;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_system::memory::{self, Change, Watch};
 
 /// How often the watch samples the two containers.

@@ -2,6 +2,9 @@
 //! to its consumers; the answers and refusals stay as they were.
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 use webagent_storage::statement_trace;
 
 /// Every `live_access` reads the caller's membership exactly once, so statements naming

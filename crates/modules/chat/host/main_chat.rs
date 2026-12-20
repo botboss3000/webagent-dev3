@@ -2,6 +2,9 @@
 //! untrusted evidence; neither approving a topic nor reviewing it grants effects.
 use crate::*;
 use axum::Extension;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::SharedChatStore;
 
 pub(crate) use webagent_chat::main_chat::{

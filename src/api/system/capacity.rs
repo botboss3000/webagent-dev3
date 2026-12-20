@@ -7,6 +7,7 @@
 //! cache period. Numbers that arrive with release R2 or R3 are reported as not measured yet.
 use super::*;
 use std::time::Instant;
+use webagent_access_host_storage::AccessRepositoryStore;
 
 /// Seconds one assembled answer is served before the next fill.
 const CACHE_SECONDS: u64 = 2;

@@ -5,6 +5,8 @@ use crate::{
     HeaderValue, IntoResponse, Json, Path, Query, Response, Result, Sha256, State, StatusCode,
     Store, Value,
 };
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 use webagent_chat::agent_config::{self as overlays, Change, SaveError};

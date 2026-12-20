@@ -11,6 +11,7 @@ use crate::runtime_tests::{conversation, fixture};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_engine::partition::loop_for;
 
 /// How long a test waits for a condition (a loop serving, a run finishing) before it fails: long,

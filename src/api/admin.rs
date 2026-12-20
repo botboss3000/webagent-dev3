@@ -1,5 +1,8 @@
 //! HTTP handlers for admin operations.
 use super::*;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::CapabilityStore;
 pub(crate) async fn overview(State(app): State<App>) -> Api {
     // Installation status must not reveal another owner\'s device authorization code.
     let operator = app
