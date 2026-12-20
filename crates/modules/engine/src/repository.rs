@@ -184,14 +184,10 @@ mod session_flag_tests {
         }
     }
 }
-/// The `run_index` statuses the scheduler's pass acts on, as one SQL list: both
-/// [`Repository::scheduler_runs`] and [`Repository::scheduler_has_work`] use it, so the read
-/// that decides whether an account is visited and the walk that visits it cannot drift apart.
-macro_rules! scheduler_statuses {
-    () => {
-        "('queued','waiting_approval','parked','paused')"
-    };
-}
+/// The `run_index` statuses the scheduler's pass acts on, as one SQL list, shared with the
+/// `dispatch_work` triggers in the storage crate: [`Repository::scheduler_runs`],
+/// [`Repository::scheduler_has_work`] and the triggers cannot drift apart.
+use webagent_storage::scheduler_statuses;
 
 pub struct Repository<'a, R, H, Q, N, U> {
     pub(crate) root: &'a std::path::Path,

@@ -62,7 +62,8 @@ These live settings are read again on every scheduler pass, so a change applies 
 restart. They only log, and never change what the loop does.
 
 - **`diagnostics.dispatch_wait_warn_ms`** (default 10,000; 0 = off; at most 60,000). For each
-  account, the scheduler awaits up to six dispatch steps in turn: `dispatch_work`,
+  account, the scheduler awaits up to seven dispatch steps in turn: `dispatch_work`,
+  `dispatch_table` (the `dispatch_work` table comparison, `docs/dispatch-work.md`),
   `account_gate`, `acknowledge_loop_commands`, `followup_tick`, `drain_message_queues` and
   `scheduler_runs`. An account the `dispatch_work` read finds idle logs only that step (see
   below).
@@ -129,7 +130,10 @@ absent (a loop command acknowledged, a staged notice or a follow-up ledger that 
 queued message, or a run to act on), the loop logs one warning, `Dispatch fallback visit found
 work the plain read missed or that arrived since`, naming the kinds, and counts it in the loop
 counters row under `dispatch_work` (`fallback_visits`, and `fallback_misses` by kind:
-`loop_commands`, `followups`, `messages`, `runs`). A miss can be a false alarm: work written
+`loop_commands`, `followups`, `messages`, `runs`). The same row's `dispatch_work.table` holds the comparison with the
+`dispatch_work` table (`docs/dispatch-work.md`): `missed` and `extra` by kind, and the count of idle
+follow-up ledgers. A disagreement logs `dispatch_work table disagrees with the plain read (or work
+was written between them)` at most once a minute per account. A miss can be a false alarm: work written
 between the read and the walk is counted too, so a low count is expected and is not by itself a
 defect; a kind that keeps counting is. The counters are per process and start at zero when it
 starts.

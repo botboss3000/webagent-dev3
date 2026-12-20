@@ -74,6 +74,14 @@ pub struct Scheduler {
     /// 3,600), read live on every pass.
     #[serde(default = "default_idle_full_visit_seconds")]
     pub idle_full_visit_seconds: u64,
+    /// dispatch_work release 1: compare the plain read with the `dispatch_work` table on each
+    /// pass (one read per opened account, counted only). False skips the read entirely; read
+    /// live on every pass.
+    #[serde(default = "default_dispatch_work_compare")]
+    pub dispatch_work_compare: bool,
+}
+fn default_dispatch_work_compare() -> bool {
+    true
 }
 /// Default seconds before an account found idle gets a fallback full visit.
 pub const DEFAULT_IDLE_FULL_VISIT_SECONDS: u64 = 60;
@@ -380,6 +388,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 writer_batch: default_writer_batch(),
                 slot_reconcile_seconds: default_slot_reconcile_seconds(),
                 idle_full_visit_seconds: default_idle_full_visit_seconds(),
+                dispatch_work_compare: default_dispatch_work_compare(),
             },
             context: Context {
                 max_context_bytes: 262144,
@@ -535,5 +544,24 @@ impl<C: SchemaCatalog> Config<C> {
     pub fn live() -> Result<(Self, PathBuf)> {
         let path = PathBuf::from(LIVE);
         Ok((Self::read(&path)?, path))
+    }
+}
+
+#[cfg(test)]
+mod dispatch_work_compare_tests {
+    /// The comparison is on unless the file turns it off.
+    #[test]
+    fn the_comparison_is_on_by_default_and_can_be_turned_off() {
+        let base = serde_json::json!({"max_unresolved_runs": 200, "poll_interval_ms": 300,
+            "recovery_interval_ms": 10000});
+        let read = |value: serde_json::Value| {
+            serde_json::from_value::<super::Scheduler>(value)
+                .unwrap()
+                .dispatch_work_compare
+        };
+        assert!(read(base.clone()));
+        let mut off = base;
+        off["dispatch_work_compare"] = serde_json::json!(false);
+        assert!(!read(off));
     }
 }

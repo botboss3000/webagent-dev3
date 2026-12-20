@@ -114,11 +114,11 @@ pub trait NativeDispatch<S: Sync, C: SchemaCatalog, B: Sync, H: SessionBinding>:
         &'a self,
         view: View<'a, S, C, B, H>,
     ) -> impl Future<Output = ()> + Send + 'a;
-    /// Returns whether it found anything to act on: a staged notice or a ledger that is not idle.
+    /// Returns what it found to act on: (a staged notice, a ledger that is not idle).
     fn followup_tick<'a>(
         &'a self,
         view: View<'a, S, C, B, H>,
-    ) -> impl Future<Output = Result<bool>> + Send + 'a;
+    ) -> impl Future<Output = Result<(bool, bool)>> + Send + 'a;
 
     fn messaging_revalidate<'a>(
         &'a self,

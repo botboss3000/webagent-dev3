@@ -270,6 +270,23 @@
       "bounds": "proposed"
     },
     {
+      "id": "loop.scheduler.dispatch_work_compare",
+      "description": "Whether the scheduler compares its quick idle check with the dispatch_work table on each pass and counts disagreements; off skips that extra read.",
+      "type": "boolean",
+      "pointer": "/scheduler/dispatch_work_compare",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stop the dispatch_work comparison",
+        "turn the scheduler table comparison back on"
+      ],
+      "areas": [
+        "server",
+        "performance"
+      ]
+    },
+    {
       "id": "loop.scheduler.idle_full_visit_seconds",
       "description": "Seconds after which an account the scheduler found with nothing to do still gets a full visit, as a fallback that also reports any kind of work the quick check missed; 0 turns the fallback off.",
       "type": "integer",

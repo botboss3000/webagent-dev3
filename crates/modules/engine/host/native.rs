@@ -742,7 +742,7 @@ impl
             abilities::Catalog,
             shared_chat::SessionAccess,
         >,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+    ) -> impl std::future::Future<Output = Result<(bool, bool)>> + Send + 'a {
         async move { crate::followup_queue::scheduler_tick(&self.host.app(view)).await }
     }
 

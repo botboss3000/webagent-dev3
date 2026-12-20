@@ -449,6 +449,10 @@ impl<
             // time; see `fallback_due`).
             let mut full_visits: std::collections::HashMap<String, std::time::Instant> =
                 std::collections::HashMap::new();
+            // dispatch_work release 1: when each account last logged a table disagreement
+            // (at most one warning per account per minute).
+            let mut table_warned: std::collections::HashMap<String, std::time::Instant> =
+                std::collections::HashMap::new();
             loop {
                 if app.stop.is_cancelled() {
                     break;
@@ -583,12 +587,14 @@ impl<
                     }
                     own_work.retain(|user, _| users.contains(user));
                     full_visits.retain(|user, _| users.contains(user));
-                    let idle_full_visit = Duration::from_secs(
-                        crate::send_future(app.runtime.read())
-                            .await
-                            .scheduler
-                            .idle_full_visit_seconds,
-                    );
+                    table_warned.retain(|user, _| users.contains(user));
+                    let (idle_full_visit, table_compare) = {
+                        let runtime = crate::send_future(app.runtime.read()).await;
+                        (
+                            Duration::from_secs(runtime.scheduler.idle_full_visit_seconds),
+                            runtime.scheduler.dispatch_work_compare,
+                        )
+                    };
                     for user in users {
                         let mark = app.store.contents_mark(&user);
                         if let Some(known) = own_work.get(&user).filter(|known| known.fresh(mark)) {
@@ -629,6 +635,31 @@ impl<
                         ))
                         .await;
                         pass.mark("dispatch_work");
+                        // dispatch_work release 1: compare the plain read with the table, per
+                        // kind. Counted only; the visit decision above stays on the plain read.
+                        // Runs before the account gate is taken (visited and skipped accounts
+                        // alike); `scheduler.dispatch_work_compare` false skips the read.
+                        let table_followup = if !table_compare {
+                            true
+                        } else {
+                            match crate::send_future(webagent_storage::dispatch_work::compare(
+                                ScopedStorage::user_pool(user_app.store.records()),
+                                i64::try_from(now()).unwrap_or(i64::MAX),
+                            ))
+                            .await
+                            {
+                                Ok(kinds) => {
+                                    note_table_compare(&mut table_warned, &user, &kinds);
+                                    kinds[4].1
+                                }
+                                Err(error) => {
+                                    TABLE_COMPARE_ERRORS.fetch_add(1, Ordering::Relaxed);
+                                    tracing::debug!(%error, "dispatch_work comparison read failed");
+                                    true
+                                }
+                            }
+                        };
+                        pass.mark("dispatch_table");
                         // With the cross-check on (tests), an account found idle is still
                         // walked in full and the walk's findings are compared below.
                         let cross_check = DISPATCH_CROSS_CHECK.load(Ordering::Relaxed);
@@ -687,7 +718,7 @@ impl<
                             }
                         };
                         pass.mark("acknowledge_loop_commands");
-                        let followups_found = match crate::send_future(
+                        let (notices_found, ledgers_found) = match crate::send_future(
                             super::dispatch_timing::watch(
                                 "followup_tick",
                                 &user,
@@ -700,9 +731,14 @@ impl<
                             Err(error) => {
                                 complete = false;
                                 tracing::warn!("Followup queue reconciliation deferred: {error}");
-                                true
+                                (true, false)
                             }
                         };
+                        let followups_found = notices_found || ledgers_found;
+                        // A ledger with work the table had no row for (or written since).
+                        if ledgers_found && !table_followup {
+                            note_table_miss(&mut table_warned, &user, 4);
+                        }
                         pass.mark("followup_tick");
                         let messages_found =
                             match crate::send_future(super::dispatch_timing::watch(
@@ -1305,6 +1341,94 @@ fn note_cross_check<V: ScopedStorage>(records: &V, read_work: bool, found_work: 
     }
 }
 
+/// dispatch_work release 1 comparison counts, per kind ([`webagent_storage::dispatch_work::KINDS`]):
+/// [table missed, table extra]. "Missed": the plain read (or, for follow-up ledgers, the
+/// visit) found work the table had no due row for; "extra": the table had a row the plain read
+/// did not find. Either can be a write landing between the two reads.
+static TABLE_COMPARE: [[std::sync::atomic::AtomicU64; 2]; 5] = [
+    [
+        std::sync::atomic::AtomicU64::new(0),
+        std::sync::atomic::AtomicU64::new(0),
+    ],
+    [
+        std::sync::atomic::AtomicU64::new(0),
+        std::sync::atomic::AtomicU64::new(0),
+    ],
+    [
+        std::sync::atomic::AtomicU64::new(0),
+        std::sync::atomic::AtomicU64::new(0),
+    ],
+    [
+        std::sync::atomic::AtomicU64::new(0),
+        std::sync::atomic::AtomicU64::new(0),
+    ],
+    [
+        std::sync::atomic::AtomicU64::new(0),
+        std::sync::atomic::AtomicU64::new(0),
+    ],
+];
+/// Comparisons made, and comparison reads that failed.
+static TABLE_COMPARES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TABLE_COMPARE_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Accounts with a follow-up ledger the plain read counts but the table does not: an idle
+/// ledger (expected). A ledger with work and no row is counted as missed by the visit.
+static FOLLOWUP_IDLE_LEDGERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Count one account's comparison ((plain read, table) per kind) and warn about a
+/// disagreement at most once a minute per account.
+fn note_table_compare(
+    warned: &mut std::collections::HashMap<String, std::time::Instant>,
+    user: &str,
+    kinds: &[(bool, bool); 5],
+) {
+    TABLE_COMPARES.fetch_add(1, Ordering::Relaxed);
+    for (index, (read, table)) in kinds.iter().enumerate() {
+        match (read, table, index) {
+            (true, false, 4) => {
+                FOLLOWUP_IDLE_LEDGERS.fetch_add(1, Ordering::Relaxed);
+            }
+            (true, false, _) => note_table_miss(warned, user, index),
+            (false, true, _) => {
+                TABLE_COMPARE[index][1].fetch_add(1, Ordering::Relaxed);
+                warn_table(warned, user, index, "extra");
+            }
+            _ => {}
+        }
+    }
+}
+
+fn note_table_miss(
+    warned: &mut std::collections::HashMap<String, std::time::Instant>,
+    user: &str,
+    index: usize,
+) {
+    TABLE_COMPARE[index][0].fetch_add(1, Ordering::Relaxed);
+    warn_table(warned, user, index, "missed");
+}
+
+/// At most one warning per account per minute.
+fn warn_table(
+    warned: &mut std::collections::HashMap<String, std::time::Instant>,
+    user: &str,
+    index: usize,
+    direction: &'static str,
+) {
+    let now = std::time::Instant::now();
+    if warned
+        .get(user)
+        .is_some_and(|at| now.saturating_duration_since(*at) < Duration::from_secs(60))
+    {
+        return;
+    }
+    warned.insert(user.to_owned(), now);
+    tracing::warn!(
+        account = user,
+        kind = webagent_storage::dispatch_work::KINDS[index],
+        direction,
+        "dispatch_work table disagrees with the plain read (or work was written between them)"
+    );
+}
+
 /// P1 fallback: whether an account the read found idle is due a full visit. Only the time of
 /// each account's last full visit is kept. An account seen for the first time is given a
 /// last visit spread over the interval by a hash of its id, so accounts that appear together
@@ -1376,9 +1500,30 @@ pub fn dispatch_work_snapshot() -> Value {
         .zip(&FALLBACK_MISSES)
         .map(|(kind, count)| ((*kind).to_owned(), json!(count.load(Ordering::Relaxed))))
         .collect();
+    let kinds = webagent_storage::dispatch_work::KINDS;
+    let by_kind = |direction: usize| -> serde_json::Map<String, Value> {
+        kinds
+            .iter()
+            .zip(&TABLE_COMPARE)
+            .map(|(kind, counts)| {
+                (
+                    (*kind).to_owned(),
+                    json!(counts[direction].load(Ordering::Relaxed)),
+                )
+            })
+            .collect()
+    };
     json!({
         "fallback_visits": FALLBACK_VISITS.load(Ordering::Relaxed),
         "fallback_misses": misses,
+        "table": {
+            "compares": TABLE_COMPARES.load(Ordering::Relaxed),
+            "errors": TABLE_COMPARE_ERRORS.load(Ordering::Relaxed),
+            "install_errors": webagent_storage::dispatch_work::install_errors(),
+            "followup_idle_ledgers": FOLLOWUP_IDLE_LEDGERS.load(Ordering::Relaxed),
+            "missed": by_kind(0),
+            "extra": by_kind(1),
+        },
     })
 }
 
@@ -1605,6 +1750,49 @@ mod dispatch_work_tests {
         }
         let offsets: std::collections::HashSet<_> = last.values().collect();
         assert!(offsets.len() > 40, "{}", offsets.len());
+    }
+
+    /// dispatch_work release 1: a disagreement is counted by kind and direction, an idle
+    /// follow-up ledger is counted apart, and an account warns at most once a minute.
+    #[test]
+    fn table_disagreements_are_counted_by_kind_and_direction() {
+        let count = |v: &serde_json::Value, side: &str, kind: &str| {
+            v["table"][side][kind].as_u64().unwrap()
+        };
+        let before = super::dispatch_work_snapshot();
+        let mut warned = std::collections::HashMap::new();
+        super::note_table_compare(
+            &mut warned,
+            "a",
+            &[
+                (true, false),
+                (false, true),
+                (true, true),
+                (false, false),
+                (true, false),
+            ],
+        );
+        assert!(warned.contains_key("a"));
+        let first = warned["a"];
+        super::note_table_miss(&mut warned, "a", 4);
+        assert_eq!(warned["a"], first, "a second warning within a minute");
+        let after = super::dispatch_work_snapshot();
+        for (side, kind, added) in [
+            ("missed", "run", 1),
+            ("extra", "command", 1),
+            ("missed", "messages", 0),
+            ("extra", "messages", 0),
+            ("missed", "followup", 1),
+        ] {
+            assert!(
+                count(&after, side, kind) >= count(&before, side, kind) + added,
+                "{side} {kind}"
+            );
+        }
+        assert!(
+            after["table"]["followup_idle_ledgers"].as_u64().unwrap()
+                > before["table"]["followup_idle_ledgers"].as_u64().unwrap()
+        );
     }
 
     /// P1 fallback: a miss is counted by kind and shows in the loop counters snapshot.

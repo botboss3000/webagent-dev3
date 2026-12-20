@@ -42,7 +42,16 @@ impl Store {
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         q: &mut Value,
     ) -> Result<()> {
-        webagent_chat::followup::queue_write_tx(self, t, q).await
+        webagent_chat::followup::queue_write_tx(self, t, q).await?;
+        // The ledger's `dispatch_work` row, in the same transaction: due while the ledger has
+        // anything for the scheduler's follow-up tick (the tick's own idle rule), gone when not.
+        let key = format!(
+            "{}{}",
+            webagent_chat::followup::LEDGER_PREFIX,
+            q["session_id"].as_str().unwrap_or("")
+        );
+        webagent_storage::dispatch_work::set_ledger(t, &key, !crate::followup_queue::idle_ledger(q))
+            .await
     }
     /// Called inside the session lifecycle transaction, including repeated archive.
     pub(super) async fn cancel_session_followups(

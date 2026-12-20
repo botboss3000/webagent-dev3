@@ -25,6 +25,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Desktop and Android app](desktop-app.md) | Desktop app packaging and bridges | spec |
 | [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design |
 | [Single-call first-message API](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract |
+| [dispatch_work: one row per piece of scheduler work](dispatch-work.md) | The per-account dispatch_work table (one plain row per piece of scheduler work, kept in the same transaction by triggers); release 1 writes and compares it, the read switch and removal of the old reads are in progress | wip |
 | [Drop-in abilities and live publication](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract |
 | [Engine modularization plan and ledger](engine-modularization.md) | Engine interfaces, boot/background-service extraction ledger | ledger |
 | [Send feedback: specification](feedback.md) | In-app feedback relay | spec |

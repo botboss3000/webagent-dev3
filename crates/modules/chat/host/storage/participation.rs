@@ -1163,3 +1163,54 @@ mod dispatch_work_tests {
         assert!(!store.dispatch_work_pending().await.unwrap());
     }
 }
+
+#[cfg(test)]
+mod dispatch_work_table_tests {
+    use super::*;
+
+    /// The storage crate's `dispatch_work` triggers name the same key prefixes the chat
+    /// writers use.
+    #[test]
+    fn dispatch_work_prefixes_match_the_writers() {
+        assert_eq!(webagent_storage::dispatch_work::MESSAGE_QUEUED, QUEUED);
+        assert_eq!(
+            webagent_storage::dispatch_work::NOTICE,
+            crate::session_messaging::NOTICE_PREFIX
+        );
+        assert_eq!(
+            webagent_storage::dispatch_work::LEDGER,
+            webagent_chat::followup::LEDGER_PREFIX
+        );
+    }
+
+    /// Every ledger write goes through the host's `queue_write_tx`, which keeps the ledger's
+    /// row in the same transaction: present while an entry waits, gone once all are done.
+    #[tokio::test]
+    async fn the_ledger_writer_keeps_its_dispatch_work_row() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("root", "long-hash-placeholder", "generation")
+            .await
+            .unwrap();
+        let ledger_rows = || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT key FROM dispatch_work WHERE kind='followup' ORDER BY key",
+            )
+            .fetch_all(&store.pool)
+            .await
+            .unwrap()
+        };
+        for (status, expected) in [
+            ("pending", vec!["followup_queue:s".to_owned()]),
+            ("delivered", vec![]),
+        ] {
+            let mut q = json!({"schema_version":1,"session_id":"s","revision":0,"held":false,
+                "entries":[{"id":"e","status":status}]});
+            let mut tx = store.pool.begin().await.unwrap();
+            store.queue_write_tx(&mut tx, &mut q).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(ledger_rows().await, expected, "{status}");
+        }
+    }
+}

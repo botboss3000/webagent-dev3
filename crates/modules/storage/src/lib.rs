@@ -12,6 +12,7 @@ pub mod checkpoint;
 pub mod codec;
 pub mod compression;
 pub mod dictionary;
+pub mod dispatch_work;
 pub mod docs;
 pub mod held_writes;
 pub mod migration;

@@ -349,6 +349,10 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
                 add_column(&pool, "run_index", name, declaration).await?;
             }
         }
+        // One row per piece of scheduler work, kept by triggers (docs/dispatch-work.md); the
+        // table, its triggers and the fill from existing work go in one transaction. Release 1
+        // only observes: a failure is logged and counted, and the account still opens.
+        crate::dispatch_work::install_or_count(&pool).await;
     }
     Ok(pool)
 }

@@ -192,7 +192,7 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
 /// and rejected entries) has nothing to review, release or deliver. Skipping it saves
 /// rereading its session every pass; a hold it would get (a failed last run, shutoff)
 /// is applied on the first pass after a live entry arrives, before anything dispatches.
-fn idle_ledger(q: &Value) -> bool {
+pub(crate) fn idle_ledger(q: &Value) -> bool {
     q["held"] != true
         && q["entries"].as_array().into_iter().flatten().all(|e| {
             matches!(
@@ -201,16 +201,17 @@ fn idle_ledger(q: &Value) -> bool {
             )
         })
 }
-/// Returns whether it found anything to act on: a staged notice (or a failed delivery read)
-/// or a ledger that is not idle.
-pub(crate) async fn scheduler_tick(app: &App) -> Result<bool> {
-    let mut found = match crate::session_messaging::deliver_notices(app).await {
+/// Returns what it found to act on: (a staged notice, or a failed delivery read; a ledger that
+/// is not idle).
+pub(crate) async fn scheduler_tick(app: &App) -> Result<(bool, bool)> {
+    let notices = match crate::session_messaging::deliver_notices(app).await {
         Ok(found) => found,
         Err(error) => {
             tracing::warn!("Session notice delivery deferred: {error}");
             true
         }
     };
+    let mut ledgers = false;
     let queues = app
         .store
         .list(webagent_chat::followup::LEDGER_PREFIX)
@@ -220,13 +221,13 @@ pub(crate) async fn scheduler_tick(app: &App) -> Result<bool> {
         if s.is_empty() || idle_ledger(&q) {
             continue;
         }
-        found = true;
+        ledgers = true;
         // One unreadable or failing ledger defers only its own session.
         if let Err(error) = tick_session(app, &s).await {
             tracing::warn!(session_id = %s, "Followup queue reconciliation deferred: {error}");
         }
     }
-    Ok(found)
+    Ok((notices, ledgers))
 }
 
 async fn tick_session(app: &App, s: &str) -> Result<()> {
