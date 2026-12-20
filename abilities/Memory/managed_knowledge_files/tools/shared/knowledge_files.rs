@@ -47,7 +47,21 @@ fn summary(file: &Value) -> Value {
     json!({"file_id":file["id"],"name":file["name"],"revision":file["revision"],"bytes":file["content"].as_str().map_or(0,str::len),"updated_at":file["updated_at"]})
 }
 /// Runs one knowledge file tool in the run's agent plane; writes need an owner or member.
-pub async fn execute(
+///
+/// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
+/// compiled once, here, not again in every crate that awaits it; off (stable), it is the
+/// plain future and inlines as before.
+pub fn execute<'a>(
+    host: &'a dyn NativeHost,
+    call: Call<'a>,
+    name: &'a str,
+    args: &'a Value,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_body(host, call, name, args, cancel))
+}
+
+async fn execute_body(
     host: &dyn NativeHost,
     call: Call<'_>,
     name: &str,

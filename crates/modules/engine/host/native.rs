@@ -102,7 +102,7 @@ impl
             };
             if tools::native::sandbox::admin_root(&name, &args) {
                 // Codebase Admin's file tools with root sandbox run through sandbox_file.
-                Box::pin(tools::native::sandbox::execute_admin_root(
+                webagent_boundary::boxed(tools::native::sandbox::execute_admin_root(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -121,8 +121,9 @@ impl
                 ))
                 .await
             } else if crate::cloudflare::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(crate::cloudflare::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(crate::cloudflare::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -131,8 +132,9 @@ impl
                 ))
                 .await
             } else if crate::git_hosts::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(crate::git_hosts::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(crate::git_hosts::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -150,8 +152,9 @@ impl
                 )
                 .await
             } else if tools::native::human_escalation::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(tools::native::human_escalation::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(tools::native::human_escalation::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -160,8 +163,9 @@ impl
                 ))
                 .await
             } else if tools::native::issue_reporting::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(tools::native::issue_reporting::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(tools::native::issue_reporting::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -170,7 +174,7 @@ impl
                 ))
                 .await
             } else if tools::native::reply_buttons::owns(&name) {
-                Box::pin(tools::native::reply_buttons::execute(
+                webagent_boundary::boxed(tools::native::reply_buttons::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -180,7 +184,7 @@ impl
                 .await
             } else if tools::native::sandbox::owns(&name) {
                 // The root adds the ability's limits as trusted fields before the worker call.
-                Box::pin(tools::native::sandbox::execute(
+                webagent_boundary::boxed(tools::native::sandbox::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -189,8 +193,9 @@ impl
                 ))
                 .await
             } else if tools::native::knowledge_files::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(tools::native::knowledge_files::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(tools::native::knowledge_files::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -199,8 +204,9 @@ impl
                 ))
                 .await
             } else if tools::native::task_list::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(tools::native::task_list::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(tools::native::task_list::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -209,8 +215,9 @@ impl
                 ))
                 .await
             } else if tools::native::wiki::owns(&name) {
-                // Boxed so this branch does not grow the shared dispatch future's stack frame.
-                Box::pin(tools::native::wiki::execute(
+                // Boxed in every build, so this branch does not grow the shared dispatch
+                // future's stack frame.
+                webagent_boundary::boxed(tools::native::wiki::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,
@@ -350,7 +357,7 @@ impl
                 ))
                 .await
             } else if tools::native::main_notes::owns(&name) {
-                Box::pin(tools::native::main_notes::execute(
+                webagent_boundary::boxed(tools::native::main_notes::execute(
                     &tools::native_host::Host(&app),
                     native_call,
                     &name,

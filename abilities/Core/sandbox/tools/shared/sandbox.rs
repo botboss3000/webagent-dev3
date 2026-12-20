@@ -242,7 +242,21 @@ fn edited(text: &str, edits: &[(String, String)]) -> Result<String> {
 /// Run Codebase Admin file tool `name` with `"root": "sandbox"` through the `sandbox_file`
 /// handler: the call's own authority, plus a live check that `sandbox_file` is allowed, so
 /// the root never widens what the Sandbox ability permits.
-pub async fn execute_admin_root(
+///
+/// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
+/// compiled once, here, not again in every crate that awaits it; off (stable), it is the
+/// plain future and inlines as before.
+pub fn execute_admin_root<'a>(
+    host: &'a dyn NativeHost,
+    call: Call<'a>,
+    name: &'a str,
+    args: &'a Value,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_admin_root_body(host, call, name, args, cancel))
+}
+
+async fn execute_admin_root_body(
     host: &dyn NativeHost,
     call: Call<'_>,
     name: &str,
@@ -334,7 +348,21 @@ pub async fn execute_admin_root(
 }
 
 /// Run Sandbox tool `name` under fresh run authority at `call`'s position.
-pub async fn execute(
+///
+/// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
+/// compiled once, here, not again in every crate that awaits it; off (stable), it is the
+/// plain future and inlines as before.
+pub fn execute<'a>(
+    host: &'a dyn NativeHost,
+    call: Call<'a>,
+    name: &'a str,
+    args: &'a Value,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_body(host, call, name, args, cancel))
+}
+
+async fn execute_body(
     host: &dyn NativeHost,
     call: Call<'_>,
     name: &str,

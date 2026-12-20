@@ -2619,6 +2619,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "webagent-abilities",
+ "webagent-boundary",
  "webagent-cloudflare",
  "webagent-native-tools",
 ]
@@ -2856,6 +2857,7 @@ dependencies = [
  "serde_json",
  "tokio-util",
  "webagent-abilities",
+ "webagent-boundary",
  "webagent-git-hosts",
  "webagent-host-core",
  "webagent-native-tools",
@@ -3042,6 +3044,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts-host",
  "webagent-assets-contracts",
+ "webagent-boundary",
  "webagent-chat",
  "webagent-context",
  "webagent-context-contracts",

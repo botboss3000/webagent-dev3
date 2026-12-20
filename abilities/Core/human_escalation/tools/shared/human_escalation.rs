@@ -47,7 +47,21 @@ pub(crate) fn text(value: &str, limit: usize) -> Result<String> {
     Ok(value.to_owned())
 }
 /// Run human escalation tool `name` under fresh run authority at `call`'s position.
-pub async fn execute(
+///
+/// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
+/// compiled once, here, not again in every crate that awaits it; off (stable), it is the
+/// plain future and inlines as before.
+pub fn execute<'a>(
+    host: &'a dyn NativeHost,
+    call: Call<'a>,
+    name: &'a str,
+    args: &'a Value,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_body(host, call, name, args, cancel))
+}
+
+async fn execute_body(
     host: &dyn NativeHost,
     call: Call<'_>,
     name: &str,

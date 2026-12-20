@@ -9,6 +9,7 @@ edition = "2021"
 # other modules and come through `NativeHost`, which the root implements.
 [dependencies]
 webagent-gate = { path = "../../../gate" }
+webagent-boundary = { path = "../../../boundary" }
 anyhow = "1"
 base64 = "=0.22.1"
 hex = "0.4"
