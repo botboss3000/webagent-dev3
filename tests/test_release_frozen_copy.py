@@ -123,5 +123,15 @@ class FrozenCopyTests(unittest.TestCase):
             release.stage_assets(assets, job, blob(changed), NONE)
 
 
+class NotRootTests(unittest.TestCase):
+    """FrozenCopyTests skip as root, where file modes prove nothing. The broker's Python check (host.py
+    python_test_check) runs them as the app user, never root; this keeps that from changing unnoticed."""
+    def test_the_broker_runs_python_tests_as_the_app_user(self):
+        source = (ROOT / "build-service/host.py").read_text()
+        check = source[source.index("    def python_test_check("):]
+        check = check[:check.index("\n    def ", 10)]
+        self.assertIn('"--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"])', check)
+
+
 if __name__ == "__main__":
     unittest.main()

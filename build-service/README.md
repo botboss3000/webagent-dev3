@@ -1305,20 +1305,24 @@ change (published file to candidate) to the installed bytes changes nothing (`_s
 names the install a task would stack on as `install_conflict.stacks_on`.
 
 **Front of the queue.** While a task's install is the running broker and uncommitted, that task's
-`host_service_deploy` and those of the tasks it stacked on (`merged_trees`) sort ahead of every
-other queued job, so the installs commit (the broker's ordinary closeout commits a completed release
-and releases its claims) as soon as they can run. A stacked install's release waits while a release
-of a task it stacked on is queued or running (`waiting_reason`), so the holder commits first; it
-does not wait on a holder that has no release in flight.
+`host_service_deploy` and those of every other uncommitted install in the running broker's chain sort
+ahead of every other queued job, so the installs commit (the broker's ordinary closeout commits a
+completed release and releases its claims) as soon as they can run. An install's release waits while a
+release of an install below it in the chain is queued or running (`waiting_reason`), so the lower one
+commits first; it does not wait on one that has no release in flight.
 
 **Automatic rollback.** A broker thread (`_install_watch`, every minute) asks
-`lifecycle.rollback_due` about the newest recorded install while it is the running broker; an
-install stacked on another is the only one ever reverted, so a revert never drops a stacked
-task's bytes (an older install under a stacked one stays and its tasks get the notes). It is due when:
-- *own release*: the installing task's release after the install failed or was cancelled, the task
+`lifecycle.rollback_due` about every uncommitted install of the running broker's chain
+(`lifecycle.install_chain`: the lineage entry whose release is running, then each install it went
+over, following each entry's `previous` release past reverted installs, back to the first whose task
+committed or is unknown). Each install carries the bytes of those below it, so a revert always undoes
+the running (newest) install; when an install further down is due, the installs above it are reverted
+one per request, each running one in turn, until it is gone (their tasks are told why and must
+install again). An install whose task committed is never reverted, and nothing below it either. Due when:
+- *own release*: an install's task's release after that install failed or was cancelled, the task
   was abandoned, or nothing released it within `unreleased_limit_seconds` (a queued, running,
-  parked or decision-paused release counts as on its way);
-- *cross task*: within `rollback_window_seconds` after the install, releases of at least
+  parked or decision-paused release counts as on its way); the oldest such install is named as the cause;
+- *cross task*: the newest install is uncommitted and, within `rollback_window_seconds` after it, releases of at least
   `rollback_min_tasks` different tasks failed in the same stage (a failed phase other than
   admission and waiting, or twice-failed UI tests paused for a decision, counted as
   `frontend_tests`) with the same failure signature (`lifecycle.failure_signature`: the last
@@ -1326,18 +1330,23 @@ task's bytes (an older install under a stacked one stays and its tasks get the n
   numbers removed), no release failed that way in the same window before the install, and the
   newest release of the same operation that ran that stage before the install passed it.
 
-The broker writes the request once per installed release (`<state_root>/coordination/broker-rollback.json`)
-and notes the installing task and every failing task. The host helper looks every 30 s
+The broker writes the request once per running release (`<state_root>/coordination/broker-rollback.json`,
+with per-task `advice`) and notes those tasks. The host helper looks every 30 s
 (`Helper.auto_revert`): only when the request names the running broker and a supervised
-`broker_install` installed it, it drains with the label `broker-auto-revert` (no release starts),
-waits for running release work (never kills it; releases paused on a decision do not hold it), restores
-that install's last-known-good release with the health test (`host_revert`, recorded with
-`decided_by: auto-rollback`), resumes, and notes the tasks. The request is archived as
-`broker-rollback.done.json` whatever happens, so it runs once. An install not made by the helper
-(`MANUAL_INSTALL`) is not reverted; the note says why.
+`broker_install` installed it, and still so after it takes the install lock (an install that finished
+meanwhile cancels the revert), it writes a mark (`revert-drain.json` in its state), drains with the label
+`broker-auto-revert` (no release starts), waits for running release work (never kills it; releases
+paused on a decision do not hold it), restores that install's last-known-good release with the health
+test (`host_revert`, recorded with `decided_by: auto-rollback`), resumes, and removes the mark. A mark
+left behind (a failed resume, or the helper stopped in between) is resumed on every pass, the first at
+helper start. The answer goes to `broker-rollback.done.json`, owned like its folder so the broker reads it:
+the broker never asks again for the same running release, so a revert that cannot run (for example an
+install not made by the helper, `MANUAL_INSTALL`) is reported once and left to an operator. The helper's
+notes give the real outcome: reverted with the health test passed or failed, not reverted and why, and a
+broker still drained when the resume failed.
 
-**Truthful install requests.** One `broker_install` request per task and tree: a repeat request
-for the same `task_id` and `tree_hash` while one is pending, approved (waiting or queued), running,
+**Truthful install requests.** One `broker_install` request per task, tree and stale-tree choice: a repeat request
+for the same `task_id`, `tree_hash` and `allow_stale_tree` while one is pending, approved (waiting or queued), running,
 or done and still the running broker gets that request back (`repeat: true`) instead of a new one;
 a failed, denied, cancelled or reverted one does not count. So a caller stopped while it waited (12-19:
 a harness limit killed the local install command after 30 min while the server finished the install)

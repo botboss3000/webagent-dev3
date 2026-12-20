@@ -577,6 +577,104 @@ class SupervisorTests(unittest.TestCase):
                                                                   "why": "its own release 1234abcd failed", "kind": "own_release"}))
         return folder
 
+    def installed(self):
+        """One done supervised install of release "new" over "old"; returns its request."""
+        request, install = self.install()
+        target = self.helper.load(request["id"])
+        target.update(state="done", result=install(), finished_at=1000.0)
+        self.helper.save(target)
+        self.commands.clear()
+        return target
+
+    def auto_revert(self, notes):
+        with mock.patch.object(helper_module.time, "sleep"), \
+                mock.patch.object(self.helper, "board_note", lambda task, text: notes.append((task, text))):
+            return self.helper.auto_revert()
+
+    def test_a_revert_rechecks_the_running_broker_after_taking_the_install_lock(self):
+        """Review 12-20 #1: an install finishing while the revert waited for the lock was reverted to the release before."""
+        import fcntl, json
+        self.installed()
+        self.revert_request("new")
+        real = fcntl.flock
+        def newer_install_meanwhile(fd, op):
+            # Another task's stacked install completes while this revert waits for the lock.
+            config = json.loads(self.config.read_text())
+            config["service_dir"] = "/releases/newer"
+            self.config.write_text(json.dumps(config))
+            later = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                             "args": {"task_id": "t-9", "tree_hash": self.TREE}})
+            record = self.helper.load(later["id"])
+            record.update(state="done", result={"installed_release": "newer"}, finished_at=2000.0)
+            self.helper.save(record)
+            return real(fd, op)
+        notes = []
+        with mock.patch.object(fcntl, "flock", newer_install_meanwhile):
+            outcome = self.auto_revert(notes)
+        self.assertFalse(outcome["reverted"])
+        self.assertIn("changed while this revert waited for the install lock", outcome["why"])
+        self.assertIn("/releases/newer", self.config.read_text())
+        self.assertEqual([c for c in self.commands if "maintenance" in c], [])
+
+    def test_a_revert_that_cannot_run_is_answered_once_where_the_broker_reads_it(self):
+        """Review 12-20 #3: an impossible revert was requested again every minute with new notes and drains."""
+        import json
+        folder = self.revert_request("old")  # the running broker, but no supervised install made it
+        notes = []
+        outcome = self.auto_revert(notes)
+        self.assertEqual(outcome["why"], "no supervised broker_install installed the running broker")
+        done = json.loads((folder / helper_module.ROLLBACK_DONE).read_text())
+        self.assertEqual((done["request"]["release"], done["outcome"]["reverted"]), ("old", False))
+        self.assertEqual((folder / helper_module.ROLLBACK_DONE).stat().st_uid, folder.stat().st_uid)
+        self.assertEqual([t for t, _ in notes], ["t-1", "t-2"])
+        self.assertIn("could not be reverted", notes[0][1])
+        self.assertIn("an operator decides", notes[0][1])
+        self.assertEqual([c for c in self.commands if "maintenance" in c], [])
+
+    def test_a_revert_reports_a_failed_health_test(self):
+        """Review 12-20 #4: the revert's health result was ignored and the notes said "reverted, retry"."""
+        self.installed()
+        self.revert_request("new")
+        self.helper.profile["health_seconds"] = 0
+        self.healthy = False
+        notes = []
+        outcome = self.auto_revert(notes)
+        self.assertEqual((outcome["reverted"], outcome["healthy"]), (True, False))
+        self.assertIn("the health test failed", notes[0][1])
+        self.assertNotIn("Retry", notes[0][1])
+
+    def test_a_drain_left_by_a_stopped_or_failed_resume_is_resumed_later(self):
+        """Review 12-20 #4: a failed resume, or a helper stopped after the restore, left the broker drained."""
+        self.installed()
+        self.revert_request("new")
+        notes = []
+        with mock.patch.object(self.helper, "resume_when_answering", side_effect=RuntimeError("Connection refused")):
+            outcome = self.auto_revert(notes)
+        self.assertTrue(outcome["reverted"])
+        self.assertIn("Connection refused", outcome["resume"])
+        self.assertIn("still drained", notes[0][1])
+        # The mark stays until a resume succeeds: the next pass (or the helper starting again) resumes the drain.
+        self.assertTrue(self.helper.revert_mark().exists())
+        self.commands.clear()
+        self.assertTrue(self.helper.resume_leftover_revert())
+        self.assertFalse(self.helper.revert_mark().exists())
+        self.assertEqual([c[c.index("maintenance") + 1:] for c in self.commands if "maintenance" in c],
+                         [["resume", "--task-id", "broker-auto-revert"]])
+        self.assertIsNone(self.helper.resume_leftover_revert())
+        # The watcher's first pass runs at once, before any sleep, so a restarted helper resumes without delay.
+        import inspect
+        loop = inspect.getsource(helper_module.watch_rollbacks)
+        self.assertLess(loop.index("resume_leftover_revert"), loop.index("time.sleep"))
+
+    def test_a_repeat_request_with_another_stale_tree_choice_is_a_new_request(self):
+        """Review 12-20 #6: the idempotent match ignored allow_stale_tree."""
+        first = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        forced = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                          "args": {"task_id": "t-1", "tree_hash": self.TREE, "allow_stale_tree": True}})
+        self.assertNotEqual(forced["id"], first["id"])
+        self.assertFalse(forced.get("repeat"))
+
     def test_an_automatic_revert_restores_the_running_install_and_notes_the_tasks(self):
         import json
         request, install = self.install()
@@ -613,7 +711,7 @@ class SupervisorTests(unittest.TestCase):
         folder = self.revert_request("old")
         self.commands.clear()
         outcome = self.helper.auto_revert()
-        self.assertEqual(outcome, {"reverted": False, "why": "the request does not name the running broker"})
+        self.assertEqual(outcome, {"reverted": False, "release": "new", "why": "the request does not name the running broker"})
         self.assertEqual(self.commands, [])
         self.assertIn("/releases/new", self.config.read_text())
         self.assertFalse((folder / "broker-rollback.json").exists())

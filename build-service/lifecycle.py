@@ -57,7 +57,7 @@ def committed_blobs(checkout,name):
  return list(dict.fromkeys(f for line in out.stdout.splitlines() for f in line.split()[3:1:-1]))
 def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
 LINEAGE="install-lineage.json"
-def record_lineage(install_root,tree,release,replaced=(),files_dir=None,merged_trees=()):
+def record_lineage(install_root,tree,release,replaced=(),files_dir=None,merged_trees=(),previous=None):
  """Remember what an install changed against its tree's base, so a later tree that carries those changes is not
  taken for a rollback while the install's own release never committed (its finish failed or was cancelled)."""
  import tarfile
@@ -72,7 +72,7 @@ def record_lineage(install_root,tree,release,replaced=(),files_dir=None,merged_t
   added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
   files[item.name]={"installed_blob":git_blob(body),"added":added}
  entries=json.loads(path.read_text()) if path.is_file() else []
- entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced),"merged_trees":list(merged_trees)}]
+ entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced),"merged_trees":list(merged_trees),"previous":previous}]
  atomic(path,entries)
 def read_lineage(install_root):
  path=Path(install_root)/LINEAGE
@@ -546,6 +546,8 @@ def trial(args):
   return {"waiting":queue_refusal(ahead),"queue":ahead}
  return ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config)
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
+# The host helper's answer to the last request (Helper.auto_revert), readable by the broker: one request per running release.
+ROLLBACK_DONE="broker-rollback.done.json"
 RELEASE_OPERATIONS={"build_deploy","ui_deploy","plugin_deploy","host_service_deploy","index_deploy","deploy"}
 # Phases that are not a release stage (admission, waiting, decisions on the source): never a sign of a broken broker.
 NOT_STAGES={"admission_failed","admitted","waiting","queued","checking_checkout","finished","cancelled","superseded"}
@@ -567,28 +569,59 @@ def failed_stage(job):
   return "frontend_tests",float((job.get("ui_test_failure") or {}).get("at") or job.get("finished_at") or 0)
  if job.get("status")=="failed" and job.get("phase") not in NOT_STAGES:return job.get("phase"),float(job.get("finished_at") or 0)
  return None
-def rollback_due(jobs,lineage,running,now,settings,tasks=None):
- """Why the running broker install must be reverted, or None. Only the newest recorded install, while it is the
- running broker, is ever reverted (an install stacked over it carries its bytes; reverting that would drop both).
-
- own_release: the installing task's own release failed or was cancelled after the install, or the task was abandoned
- (its bytes are dead), or nothing released it within unreleased_limit_seconds.
- cross_task: within rollback_window_seconds of the install, releases of rollback_min_tasks different tasks failed in
- the same stage with the same failure signature, no release failed that way in the window before the install, and the
- newest release of the same operation that ran that stage before the install passed it."""
+def install_chain(lineage,running,tasks):
+ """The running broker's uncommitted installs, oldest first, as (lineage entry, task state) pairs: the entry whose
+ release is the running broker, then each install it went over (its "previous" release; older entries without it,
+ the entry before), back to the first whose task committed (closed) or is unknown. Entries after the running one
+ were reverted. Every install carries the bytes of those below it (stacked or not), so undoing one means reverting
+ each install above it first; once one above has committed, nothing below it can be reverted any more."""
  entries=list(lineage or [])
- if not entries or entries[-1].get("release")!=running:return None
- entry=entries[-1];at=float(entry.get("at") or 0);owner=(tasks or {}).get(entry.get("tree"))
- base={"release":running,"tree":entry.get("tree"),"task":owner[0] if owner else None,"installed_at":at}
+ index=next((i for i in range(len(entries)-1,-1,-1) if entries[i].get("release")==running),None)
+ chain=[]
+ while index is not None:
+  entry=entries[index];owner=(tasks or {}).get(entry.get("tree"))
+  if not owner or owner[1]=="closed" or len(chain)>=len(entries):break
+  chain.append((entry,owner))
+  previous=entry.get("previous")
+  index=(next((i for i in range(index-1,-1,-1) if entries[i].get("release")==previous),None) if previous
+         else index-1 if index>0 else None)
+ return chain[::-1]
+def own_release_due(entry,owner,releases,now,settings):
+ """Why one uncommitted install must go: its task's release after it failed or was cancelled, its task was abandoned
+ (its bytes are dead), or nothing released it within unreleased_limit_seconds; else None."""
+ at=float(entry.get("at") or 0)
+ own=sorted((j for j in releases if j.get("task_id")==owner[0] and float(j.get("created_at") or 0)>=at),key=lambda j:float(j.get("created_at") or 0))
+ last=own[-1] if own else None
+ if owner[1]=="abandoned":return "its task was abandoned, so nothing will commit its bytes"
+ if last and last.get("status") in ("failed","cancelled"):return "its own release "+str(last.get("job_id"))[:8]+" "+last["status"]
+ if not any(j.get("status") in ("queued","running","completed","parked","needs_decision") for j in own) and now-at>=settings["unreleased_limit_seconds"]:
+  return "no release of its task within %d min of the install"%(settings["unreleased_limit_seconds"]//60)
+ return None
+def rollback_due(jobs,lineage,running,now,settings,tasks=None):
+ """Why the running broker install must be reverted, or None. Every uncommitted install in the running broker's chain
+ (install_chain) is watched; a revert always undoes the running (newest) install, so one due further down is undone
+ one install per request, each running install being reverted in turn until it is gone. An install whose task
+ committed is never reverted, and nothing below it either.
+
+ own_release: an install in the chain is due (own_release_due); the oldest such one is named as the cause.
+ cross_task: the newest install is uncommitted and, within rollback_window_seconds of it, releases of
+ rollback_min_tasks different tasks failed in the same stage with the same failure signature, no release failed that
+ way in the window before it, and the newest release of the same operation that ran that stage before it passed it."""
+ chain=install_chain(lineage,running,tasks)
+ if not chain:return None
+ top,owner=chain[-1];at=float(top.get("at") or 0)
+ base={"release":running,"tree":top.get("tree"),"task":owner[0],"installed_at":at}
  releases=[j for j in jobs if isinstance(j,dict) and j.get("operation") in RELEASE_OPERATIONS]
- if owner and owner[1]!="closed":
-  own=sorted((j for j in releases if j.get("task_id")==owner[0] and float(j.get("created_at") or 0)>=at),key=lambda j:float(j.get("created_at") or 0))
-  last=own[-1] if own else None
-  if owner[1]=="abandoned":return {**base,"kind":"own_release","why":"its task was abandoned, so nothing will commit its bytes"}
-  if last and last.get("status") in ("failed","cancelled"):
-   return {**base,"kind":"own_release","job":last.get("job_id"),"why":"its own release "+str(last.get("job_id"))[:8]+" "+last["status"]}
-  if not any(j.get("status") in ("queued","running","completed","parked") for j in own) and now-at>=settings["unreleased_limit_seconds"]:
-   return {**base,"kind":"own_release","why":"no release of its task within %d min of the install"%(settings["unreleased_limit_seconds"]//60)}
+ for entry,cause in chain:
+  why=own_release_due(entry,cause,releases,now,settings)
+  if not why:continue
+  if entry is top:
+   return {**base,"kind":"own_release","cause_task":owner[0],"why":why,
+           "advice":{owner[0]:"Fix it, apply, and install again."}}
+  return {**base,"kind":"own_release","cause_task":cause[0],"cause_tree":entry.get("tree"),
+          "why":"the install it went over (task %s) must be undone: %s"%(cause[0],why),
+          "advice":{owner[0]:"Your bytes went with it because they were installed over that task's; install again (rebased) once it is undone.",
+                    cause[0]:"Your install is reverted next (each install above it first). Fix it, apply, and install again."}}
  window=settings["rollback_window_seconds"];groups={};before=set()
  for job in releases:
   found=failed_stage(job)
@@ -604,7 +637,8 @@ def rollback_due(jobs,lineage,running,now,settings,tasks=None):
   newest=max(ran,key=lambda j:float(j.get("finished_at") or 0),default=None)
   if newest and newest.get("status")=="completed":
    return {**base,"kind":"cross_task","stage":stage,"signature":signature,"tasks":task_ids,"jobs":[j.get("job_id") for j in group][:10],
-           "passed_before":newest.get("job_id"),"why":"releases of %d tasks failed in %s the same way (%s); it passed under the previous broker"%(len(task_ids),stage,signature[:120])}
+           "passed_before":newest.get("job_id"),"why":"releases of %d tasks failed in %s the same way (%s); it passed under the previous broker"%(len(task_ids),stage,signature[:120]),
+           "advice":{owner[0]:"Fix it, apply, and install again.",**{t:"Retry your release once the revert is done." for t in task_ids if t!=owner[0]}}}
  return None
 def install(args):
  if os.geteuid()!=0:raise PermissionError("Installation requires root")
@@ -632,9 +666,11 @@ def install(args):
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
- replaced=[];tree_dir=reviewed.parent.parent;merged=None;stacked=[]
+ replaced=[];tree_dir=reviewed.parent.parent;merged=None;stacked=[];running_before=None
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
+  # The release this install goes over: the lineage chain follows it (install_chain), past reverted installs.
+  running_before=installed.name or None
   if installed.is_dir():
    front_seconds=60*int(((cfg.load(args.config).get("scheduler")or{}).get("park_after_minutes"))or 15)
    states=task_states(value["state_root"])
@@ -710,7 +746,7 @@ def install(args):
   raise
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
-  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None,stacked)
+  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None,stacked,running_before)
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"

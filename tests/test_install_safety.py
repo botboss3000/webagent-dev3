@@ -337,12 +337,38 @@ class RollbackTests(unittest.TestCase):
         early = release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL - 10)
         self.assertIsNone(self.due([early], owner=("task-x", "open")))
 
-    def test_only_the_running_newest_install_is_reverted(self):
-        lineage = [{"release": "r1", "tree": "tx", "at": self.INSTALL}, {"release": "r2", "tree": "ty", "at": self.INSTALL + 1}]
+    def test_an_install_below_a_stacked_one_is_still_watched(self):
+        """Review 12-20 #2: once B stacked on A, A's failure was never reverted, and after B's revert A was unwatched."""
+        lineage = [{"release": "r1", "tree": "tx", "at": self.INSTALL, "previous": "r0"},
+                   {"release": "r2", "tree": "ty", "at": self.INSTALL + 1, "previous": "r1"}]
         own = release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL + 100)
-        # r1's task failed, but r2 stacked on it is running: reverting would drop both.
-        self.assertIsNone(lifecycle.rollback_due([own], lineage, "r2", self.INSTALL + 200, SETTINGS, {"tx": ("task-x", "releasing")}))
-        self.assertIsNone(lifecycle.rollback_due([own], lineage[:1], "r0", self.INSTALL + 200, SETTINGS, {"tx": ("task-x", "releasing")}))
+        tasks = {"tx": ("task-x", "releasing"), "ty": ("task-y", "open")}
+        due = lifecycle.rollback_due([own], lineage, "r2", self.INSTALL + 200, SETTINGS, tasks)
+        # The running install (task-y's) goes first; task-x is named as the cause and both are advised.
+        self.assertEqual((due["release"], due["task"], due["cause_task"]), ("r2", "task-y", "task-x"))
+        self.assertEqual(set(due["advice"]), {"task-x", "task-y"})
+        # After that revert task-x's own install is running and is due itself.
+        due = lifecycle.rollback_due([own], lineage, "r1", self.INSTALL + 200, SETTINGS, tasks)
+        self.assertEqual((due["release"], due["task"], due["cause_task"]), ("r1", "task-x", "task-x"))
+        self.assertIsNone(lifecycle.rollback_due([own], lineage[:1], "r0", self.INSTALL + 200, SETTINGS, tasks))
+
+    def test_the_chain_follows_the_release_each_install_went_over(self):
+        lineage = [{"release": "r1", "tree": "ta", "previous": "r0"}, {"release": "r2", "tree": "tx", "previous": "r1"},
+                   {"release": "r3", "tree": "tb", "previous": "r1"}]
+        tasks = {"ta": ("task-a", "open"), "tx": ("task-x", "open"), "tb": ("task-b", "releasing")}
+        # r2 was reverted and r3 installed over r1: the chain skips the reverted install.
+        self.assertEqual([o[0] for _, o in lifecycle.install_chain(lineage, "r3", tasks)], ["task-a", "task-b"])
+        # A committed install ends the chain: nothing below it can be reverted any more.
+        self.assertEqual([o[0] for _, o in lifecycle.install_chain(lineage, "r3", {**tasks, "ta": ("task-a", "closed")})], ["task-b"])
+        self.assertEqual(lifecycle.install_chain(lineage, "r9", tasks), [])
+
+    def test_a_committed_install_is_never_reverted_for_other_tasks_failures(self):
+        """Review 12-20 #5: the cross-task rule fired after the install's own release had committed."""
+        passed = release_job("task-p", status="completed", phase="finished", at=self.INSTALL - 100)
+        jobs = [passed, release_job("task-a", at=self.INSTALL + 100, reason=self.ERRNO % "1"),
+                release_job("task-b", at=self.INSTALL + 200, reason=self.ERRNO % "2")]
+        self.assertEqual(self.due(jobs)["kind"], "cross_task")
+        self.assertIsNone(self.due(jobs, owner=("task-x", "closed")))
 
     def test_signatures_drop_paths_ids_and_numbers(self):
         self.assertEqual(lifecycle.failure_signature(self.ERRNO % "ab12cd34ef"), lifecycle.failure_signature(self.ERRNO % "0099"))
@@ -387,6 +413,7 @@ class BrokerSideTests(unittest.TestCase):
                                        jobs={"j": release_job("task-x", operation="host_service_deploy", status="failed", at=1100.0)},
                                        scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)),
                                        _lifecycle=lambda: lifecycle)
+        broker._install_tasks = types.MethodType(self.host.Broker._install_tasks, broker)
         with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r1"}):
             self.host.Broker._install_watch(broker)
             request = json.loads((root / lifecycle.ROLLBACK_REQUEST).read_text())
@@ -394,24 +421,38 @@ class BrokerSideTests(unittest.TestCase):
             self.assertEqual([n["to_task"] for n in notes], ["task-x"])
             self.host.Broker._install_watch(broker)
             self.assertEqual(len(notes), 1)
-            # Once reverted, the running release is no longer the install: nothing more is asked.
-            (root / lifecycle.ROLLBACK_REQUEST).unlink()
+            # Review 12-20 #3: the helper answered (here: it could not revert) and archived the request; the broker
+            # never asks again for this running release, so no new request and no new notes every minute.
+            done = {"request": request, "outcome": {"reverted": False, "why": "no supervised broker_install installed the running broker"}}
+            (root / lifecycle.ROLLBACK_REQUEST).rename(root / "coordination" / lifecycle.ROLLBACK_DONE)
+            (root / "coordination" / lifecycle.ROLLBACK_DONE).write_text(json.dumps(done))
+            self.host.Broker._install_watch(broker)
+            self.assertFalse((root / lifecycle.ROLLBACK_REQUEST).exists())
+            self.assertEqual(len(notes), 1)
         with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r0"}):
             self.host.Broker._install_watch(broker)
             self.assertFalse((root / lifecycle.ROLLBACK_REQUEST).exists())
 
-    def test_the_installing_tasks_release_goes_first_after_the_installs_it_stacked_on(self):
+    def test_every_uncommitted_install_of_the_chain_goes_first_oldest_first(self):
         source = (ROOT / "build-service/host.py").read_text()
         self.assertIn('not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first)', source)
-        self.assertIn("waits for the release of the broker install it stacked on", source)
+        self.assertIn("waits for the release of the broker install it went over", source)
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        (root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "tx", "at": 1.0, "merged_trees": ["ta", "gone"]}]))
-        work = {"tx": {"task_id": "task-x"}, "ta": {"task_id": "task-a"}}
+        (root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "ta", "at": 1.0, "previous": "r0"},
+                                                               {"release": "r2", "tree": "tx", "at": 2.0, "previous": "r1"}]))
+        def broker(work):
+            value = types.SimpleNamespace(work=work, jobs={}, _lifecycle=lambda: lifecycle)
+            value._install_tasks = types.MethodType(self.host.Broker._install_tasks, value)
+            return value
+        work = {"tx": {"task_id": "task-x", "status": "open"}, "ta": {"task_id": "task-a", "status": "open"}}
+        with patch.dict(self.host.CONFIG, {"install_root": str(root), "service_dir": "/releases/r2"}):
+            self.assertEqual(self.host.Broker._install_owner(broker(work)), ("task-a", "task-x"))
+        # Review 12-20 #2: after task-x's install is reverted, task-a's is still watched and still goes first.
         with patch.dict(self.host.CONFIG, {"install_root": str(root), "service_dir": "/releases/r1"}):
-            self.assertEqual(self.host.Broker._install_owner(types.SimpleNamespace(work=work)), ("task-x", ("task-a",)))
+            self.assertEqual(self.host.Broker._install_owner(broker(work)), ("task-a",))
         with patch.dict(self.host.CONFIG, {"install_root": str(root), "service_dir": "/releases/r0"}):
-            self.assertEqual(self.host.Broker._install_owner(types.SimpleNamespace(work=work)), (None, ()))
+            self.assertEqual(self.host.Broker._install_owner(broker(work)), ())
 
 
 if __name__ == "__main__":

@@ -117,6 +117,8 @@ class InstallWaiting(RuntimeError):
 
 # The maintenance label an automatic revert drains the broker with: no task has it, so no release starts meanwhile.
 REVERT_LABEL = "broker-auto-revert"
+# The helper's answer to the broker's revert request, beside it (lifecycle.ROLLBACK_DONE).
+ROLLBACK_DONE = "broker-rollback.done.json"
 MAX_FILE = 1024 * 1024
 MAX_REQUEST = 256 * 1024
 
@@ -663,11 +665,34 @@ class Helper:
         except (OSError, ValueError, KeyError):
             pass
 
+    def revert_target(self, running):
+        """The supervised broker_install that installed the running broker and is not reverted yet, or None."""
+        records = [self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json"))]
+        return max((r for r in records if r["action"] == "broker_install" and r["state"] == "done" and not r.get("reverted_by")
+                    and (r.get("result") or {}).get("installed_release") == running), key=lambda r: r.get("finished_at") or 0, default=None)
+
+    def revert_mark(self):
+        """Written before an automatic revert drains the broker, removed once it resumed: a leftover mark means the helper
+        stopped in between, and resume_leftover_revert resumes that drain."""
+        return self.state / "revert-drain.json"
+
+    def resume_leftover_revert(self):
+        """Resume a drain an automatic revert left behind (the helper stopped or the resume failed); retried every pass."""
+        mark = self.revert_mark()
+        if not mark.exists():
+            return None
+        self.resume_when_answering(REVERT_LABEL)
+        mark.unlink(missing_ok=True)
+        self.log({"event": "auto_rollback_resumed_leftover"})
+        return True
+
     def auto_revert(self):
         """Carry out the broker's revert request (host.py _install_watch from lifecycle.rollback_due). Only the
-        supervised broker_install that installed the running broker is reverted: drain, wait for running release work
+        supervised broker_install that installed the running broker is reverted, and only when that is still so after
+        the install lock is taken: drain (marked, so a stopped helper resumes it on start), wait for running release work
         (never kill it), restore that install's last-known-good release with its health test, resume, and note the
-        tasks. The request is archived (broker-rollback.done.json) whatever happens, so it runs once."""
+        tasks with the real outcome. The answer is kept in broker-rollback.done.json, readable by the broker, which
+        never asks again for the same running release."""
         path = self.rollback_path()
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -680,32 +705,42 @@ class Helper:
         except ValueError:
             request = None
         running = Path(self.build_config()["service_dir"]).name
-        outcome = {"reverted": False}
+        outcome, notify = {"reverted": False, "release": running}, False
         try:
             if not isinstance(request, dict) or request.get("release") != running:
                 outcome["why"] = "the request does not name the running broker"
                 return outcome
-            records = [self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json"))]
-            target = max((r for r in records if r["action"] == "broker_install" and r["state"] == "done" and not r.get("reverted_by")
-                          and (r.get("result") or {}).get("installed_release") == running), key=lambda r: r.get("finished_at") or 0, default=None)
+            notify = True
+            target = self.revert_target(running)
             if target is None:
                 outcome["why"] = "no supervised broker_install installed the running broker"
                 return outcome
             import fcntl
-            now = self.clock()
-            record = {"id": secrets.token_hex(16), "action": "host_revert", "args": {"request_id": target["id"]},
-                      "preview": "Automatic broker revert: " + str(request.get("why"))[:500], "undo": "exact", "boot_disk": False,
-                      "passphrase": False, "root": True, "requester": {"channel": "broker", "identity": "auto-rollback"},
-                      "state": "running", "created_at": now, "decided_at": now, "decided_by": "auto-rollback"}
             # One install, helper update or revert at a time.
             with (self.state / "install.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
+                # An install may have finished while this waited for the lock: revert only what the request was about.
+                now_running = Path(self.build_config()["service_dir"]).name
+                again = self.revert_target(now_running)
+                if now_running != running or again is None or again["id"] != target["id"]:
+                    outcome["why"] = ("the running broker changed while this revert waited for the install lock (now "
+                                      + now_running[:8] + "); nothing reverted")
+                    return outcome
+                now = self.clock()
+                record = {"id": secrets.token_hex(16), "action": "host_revert", "args": {"request_id": target["id"]},
+                          "preview": "Automatic broker revert: " + str(request.get("why"))[:500], "undo": "exact", "boot_disk": False,
+                          "passphrase": False, "root": True, "requester": {"channel": "broker", "identity": "auto-rollback"},
+                          "state": "running", "created_at": now, "decided_at": now, "decided_by": "auto-rollback"}
                 self.save(record)
+                self.revert_mark().write_text(json.dumps({"request": record["id"], "at": now}))
                 self.maintenance("drain", REVERT_LABEL)
                 try:
                     drain = self.wait_for_running_jobs(record["id"])
-                    record.update(state="done", result={**self.execute("host_revert", {"request_id": target["id"]}, record["id"]), "drain": drain})
-                    outcome.update(reverted=True, restored_release=record["result"]["restored_release"], request=record["id"])
+                    result = self.execute("host_revert", {"request_id": target["id"]}, record["id"])
+                    health = result.get("health") or {}
+                    record.update(state="done", result={**result, "drain": drain})
+                    outcome.update(reverted=True, restored_release=result["restored_release"], request=record["id"],
+                                   healthy=bool(health.get("healthy")), problem=health.get("problem"))
                 except Exception as error:
                     record.update(state="failed", error=type(error).__name__ + ": " + str(error)[-1000:])
                     outcome["why"] = record["error"]
@@ -714,19 +749,39 @@ class Helper:
                     self.save(record)
                     try:
                         self.resume_when_answering(REVERT_LABEL)
+                        self.revert_mark().unlink(missing_ok=True)
                     except Exception as error:
+                        # The mark stays: watch_rollbacks resumes it on every pass and when the helper starts.
                         outcome["resume"] = "failed: " + str(error)[-200:]
-            done = ("reverted to " + Path(outcome["restored_release"]).name[:8] if outcome["reverted"] else "could not be reverted (" + outcome["why"][:300] + ")")
-            for task in dict.fromkeys([request.get("task"), *(request.get("tasks") or ())]):
-                self.board_note(task, "Automatic: broker install " + running[:8] + " (task " + str(request.get("task")) + ") " + done
-                                + ": " + str(request.get("why"))[:400] + "." + (" Install again once fixed." if task == request.get("task") else
-                                                                                 " Retry your release now."))
             return outcome
         finally:
-            folder = path.parent
-            (folder / "broker-rollback.done.json").write_text(json.dumps({"request": request, "outcome": outcome, "at": self.clock()}))
+            done = path.with_name(ROLLBACK_DONE)
+            done.write_text(json.dumps({"request": request, "outcome": outcome, "at": self.clock()}))
+            # The broker reads the answer (it never asks twice for one running release).
+            folder = path.parent.stat()
+            os.chown(done, folder.st_uid, folder.st_gid)
             path.unlink(missing_ok=True)
             self.log({"event": "auto_rollback", **outcome})
+            if notify:
+                self.revert_notes(request, outcome)
+
+    def revert_notes(self, request, outcome):
+        """One note per task the request names, with what really happened."""
+        running = outcome["release"]
+        if outcome["reverted"]:
+            done = ("was reverted to " + Path(outcome["restored_release"]).name[:8]
+                    + ("; the health test passed" if outcome.get("healthy") else
+                       ", but the health test failed (" + str(outcome.get("problem"))[:200] + ")"))
+        else:
+            done = ("could not be reverted (" + str(outcome.get("why"))[:300]
+                    + "); the broker asks once per release, so an operator decides (host_revert on Host Admin)")
+        if outcome.get("resume"):
+            done += (". The broker is still drained (" + REVERT_LABEL + "): the helper retries the resume every "
+                     + str(ROLLBACK_SECONDS) + " s, or run buildctl maintenance resume --task-id " + REVERT_LABEL)
+        advice = request.get("advice") or {task: "" for task in [request.get("task"), *(request.get("tasks") or ())]}
+        for task, text in advice.items():
+            self.board_note(task, "Automatic: broker install " + running[:8] + " (task " + str(request.get("task")) + ") " + done
+                            + ". Why: " + str(request.get("why"))[:400] + "." + (" " + text if outcome["reverted"] and text else ""))
 
     def helper_answers(self):
         try:
@@ -958,7 +1013,8 @@ class Helper:
                 for path in sorted((self.state / "requests").glob("*.json"), reverse=True):
                     earlier = self.load(path.stem)
                     if earlier["action"] != "broker_install" or earlier["args"].get("task_id") != args.get("task_id") \
-                            or earlier["args"].get("tree_hash") != args.get("tree_hash"):
+                            or earlier["args"].get("tree_hash") != args.get("tree_hash") \
+                            or bool(earlier["args"].get("allow_stale_tree")) != bool(args.get("allow_stale_tree")):
                         continue
                     if earlier["state"] in ("pending", "approved", "running") or (
                             earlier["state"] == "done" and not earlier.get("reverted_by")
@@ -1127,12 +1183,14 @@ def watch_rollbacks(helper):
     """Every ROLLBACK_SECONDS: act on the broker's automatic revert request (Helper.auto_revert), then try again an
     install the trial told to wait (Helper.start_waiting honours its retry time)."""
     while True:
-        time.sleep(ROLLBACK_SECONDS)
-        for step, name in ((helper.auto_revert, "auto_rollback_failed"), (helper.start_waiting, "retry_failed")):
+        # The first pass runs at once: a drain an automatic revert left behind (helper stopped) is resumed on start.
+        for step, name in ((helper.resume_leftover_revert, "auto_rollback_resume_failed"), (helper.auto_revert, "auto_rollback_failed"),
+                           (helper.start_waiting, "retry_failed")):
             try:
                 step()
             except Exception as error:  # the next pass tries again; the log keeps why
                 helper.log({"event": name, "error": type(error).__name__ + ": " + str(error)[-300:]})
+        time.sleep(ROLLBACK_SECONDS)
 
 
 def serve(helper, path):

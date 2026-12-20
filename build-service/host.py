@@ -6311,19 +6311,22 @@ class Broker:
             module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);self._lifecycle_module=module
         return self._lifecycle_module
 
+    def _install_tasks(self, jobs):
+        """Each task's (label, state) by tree, as lifecycle.task_states reads them: closed counts only once its release completed."""
+        done={j.get("job_id") for j in jobs if j.get("status")=="completed"}
+        return {k:(v.get("task_id"),"releasing" if v.get("status")=="closed" and v.get("job_id") not in done else v.get("status"))
+                for k,v in list(self.work.items()) if isinstance(v,dict)}
+
     def _install_owner(self):
-        """(task, stacked tasks) of the broker install running now (newest lineage entry while its release is the running
-        broker): their host_service_deploy jobs go to the front of the queue, the stacked-on tasks' first. (None, ()) otherwise."""
+        """Tasks of the running broker's uncommitted installs, oldest first (lifecycle.install_chain): their
+        host_service_deploy jobs go to the front of the queue, an earlier install's before a later one's. () otherwise.
+        Called with the broker lock held: it reads the job and task maps directly."""
         try:
-            path=Path(CONFIG["install_root"])/"install-lineage.json";stamp=path.stat().st_mtime_ns
-            if getattr(self,"_install_owner_cache",(None,))[0]!=stamp:
-                entries=json.loads(path.read_text());last=entries[-1] if entries else {}
-                running=last.get("release")==Path(CONFIG["service_dir"]).name
-                label=lambda tree:(self.work.get(tree) or {}).get("task_id")
-                self._install_owner_cache=(stamp,label(last.get("tree")) if running else None,
-                                           tuple(filter(None,map(label,last.get("merged_trees") or ()))) if running else ())
-            return self._install_owner_cache[1:]
-        except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return None,()
+            lifecycle=self._lifecycle()
+            chain=lifecycle.install_chain(lifecycle.read_lineage(CONFIG["install_root"]),Path(CONFIG["service_dir"]).name,
+                                          self._install_tasks(list(self.jobs.values())))
+            return tuple(owner[0] for _,owner in chain if owner[0])
+        except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return ()
 
     def _install_watch_loop(self):
         while not self.stopping:
@@ -6332,34 +6335,31 @@ class Broker:
             time.sleep(INSTALL_WATCH_SECONDS)
 
     def _install_watch(self):
-        """Ask the host helper to revert the running broker install when lifecycle.rollback_due finds it broken or never
-        released (build-service/README.md "Install trial, stacking and automatic rollback"): write the request once per
-        installed release and note the installing task and the tasks whose releases failed."""
+        """Ask the host helper to revert the running broker install when lifecycle.rollback_due finds an install of its
+        chain broken or never released (build-service/README.md "Install trial, stacking and automatic rollback"): write
+        the request once per running release and note the tasks. A request the helper already answered for this release
+        (broker-rollback.done.json, reverted or not) is never repeated; the helper's note carries that outcome."""
         if not CONFIG.get("install_root"):return
         lifecycle=self._lifecycle();running=Path(CONFIG["service_dir"]).name
         lineage=lifecycle.read_lineage(CONFIG["install_root"])
-        if not lineage or lineage[-1].get("release")!=running:return
+        if not any(entry.get("release")==running for entry in lineage):return
         with self.lock:
             jobs=[dict(j) for j in self.jobs.values()]
-            # As lifecycle.task_states reads them: closed counts only once its release completed.
-            done={j.get("job_id") for j in jobs if j.get("status")=="completed"}
-            tasks={k:(v.get("task_id"),"releasing" if v.get("status")=="closed" and v.get("job_id") not in done else v.get("status"))
-                   for k,v in self.work.items() if isinstance(v,dict)}
+            tasks=self._install_tasks(jobs)
         due=lifecycle.rollback_due(jobs,lineage,running,time.time(),lifecycle.install_safety(CONFIG.get("scheduler")),tasks)
         if not due:return
         path=self.state/lifecycle.ROLLBACK_REQUEST
-        try:old=json.loads(path.read_text()) if path.is_file() else None
-        except (OSError,ValueError):old=None
-        if isinstance(old,dict) and old.get("release")==running:return
+        for earlier in (path,path.with_name(lifecycle.ROLLBACK_DONE)):
+            try:old=json.loads(earlier.read_text()) if earlier.is_file() else None
+            except (OSError,ValueError):old=None
+            request=(old or {}).get("request",old) if earlier!=path else old
+            if isinstance(request,dict) and request.get("release")==running:return
         temporary=path.with_suffix(".tmp");temporary.write_text(json.dumps({**due,"requested_at":time.time()}));os.replace(temporary,path)
         broker_log("broker install "+running[:12]+" will be reverted: "+due["why"][:300])
-        notes={due.get("task"):("Automatic: your broker install "+running[:8]+" is being reverted to the previous broker: "+due["why"]
-                                +". Other sessions keep working. Fix it, apply, and install again.")}
-        for task in due.get("tasks") or ():
-            notes.setdefault(task,"Automatic: your release failed in "+str(due.get("stage"))+" the same way as another task's, right after broker install "
-                             +running[:8]+" (task "+str(due.get("task"))+"); that install is being reverted. Retry the release once its revert note arrives.")
-        for task,text in notes.items():
+        for task,advice in (due.get("advice") or {}).items():
             if not task:continue
+            text=("Automatic: broker install "+running[:8]+" (task "+str(due.get("task"))+") is being reverted to the release before it: "
+                  +due["why"]+". Other sessions keep working. "+advice+" The host helper's next note says whether the revert worked.")
             try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
             except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
 
@@ -6377,14 +6377,13 @@ class Broker:
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release. The release of the task whose broker
         # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
-        front,stacked=self._install_owner()
-        first=set(filter(None,(front,*stacked)))
+        chain=self._install_owner()
+        first=set(chain)
         pending = sorted(self.jobs.values(), key=lambda value: (
             not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
             value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
-        # A stacked install commits after the installs it stacked on: while one of their releases is queued or running, wait.
-        ahead_stacked=stacked and any(j.get("operation")=="host_service_deploy" and j.get("task_id") in stacked
-                                      and j.get("status") in ("queued","running") for j in self.jobs.values())
+        # An install commits after the installs below it in the chain: while a lower one's release is queued or running, wait.
+        releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
         for job in pending:
@@ -6406,8 +6405,9 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
-            if ahead_stacked and job.get("operation")=="host_service_deploy" and job.get("task_id")==front:
-                job["waiting_reason"]="waits for the release of the broker install it stacked on ("+", ".join(stacked)+")";continue
+            below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
+            if releasing.intersection(below):
+                job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
             if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
