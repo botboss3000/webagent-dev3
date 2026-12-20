@@ -54,7 +54,7 @@ export function stepRows(snapshot, failed) {
   const rows = [];
   const stage = (item, state) => ({
     id: item.id || '', name: item.stage, stage: item.stage, state, seconds: item.seconds,
-    normal: item.normal || null, samples: item.samples || 0, where: item.where || '',
+    normal: item.normal || null, samples: item.samples ?? null, where: item.where || '',
     waited: item.waited_seconds || 0, idle: null, line: '', tests: null,
     reused: Boolean(item.reused_from?.length)
   });
@@ -103,7 +103,8 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
   let headline = '';
   const running = rows.filter(row => row.state === 'running');
   const waiting = rows.filter(row => row.state === 'waiting');
-  const idle = snapshot.idle_seconds || 0;
+  // Unknown until the broker's progress read arrives; never shown as "0 s ago" before that.
+  const idle = Number.isFinite(snapshot.idle_seconds) ? snapshot.idle_seconds : null;
   // Structured wait from the broker (release 2): kind, label, seconds and who holds it.
   if (detail.waiting) {
     const wait = detail.waiting;
@@ -159,7 +160,7 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     }
   } else if (snapshot.merge_quiet) {
     headline = snapshot.progress_note || 'Building inside a merged build';
-  } else if (idle > STUCK_SECONDS) {
+  } else if (idle != null && idle > STUCK_SECONDS) {
     mode = 'stuck';
     headline = 'Possibly stuck: no output for ' + minutes(idle) + ' min';
   } else {
@@ -220,7 +221,8 @@ function stepTable(rows, live) {
     line.setAttribute('role', 'row');
     const time = el('span', 'tp-time');
     const state = el('span', 'tp-state');
-    const normal = row.normal ? minutes(row.normal[0]) + '–' + minutes(row.normal[1]) : row.samples ? '' : row.early ? '' : 'no history';
+    // "no history" only when the broker counted zero earlier runs; unknown (still loading) stays blank.
+    const normal = row.normal ? minutes(row.normal[0]) + '–' + minutes(row.normal[1]) : row.samples === 0 && !row.early ? 'no history' : '';
     line.append(el('span', 'tp-sid', row.id === 'bg' ? '·' : row.id),
       el('span', 'tp-sname', row.name),
       el('span', 'tp-where', row.where || (row.early ? 'server' : row.state === 'upcoming' ? '' : 'server')),
@@ -236,7 +238,7 @@ function stepTable(rows, live) {
       const seconds = row.state === 'waiting' ? (row.waited || 0) + (moving ? age : 0)
         : (row.seconds || 0) + (moving ? age : 0);
       time.textContent = row.state === 'upcoming' || (row.seconds == null && row.state !== 'waiting') ? '—' : minutes(seconds) + ' min';
-      const judged = row.state === 'running' ? verdict(row.normal, seconds) : null;
+      const judged = row.state === 'running' && row.normal ? verdict(row.normal, seconds) : null;
       state.textContent = judged || (row.reused && row.state === 'done' ? 'reused' : STATE_TEXT[row.state] || row.state);
       line.classList.toggle('tp-slow', judged === 'slow');
       const notes = [];

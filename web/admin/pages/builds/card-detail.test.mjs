@@ -117,3 +117,13 @@ test('a finished resource wait from the broker detail is named with its holder',
     jobs: [{task_id: 'queue-hold-alert', session_name: 'Queue hold'}]});
   assert.equal(model.pastWait, 'Waited 12.2 min for engine-check behind job 92ff693a (queue-hold-alert, session “Queue hold”) before tests');
 });
+
+test('stand-in rows before step data loads keep an unknown sample count', () => {
+  const rows = stepRows({running_stages: [{id: '1', stage: 'building', seconds: null, normal: null, samples: null}]}, false);
+  assert.equal(rows[0].samples, null);
+  assert.equal(rows[0].state, 'running');
+});
+
+test('no progress read yet means no last-output claim', () => {
+  assert.equal(cardModel({main: running(), snapshot: {}, now: NOW}).idle, null);
+});

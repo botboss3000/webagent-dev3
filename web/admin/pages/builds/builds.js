@@ -85,7 +85,8 @@ function phaseStages(job) {
   const phases = phasesFor(job).filter(phase => phase !== 'finished');
   const at = phases.indexOf(job.phase);
   const cut = job.status === 'completed' ? phases.length : at >= 0 ? at : isActive(job) ? 0 : phases.length;
-  const stage = (phase, index) => ({id: String(index + 1), stage: phaseLabel(phase), seconds: null, normal: null, samples: 0});
+  // Plain step names and no range: these rows only stand in until the broker's step data arrives.
+  const stage = (phase, index) => ({id: String(index + 1), stage: plainPhase(phase), seconds: null, normal: null, samples: null});
   const rows = phases.map(stage);
   if (job.status === 'queued') return {finished_stages: [], upcoming_stages: rows};
   return isActive(job) || job.status !== 'completed' && at >= 0
