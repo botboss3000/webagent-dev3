@@ -580,17 +580,42 @@ class Helper:
                 raise RuntimeError(str(failure)[-600:] + "; then the resume failed too, so the broker may still be drained"
                                    " (buildctl maintenance resume --task-id " + args["task_id"] + "): " + str(error)[-200:]) from failure
 
+    def running_checks(self):
+        """Running checks. A broker restart would stop them (the restarted broker queues them again from the
+        start), so an install waits for them too, up to the install queue's front timeout."""
+        root = Path(self.build_config()["state_root"])
+        names = []
+        for path in root.glob("*.json"):
+            if path.name == "maintenance.json":
+                continue
+            try:
+                receipt = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if receipt.get("status") == "running" and receipt.get("operation") == "check":
+                names.append(path.name)
+        return sorted(names)
+
     def wait_for_running_jobs(self, request_id):
         """Wait, never kill, until no job is running. Past scheduler.install_drain_seconds (default 600) it
-        keeps waiting and logs what it waits on once; returns how long it waited and for which jobs."""
-        cap = int((self.build_config().get("scheduler") or {}).get("install_drain_seconds", 600))
+        keeps waiting and logs what it waits on once; returns how long it waited and for which jobs.
+
+        Running checks are waited for as well, for at most scheduler.park_after_minutes (the install queue's
+        front timeout, default 15 min); only checks still running after that are queued again by the restart,
+        and the result names them (checks_requeued)."""
+        scheduler = self.build_config().get("scheduler") or {}
+        cap = int(scheduler.get("install_drain_seconds", 600))
+        check_cap = 60 * int(scheduler.get("park_after_minutes", 15))
         started, waited_on, past_cap = self.clock(), [], False
+        def holding():
+            checks = self.running_checks() if self.clock() - started < check_cap else []
+            return self.busy() + checks
         while True:
-            busy = self.busy()
+            busy = holding()
             if not busy:
                 # A fast release admitted just as the long job ended is saved running within seconds: look twice.
                 time.sleep(5)
-                busy = self.busy()
+                busy = holding()
                 if not busy:
                     break
             waited_on += [name for name in busy if name not in waited_on]
@@ -600,7 +625,7 @@ class Helper:
                           "waited_seconds": int(self.clock() - started), "cap_seconds": cap})
             time.sleep(5)
         drain = {"waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap,
-                 "past_cap": past_cap}
+                 "past_cap": past_cap, "check_cap_seconds": check_cap, "checks_requeued": self.running_checks()}
         self.log({"event": "broker_install_drained", "id": request_id, **drain})
         return drain
 

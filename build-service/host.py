@@ -4534,7 +4534,16 @@ def job_progress(job, baselines, now):
     lease = job.get("resource_waiting") or {}
     blocker = ("" if lease.get("reason") != "unresolved_phase" else
                ": " + ", ".join(f"job {o['job_id'][:8]} {o['phase']} {o['state']}" for o in lease.get("owners", [])[:3]))
-    verdict = (f"waiting for {lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
+    # A wait for an engine component another job holds is the compile slot: name who holds it (12-20: check
+    # 99735dae sat 1311 s in admission behind b703ab48 and read as a silent dependency step).
+    owners = lease.get("owners") or []
+    slot = (lease.get("reason") == "component_busy" and str(lease.get("resource") or "").startswith("engine") and owners)
+    if slot:
+        holder = owners[0]
+        blocker = (f" behind job {str(holder.get('job_id'))[:8]} ({holder.get('task_id') or 'no task'}, {holder.get('phase')})"
+                   + (f" and {len(owners) - 1} more" if len(owners) > 1 else "") + f", {round(lease.get('elapsed_seconds') or 0)} s so far")
+    verdict = (("waiting for compile slot" + blocker) if lease.get("state") == "waiting" and slot
+               else f"waiting for {lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
                else "no baseline" if stat is None else "on track" if elapsed <= stat["p50"]
                else "on track, slower than median" if elapsed <= stat["p90"] else "slow, past p90")
     low = sum(max(0, (stats.get(r["stage"]) or {}).get("p50", 0) - r["seconds"]) for r in running) + sum((stats.get(u["stage"]) or {}).get("p50", 0) for u in upcoming)

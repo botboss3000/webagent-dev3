@@ -864,6 +864,18 @@ class BuildTests(unittest.TestCase):
                     "last_resource_wait": {"state": "admitted", "since": now - 250, "elapsed_seconds": 150}}
         self.assertEqual(host.job_progress(admitted, {}, now)["running_stages"][-1]["seconds"], 150)
 
+    def test_a_wait_for_the_compile_slot_names_its_holder_and_is_not_a_stall(self):
+        """Check 99735dae sat 1311 s in admission behind another job and read as a silent dependency step."""
+        now = 10000.0
+        job = {"job_id": "slot", "status": "running", "operation": "check", "check_task": "test", "started_at": now - 600,
+               "phase_history": [{"phase": "checking_source", "at": now - 600}],
+               "resource_waiting": {"state": "waiting", "resource": "engine-check", "reason": "component_busy", "since": now - 500,
+                                    "elapsed_seconds": 500, "owners": [{"job_id": "b703ab48-27c8", "task_id": "queue-hold-alert",
+                                                                       "phase": "dependency", "state": "running"}]}}
+        value = host.job_progress(job, {}, now)
+        self.assertEqual(value["verdict"], "waiting for compile slot behind job b703ab48 (queue-hold-alert, dependency), 500 s so far")
+        self.assertEqual(value["idle_seconds"], 0)
+
     def test_progress_shows_overlapping_phases_and_files_late_steps_under_their_phase(self):
         now = 10000.0
         job = {"job_id": "overlap", "status": "running", "operation": "build_deploy", "started_at": now - 600,

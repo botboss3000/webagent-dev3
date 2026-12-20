@@ -785,11 +785,47 @@ class SupervisorTests(unittest.TestCase):
 
     def test_running_checks_do_not_hold_the_drain_but_release_builds_do(self):
         import json
-        # A check has no live effect; the restarted broker requeues it, so the install never waits for it.
+        # busy() lists what a restart would cut off for good; running checks are waited for separately
+        # (running_checks, up to the install queue's front timeout) and requeued only past it.
         (self.state_root / "job2.json").write_text(json.dumps({"status": "running", "operation": "check"}))
         self.assertEqual([], self.helper.busy())
         (self.state_root / "job3.json").write_text(json.dumps({"status": "running", "operation": "build_deploy"}))
         self.assertEqual(["job3.json"], self.helper.busy())
+
+    def test_an_install_waits_for_a_running_check_then_installs(self):
+        """10:56 12-20: an install restart requeued two running checks. Now the install waits for them."""
+        import json
+        check = self.state_root / "job2.json"
+        check.write_text(json.dumps({"status": "running", "operation": "check"}))
+        ticks = iter(range(1000, 10**6, 5))
+        self.helper.clock = lambda: next(ticks)
+        sleeps = []
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 3:
+                check.write_text(json.dumps({"status": "completed", "operation": "check"}))
+            self.assertFalse(any("install" in c for c in self.commands))
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", sleep):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertEqual((["job2.json"], [], 900), (result["drain"]["waited_on"], result["drain"]["checks_requeued"],
+                                                    result["drain"]["check_cap_seconds"]))
+
+    def test_a_check_past_the_install_queue_timeout_is_requeued_and_named(self):
+        import json
+        config = json.loads(self.config.read_text())
+        config["scheduler"] = {"park_after_minutes": 1}
+        self.config.write_text(json.dumps(config))
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "running", "operation": "check"}))
+        ticks = iter(range(1000, 10**6, 20))
+        self.helper.clock = lambda: next(ticks)
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertEqual((["job2.json"], 60), (result["drain"]["checks_requeued"], result["drain"]["check_cap_seconds"]))
+        self.assertGreaterEqual(result["drain"]["waited_seconds"], 60)
 
     def test_parked_decisions_hold_the_drain_only_after_effects_started(self):
         import json

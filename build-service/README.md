@@ -135,6 +135,15 @@ the live checkout or containers by hand. All commands below run **on the server*
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does.
+   An unfiltered `check=test` is release-grade evidence (`finish --if-checked`, merged releases), so it tests
+   the way a release does (`executor.evidence_test`): on the sidekick when it is free, the release's test half
+   there (test compile on its warm target, the suite in lanes at `test_threads` / `suite_side_threads`, the
+   core-features and live-feature compile checks beside the suite); otherwise here, the release's test compile
+   (`DEV_COMPILE_TEST_ARGV`), the same lane suite and both compile checks beside it. A failing test gets the
+   one re-run alone; a suite failure is reported before a compile-check failure, and a broken live or Core build
+   fails the check (`evidence_check` in the job). Until 12-20 it ran `cargo test` at one thread, compiled
+   neither the live nor the Core build, and only on this server (job 91de6d11: 74 s + 377 s + 780 s).
+   A filtered `check=test` runs as before.
    Every check stops at `timeout_seconds` (default and at most 600, except an unfiltered
    `check=test`, which gets the release suite's limit of 3600) with `fixed build task
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
@@ -172,7 +181,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
    The Host Admin `broker_install` waits after its drain for running release jobs and production releases to end and
-   never kills them. Running checks do not hold it: every container a job starts carries the label
+   never kills them. It also waits for running checks, for at most `scheduler.park_after_minutes` (the install
+   queue's front timeout, 15 min; `host_helper.running_checks`); only checks still running after that are cut off
+   and queued again (the drain record names them: `checks_requeued`; until 12-20 no check was waited for, and the
+   10:56 install requeued two). For those: every container a job starts carries the label
    `webagent.job=<job id>` (`label_job_container` in `Runner.command`). The stop marks each running check
    `shutdown_requeue`, and the check's own stop error leaves it running (until 12-20 the check path saved it
    cancelled: checks 778724ee, 174a9868 and 699d794e); a revoked, expired or cancel-requested one still ends

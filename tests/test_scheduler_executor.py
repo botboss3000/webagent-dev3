@@ -1179,7 +1179,8 @@ class CheckTestBudgetTests(unittest.TestCase):
             worker.phase=phase;worker.dependencies=Mock(return_value="")
             worker.verification_binding=Mock(return_value={});worker.cached_check_result=Mock(return_value=(None,None))
             worker.record_check_result=Mock()
-            job={"job_id":str(uuid.uuid4()),"lease_until":module.time.time()+10}
+            # A filtered test check (an unfiltered one is evidence_test, tests/test_evidence_checks.py).
+            job={"job_id":str(uuid.uuid4()),"lease_until":module.time.time()+10,"test_filter":"x"}
             with patch.object(module.time,"monotonic",side_effect=lambda:clock[0]):
                 worker.check(job,b"snapshot","test",600,lambda source,blob:None)
             self.assertEqual(budgets[-1],("test",300))

@@ -174,6 +174,12 @@ COMPILE_TEST_ARGV=["sh","-c","set -e\ncargo test --workspace --locked --offline 
 DEV_COMPILE_TEST_ARGV=["sh","-c",COMPILE_TEST_ARGV[2].removesuffix("\n"+CORE_CHECK)]
 CORE_CHECK_ARGV=["sh","-c","set -e\n"+CORE_CHECK]
 CORE_CHECK_RECIPE="engine:rust1.90:compile_test:core-v1"
+# A full check=test is release-grade evidence (finish --if-checked, merged releases): it tests as a release tests
+# (the test compile, the suite in lanes at the release's thread counts, the one re-run), on the sidekick when it
+# is free, and compiles the two builds the release adds - the linked live build (this check) and the Core tier
+# (CORE_CHECK) - beside the suite, compile-only. Its time budget replaces the 600 s check cap.
+LIVE_CHECK_ARGV=["cargo","check","--locked","--offline",*FEATURE_PROFILES["live"]]
+LIVE_CHECK_RECIPE="engine:rust1.90:check:live-context-v1"
 def with_timings(argv,name):
     """An sh -c compile recipe with Cargo's stable --timings on each cargo build/test line, and the report names.
 
@@ -1029,6 +1035,8 @@ class Executor:
         running=self.background(suite_run,"sidekick-suite")
         # The core-features check runs on the sidekick beside its suite, on the target its test compile warmed.
         core=self.background(lambda:self.core_check(job,application,output,remote),"sidekick-core-check")
+        # An evidence check also compiles the linked live build there (a release compiles it on this server).
+        live=self.background(lambda:self.live_check(job,application,output,remote),"sidekick-live-check")if job.get("operation")=="check"else None
         try:
             self.sidekick_fetch(settings,job,output,names)
             record["fetched_files"]=len(names)
@@ -1045,13 +1053,15 @@ class Executor:
         except BaseException:
             # Stop the early suite: its result cannot count. Then wait for its thread before this job continues.
             self.sidekick_release(settings,job,"cancelled")
-            for handle in (running,core):
+            for handle in (running,core,*([live]if live else[])):
                 try:handle.result()
                 except BaseException:pass
             state.pop("partial",None);state.pop("done",None)
             raise
         try:suite=running.result()
-        finally:state["core"]=core.result()  # (log, error); the caller decides, after any suite failure
+        finally:
+            state["core"]=core.result()  # (log, error); the caller decides, after any suite failure
+            if live is not None:state["live"]=live.result()
         if self.shadow_on(job):
             # Test-skip shadow: the traces of a fully passed suite; a missing or failed fetch only leaves it untraced.
             try:self.sidekick_fetch(settings,job,output,["test-trace.tar"])
@@ -1065,6 +1075,12 @@ class Executor:
         Returns (log, None) or ("", error); only cancellation (PermissionError) raises, so a caller can join it
         before reporting a suite failure first. The caller fails the release with the error before deployment."""
         try:return self.phase(job,"compile_test","engine",application,output,CORE_CHECK_ARGV,CORE_CHECK_RECIPE,**({"sidekick":sidekick}if sidekick else{})),None
+        except PermissionError:raise
+        except Exception as error:return "",error
+    def live_check(self,job,application,output,sidekick=None):
+        """The live-feature compile check (LIVE_CHECK_ARGV) beside an evidence check's suite; like core_check, returns
+        (log, None) or ("", error) and raises only on cancellation."""
+        try:return self.phase(job,"compile_test","engine",application,output,LIVE_CHECK_ARGV,LIVE_CHECK_RECIPE,**({"sidekick":sidekick}if sidekick else{})),None
         except PermissionError:raise
         except Exception as error:return "",error
     def record_timings(self,job,output,name):
@@ -1833,6 +1849,14 @@ class Executor:
             return log
         log=self.dependencies(job,application,output,prepare=task=="dependencies",timeout=min(timeout,600))
         if task=="dependencies":return log
+        if task=="test"and not job.get("test_filter"):
+            # A full check=test is release-grade evidence: it tests the way a release does (evidence_test).
+            if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+timeout+120)
+            log+=self.evidence_test(job,blob,application,output,source,before)
+            job["evidence_check"]={"tests":"release_suite","sidekick":(job.get("sidekick")or{}).get("decision"),"live_compile":"passed","core_compile":"passed"}
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
+            self.record_check_result(job,binding,key,log)
+            return log
         remaining=max(1,left())
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
@@ -1861,6 +1885,64 @@ class Executor:
         self.record_check_result(job,binding,key,log)
         return log
 
+    def evidence_test(self,job,blob,application,output,source,before):
+        """A full check=test run the way a release tests: on the sidekick when it is free,
+        the same test half (test compile there, the suite in lanes, the core-features and live compile checks
+        beside it); otherwise here, the release's own test compile and lane suite with both compile checks beside
+        it. A failing test gets the one re-run alone; a suite failure is reported before a compile-check failure.
+        Raises on any failure; returns the log."""
+        state={};logs="";sidekick=self.sidekick(job)
+        if sidekick:
+            try:self.sidekick_claim(job,sidekick,state)
+            except PermissionError:raise
+            except Exception as error:
+                self.sidekick_note(job,sidekick,error,state,"claim",failed_step="claim");self.sidekick_release(sidekick,job,"fallback")
+                logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the check tests here.\n";sidekick=None
+        suite=None;checks=[]
+        if sidekick:
+            try:suite=self.sidekick_test_half(job,blob,application,output,sidekick,state)
+            except PermissionError:
+                self.sidekick_release(sidekick,job,"cancelled");raise
+            except Exception as error:
+                step="suite"if state.get("selection")else"compile"
+                final=self.sidekick_note(job,sidekick,error,state,step,failed_step=step);self.sidekick_release(sidekick,job,"fallback")
+                if final and not self.sidekick_recheck(job,application,output,state):raise
+                logs+=state.pop("logs","")
+                if state.get("manifest")is None:
+                    logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+                    state["manifest"]=self.retain_test_manifest(output,output/"artifacts")
+                selection=state.get("selection")or self.test_selection(job,blob,application,output,state["manifest"],run_all=True)
+                done=state.get("done")or[]
+                suite=state.get("partial","")+self.phase(job,"test","test",application,output,self.suite_remainder(selection,done)if done else selection["argv"],"engine:rust1.90:test")
+            else:
+                self.sidekick_outcome(sidekick);self.sidekick_release(sidekick,job,"passed")
+            logs+=state.pop("logs","")
+            # What the sidekick did not finish runs here.
+            checks=[state.get("core")or self.core_check(job,application,output),state.get("live")or self.live_check(job,application,output)]
+        else:
+            logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+            manifest=self.retain_test_manifest(output,output/"artifacts")
+            selection=self.test_selection(job,blob,application,output,manifest,run_all=True)
+            argv,steps=self.sidekick_suite_argv(selection,self.tuning("suite_side_threads",SUITE_SIDE_THREADS))
+            running=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
+            handles=[self.background(lambda:self.core_check(job,application,output),"core-check"),
+                     self.background(lambda:self.live_check(job,application,output),"live-check")]
+            failure=None
+            try:
+                try:suite=running.result()
+                except Exception as error:
+                    if not Executor.suite_test_failure(error)or not steps:raise
+                    failure=error
+            finally:checks=[handle.result()for handle in handles]
+            if failure is not None:suite=self.local_recheck(job,application,output,selection,steps,failure)
+        for check_log,error in checks:
+            if error is not None:raise error
+            logs+=check_log
+        if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests changed captured application inputs")
+        counts=Executor.suite_totals(suite)
+        if not any(counts):raise ValueError("Suite executed no tests")
+        job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
+        return logs+suite
     def test_group(self,job,blob,extract):
         """Run one listed opt-in test group repeat times on captured source; deploys and promotes nothing.
 

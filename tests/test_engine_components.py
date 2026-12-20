@@ -226,7 +226,8 @@ class EngineTests(unittest.TestCase):
             worker=executor.Executor(runner,None,{"state_root":temporary});worker.phase=Mock(return_value="checked");worker.dependencies=Mock(return_value="offline ready\n")
             blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}"})
             extract=lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest)
-            job={"job_id":str(uuid.uuid4())};worker.check(job,blob,"test",60,extract)
+            # A filtered test check (an unfiltered one is evidence_test, tests/test_evidence_checks.py).
+            job={"job_id":str(uuid.uuid4()),"test_filter":"x"};worker.check(job,blob,"test",60,extract)
             self.assertEqual([(call.args[1],call.args[6])for call in worker.phase.call_args_list],[("compile_test","engine:rust1.90:compile_test"),("test","engine:rust1.90:test")])
             worker.phase.reset_mock();check_job={"job_id":str(uuid.uuid4())};worker.check(check_job,blob,"check",60,extract)
             self.assertEqual(worker.phase.call_args_list[-1].args[6],"engine:rust1.90:check")

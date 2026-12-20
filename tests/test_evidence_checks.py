@@ -1,0 +1,88 @@
+"""A full check=test is release-grade evidence: it tests the way a release does (test compile, lane suite at the release's
+thread counts, the one re-run) and compiles the live and Core builds beside the suite (items B and F, 12-20)."""
+import importlib.util,tempfile,threading,types,unittest,uuid
+from pathlib import Path
+from unittest.mock import Mock
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location("evidence_executor",ROOT/"build-service/executor.py")
+executor=importlib.util.module_from_spec(spec);spec.loader.exec_module(executor)
+PASSED="test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s\n"
+SCRIPT={"argv":executor.Executor.suite_script([{"file":"tests/a-fedcba9876543210","directory":"/build/crates/a"},
+        {"file":"tests/webagent_v3-0123456789abcdef","directory":"/build"}],[],"--test-threads=8"),"skipped":[],"run":[]}
+
+
+class EvidenceTestTests(unittest.TestCase):
+    def worker(self,fail=(),sidekick=False):
+        runner=types.SimpleNamespace(execution_source_digest=lambda root:"d",job_context=threading.local(),resource_progress=lambda job:None)
+        folder=tempfile.mkdtemp()
+        worker=executor.Executor(runner,None,{"state_root":folder,"scheduler":{}})
+        calls=[];pending=list(fail)
+        def phase(job,name,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None,sidekick=None):
+            calls.append((name,profile,argv))
+            for item in list(pending):
+                marker,error=item
+                if marker==profile or(marker in("test","recheck")and name=="test"and(marker=="recheck")==("--exact"in" ".join(argv))):
+                    if marker=="test":pending.remove(item)  # the full suite fails once; its remainder runs clean
+                    raise error
+            if name=="test"and"--exact"in" ".join(argv):return "test policy::tests::a ... ok\n"+PASSED
+            return PASSED if name=="test"else"ok\n"
+        worker.phase=phase;worker.retain_test_manifest=Mock(return_value={"tests":[]});worker.test_selection=Mock(return_value=SCRIPT)
+        worker.sidekick=Mock(return_value={"host":"h"}if sidekick else None)
+        return worker,calls
+    def run_test(self,worker):
+        job={"job_id":str(uuid.uuid4()),"operation":"check"}
+        return worker.evidence_test(job,b"",Path("/app"),Path(tempfile.mkdtemp()),Path("/src"),"d"),job
+    def test_here_it_tests_as_a_release_and_compiles_live_and_core_beside(self):
+        worker,calls=self.worker()
+        log,job=self.run_test(worker)
+        profiles=[c[1]for c in calls]
+        self.assertEqual(calls[0][2],executor.DEV_COMPILE_TEST_ARGV)
+        self.assertIn(executor.CORE_CHECK_RECIPE,profiles);self.assertIn(executor.LIVE_CHECK_RECIPE,profiles)
+        suite=[c for c in calls if c[0]=="test"][0][2][2]
+        # The release's suite script: lanes and the release's thread counts, not one thread.
+        self.assertIn("--test-threads=8)",suite);self.assertIn("--test-threads=3",suite);self.assertNotIn("--test-threads=1",suite)
+        self.assertEqual(job["suite_counts"]["passed"],3)
+    def test_a_broken_live_or_core_build_fails_the_check(self):
+        for recipe in (executor.LIVE_CHECK_RECIPE,executor.CORE_CHECK_RECIPE):
+            worker,_=self.worker(fail=[(recipe,RuntimeError("compile failed: "+recipe))])
+            with self.assertRaisesRegex(RuntimeError,recipe):self.run_test(worker)
+    def test_a_suite_failure_is_reported_first_and_a_flake_gets_its_one_rerun(self):
+        failed=RuntimeError("x")
+        failed.log=("@@sidekick-step-passed doctests\n@@sidekick-step-passed tests/a-fedcba9876543210\n"
+                    "test policy::tests::a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n")
+        # Fails again alone: the suite failure stands, ahead of a live compile failure.
+        worker,_=self.worker(fail=[("test",failed),("recheck",RuntimeError("test result: FAILED")),(executor.LIVE_CHECK_RECIPE,RuntimeError("live"))])
+        with self.assertRaises(RuntimeError)as raised:self.run_test(worker)
+        self.assertIs(raised.exception,failed)
+        # Passes alone: a flake, recorded, and the check goes on.
+        worker,calls=self.worker(fail=[("test",failed)])
+        log,job=self.run_test(worker)
+        self.assertEqual(job["test_rerun"]["recheck"],"passed")
+    def test_on_the_sidekick_it_runs_the_release_test_half_there(self):
+        worker,calls=self.worker(sidekick=True)
+        worker.sidekick_claim=lambda job,settings,state:state.update(held=True);worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
+        def half(job,blob,application,output,settings,state):
+            state.update(core=("core ok\n",None),live=("live ok\n",None),logs="compiled there\n");return PASSED
+        worker.sidekick_test_half=half
+        log,job=self.run_test(worker)
+        self.assertEqual(calls,[]);self.assertIn("live ok",log);worker.sidekick_release.assert_called_with({"host":"h"},job,"passed")
+        # A live compile that failed there fails the check.
+        def broken(job,blob,application,output,settings,state):
+            state.update(core=("",None),live=("",RuntimeError("live build broken")));return PASSED
+        worker.sidekick_test_half=broken
+        with self.assertRaisesRegex(RuntimeError,"live build broken"):self.run_test(worker)
+    def test_only_a_full_test_check_takes_the_evidence_path(self):
+        worker,calls=self.worker()
+        worker.dependencies=Mock(return_value="deps\n");worker.cached_check_result=Mock(return_value=("k",None))
+        worker.verification_binding=Mock(return_value={});worker.record_check_result=Mock()
+        worker.evidence_test=Mock(return_value="evidence\n")
+        extract=lambda root,blob:(root/"v3").mkdir(parents=True,exist_ok=True)
+        worker.runner.execution_application_blob=lambda blob:blob
+        job={"job_id":str(uuid.uuid4()),"operation":"check","lease_until":0}
+        self.assertIn("evidence",worker.check(job,b"",'test',3600,extract));self.assertEqual(job["evidence_check"]["tests"],"release_suite")
+        job={"job_id":str(uuid.uuid4()),"operation":"check","test_filter":"store::","lease_until":0}
+        worker.check(job,b"",'test',600,extract)
+        self.assertEqual(worker.evidence_test.call_count,1);self.assertNotIn("evidence_check",job)
+
+
+if __name__=="__main__":unittest.main()
