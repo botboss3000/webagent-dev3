@@ -2433,7 +2433,9 @@ class Executor:
         ledger=Path(self.config["state_root"])/"test-pass-ledger"
         for entry in selection["run"]:
             path=ledger/(entry["key"]+".json")
-            temporary=path.with_suffix(".new");temporary.write_text(json.dumps({"job_id":job["job_id"],"file":entry["file"],"at":time.time()}))
+            # Unique per writer: jobs finishing at once can record the same pass.
+            temporary=path.with_name(".%s.%d.%s.new"%(path.name,os.getpid(),uuid.uuid4().hex[:8]))
+            temporary.write_text(json.dumps({"job_id":job["job_id"],"file":entry["file"],"at":time.time()}))
             os.replace(temporary,path)
 
     def retain_test_manifest(self,output,artifacts):

@@ -49,9 +49,21 @@ def pids_limit(cfg):
     return value if type(value)is int and 256<=value<=16384 else DEFAULTS["pids_limit"]
 
 
+def replace_with(path,write):
+    """Write a temporary file beside path, unique to this writer (pid and random suffix), then rename it over
+    path. Writers run at once (the suite and the core-features check are separate sidekick processes that both
+    write status.json and refresh job.lock): a shared temporary name let one rename the other's half-written
+    file and the other's rename fail (job 2833a950 fell back to the server)."""
+    temporary=path.with_name(".%s.%d.%s.new"%(path.name,os.getpid(),os.urandom(4).hex()))
+    try:
+        write(temporary);os.replace(temporary,path)
+    except BaseException:
+        temporary.unlink(missing_ok=True);raise
+
+
 def write_json(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_suffix(".new");temporary.write_text(json.dumps(value,sort_keys=True));os.replace(temporary,path)
+    replace_with(path,lambda temporary:temporary.write_text(json.dumps(value,sort_keys=True)))
 
 
 def status(**value):
@@ -351,7 +363,7 @@ def cmd_stage(args):
 def store(path,sha):
     BINARIES.mkdir(parents=True,exist_ok=True);kept=BINARIES/sha
     if not kept.exists():
-        temporary=BINARIES/(sha+".new");shutil.copyfile(path,temporary);temporary.chmod(0o555);os.replace(temporary,kept)
+        replace_with(kept,lambda temporary:(shutil.copyfile(path,temporary),temporary.chmod(0o555)))
     os.utime(kept)
 
 
@@ -370,7 +382,7 @@ def cmd_put_binaries(args):
             if not member.isfile()or not re.fullmatch(r"[a-f0-9]{64}",member.name):fail("binary archive member")
             body=archive.extractfile(member).read()
             if hashlib.sha256(body).hexdigest()!=member.name:fail("binary content does not match its sha256")
-            temporary=BINARIES/(member.name+".new");temporary.write_bytes(body);temporary.chmod(0o555);os.replace(temporary,BINARIES/member.name);kept.append(member.name)
+            replace_with(BINARIES/member.name,lambda temporary:(temporary.write_bytes(body),temporary.chmod(0o555)));kept.append(member.name)
     print(json.dumps({"stored":len(kept)}))
 
 
