@@ -165,15 +165,23 @@ class Resources:
         phase_weights=self.policy.get("cpu_phase_weights")or{}
         weights={n:(1+max(0,r["priority"])+min(2,int((self.clock()-r["started"])/900)))*phase_weights.get(r["phase"],1)for n,r in running.items()}
         for name,row in running.items():
-            try:
-                self.allocate_cpu(name,self.cpu_floor(row["phase"])+int(extra*weights[name]/sum(weights.values())))
-            except RuntimeError as error:
-                # A short phase can exit before its row leaves "running"; its own completion
-                # cleans up. Any other failure still stops the caller.
-                # Another phase's --rm container may already be removed; the caller's own (own) must still exist.
-                if "Build container not running" in str(error):continue
-                if "Scheduler container unavailable" in str(error)and name!=own:continue
-                raise
+            millis=self.cpu_floor(row["phase"])+int(extra*weights[name]/sum(weights.values()))
+            for attempt in (1,2):
+                try:
+                    self.allocate_cpu(name,millis);break
+                except RuntimeError as error:
+                    # A short phase can exit before its row leaves "running"; its own completion
+                    # cleans up. Any other failure still stops the caller.
+                    if "Build container not running" in str(error):break
+                    # Another phase's container that exits between the helper's lookup and its cpu.max write leaves no
+                    # cgroup (FileNotFoundError) or no container: that phase is over, so it is no error for the caller
+                    # (12-20: release aba506b0 failed after 23 min over a finished check's container).
+                    vanished="Scheduler container unavailable" in str(error)or "FileNotFoundError" in str(error)
+                    if vanished and name!=own:break
+                    # The caller's own container must exist: a vanished-looking error is retried once, then raised.
+                    if vanished and attempt==1:
+                        time.sleep(.2);continue
+                    raise
 
     def enter(self,name,job,phase,profile,kind,timeout=None,hard_cap=None):
         """Wait for measured admission outside the broker lock; revocation still interrupts waiting."""

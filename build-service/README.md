@@ -201,8 +201,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    cannot merge it) and that task's heartbeat is idle for `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
    finish it, which commits its install, then install again. A job waiting in line for resource admission
    keeps the lease time it had on entry (`resources.enter`), so only revocation or a stop cancels it there.
-   A CPU rebalance skips another phase whose container is gone (not running, or already removed); only the
-   starting phase's own missing container fails it.
+   A CPU rebalance skips another phase whose container is gone (not running, already removed, or exited
+   between the helper's lookup and its `cpu.max` write, which leaves no cgroup: `FileNotFoundError`); the
+   starting phase's own missing container is retried once and then fails it (12-20: release aba506b0 failed
+   after 23 min over a finished check's container).
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.
