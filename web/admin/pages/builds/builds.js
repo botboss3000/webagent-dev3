@@ -4,6 +4,7 @@ import {schedulerPanel} from './scheduler.js';
 import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
 import {stewardCard} from './steward.js';
+import {cardModel, detailBlock, plainPhase} from './card-detail.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
@@ -77,20 +78,6 @@ function minutes(seconds) {
 function liveSeconds(base, snapshotAt, serverOffset, nowMs = Date.now()) {
   // A browser clock behind the snapshot never counts backwards.
   return (base || 0) + Math.max(0, nowMs / 1000 + serverOffset - (snapshotAt || 0));
-}
-
-// A running stage's verdict at these seconds, flipping to slow as soon as it passes p90.
-function stageVerdict(stage, seconds) {
-  const [p50, p90] = stage?.normal || [];
-  if (p90 == null) return 'no baseline';
-  return seconds > p90 ? 'slow' : seconds > p50 ? 'slower than median' : 'on track';
-}
-
-// The time left in a job's normal range, counted down from its snapshot.
-function remaining(range, elapsedSinceSnapshot) {
-  if (!Array.isArray(range)) return null;
-  const [low, high] = range.map(value => value - elapsedSinceSnapshot);
-  return high <= 0 ? 'past normal' : minutes(Math.max(0, low)) + '–' + minutes(high) + ' min left';
 }
 
 // Stage rows built from a job's build phases when the broker has no stage timings for it.
@@ -226,6 +213,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const details = new Map();
   const detailAt = new Map();
   const detailPending = new Set();
+  // Task cards whose "All steps" list is open; kept across the five-second refresh.
+  const allSteps = new Set();
   let tickers = [];
   let panelNodes = [];
   let stripSync = () => {};
@@ -618,55 +607,6 @@ export function mountBuilds(panel, onStatus = () => {}) {
     chip.addEventListener('click', () => revealPanel(group.key));
     return chip;
   }
-  // The broker card's stage table: finished, running and upcoming rows with times and verdicts.
-  function stageTable(jobSnapshot, age, failed, slowRows) {
-    const table = document.createElement('div');
-    table.className = 'tp-stages';
-    table.setAttribute('role', 'table');
-    const head = document.createElement('div');
-    head.className = 'tp-stage tp-stage-head';
-    head.setAttribute('role', 'row');
-    for (const [label, cellClass] of [['#', 'tp-sid'], ['Stage', 'tp-sname'], ['Time', 'tp-time'], ['Normal', 'tp-normal'], ['Status', 'tp-state']]) {
-      const cell = document.createElement('span');
-      cell.className = cellClass;
-      cell.textContent = label;
-      head.append(cell);
-    }
-    table.append(head);
-    // A failed job's unfinished stages show where it stopped, in red.
-    const rows = [...(jobSnapshot.finished_stages || []).map(stage => [stage, 'done']),
-      ...(jobSnapshot.running_stages || []).map(stage => [stage, failed ? 'failed' : 'running']),
-      ...(jobSnapshot.upcoming_stages || []).map(stage => [stage, 'upcoming'])];
-    for (const [stage, state] of rows) {
-      const row = document.createElement('div');
-      row.className = 'tp-stage tp-stage-' + state;
-      row.setAttribute('role', 'row');
-      const time = document.createElement('span');
-      time.className = 'tp-time';
-      if (state === 'running') slowRows.push([stage, row]);
-      time.textContent = state === 'upcoming' || stage.seconds == null ? '—'
-        : minutes(state === 'running' ? (stage.seconds || 0) + age : stage.seconds) + ' min';
-      const normal = stage.normal
-        ? minutes(stage.normal[0]) + '–' + minutes(stage.normal[1])
-        : (stage.samples ? '' : 'no history');
-      const id = document.createElement('span');
-      id.className = 'tp-sid';
-      id.textContent = stage.id || '';
-      const name = document.createElement('span');
-      name.className = 'tp-sname';
-      // where: the broker sidekick ran this stage ("sidekick", or "sidekick → server" after a fallback).
-      name.textContent = stage.stage + (stage.where ? ' (' + stage.where + ')' : '');
-      const normalCell = document.createElement('span');
-      normalCell.className = 'tp-normal';
-      normalCell.textContent = normal;
-      const stateCell = document.createElement('span');
-      stateCell.className = 'tp-state';
-      stateCell.textContent = state === 'running' ? stageVerdict(stage, (stage.seconds || 0) + age) : state;
-      row.append(id, name, time, normalCell, stateCell);
-      table.append(row);
-    }
-    return table;
-  }
   // The queue-compatibility check kept from the previous card, as one compact block.
   function preflightSection(report) {
     const section = document.createElement('section');
@@ -880,7 +820,6 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const jobSnapshot = progress.snapshot;
     const live = progress.live;
     const ageNow = () => (progress.snapshotAt ? liveSeconds(0, progress.snapshotAt, progress.offset) : 0);
-    const elapsedNow = () => taskElapsed(group, detail);
     const origin = provenance(main.summary);
     const ownerText = owner(main.origin || origin.origin, origin.session);
     const tone = stateFor(main).tone;
@@ -948,66 +887,37 @@ export function mountBuilds(panel, onStatus = () => {}) {
     stateWord.textContent = LABELS[main.status] || main.status;
     sequence.append(stateWord);
     if (live && main.phase && main.phase !== 'finished') {
-      sequence.append(document.createTextNode(' · ' + phaseLabel(main.phase)));
+      sequence.append(document.createTextNode(' · ' + plainPhase(main.phase)));
     }
     card.append(sequence);
-    const counter = document.createElement('p');
-    counter.className = 'tp-counter';
-    if (!live) counter.textContent = 'finished in ' + minutes(elapsedNow()) + ' min';
-    card.append(counter);
-    card.append(beforeRelease(group.jobs));
-    const slowRows = [];
-    if (jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages) {
-      card.append(stageTable(jobSnapshot, live ? ageNow() : 0, FAILED.includes(main.status), slowRows));
-    } else {
-      card.append(stageTable(phaseStages(main), 0, FAILED.includes(main.status), []));
+    // Working, waiting or stuck, every step, totals and the failure (card-detail.js).
+    const fallback = !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages);
+    const serverNow = () => Date.now() / 1000 + progress.offset;
+    const model = cardModel({main, snapshot: fallback ? {...jobSnapshot, ...phaseStages(main)} : jobSnapshot,
+      jobs: snapshot.jobs, now: serverNow(), reason: main.reason});
+    const block = detailBlock(model, {all: allSteps.has(group.key), age: ageNow, serverNow, job: main,
+      onToggle: open => { if (open) allSteps.add(group.key); else allSteps.delete(group.key); }});
+    card.append(block.node);
+    if (fallback) {
       const pending = document.createElement('p');
       pending.className = 'tp-pending';
       pending.textContent = group.task_id && !detailAt.has(group.task_id)
-        ? 'Stage timings are loading from the broker…'
-        : 'No stage timings recorded; stages follow the build phases.';
+        ? 'Step timings are loading from the broker…'
+        : 'No step timings recorded; steps follow the build phases.';
       card.append(pending);
     }
-    if ((jobSnapshot.background || []).length) {
-      const background = document.createElement('div');
-      background.className = 'tp-background';
-      const title = document.createElement('strong');
-      title.textContent = 'Background';
-      background.append(title);
-      for (const work of jobSnapshot.background) {
-        const row = document.createElement('div');
-        row.textContent = work.name + ' · ' + (work.status || 'running') + ' · ' + minutes(work.seconds) + ' min'
-          + (work.result ? ' (' + work.result + ')' : '');
-        background.append(row);
-      }
-      card.append(background);
-    }
+    card.append(beforeRelease(group.jobs));
     const stale = document.createElement('p');
     stale.className = 'tp-stale';
     card.append(stale);
     card.append(advancedSection(group, main, ownerText, openKeys.has(group.key)));
-    if (live) {
-      const draw = () => {
-        const age = ageNow();
-        const parts = ['Elapsed ' + minutes(elapsedNow()) + ' min'];
-        if (jobSnapshot.job_normal) {
-          parts.push('normal ' + minutes(jobSnapshot.job_normal[0]) + '–' + minutes(jobSnapshot.job_normal[1]));
-        }
-        const left = remaining(jobSnapshot.remaining_seconds, age);
-        if (left) parts.push(left);
-        counter.textContent = parts.join(' · ');
-        for (const [stage, row] of slowRows) {
-          const seconds = (stage.seconds || 0) + age;
-          row.querySelector('.tp-time').textContent = minutes(seconds) + ' min';
-          const verdict = stageVerdict(stage, seconds);
-          row.querySelector('.tp-state').textContent = verdict;
-          row.classList.toggle('tp-slow', verdict === 'slow');
-        }
-        stale.textContent = age > STALE_SECONDS ? 'Updated ' + minutes(age) + ' min ago' : '';
-      };
-      draw();
-      tickers.push(draw);
-    }
+    const draw = () => {
+      block.draw();
+      const age = live ? ageNow() : 0;
+      stale.textContent = age > STALE_SECONDS ? 'Updated ' + minutes(age) + ' min ago' : '';
+    };
+    draw();
+    if (live) tickers.push(draw);
     return card;
   }
   // Brings a task panel into view and briefly outlines it after its queue chip is tapped.

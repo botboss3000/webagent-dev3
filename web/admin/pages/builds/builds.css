@@ -190,15 +190,13 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-seq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--fg-2)}
 /* The "Building now" or "Next" label is a small accent pill. */
 #tab-builds .tp-label{padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:.72rem;font-weight:700}
-/* The counter line shows elapsed, normal and remaining time in steady digits. */
-#tab-builds .tp-counter{margin:0;color:var(--fg-2);font-variant-numeric:tabular-nums}
-/* An empty counter line takes no space. */
-#tab-builds .tp-counter:empty,#tab-builds .tp-stale:empty{display:none}
+/* An empty stale line takes no space. */
+#tab-builds .tp-stale:empty{display:none}
 
 /* The stage table is a hairline-divided list of rows. */
 #tab-builds .tp-stages{display:grid;min-width:0;border-top:var(--border-width) solid var(--border-soft)}
 /* Each stage row is a five-column grid of number, stage, time, normal and status. */
-#tab-builds .tp-stage{display:grid;grid-template-columns:2.2em minmax(0,1fr) 5.5em 6.5em 6.5em;gap:8px;align-items:baseline;padding:4px 0;border-bottom:var(--border-width) solid var(--border-soft);font-variant-numeric:tabular-nums}
+#tab-builds .tp-stage{display:grid;grid-template-columns:2.2em minmax(0,1fr) 5.2em 5em 6.5em 8.5em;gap:8px;align-items:baseline;padding:4px 0;border-bottom:var(--border-width) solid var(--border-soft);font-variant-numeric:tabular-nums}
 /* The stage table heading is small and muted. */
 #tab-builds .tp-stage-head{font-size:.7rem;color:var(--fg-3);text-transform:uppercase;letter-spacing:.03em}
 /* The stage number is muted. */
@@ -225,8 +223,48 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-stage-upcoming{color:var(--fg-3)}
 /* The loading note for stage timings is muted. */
 #tab-builds .tp-pending{margin:0;color:var(--fg-3)}
-/* Background work is a small muted list under the stages. */
-#tab-builds .tp-background{display:grid;gap:2px;color:var(--fg-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* Where a step ran (this server or the sidekick) is muted. */
+#tab-builds .tp-where{color:var(--fg-3);font-size:.78rem}
+/* A row's second line (last output, tests, crate) spans the whole row under the step name. */
+#tab-builds .tp-sub{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:0 10px;font-size:.76rem;font-weight:400;color:var(--fg-3);overflow-wrap:anywhere;min-width:0}
+/* An empty second line takes no space. */
+#tab-builds .tp-sub[hidden]{display:none}
+/* Phones only: the second line also carries where and the normal range. */
+#tab-builds .tp-sub-phone{display:none}
+/* A waiting row is amber and never reads as work. */
+#tab-builds .tp-stage-waiting,#tab-builds .tp-stage-waiting .tp-state{color:var(--warning);font-weight:600}
+/* Compact: only running, waiting and failed rows show until All steps is open. */
+#tab-builds .tp-stages.tp-compact .tp-rest{display:none}
+/* Compact with nothing running: the table heading hides too. */
+#tab-builds .tp-stages.tp-compact.tp-none-hot{display:none}
+/* The steps foot holds the done/to-come count and the All steps toggle. */
+#tab-builds .tp-steps-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;font-size:.78rem;color:var(--fg-3)}
+/* The All steps toggle is a small bordered button with a 44px tap height on touch screens. */
+#tab-builds .tp-allsteps{font:inherit;font-size:.78rem;padding:5px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .tp-allsteps:hover{background:var(--accent-soft)}
+#tab-builds .tp-allsteps:active{border-color:var(--accent)}
+#tab-builds .tp-allsteps:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(pointer:coarse){#tab-builds .tp-allsteps{min-height:44px}}
+/* The detail block stacks headline, waits, facts, totals, failure and steps. */
+#tab-builds .tp-detail{display:grid;gap:6px;min-width:0}
+/* The headline names the mode first: working, waiting, possibly stuck, done or stopped. */
+#tab-builds .tp-headline{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .tp-mode{text-transform:uppercase;letter-spacing:.03em;font-size:.8rem}
+#tab-builds .tp-detail[data-mode=working] .tp-mode{color:var(--accent)}
+#tab-builds .tp-detail[data-mode=waiting] .tp-mode{color:var(--warning)}
+#tab-builds .tp-detail[data-mode=stuck] .tp-mode,#tab-builds .tp-detail[data-mode=failed] .tp-mode{color:var(--danger)}
+#tab-builds .tp-detail[data-mode=done] .tp-mode{color:var(--success)}
+/* Wait lines: why the job is not working and behind whom. */
+#tab-builds .tp-waits{margin:0;padding:0 0 0 1.1em;display:grid;gap:2px;color:var(--fg-2);font-size:.84rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+/* Check and merge facts are one muted line each. */
+#tab-builds .tp-fact{margin:0;font-size:.8rem;color:var(--fg-2);overflow-wrap:anywhere}
+/* Totals: queue, build, remaining and the slowest steps. */
+#tab-builds .tp-totals{margin:0;font-size:.82rem;color:var(--fg-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#tab-builds .tp-totals:empty{display:none}
+/* The failure block: step, first error line, failing tests. */
+#tab-builds .tp-failure{display:grid;gap:2px;padding:6px 8px;border-left:3px solid var(--danger);background:var(--bg-elev);font-size:.82rem;overflow-wrap:anywhere}
+#tab-builds .tp-failure p{margin:0}
+#tab-builds .tp-error{font-family:ui-monospace,monospace;color:var(--danger)}
 /* The stale-data note is amber. */
 #tab-builds .tp-stale{margin:0;color:var(--warning)}
 
@@ -370,8 +408,10 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 @media(max-width:600px){
   #tab-builds .tp-head{grid-template-columns:auto minmax(0,1fr)}
   #tab-builds .tp-side{grid-column:2;justify-items:start;text-align:left}
-  #tab-builds .tp-stage{grid-template-columns:1.8em minmax(0,1fr) 4.6em 5.4em}
-  #tab-builds .tp-normal{display:none}
+  #tab-builds .tp-stage{grid-template-columns:1.8em minmax(0,1fr) 4.4em 7.4em}
+  #tab-builds .tp-normal,#tab-builds .tp-where{display:none}
+  #tab-builds .tp-sub-phone{display:inline}
+  #tab-builds .tp-sub-phone:empty{display:none}
   #tab-builds .tp-job{grid-template-columns:minmax(0,1fr) auto}
   #tab-builds .tp-job-kind,#tab-builds .tp-job-time{display:none}
   #tab-builds .tp-step{grid-template-columns:1.2em minmax(0,1fr) auto auto}
