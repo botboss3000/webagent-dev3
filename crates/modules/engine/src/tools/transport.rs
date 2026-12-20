@@ -580,7 +580,20 @@ async fn execute_rpc(
 /// the settings' schedule and, once that runs out, fails as not sent and flagged
 /// `retried` (the run reports "did not start, no effect"); a call acknowledged and then
 /// cut off is resumed from the same worker, or stays possibly sent.
-async fn execute_on(
+fn execute_on<'a>(
+    name: &'a str,
+    args: &'a Value,
+    session: &'a str,
+    socket: &'a std::path::Path,
+    trusted: Option<Value>,
+    cancel: CancellationToken,
+    peer: Peer<'a>,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_on_body(
+        name, args, session, socket, trusted, cancel, peer,
+    ))
+}
+async fn execute_on_body(
     name: &str,
     args: &Value,
     session: &str,

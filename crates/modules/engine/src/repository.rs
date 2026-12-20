@@ -271,7 +271,7 @@ impl<
     where
         'tx: 's,
     {
-        async move {
+        webagent_boundary::future(async move {
             crate::send_future(sqlx::query("INSERT INTO run_index(id,session_id,status,updated_at,enqueue_seq) VALUES(?,?,?,?,(SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM run_index)) ON CONFLICT(id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,enqueue_seq=COALESCE(run_index.enqueue_seq,excluded.enqueue_seq)")
             .bind(run["id"].as_str().ok_or_else(||anyhow!("Invalid run"))?).bind(run["session_id"].as_str().unwrap_or(""))
             .bind(index_status(run)).bind(run["updated_at"].as_i64().unwrap_or(0)).execute(&mut **tx)).await?;
@@ -294,7 +294,7 @@ impl<
             crate::send_future(sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(format!("run_view:{}",run["id"].as_str().unwrap())).bind(self.records.encode_user_record(&view)?).execute(&mut **tx)).await?;
             Ok(())
-        }
+        })
     }
 
     /// Keeps a failed or error-stopped run's notice as a chat row, so it holds its place in the
@@ -310,7 +310,7 @@ impl<
     where
         'tx: 's,
     {
-        async move {
+        webagent_boundary::future(async move {
             let rid = run["id"].as_str().ok_or_else(|| anyhow!("Invalid run"))?;
             let status = run["status"].as_str().unwrap_or("");
             let error = run["error"].as_str().filter(|error| !error.is_empty());
@@ -371,7 +371,7 @@ impl<
                 .await?;
             }
             Ok(())
-        }
+        })
     }
 
     /// When a run settles, write its session flag, notification and run ID on the session
@@ -780,7 +780,7 @@ impl<
         allow_expired: bool,
         counted: bool,
     ) -> impl std::future::Future<Output = Result<Option<i64>>> + Send + 's {
-        async move {
+        webagent_boundary::future(async move {
             let rid = run["id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Run has no id"))?
@@ -1462,7 +1462,7 @@ impl<
             // and can never fail or stall the save.
             crate::send_future(self.records.review_log(run)).await;
             Ok(committed)
-        }
+        })
     }
 
     /// Save the run's newest input item when it is a tool result, with its metadata.

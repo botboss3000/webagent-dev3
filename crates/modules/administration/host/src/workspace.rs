@@ -9,7 +9,16 @@ use webagent_host_core::digest;
 /// Run workspace operation `name` on the broker for session `sid`. The lease is renewed
 /// every 10 seconds; a cancelled call revokes it, and its receipt must be inspected
 /// before another attempt.
-pub async fn workspace_host(
+pub fn workspace_host<'a>(
+    host: &'a dyn AdministrationHost,
+    sid: &'a str,
+    name: &'a str,
+    args: &'a Value,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(workspace_host_body(host, sid, name, args, cancel))
+}
+async fn workspace_host_body(
     host: &dyn AdministrationHost,
     sid: &str,
     name: &str,

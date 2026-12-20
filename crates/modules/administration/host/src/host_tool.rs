@@ -79,7 +79,14 @@ pub struct Arguments {
 /// One `host_admin` call: `status` (read host status now), `request` (file `host_action`
 /// with `host_args`) or `check` (a request's state by `request_id`). `user` and `sid` are
 /// the trusted caller, recorded as the requester so the decision wakes this chat.
-pub async fn call(args: &Value, sid: &str, user: &str) -> Result<Value> {
+pub fn call<'a>(
+    args: &'a Value,
+    sid: &'a str,
+    user: &'a str,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(call_body(args, sid, user))
+}
+async fn call_body(args: &Value, sid: &str, user: &str) -> Result<Value> {
     let args: Arguments = Arguments::deserialize(args)
         .map_err(|error| anyhow!("host_admin: invalid arguments: {error}"))?;
     let requester = json!({"session": sid, "user": user});

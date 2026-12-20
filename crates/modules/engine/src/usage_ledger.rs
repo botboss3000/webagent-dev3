@@ -70,7 +70,10 @@ fn today() -> i64 {
 }
 
 /// Create the tables; idempotent.
-pub async fn schema(pool: &SqlitePool) -> Result<()> {
+pub fn schema(pool: &SqlitePool) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+    webagent_boundary::future(schema_body(pool))
+}
+async fn schema_body(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS usage_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner_id TEXT NOT NULL,agent_id TEXT NOT NULL,requester_id TEXT NOT NULL,model TEXT NOT NULL,catalog INTEGER NOT NULL,input_tokens INTEGER NOT NULL,cached_input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,compute_ms INTEGER NOT NULL,cost_micros INTEGER,finished_at INTEGER NOT NULL)")
         .execute(pool)
         .await?;
@@ -447,7 +450,13 @@ pub async fn raise_owner_alert(
 }
 
 /// `owner`'s undelivered alerts (kind, level, limit), marked delivered; old delivered rows go.
-pub async fn take_owner_alerts(pool: &SqlitePool, owner: &str) -> Result<Vec<(String, u32, u32)>> {
+pub fn take_owner_alerts<'a>(
+    pool: &'a SqlitePool,
+    owner: &'a str,
+) -> impl std::future::Future<Output = Result<Vec<(String, u32, u32)>>> + Send + 'a {
+    webagent_boundary::future(take_owner_alerts_body(pool, owner))
+}
+async fn take_owner_alerts_body(pool: &SqlitePool, owner: &str) -> Result<Vec<(String, u32, u32)>> {
     sqlx::query(ALERTS_SCHEMA).execute(pool).await?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let rows: Vec<(String, i64, i64)> = sqlx::query_as(

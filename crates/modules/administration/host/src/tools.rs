@@ -32,7 +32,14 @@ pub struct Call<'a> {
 }
 
 /// Run one Administrator tool call.
-pub async fn execute(
+pub fn execute<'a>(
+    host: &'a dyn AdministrationHost,
+    call: Call<'a>,
+    cancel: CancellationToken,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(execute_body(host, call, cancel))
+}
+async fn execute_body(
     host: &dyn AdministrationHost,
     call: Call<'_>,
     cancel: CancellationToken,
@@ -147,7 +154,10 @@ pub async fn execute(
             if request["request_id"].is_null() {
                 request["request_id"] = json!(arguments::retry_id(sid, pending_id));
             }
-            let request_id = request["request_id"].as_str().unwrap_or_default().to_owned();
+            let request_id = request["request_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             let request_id = request_id.as_str();
             let action = args["action"].as_str();
             let reply = match action {

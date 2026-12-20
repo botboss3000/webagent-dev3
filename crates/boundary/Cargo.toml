@@ -1,0 +1,19 @@
+[package]
+name = "webagent-boundary"
+version = "0.1.0"
+edition = "2021"
+
+# Build-time boundaries between crates: with `dev-boundaries` a boundary future is boxed
+# so its body compiles once, in its own crate; without it everything inlines as one
+# optimised app. See src/lib.rs for the rule.
+[features]
+dev-boundaries = []
+
+[dependencies]
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

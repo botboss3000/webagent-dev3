@@ -191,7 +191,19 @@ pub async fn save_run_input_proven<C: ScopedCodec>(
     save_run_input_rows(tx, codec, key, value, Some(prior), Some(kept)).await
 }
 
-async fn save_run_input_rows<C: ScopedCodec>(
+fn save_run_input_rows<'a, C: ScopedCodec>(
+    tx: &'a mut SqliteConnection,
+    codec: &'a C,
+    key: &'a str,
+    value: &'a Value,
+    prior: Option<&'a Value>,
+    proven: Option<&'a Value>,
+) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+    webagent_boundary::future(save_run_input_rows_body(
+        tx, codec, key, value, prior, proven,
+    ))
+}
+async fn save_run_input_rows_body<C: ScopedCodec>(
     tx: &mut SqliteConnection,
     codec: &C,
     key: &str,

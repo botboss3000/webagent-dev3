@@ -53,7 +53,14 @@ pub async fn checkpoint_when_idle(pool: SqlitePool, wal: std::path::PathBuf) {
 /// Open a durable WAL authority with bounded connections, profile permissions and the tables its owner needs.
 /// `events` adds the event log (user and application planes); `runs` adds the user-plane run schema.
 /// Notification staging tables are added by their owner after this returns.
-pub async fn open_pool(path: &Path, events: bool, runs: bool) -> Result<SqlitePool> {
+pub fn open_pool(
+    path: &Path,
+    events: bool,
+    runs: bool,
+) -> impl std::future::Future<Output = Result<SqlitePool>> + Send + '_ {
+    webagent_boundary::future(open_pool_body(path, events, runs))
+}
+async fn open_pool_body(path: &Path, events: bool, runs: bool) -> Result<SqlitePool> {
     set_up_schema(connect_pool(path, events, runs).await?, events, runs).await
 }
 
@@ -101,7 +108,14 @@ pub fn mark_set_up(key: SetUpKey) {
 
 /// Connect to a database without its schema set-up: only for a file [`is_set_up`] says this
 /// process already set up. Same options, permissions and pool bounds as [`open_pool`].
-pub async fn connect_pool(path: &Path, events: bool, runs: bool) -> Result<SqlitePool> {
+pub fn connect_pool(
+    path: &Path,
+    events: bool,
+    runs: bool,
+) -> impl std::future::Future<Output = Result<SqlitePool>> + Send + '_ {
+    webagent_boundary::future(connect_pool_body(path, events, runs))
+}
+async fn connect_pool_body(path: &Path, events: bool, runs: bool) -> Result<SqlitePool> {
     let parent = path
         .parent()
         .ok_or_else(|| anyhow!("Database path has no parent"))?;

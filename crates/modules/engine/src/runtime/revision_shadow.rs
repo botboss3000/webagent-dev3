@@ -732,7 +732,10 @@ async fn write_loop(
 }
 
 /// The stored counts for the administrator view; an absent table reads as no checks yet.
-pub async fn report(app: &sqlx::SqlitePool) -> Value {
+pub fn report(app: &sqlx::SqlitePool) -> impl std::future::Future<Output = Value> + Send + '_ {
+    webagent_boundary::future(report_body(app))
+}
+async fn report_body(app: &sqlx::SqlitePool) -> Value {
     use sqlx::Row;
     let rows = sqlx::query(
         "SELECT kind,checks,unchanged,changed,changed_without_effect,disagreements,last_example,

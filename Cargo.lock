@@ -2399,6 +2399,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts-host",
  "webagent-administration",
+ "webagent-boundary",
  "webagent-gate",
  "webagent-host-core",
 ]
@@ -2506,6 +2507,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "webagent-boot-contracts",
+]
+
+[[package]]
+name = "webagent-boundary"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
@@ -2747,6 +2755,7 @@ dependencies = [
  "webagent-background-dispatch",
  "webagent-boot-contracts",
  "webagent-boot-supervisor",
+ "webagent-boundary",
  "webagent-capability-context",
  "webagent-capability-contracts",
  "webagent-configuration",
@@ -3123,6 +3132,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "webagent-boundary",
  "webagent-configuration",
  "webagent-platform",
  "zstd",
@@ -3261,6 +3271,7 @@ dependencies = [
  "webagent-background-dispatch",
  "webagent-boot-contracts",
  "webagent-boot-supervisor",
+ "webagent-boundary",
  "webagent-browser",
  "webagent-capability-context",
  "webagent-capability-contracts",
@@ -3343,6 +3354,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "webagent-boundary",
  "webagent-browser",
  "webagent-configuration",
 ]

@@ -76,7 +76,13 @@ fn start(program: &Path, index: u32, loops: u32) -> Result<tokio::process::Child
 /// Run `loops` loop children of `program` until a stop signal, then forward it and wait for
 /// every child to finish its drain. A child that cannot be started counts as one that exited at
 /// once. Returns an error when a child keeps exiting (or failing to start) quickly.
-pub async fn supervise(loops: u32, program: &Path) -> Result<()> {
+pub fn supervise(
+    loops: u32,
+    program: &Path,
+) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+    webagent_boundary::future(supervise_body(loops, program))
+}
+async fn supervise_body(loops: u32, program: &Path) -> Result<()> {
     let (events, mut received) = mpsc::unbounded_channel();
     let mut pids: Vec<Option<u32>> = vec![None; loops as usize];
     let mut exits: Vec<Exits> = (0..loops).map(|_| Exits::default()).collect();

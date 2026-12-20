@@ -302,7 +302,14 @@ impl AgentCipher {
 /// Load the agent's wrapped data key from its own database, or create it and
 /// convert that agent's fixed-schema payloads in the same transaction. A
 /// completed conversion is never repaired by silently creating another key.
-pub async fn initialize_agent_key(
+pub fn initialize_agent_key<'a>(
+    pool: &'a SqlitePool,
+    codec: &'a Codec,
+    agent_id: &'a str,
+) -> impl std::future::Future<Output = Result<AgentCipher>> + Send + 'a {
+    webagent_boundary::future(initialize_agent_key_body(pool, codec, agent_id))
+}
+async fn initialize_agent_key_body(
     pool: &SqlitePool,
     codec: &Codec,
     agent_id: &str,
@@ -473,7 +480,14 @@ impl ModelCipher {
 /// Load a model database's data key from its own `model_key_envelope` row, wrapped by the
 /// master key, or create it on the database's first open. A database that already holds
 /// model records but lost its envelope is refused rather than given a new key.
-pub async fn initialize_model_key(
+pub fn initialize_model_key<'a>(
+    pool: &'a SqlitePool,
+    codec: &'a Codec,
+    scope: &'a str,
+) -> impl std::future::Future<Output = Result<ModelCipher>> + Send + 'a {
+    webagent_boundary::future(initialize_model_key_body(pool, codec, scope))
+}
+async fn initialize_model_key_body(
     pool: &SqlitePool,
     codec: &Codec,
     scope: &str,
@@ -498,12 +512,11 @@ pub async fn initialize_model_key(
             serde_json::from_value(value["key"].clone())?
         }
         None => {
-            let sealed: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM docs WHERE substr(value,1,8)=? LIMIT 1",
-            )
-            .bind(MODEL_ENVELOPE)
-            .fetch_optional(&mut *tx)
-            .await?;
+            let sealed: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM docs WHERE substr(value,1,8)=? LIMIT 1")
+                    .bind(MODEL_ENVELOPE)
+                    .fetch_optional(&mut *tx)
+                    .await?;
             if sealed.is_some() {
                 return Err(anyhow!("Model key missing for existing encrypted data"));
             }

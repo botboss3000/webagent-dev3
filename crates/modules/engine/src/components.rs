@@ -1456,7 +1456,10 @@ async fn provider_smoke() -> Result<Vec<Value>> {
     Ok(cases)
 }
 /// Exercise only public deterministic inputs offline; this CLI never opens application state or credentials.
-pub async fn context_smoke() -> Result<Value> {
+pub fn context_smoke() -> impl std::future::Future<Output = Result<Value>> + Send {
+    webagent_boundary::future(context_smoke_body())
+}
+async fn context_smoke_body() -> Result<Value> {
     use webagent_context_contracts::protocol::{PrepareRequest, PreparedResult};
     let started = std::time::Instant::now();
     let config = context_compaction::Config::configured()?;

@@ -25,7 +25,7 @@ len_without_is_empty = "warn"
 wrong_self_convention = "warn"
 
 [features]
-default = ["linked-context", "local-worker", "administrator", "server-bins"]
+default = ["linked-context", "local-worker", "administrator", "server-bins", "dev-boundaries"]
 linked-context = ["webagent-engine/linked-context", "dep:webagent-usage-reports", "dep:webagent-model-discovery", "dep:webagent-context-assembly", "dep:webagent-background-dispatch", "dep:webagent-boot-supervisor", "dep:webagent-context-assets", "dep:webagent-capability-context", "dep:webagent-provider-projection"]
 # The server release build uses live-context alone, so it keeps the local worker and the
 # Administrator tier.
@@ -44,6 +44,10 @@ local-worker = ["dep:webagent-worker"]
 server-bins = []
 # Stable releases link ability plugins into the binary; dev runs them as packages.
 stable-abilities = ["dep:webagent-agent-management", "dep:webagent-web-search"]
+# Build-time boundaries (crates/boundary): boundary futures are boxed so their bodies compile
+# once, in their own crate. On for tests, checks and development releases (the broker passes
+# it with live-context); stable releases leave it off and compile as one inlined app.
+dev-boundaries = ["webagent-boundary/dev-boundaries"]
 
 [dependencies]
 webagent-agent-management = { path = "abilities/Core/agent_management", optional = true }
@@ -58,6 +62,7 @@ webagent-administration-host = { path = "crates/modules/administration/host", op
 webagent-native-tools = { path = "crates/modules/abilities/native" }
 webagent-extensions = { path = "crates/modules/extensions" }
 webagent-abilities-host = { path = "crates/modules/abilities/host/storage" }
+webagent-boundary = { path = "crates/boundary" }
 webagent-access = { path = "crates/modules/access" }
 webagent-configuration = { path = "crates/modules/configuration" }
 webagent-system = { path = "crates/modules/system" }

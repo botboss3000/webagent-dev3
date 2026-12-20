@@ -99,7 +99,10 @@ impl Store {
             .insert(self.root.clone());
         Ok(())
     }
-    async fn create_requester_slots(&self) -> Result<()> {
+    fn create_requester_slots(&self) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+        webagent_boundary::future(self.create_requester_slots_body())
+    }
+    async fn create_requester_slots_body(&self) -> Result<()> {
         // The runs going now in every loop process, one row each (plain ids, the loop's index and
         // process id, whether an administrator asked, a time): the server-wide run ceiling and
         // the administrator's reserved slots are counted here at claim time.
@@ -260,7 +263,10 @@ impl Store {
         Ok(())
     }
     /// One reconcile pass; [`Self::reconcile_requester_slots`] runs it under its root's lock.
-    async fn reconcile_pass(&self) -> Result<()> {
+    fn reconcile_pass(&self) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+        webagent_boundary::future(self.reconcile_pass_body())
+    }
+    async fn reconcile_pass_body(&self) -> Result<()> {
         let _pass = webagent_chat::admission_metrics::RECONCILE_PASS.start();
         self.requester_slots_schema().await?;
         self.sweep_left_behind_slots().await;
@@ -643,7 +649,14 @@ impl Store {
     }
     /// One counted reservation (see [`Self::reserve_requester_slot`]); `alert` raises the
     /// owner's alert on a refusal.
-    async fn reserve_counted(
+    fn reserve_counted<'a>(
+        &'a self,
+        run: &'a Value,
+        alert: bool,
+    ) -> impl std::future::Future<Output = Result<access::authority::LiveAccess>> + Send + 'a {
+        webagent_boundary::future(self.reserve_counted_body(run, alert))
+    }
+    async fn reserve_counted_body(
         &self,
         run: &Value,
         alert: bool,
@@ -1035,7 +1048,10 @@ impl Store {
 
     /// [`Self::release_left_behind_slots`] at most once per [`LEFT_BEHIND_PASS_SECONDS`] for
     /// this state root. Best effort: a failure leaves the slots for a later pass.
-    async fn sweep_left_behind_slots(&self) {
+    fn sweep_left_behind_slots(&self) -> impl std::future::Future<Output = ()> + Send + '_ {
+        webagent_boundary::future(self.sweep_left_behind_slots_body())
+    }
+    async fn sweep_left_behind_slots_body(&self) {
         static LAST: std::sync::LazyLock<
             std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, i64>>,
         > = std::sync::LazyLock::new(Default::default);
@@ -1062,7 +1078,13 @@ impl Store {
     /// pending manager review, whose run has none yet) or a finished run. Follow-up review slots
     /// are the account reconcile's. Reads only the slot table and the accounts holding such
     /// slots, never every account. Returns how many slots were given back.
-    pub(crate) async fn release_left_behind_slots(&self, now: i64) -> Result<u64> {
+    pub(crate) fn release_left_behind_slots(
+        &self,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send + '_ {
+        webagent_boundary::future(self.release_left_behind_slots_body(now))
+    }
+    async fn release_left_behind_slots_body(&self, now: i64) -> Result<u64> {
         self.requester_slots_schema().await?;
         let before = now - LEFT_BEHIND_SECONDS;
         let old: Vec<(String, String)> = sqlx::query_as(

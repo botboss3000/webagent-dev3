@@ -11,7 +11,12 @@ use webagent_host_core::now;
 
 /// Renew each admitted job whose authority fingerprint is unchanged; revoke the rest and
 /// drop their renewal records. A lookup that is only unavailable skips the job this pass.
-pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
+pub fn renew_jobs(
+    host: &dyn AdministrationHost,
+) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+    webagent_boundary::future(renew_jobs_body(host))
+}
+async fn renew_jobs_body(host: &dyn AdministrationHost) -> Result<()> {
     let started = std::time::Instant::now();
     let store = host.store();
     let empty = json!({});
@@ -132,7 +137,12 @@ async fn watching(host: &dyn AdministrationHost, sid: &str) -> Result<Option<Str
 
 /// Observe the 32 newest active sessions that opted in, and record a notice when the
 /// repository snapshot changed.
-pub async fn repository_notices(host: &dyn AdministrationHost) -> Result<()> {
+pub fn repository_notices(
+    host: &dyn AdministrationHost,
+) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+    webagent_boundary::future(repository_notices_body(host))
+}
+async fn repository_notices_body(host: &dyn AdministrationHost) -> Result<()> {
     let store = host.store();
     // C7: the opt-in is an agent's ability setting, kept as a plain flag beside it. With no
     // agent opted in nothing is read or decrypted; otherwise only sessions of opted-in agents

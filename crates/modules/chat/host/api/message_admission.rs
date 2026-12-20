@@ -556,16 +556,15 @@ pub(crate) async fn resume_model_plans(
         agent_id,
         model_selection::ModelRole::Compaction,
     )
-        .await
-        .map(|mut plan| {
-            plan.candidates.retain(|candidate| {
-                candidate.platform.is_some()
-                    || access
-                        .model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
-            });
-            plan
-        })
-        .filter(|plan| !plan.candidates.is_empty());
+    .await
+    .map(|mut plan| {
+        plan.candidates.retain(|candidate| {
+            candidate.platform.is_some()
+                || access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        });
+        plan
+    })
+    .filter(|plan| !plan.candidates.is_empty());
     let selection = provider::ProviderSelection {
         provider: plan.candidates[0].transport.provider_id(),
         model: plan.candidates[0].upstream_model.clone(),
@@ -590,7 +589,22 @@ pub(crate) async fn resume_model_plans(
             .unwrap_or(Value::Null),
     }))
 }
-async fn prepare_message_inner(
+fn prepare_message_inner<'a>(
+    app: &'a App,
+    id: &'a str,
+    body: &'a Value,
+    supplied_session: Option<&'a Value>,
+    followup: bool,
+) -> impl std::future::Future<Output = std::result::Result<PreparedMessage, ApiError>> + Send + 'a {
+    webagent_boundary::future(prepare_message_inner_body(
+        app,
+        id,
+        body,
+        supplied_session,
+        followup,
+    ))
+}
+async fn prepare_message_inner_body(
     app: &App,
     id: &str,
     body: &Value,
@@ -927,16 +941,15 @@ async fn prepare_message_inner(
         &agent_id,
         model_selection::ModelRole::Compaction,
     )
-        .await
-        .map(|mut plan| {
-            plan.candidates.retain(|candidate| {
-                candidate.platform.is_some()
-                    || access
-                        .model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
-            });
-            plan
-        })
-        .filter(|plan| !plan.candidates.is_empty());
+    .await
+    .map(|mut plan| {
+        plan.candidates.retain(|candidate| {
+            candidate.platform.is_some()
+                || access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        });
+        plan
+    })
+    .filter(|plan| !plan.candidates.is_empty());
     let selection = match &plan {
         Some(plan) => provider::ProviderSelection {
             provider: plan.candidates[0].transport.provider_id(),

@@ -98,7 +98,10 @@ impl Config {
 ///
 /// # Errors
 /// When the socket cannot be replaced, bound or given its mode.
-pub async fn serve(config: Config) -> io::Result<()> {
+pub fn serve(config: Config) -> impl std::future::Future<Output = io::Result<()>> + Send {
+    webagent_boundary::future(serve_body(config))
+}
+async fn serve_body(config: Config) -> io::Result<()> {
     match std::fs::remove_file(&config.socket) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}

@@ -395,7 +395,13 @@ impl Store {
             .await
             .map_err(Into::into)
     }
-    async fn open_user(&self, user_id: &str) -> Result<Self> {
+    fn open_user<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> impl std::future::Future<Output = Result<Self>> + Send + 'a {
+        webagent_boundary::future(self.open_user_body(user_id))
+    }
+    async fn open_user_body(&self, user_id: &str) -> Result<Self> {
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_millis(webagent_storage::pool::connect_wait_ms());
         // Every path yields the user's plane once, so this is a block, not a loop.
@@ -1226,7 +1232,17 @@ impl Store {
         Ok(())
     }
     /// Publish one user/final assistant bubble and its context boundary, activity and notification atomically.
-    async fn insert_chat(
+    fn insert_chat<'a, 'tx>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'tx, sqlx::Sqlite>,
+        sid: &'a str,
+        run_id: &'a str,
+        role: &'a str,
+        content: &'a Value,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a + use<'a, 'tx> {
+        webagent_boundary::future(self.insert_chat_body(tx, sid, run_id, role, content))
+    }
+    async fn insert_chat_body(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
@@ -1770,7 +1786,25 @@ impl Store {
             .await
     }
     /// Commit related admission documents, public/private messages and loop commands without crossing authority planes.
-    async fn atomic_admission(
+    fn atomic_admission<'a>(
+        &'a self,
+        docs: Vec<(String, Value)>,
+        sid: &'a str,
+        kind: &'a str,
+        payload: &'a Value,
+        created: Option<&'a Value>,
+        override_fence: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(self.atomic_admission_body(
+            docs,
+            sid,
+            kind,
+            payload,
+            created,
+            override_fence,
+        ))
+    }
+    async fn atomic_admission_body(
         &self,
         mut docs: Vec<(String, Value)>,
         sid: &str,
