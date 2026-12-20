@@ -222,6 +222,24 @@ class QueueRebaseTests(unittest.TestCase):
         self.assertIn("not applied",reply["queued_patch"]["warning"])
         self.assertEqual(waiter["dropped_queued_patch"]["request_id"],"rb-finish-q")
 
+    def test_a_file_the_task_edited_earlier_does_not_look_broken_after_a_release(self):
+        """12-20 root-split-1 apply-4: the dry run used the published file, which lacks the task's own earlier edits,
+        so every release posted a false "no longer fits" note. It now checks the draft moved onto the release."""
+        # build.rs keeps the exclusive module:workspace claim, so the waiter really queues behind first.
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/shared.md":SHARED,"v3/build.rs":SHARED})
+        self.board()
+        first=self.begin("rb-first-e");waiter=self.begin("rb-waiter-e")
+        own="".join(f"own {i}\n" for i in range(1,21))
+        self.write(waiter,"docs/own.md",own)
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        text=diff("docs/own.md",own,edited(own,10,"own again"))+diff("build.rs",SHARED,edited(SHARED,30,"waiter"))
+        self.queued(waiter,text,"rb-wait-e")
+        self.release(first,free=False);self.broker.queued_patch_fits()
+        fit=waiter["queued_patch"]["fit"]
+        self.assertTrue(fit["fits"],fit)
+        notes=[n for n in self.broker.scheduler.board.notes("rb-waiter-e")["notes"]if not n["text"].startswith("Automatic: task ")]
+        self.assertEqual(notes,[])
+
     def test_a_queued_patch_another_release_shipped_is_noted_as_published(self):
         self.prepare();self.board()
         first=self.begin("rb-first-p");waiter=self.begin("rb-waiter-p")

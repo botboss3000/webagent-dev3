@@ -97,9 +97,14 @@ the live checkout or containers by hand. All commands below run **on the server*
    reread only those files and apply a corrected patch with a new request ID and
    the current digest. Held claims still drop when the heartbeat lapses (orphan
    rules under "Failed releases" below), so a dead session blocks nobody for long.
-   After every release the broker dry-runs each stored patch against the new
-   source; when one stops fitting it leaves a blocker-board note on that task at
-   once. Send a corrected patch made on the current published files, with a new
+   After every release the broker dry-runs each stored patch where its turn will
+   apply it: on the task's draft moved onto the new source (`_refreshed_draft_blob`,
+   the merge `rebase_draft` makes, nothing written); when one stops fitting it leaves
+   a blocker-board note on that task at once. Until 12-20 it used the bare published
+   files, which lack the task's own earlier edits, so any release posted a false
+   note for a file the task had already changed (root-split-1). A draft that no
+   longer merges is named as such, and the same request stored again keeps its last
+   dry run, so one release never notes it twice. Send a corrected patch made on the current published files, with a new
    request ID and the same digest: it replaces the queued one and keeps your place.
    A releasing task's preflight lists under `waiting_overlaps` the waiting tasks
    whose stored patch touches files it changes. Only the stored request may still
@@ -116,7 +121,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
    fixtures or tests. That result says `PARTIAL run, not a full gate`, lists skipped
    fixtures, and records nothing for reuse; releases ignore it.
-   `python_test` (API and `build_work` only, with `python_tests`: 1-16 of `tests/test_x.py`
+   `dependencies` (local operator only; also `buildctl check --check dependencies`) runs
+   the locked download step for the task's manifests and lock, the step a release adding a
+   crate needs first (12-20: Root split 2 had to send it as a hand-built request).
+   `python_test` (API, `build_work` and `buildctl check --check python_test --python-test FILE`, with `python_tests`: 1-16 of `tests/test_x.py`
    or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
    the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. A
    `host_service_deploy` release runs the same check before it switches (`broker_gate_tests`:
@@ -1206,7 +1214,10 @@ the parked build and the release rebuilds. Parked releases survive a broker rest
 `scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
 release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
 (set by `_audit_enqueue_launch`), and how long an ordinary failed release keeps its claims. It
-replaced `failure_grace_seconds` (still accepted in config, ignored) and the old 5-minute hold
+replaced `failure_grace_seconds` (still accepted in config, ignored; the broker logs one startup
+warning per accepted-but-unread key: `config.ignored_keys` lists `gate_container`,
+`code_index_ledger_max_bytes`, `scheduler.failure_grace_seconds`, `note_ttl_seconds`,
+`orphan_release_seconds`, `documentation_review_order` and `post_deployment_indexing`) and the old 5-minute hold
 grace. A release still parked at its deadline fails as "Parked release expired, not deployed"
 (`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
 broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds

@@ -3026,6 +3026,16 @@ class InstalledUIPolicyPublicationTests(unittest.TestCase):
    broker.shutdown()
 
 
+class IgnoredConfigKeyTests(unittest.TestCase):
+ def test_unread_keys_are_listed_for_a_startup_warning_and_still_load(self):
+  """Cleanup audit 12-20: accepted keys nothing reads (failure_grace_seconds is not what keeps failed claims)."""
+  config=fixtures.host._config_module
+  value={"gate_container":"x","api_container":"a","scheduler":{"failure_grace_seconds":60,"note_ttl_seconds":3600,"park_after_minutes":15}}
+  self.assertEqual(config.ignored_keys(value),["gate_container","scheduler.failure_grace_seconds","scheduler.note_ttl_seconds"])
+  self.assertEqual(config.ignored_keys({"scheduler":{"park_after_minutes":15}}),[])
+  self.assertIn("ignored_keys(CONFIG)",(Path(fixtures.host.__file__)).read_text())
+
+
 class BrokerReleaseRebaseTests(unittest.TestCase):
  """12-20 cf27852c: a broker release (installed host-only source) rebases onto a live release that moved meanwhile."""
  def attempt(self,operation,installed):

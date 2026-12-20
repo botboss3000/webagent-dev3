@@ -56,6 +56,20 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(2, request.call_count)
         self.assertEqual(("v3_build_cancel", {"job_id":"job-1", "request_id":"cancel-one", "expected_job_ids":["job-1"]}), request.call_args.args)
 
+    def test_check_cli_offers_python_tests_and_the_dependencies_step(self):
+        """12-20: both were reachable only by hand-built broker requests (Root split 2 sent one for a new crate)."""
+        for argv, extra in ((["--check", "python_test", "--python-test", "tests/test_a.py", "--python-test", "tests/test_b.py::C.t"],
+                             {"check": "python_test", "python_tests": ["tests/test_a.py", "tests/test_b.py::C.t"]}),
+                            (["--check", "dependencies"], {"check": "dependencies"})):
+            with patch.object(client, "call", return_value={"job_id": "j", "status": "queued"}) as request, \
+                    patch("sys.argv", ["buildctl", "check", "task-a", "--expected", "e" * 64, "--request-id", "r1", *argv]), \
+                    patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(0, client.main())
+            sent = request.call_args.args[1]
+            self.assertEqual({k: sent[k] for k in extra}, extra)
+            if "python_tests" not in extra:
+                self.assertNotIn("python_tests", sent)
+
     def test_cli_requires_explicit_shared_batch_stop(self):
         with patch.object(client, "call", return_value={"cancellation":{"affected_job_ids":["job-1","peer"]}}) as request, patch("sys.argv", ["buildctl", "cancel", "job-1"]):
             with self.assertRaisesRegex(ValueError, "include-batch"):

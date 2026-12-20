@@ -97,6 +97,15 @@ def scheduler_defaults():
  path=Path(__file__).with_name("scheduler-defaults.json")
  if path.is_symlink():raise PermissionError("Scheduler defaults symlink")
  return json.loads(path.read_text())
+# Keys still accepted so installed configs load, but nothing reads them (cleanup audit 12-20). failure_grace_seconds
+# in particular is not what keeps a failed release's claims: park_after_minutes (15 min) is.
+IGNORED_KEYS=("gate_container","code_index_ledger_max_bytes")
+IGNORED_SCHEDULER_KEYS=("failure_grace_seconds","note_ttl_seconds","orphan_release_seconds","documentation_review_order",
+    "post_deployment_indexing")
+def ignored_keys(value):
+ """The accepted but unread keys an installation config sets, as dotted names, for a startup warning (no removal)."""
+ scheduler=value.get("scheduler")if isinstance(value,dict)and isinstance(value.get("scheduler"),dict)else{}
+ return [k for k in IGNORED_KEYS if isinstance(value,dict)and k in value]+["scheduler."+k for k in IGNORED_SCHEDULER_KEYS if k in scheduler]
 def validate(value):
  """Validate installation authority, topology and the bounded API process/thread budget."""
  if not isinstance(value,dict):raise ValueError("Configuration must be an object")

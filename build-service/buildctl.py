@@ -885,12 +885,13 @@ def main():
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
-    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
+    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
     check.add_argument("--test-filter",help="check=test only: run the tests whose names contain this text")
     check.add_argument("--feature-profile",choices=("default","live","core"))
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
     check.add_argument("--ui-test",action="append",metavar="FILE[::NAME]",help="check=ui_test only: run just this fixture file, or one exact test in it (repeatable); the result is marked partial and lists skipped fixtures")
+    check.add_argument("--python-test",action="append",metavar="tests/test_x.py[::Class.test]",help="check=python_test only (required there, 1-16, repeatable): the broker Python tests to run; check=dependencies refreshes and verifies the task's locked downloads (operator only), the step a release adding a crate needs first")
     waive=commands.add_parser("ui-waive",help="set the task's per-test UI waivers (README \"Per-test UI waivers\"); no --test clears them")
     waive.add_argument("task_id")
     waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
@@ -923,6 +924,7 @@ def main():
         if args.feature_profile is not None:request["feature_profile"]=args.feature_profile
         if args.compiler_memory_cap is not None:request["compiler_memory_cap"]=args.compiler_memory_cap
         if args.ui_test:request["ui_tests"]=args.ui_test
+        if args.python_test:request["python_tests"]=args.python_test
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="ui-waive":
         if args.test and not args.reason:parser.error("--reason is required with --test")

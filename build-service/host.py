@@ -5738,11 +5738,14 @@ class Broker:
         queued = item.get("queued_patch")
         if not (queued and queued["request_sha256"] == digest
                 and queued["acquisition_revision"] == item.get("acquisition_revision")):
+            # The same request stored again (its acquisition revision moved) keeps its last dry run, so a
+            # "no longer fits" note is not posted twice for one release (12-20, root-split-1 apply-4).
+            kept = (queued or {}).get("fit") if (queued or {}).get("request_sha256") == digest else None
             item["queued_patch"] = {
                 "request_id": request_id, "request_sha256": digest, "patch": patch,
                 "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(), "paths": paths,
                 "inputs_sha256": inputs, "acquisition_revision": item.get("acquisition_revision"),
-                "base": base, "base_at": base_at, "stored_at": time.time()}
+                "base": base, "base_at": base_at, "stored_at": time.time(), **({"fit": kept} if kept else {})}
             try:
                 self.queued_patch_fits(only=item)
             except Exception:  # noqa: BLE001 - the dry run is advice; never turn a queue reply into an error
@@ -5783,11 +5786,20 @@ class Broker:
             queued, previous = item["queued_patch"], item["queued_patch"].get("fit")
             with tempfile.TemporaryDirectory(dir=scratch) as folder:
                 try:
-                    source, files = self._release_files_root(blob, queued["paths"], folder)
+                    # The patch was made on the task's draft, so check it where the grant will apply it: on the
+                    # draft moved onto this release (rebase_draft's merge). The bare published file lacks the
+                    # task's earlier edits, so every release looked like a break (12-20, root-split-1).
+                    target = self._refreshed_draft_blob(item, blob)
+                    source, files = self._release_files_root(target, queued["paths"], folder)
                     changed, reasons = queued_patch_fit(source, queued["patch"], queued["paths"],
                                                         queued["base"], file_digests(files))
                     # Another task may have shipped the same change: then the patch is already published.
                     published = bool(reasons) and queued_patch_published(source, queued["patch"])
+                except release.SourceConflict as conflict:
+                    # The draft itself no longer merges onto this release: the grant's refresh would stop there too.
+                    names = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
+                    changed, published = names, False
+                    reasons = {name: "your draft and this release changed the same lines" for name in names}
                 except (ValueError, OSError) as error:
                     changed, reasons, published = [], {"(patch)": "dry run failed: " + str(error)[:160]}, False
             fit = {"release": key, "fits": not reasons, "changed": changed, "reasons": reasons, "at": time.time(),
@@ -5813,6 +5825,18 @@ class Broker:
                 except ValueError:
                     pass  # Board away: the fit still comes back with every queued apply.
         self._save_work()
+
+    def _refreshed_draft_blob(self, item, live):
+        """The task's draft moved onto live source without writing it (rebase_draft's three-way merge), or live
+        itself for a task without a private tree. Raises release.SourceConflict when the draft no longer merges."""
+        if not item.get("workspace_path"):
+            return live
+        tree = Path(item["workspace_path"]).parent
+        base = (tree / "baseline.tar").read_bytes()
+        draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+        merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True,
+                                      checkout=self._checkout_live(), keep_deletes=True)
+        return merged
 
     def _inspect_against_release(self, patch):
         """Check a replacement queued patch against the current release, not the waiting tree."""
@@ -12849,6 +12873,10 @@ def main():
         raise SystemExit("Unix listener required")
     bridge_listener = socket.socket(fileno=arguments.bridge_listener_fd) if arguments.bridge_listener_fd is not None else None
     broker = Broker(runner=Runner(snapshot_helper=arguments.snapshot_helper, snapshot_socket=arguments.snapshot_socket))
+    # Accepted but unread keys: a warning only, so an operator does not tune a setting that does nothing.
+    for key in _config_module.ignored_keys(CONFIG):
+        broker_log("config key " + key + " is ignored (nothing reads it; failed releases keep claims for "
+                   "scheduler.park_after_minutes); remove it from the installation config")
     # A changed `container_capacity` takes effect at broker start: running app containers are
     # updated live (no restart, no rebuild); only a cap added back after a live removal waits.
     for name in (*TARGETS, BROWSER):
