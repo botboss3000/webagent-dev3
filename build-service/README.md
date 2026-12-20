@@ -177,7 +177,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    `shutdown_requeue`, and the check's own stop error leaves it running (until 12-20 the check path saved it
    cancelled: checks 778724ee, 174a9868 and 699d794e); a revoked, expired or cancel-requested one still ends
    cancelled. At startup the new broker removes a running
-   check's labelled containers (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
+   check's labelled containers and its scratch folders (`checks/<job id>`, `execution/<job id>`; until 12-20 the
+   second run failed with `release snapshot already exists`: d1ef4296, 60eb293b) (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
    below; when docker cannot confirm the removal the check is marked interrupted instead, so it never runs twice.
    Queued checks keep starting while drained; only release work waits. Queued jobs do not hold it, and a queued job that never started stays queued across
    the restart (one with a cancel request is cancelled). A queued check's call lives only in

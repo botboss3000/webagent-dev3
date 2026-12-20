@@ -4738,7 +4738,8 @@ class Broker:
                 # A check has no live effect: once its old containers are gone it is queued again and
                 # _start_next rebuilds it from the draft, so a broker install never waits for one.
                 if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
-                        and not job.get("cancel_request") and self._remove_job_containers(job["job_id"])):
+                        and not job.get("cancel_request") and self._remove_job_containers(job["job_id"])
+                        and self._clear_check_scratch(job["job_id"])):
                     # Its containers are gone, so its fenced phase row is dead; left in place it blocked
                     # the requeued check's own admission (issue 325).
                     self.resources.release_dead(job["job_id"], "Check requeued after a broker restart; its containers were removed")
@@ -6303,6 +6304,22 @@ class Broker:
                         f"Agree which with a note on the other task (buildctl note)."}
 
     # Removes every container labelled with this job; False when docker could not confirm, so the job is not rerun.
+    def _clear_check_scratch(self, job_id):
+        """A requeued check runs again under its own job ID, and its source extract refuses an existing
+        folder ('release snapshot already exists'), so the first run's scratch goes first. False (logged)
+        leaves the check interrupted instead of requeued."""
+        try:
+            for area in ("checks", "execution"):
+                path = self.state / area / job_id
+                if path.is_symlink():
+                    path.unlink()
+                elif path.exists():
+                    shutil.rmtree(path)
+            return True
+        except OSError as error:
+            broker_log(f"job {job_id} scratch not cleared before requeue: {type(error).__name__}")
+            return False
+
     def _remove_job_containers(self, job_id):
         try:
             found = subprocess.run(["docker", "ps", "-aq", "--filter", "label=webagent.job=" + job_id],

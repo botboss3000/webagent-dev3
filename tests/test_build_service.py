@@ -1752,6 +1752,7 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         with patch.object(self.broker,"_start_next"):
             job=self.broker.jobs[self.call("build_work",args)["job_id"]]
         call=self.broker.check_runs[job["job_id"]]
+        (self.root/"jobs"/"checks"/job["job_id"]/"source").mkdir(parents=True)  # what the interrupted run extracted
         # Revoked, expired and cancel-requested checks still end cancelled; the plain one runs last and stays.
         for change,expected in (({"revoked":True,"revoke_reason":"revoked: build permission changed"},"cancelled"),
                                 ({"lease_until":0},"cancelled"),({"cancel_request":True},"cancelled"),({},"running")):
@@ -1774,6 +1775,8 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         restarted=self.broker.jobs[job["job_id"]]
         self.assertEqual((restarted["status"],restarted["reason"]),("queued","broker restarted; check queued again"))
         self.assertTrue(self.broker._restore_queued_check(restarted));self.assertIn(job["job_id"],self.broker.check_runs)
+        # Its first run's scratch is gone, so the second run's source extract does not find it (12-20: d1ef4296, 60eb293b).
+        self.assertFalse((self.root/"jobs"/"checks"/job["job_id"]).exists())
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):
