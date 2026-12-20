@@ -245,8 +245,8 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-allsteps:active{border-color:var(--accent)}
 #tab-builds .tp-allsteps:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(pointer:coarse){#tab-builds .tp-allsteps{min-height:44px}}
-/* The detail block stacks headline, waits, facts, totals, failure and steps. */
-#tab-builds .tp-detail{display:grid;gap:6px;min-width:0}
+/* The detail block stacks headline, waits, facts, totals, failure and steps; its own width picks the column layout. */
+#tab-builds .tp-detail{display:grid;gap:6px;min-width:0;container-type:inline-size}
 /* The headline names the mode first: working, waiting, possibly stuck, done or stopped. */
 #tab-builds .tp-headline{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .tp-mode{text-transform:uppercase;letter-spacing:.03em;font-size:.8rem}
@@ -403,6 +403,14 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bq-more button:disabled{opacity:.55;cursor:default}
 /* Reduced motion keeps the chevron from animating. */
 @media(prefers-reduced-motion:reduce){#tab-builds .bq-more .build-retained-chevron{transition:none}}
+
+/* A narrow card (a phone, or desktop beside the chat panel) drops the Where and Normal columns and carries them on line two. */
+@container (max-width:560px){
+  #tab-builds .tp-stage{grid-template-columns:1.8em minmax(0,1fr) 4.4em 7.4em}
+  #tab-builds .tp-normal,#tab-builds .tp-where{display:none}
+  #tab-builds .tp-sub-phone{display:inline}
+  #tab-builds .tp-sub-phone:empty{display:none}
+}
 
 /* On phones the panel header stacks the position under the titles and the stage table drops the normal column. */
 @media(max-width:600px){

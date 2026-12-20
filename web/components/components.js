@@ -174,6 +174,13 @@ export const components = [
     js: 'refresh/refresh.js',
   },
   {
+    id: 'new-version',
+    title: 'New version notice',
+    summary: 'A bar that offers Reload when a newer UI release is live than the one this tab opened with; checks a small static file at most once a minute and never reloads by itself.',
+    css: 'new-version/new-version.css',
+    js: 'new-version/new-version.js',
+  },
+  {
     id: 'sidebar-button',
     title: 'Sidebar button',
     summary: 'Round icon button that asks the host to open the sidebar via shell:sidebar.',

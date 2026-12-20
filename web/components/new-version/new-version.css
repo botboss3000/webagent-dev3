@@ -1,0 +1,10 @@
+/* The new-version notice: one quiet bar with a Reload button (new-version.js). */
+.nv-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0 0 12px;padding:8px 12px;border:var(--border-width) solid var(--accent);border-radius:var(--r-md);background:var(--accent-soft);color:var(--fg-1);font-size:.86rem}
+/* Hidden until a newer release is live. */
+.nv-bar[hidden]{display:none}
+/* Reload: the page's small bordered button, tap height 44 px on touch screens. */
+.nv-reload{font:inherit;font-size:.82rem;padding:5px 12px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.nv-reload:hover{background:var(--accent-soft)}
+.nv-reload:active{border-color:var(--accent)}
+.nv-reload:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(pointer:coarse){.nv-reload{min-height:44px}}

@@ -5,6 +5,7 @@ import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
 import {stewardCard} from './steward.js';
 import {cardModel, detailBlock, plainPhase} from './card-detail.js';
+import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
@@ -491,7 +492,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     setAuditorWarning('second', lines);
   }
-  panel.append(toolbar, hold.root, parked.root, steward.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
+  // A tab left open across a UI release offers a reload instead of showing the old card.
+  const newVersion = newVersionNotice();
+  panel.append(newVersion.root, toolbar, hold.root, parked.root, steward.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
 
   // Draws the scheduler mode, free memory, reserve, pressure and disk use as small tiles at the top.
   function renderResources() {
@@ -1191,6 +1194,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       if (!Array.isArray(data.jobs)) throw Error('Build status response is invalid');
       readLoops().then(view => { if (!stopped) { loopStrip.hidden = false; paintLoopsStrip(view, loopStrip); } }).catch(() => {});
       if (!stopped) { snapshot = data; onStatus(data.jobs.filter(isActive).length); render(); }
+      void newVersion.check();
     } catch (error) {
       if (!stopped) { leftovers.hidden = true; onStatus(0); status.hidden = false; status.textContent = error.message; }
     } finally {

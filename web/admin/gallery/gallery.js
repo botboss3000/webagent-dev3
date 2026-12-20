@@ -406,6 +406,11 @@ const SPECIMENS = {
     note.textContent = passkeysSupported() ? 'This browser supports passkeys. Sign-in and Account → Passkeys use these helpers.' : 'This browser has no passkey support.';
     body.append(note);
   }),
+  'new-version': (body) => live(body, '../../components/new-version/new-version.js', ({ newVersionNotice }) => {
+    const notice = newVersionNotice({ booted: 'specimen-old', read: async () => "export const WEB_ASSET_VERSION = 'specimen-new';" });
+    body.append(notice.root);
+    void notice.check();
+  }),
   'plan-panel': (body) => live(body, '../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
     renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' } });
   }),
