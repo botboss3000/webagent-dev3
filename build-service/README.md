@@ -943,6 +943,13 @@ keeps a module reached along two paths a single instance. Module URLs built at r
 use `stampedModule()` from `web/shell/version.js` to carry the same stamp. Only the frozen copy is stamped, and
 the shell check below compares `/app` with that stamped copy.
 
+The page stamps are taken last, from the bytes actually served (after the import stamps and
+`WEB_ASSET_VERSION`). A JavaScript file whose source is unchanged still gets new import stamps
+in every release that changes any `web/` file, so its page stamp moves too; before 2026-12-20
+the page stamp came from the source, `web/shell/shell.js` kept the same URL across releases,
+and a browser that had loaded the app once kept the immutable old `shell.js`, and through it
+every old module, until its cache expired.
+
 ## Served app shell verification
 
 After a UI switch the broker requests `/app` and each changed `/ui/` asset and

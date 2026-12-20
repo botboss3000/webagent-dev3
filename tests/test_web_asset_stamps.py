@@ -62,6 +62,22 @@ class WebAssetStampTests(unittest.TestCase):
         self.assertEqual(stamped["v3/web/b.js"], files["v3/web/b.js"])
 
 
+    def test_page_stamp_follows_the_served_bytes_when_only_imports_moved(self):
+        # shell.js's source is unchanged, but another web file changed, so its import stamps
+        # (and so its served bytes) differ: the page must point at a new URL, or a browser keeps
+        # the immutable old shell.js and every old module it imports.
+        def files(css):
+            value = self.files(css=css)
+            value["v3/web/index.html"] = (0o644, b'<script src="/web/shell/shell.js?v=dev"></script>')
+            value["v3/web/shell/shell.js"] = (0o644, b"import './version.js';\n")
+            return value
+        first, second = (release.stamp_web_assets(files(css)) for css in (b"body{}", b"body{color:red}"))
+        for stamped in (first, second):
+            served = stamped["v3/web/shell/shell.js"][1]
+            self.assertIn(b"/web/shell/shell.js?v=" + h(served).encode(), stamped["v3/web/index.html"][1])
+        self.assertNotEqual(first["v3/web/shell/shell.js"][1], second["v3/web/shell/shell.js"][1])
+        self.assertNotEqual(first["v3/web/index.html"][1], second["v3/web/index.html"][1])
+
     def test_ui_fixture_copy_loses_the_import_stamps(self):
         files = self.files()
         files["v3/web/c/c.js"] = (0o644, b"import { x } from '../b.js';\nimport(`./p/${n}.js`);")

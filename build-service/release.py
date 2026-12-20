@@ -1073,7 +1073,11 @@ def stamp_web_assets(files):
     length of SHA-256 over every web/ file's name and bytes (sorted, before stamping).
     A reference to a file the release lacks keeps its source stamp. Every literal module
     import inside web/ code (vendor/ aside) gets `?v=` plus WEB_ASSET_VERSION, so the server
-    serves modules as immutable too. Source is untouched."""
+    serves modules as immutable too. Source is untouched.
+
+    The page stamps are taken last, from the bytes actually served: shell.js's source can stay
+    the same while its import stamps move to a new release, and a stamp from the source would
+    let a browser keep the immutable old shell.js, and with it every old module, for a year."""
     web = sorted(name for name in files if name.startswith("v3/web/"))
     if not web:
         return files
@@ -1081,14 +1085,6 @@ def stamp_web_assets(files):
     whole = hashlib.sha256()
     for name in web:
         whole.update(name.encode() + b"\0" + hashlib.sha256(files[name][1]).digest())
-    for name in WEB_STAMPED:
-        if name not in files:
-            continue
-        mode, data = files[name]
-        def replace(match):
-            target = files.get("v3" + match.group(1).decode())
-            return match.group(0) if target is None else match.group(1) + b"?v=" + _stamp(target[1]).encode()
-        files[name] = (mode, _WEB_REFERENCE.sub(replace, data))
     version = whole.hexdigest()[:12].encode()
     for name in web:
         if name.endswith(".js") and not name.startswith("v3/web/vendor/"):
@@ -1097,6 +1093,14 @@ def stamp_web_assets(files):
     if WEB_VERSION_FILE in files:
         mode, data = files[WEB_VERSION_FILE]
         files[WEB_VERSION_FILE] = (mode, _WEB_VERSION.sub(lambda m: m.group(1) + version + m.group(2), data, count=1))
+    for name in WEB_STAMPED:
+        if name not in files:
+            continue
+        mode, data = files[name]
+        def replace(match):
+            target = files.get("v3" + match.group(1).decode())
+            return match.group(0) if target is None else match.group(1) + b"?v=" + _stamp(target[1]).encode()
+        files[name] = (mode, _WEB_REFERENCE.sub(replace, data))
     return files
 
 
