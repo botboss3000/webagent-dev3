@@ -66,7 +66,7 @@
       "broker_id": {
         "type": "string",
         "pattern": "^(new|[A-Za-z0-9_-]{8,80})$",
-        "description": "Omit to continue current broker work; reuse a returned Broker ID to switch. A source write never starts work: with no broker work yet, call build_work begin (label and summary) first; new applies only to reads. Session identity is automatic. Never invent an ID."
+        "description": "Omit to continue current broker work; reuse a returned Broker ID to switch. A source write never starts work: with no broker work yet, call build_edit begin (label and summary) first; new applies only to reads. Session identity is automatic. Never invent an ID."
       },
       "expected_inputs_sha256": {
         "type": "string",
@@ -76,7 +76,7 @@
       "request_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{8,80}$",
-        "description": "Stable task-write request ID. Reuse only for identical retries; inspect build_work receipt after uncertainty."
+        "description": "Stable task-write request ID. Reuse only for identical retries; inspect build_status receipt after uncertainty."
       },
       "root": {
         "type": "string",

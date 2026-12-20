@@ -83,5 +83,5 @@ Give the decision with `docs_audit_verdict` (its tool skill covers the fields an
 happens to the follow-ups). You never change source, tests or prompts.
 
 This ability gives no write tools. A daily run that asks you to fix docs also needs the
-Codebase Admin file tools, the Host Admin `build_work` tool and Issue Reporting; if this
+Codebase Admin file tools, the Host Admin build tools (`build_edit`, `build_release`, `build_status`) and Issue Reporting; if this
 agent lacks any of them, say which and stop instead of trying.

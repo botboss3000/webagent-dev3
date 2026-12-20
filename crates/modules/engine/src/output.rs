@@ -9,6 +9,75 @@ pub fn tool_calls(output: &[Value], control_name: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The `build_work` actions each agent-facing build tool offers.
+pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
+    (
+        "build_edit",
+        &[
+            "begin", "review", "reservations", "reserve", "rebase", "heartbeat", "take_over",
+            "recover", "suspend", "note", "note_remove", "ui_waivers",
+        ],
+    ),
+    (
+        "build_release",
+        &[
+            "check",
+            "finish",
+            "reopen",
+            "abandon",
+            "decide",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "priority",
+            "accept_ui_failure",
+            "evidence",
+            "reconcile",
+            "rebuild_checkout",
+            "retry_verified_failed_release",
+            "retry_packaging_release",
+            "prepare_dependency_cache",
+            "production_request",
+        ],
+    ),
+    (
+        "build_status",
+        &[
+            "status",
+            "notes",
+            "receipt",
+            "preflight",
+            "dependency_cache_status",
+            "production_status",
+            "production_list",
+            "maintenance",
+            "takeover_preview",
+        ],
+    ),
+];
+
+/// Rename each build_edit, build_release or build_status call whose action that tool offers
+/// to build_work, so the engine, repeat guard and permissions see the one internal tool. A
+/// call naming another action keeps its name and its own schema refuses it.
+pub fn canonical_build_calls(output: &mut [Value]) {
+    for item in output.iter_mut().filter(|item| item["type"] == "function_call") {
+        let Some((_, actions)) = BUILD_TOOLS.iter().find(|(name, _)| item["name"] == *name) else {
+            continue;
+        };
+        let args = match &item["arguments"] {
+            Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+            other => other.clone(),
+        };
+        if args["action"]
+            .as_str()
+            .is_some_and(|action| actions.contains(&action))
+        {
+            item["name"] = json!("build_work");
+        }
+    }
+}
+
 pub fn text(output: &[Value]) -> String {
     output
         .iter()
@@ -323,6 +392,27 @@ mod tests {
         assert_eq!(text(7), "(p) retyped");
         assert_eq!(text(10), "(P) final");
         assert_eq!(input[0]["content"], "go");
+    }
+
+    #[test]
+    fn build_tool_calls_run_as_build_work_only_for_their_own_actions() {
+        let call = |name: &str, action: &str| {
+            json!({"type":"function_call","call_id":"c","name":name,
+                "arguments":json!({"action":action}).to_string()})
+        };
+        let mut output = vec![
+            call("build_release", "finish"),
+            call("build_status", "status"),
+            call("build_edit", "begin"),
+            call("build_status", "finish"),
+            call("file_read", "status"),
+        ];
+        canonical_build_calls(&mut output);
+        let names: Vec<_> = output.iter().map(|item| item["name"].clone()).collect();
+        assert_eq!(
+            names,
+            ["build_work", "build_work", "build_work", "build_status", "file_read"]
+        );
     }
 
     #[test]

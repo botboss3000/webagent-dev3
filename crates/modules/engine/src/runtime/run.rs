@@ -6190,7 +6190,8 @@ impl<
                         }
                         // Stray flag/note lines a model copies from guidance or logs leave the
                         // reply before it joins history or is shown.
-                        let output = reply_trailer(&run, &output)?.unwrap_or(output);
+                        let mut output = reply_trailer(&run, &output)?.unwrap_or(output);
+                        engine_output::canonical_build_calls(&mut output);
                         let output = &output;
                         let calls =
                             engine_output::tool_calls(output, crate::tool_output::CONTROL_NAME);

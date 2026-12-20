@@ -444,7 +444,11 @@ impl LiveAccess {
         available: bool,
         visible: bool,
     ) -> ToolDecision {
-        if name == "build_work" && !self.principal.administrator() {
+        if matches!(
+            name,
+            "build_work" | "build_edit" | "build_release" | "build_status"
+        ) && !self.principal.administrator()
+        {
             return ToolDecision {
                 permission: Permission::Off,
                 reason: access::Reason::CallerDenied,

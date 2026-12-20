@@ -3642,7 +3642,10 @@ pub mod registered_tests {
                 .iter()
                 .find(|ability| ability.id == "host_admin")
                 .unwrap();
-            assert_eq!(host.tools, ["host_admin", "build_work"]);
+            assert_eq!(
+                host.tools,
+                ["host_admin", "build_work", "build_edit", "build_release", "build_status"]
+            );
             let steward = catalog
                 .abilities
                 .iter()

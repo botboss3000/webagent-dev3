@@ -1,0 +1,63 @@
+{
+  "name": "build_edit",
+  "description": "Begin and manage broker work: begin a task, review it, reserve paths, rebase, take over, recover, suspend, post notes and set UI waivers.",
+  "effect": "write",
+  "retention": {
+    "output": "log",
+    "tail_lines": 40
+  },
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["begin", "review", "reservations", "reserve", "rebase", "heartbeat", "take_over", "recover", "suspend", "note", "note_remove", "ui_waivers"]
+      },
+      "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
+      "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "task_key": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "request_id": {"type": "string"},
+      "label": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{6,58}[a-z0-9]$"},
+      "summary": {"type": "string", "maxLength": 200},
+      "paths": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"type": "string", "maxLength": 240}},
+      "expected_revision": {"type": "integer", "minimum": 0},
+      "expected_epoch": {"type": "integer", "minimum": 1},
+      "keep_draft": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+      "take_live": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+      "revert": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+      "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+      "target_task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "note_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{6,40}$"},
+      "kind": {"type": "string", "enum": ["retract", "resolve", "clear"]},
+      "ui_waivers": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "test": {"type": "string", "minLength": 4, "maxLength": 600},
+            "reason": {"type": "string", "minLength": 10, "maxLength": 300}
+          },
+          "required": ["test", "reason"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "usage_hint": "begin takes broker_id new, label and summary; file_edit and file_write then continue that task. A field the action does not take is ignored with a one-line warning.",
+  "hints": {
+    "actions": {
+      "begin": "begin takes broker_id new, label (unique lowercase hyphenated slug) and summary (one sentence; it becomes the release note), optional paths. It never builds or deploys.",
+      "review": "review returns expected_inputs_sha256 and a bounded diff of the draft.",
+      "rebase": "rebase takes expected_revision and expected_epoch (from build_status status) and request_id; name each conflicting file in keep_draft, take_live or revert.",
+      "take_over": "take_over takes task_id and optional reason; it recovers a stopped task with its draft and claims."
+    }
+  }
+}

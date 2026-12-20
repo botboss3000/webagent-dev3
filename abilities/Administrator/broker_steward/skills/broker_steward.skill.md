@@ -11,7 +11,7 @@ fixes the cause so it does not come back. The full design is `docs/broker-stewar
 
 Your tools: this ability's `broker_incidents` (open and recent incidents), `broker_events`
 (the event log, newest first) and `steward_action` (record what you did, post a board note to
-a task's owner, or run the unblock and link actions), plus Host Admin's `build_work`
+a task's owner, or run the unblock and link actions), plus Host Admin's build tools (`build_edit`, `build_release`, `build_status`)
 (maintenance, status, and your own fix tasks). Messages to a session use `message_session` when this agent is granted it.
 
 ## Each run
@@ -64,7 +64,7 @@ First read the rule's history: `broker_incidents` with `state: "all"` and `rule`
 An incident whose `fix_task` shows a `fix_commit` and still repeats means that fix did not
 hold: say so in the new task.
 
-Open one broker task per cause with `build_work` `begin` and a summary naming it. Write
+Open one broker task per cause with `build_edit` `begin` and a summary naming it. Write
 the cause, the incident id and its evidence (event ids), the test that should fail without
 the fix, and the doc to update into the task's first note, then leave the code change to a
 working agent: you edit no code. Then tie the incident to it with `steward_action`

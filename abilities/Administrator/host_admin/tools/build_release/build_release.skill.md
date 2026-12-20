@@ -1,0 +1,38 @@
+# build_release
+
+Check and release broker work, and control its jobs. Calls run as the internal `build_work`
+tool, so approvals and the deploy gate are unchanged. A field an action does not take is
+ignored with a one-line `warning` instead of refused.
+
+| Action | Takes |
+| --- | --- |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256`; optional `test_filter` (test), `feature_profile` (check), `ui_tests`/`source` (ui_test), `python_tests` (python_test, required), `timeout_seconds` |
+| `finish` | `expected_inputs_sha256`, `requests` (the `u` labels it delivers); optional `part`, `if_checked`; after `needs_decision`, `sync_decision` + `expected_sync_digest` |
+| `reopen` | `expected_revision`, `expected_epoch`, `request_id` (from build_status status) |
+| `abandon` | none for your task; admin: `task_id`, `reason` (optional `task_key`) |
+| `wait` / `cancel` | `job_id` (`wait` without it follows your queued claim request) |
+| `decide` | `sync_decision`, `expected_sync_digest` (a paused job) |
+| `pause`, `resume`, `priority` | `job_id` (+ `phase_id`, `priority`) |
+| `accept_ui_failure` | `job_id`, `paths` (the failing UI test files), `reason` |
+| `evidence` | `criterion`, `evidence`, optional `checks` (only when `next_step` asks) |
+| `reconcile`, `rebuild_checkout` | administrators; see their hints |
+| `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
+| `production_request` | optional `bump`, `notes`; an administrator approves it on the Host Admin page |
+
+## Checks, in order
+
+`expected_inputs_sha256` is the `workspace_inputs_sha256` of your latest write; edit nothing
+while a check runs. For Rust: `crate` after each round of edits, then `check`
+(`feature_profile` default; also live/core when shared host code or optional crates change),
+`test` with `test_filter` for changed modules and new tests, then `fmt` and `clippy`.
+`web/` changes pass `ui_test` before finish; `build-service/` changes pass `python_test`.
+Guidance and JSON need no Rust checks. A known unrelated UI failure: set `ui_waivers`
+with build_edit first.
+
+## Finish
+
+finish, check and wait return a job ID at once: end your turn; a notice wakes you when the
+job ends or stalls. A completed release commits its paths and closes the task itself: report
+the stages table and commit hash. On failure read `failure_line` and `failing_tests`, fix,
+rerun those tests with `check=test`, then `reopen` (release failed before deploying) and
+finish again. Never repeat an uncertain finish; read build_status status first.

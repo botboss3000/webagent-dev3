@@ -4,7 +4,7 @@
 
 - Write a container or live-checkout file, or delete a broker task file with delete true and no content; policy-gated.
 - Delete on a file this task changed does not remove it: it drops the task's change and restores the live checkout text. Delete again to remove the file. Delete removes a new file, or one the task left unchanged, at once.
-- Source writes need open broker work: start new work with build_work action=begin (label and summary), then edit; later edits continue it. A source write with no open work is refused. A Cargo.toml write that adds a crate not already pinned in Cargo.lock is refused at edit time, since in-app tasks cannot refresh dependencies; use a crate already in Cargo.lock.
+- Source writes need open broker work: start new work with build_edit action=begin (label and summary), then edit; later edits continue it. A source write with no open work is refused. A Cargo.toml write that adds a crate not already pinned in Cargo.lock is refused at edit time, since in-app tasks cannot refresh dependencies; use a crate already in Cargo.lock.
 - Files are read from the source checkout (/code) and this session's workspace; other container paths, including runtime data, are refused.
 - Reads without a selector inspect published/container files; pass a returned broker_id for private-source reads.
 - Optional broker_id selects current, new or returned work.

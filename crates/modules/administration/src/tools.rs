@@ -4,7 +4,7 @@
 //! Tools no ability owns a folder for live under `Administrator/native_tools/`.
 
 /// Every Administrator native tool.
-pub const TOOLS: [&str; 29] = [
+pub const TOOLS: [&str; 32] = [
     "git_tool",
     "resolve_conflict",
     "commit_and_push",
@@ -29,6 +29,10 @@ pub const TOOLS: [&str; 29] = [
     "start_tunnel",
     "get_tunnel_url",
     "build_work",
+    // Agent-facing faces of build_work: the engine runs their calls as build_work.
+    "build_edit",
+    "build_release",
+    "build_status",
     "performance_work",
     "host_admin",
     "broker_events",
@@ -65,6 +69,130 @@ pub fn authority_name<'a>(name: &'a str, action: Option<&str>) -> &'a str {
         ("build_work", Some("finish" | "decide")) => "build_work_finish",
         _ => name,
     }
+}
+
+/// The arguments each build_work edit or release action takes besides `action`,
+/// `broker_id`, `task_id` and `request_id`; read actions are not listed and pass unchanged.
+const ACTION_FIELDS: &[(&str, &[&str])] = &[
+    ("begin", &["label", "summary", "paths"]),
+    ("review", &[]),
+    ("reservations", &[]),
+    ("reserve", &["paths", "expected_revision", "expected_epoch"]),
+    ("rebase", &["expected_revision", "expected_epoch", "keep_draft", "take_live", "revert"]),
+    ("heartbeat", &["expected_revision", "expected_epoch"]),
+    ("take_over", &["reason"]),
+    ("recover", &["expected_revision", "expected_epoch"]),
+    ("suspend", &["reason", "task_key"]),
+    ("abandon", &["reason", "task_key"]),
+    ("note", &["target_task_id", "reason"]),
+    ("note_remove", &["note_id", "kind", "reason"]),
+    ("ui_waivers", &["ui_waivers"]),
+    (
+        "check",
+        &["check", "expected_inputs_sha256", "test_filter", "feature_profile", "ui_tests",
+          "python_tests", "timeout_seconds", "source"],
+    ),
+    (
+        "finish",
+        &["expected_inputs_sha256", "requests", "part", "if_checked", "sync_decision",
+          "expected_sync_digest"],
+    ),
+    ("reopen", &["expected_revision", "expected_epoch"]),
+    ("decide", &["sync_decision", "expected_sync_digest"]),
+    ("wait", &["job_id"]),
+    ("cancel", &["job_id"]),
+    ("pause", &["job_id", "phase_id"]),
+    ("resume", &["job_id", "phase_id"]),
+    ("priority", &["job_id", "phase_id", "priority"]),
+    ("accept_ui_failure", &["job_id", "paths", "reason"]),
+    ("evidence", &["criterion", "evidence", "checks"]),
+    ("reconcile", &["job_id", "reconcile", "reason"]),
+    ("rebuild_checkout", &["expected_sync_digest"]),
+    (
+        "retry_verified_failed_release",
+        &["job_id", "expected_revision", "expected_epoch", "rebuild_if_stale"],
+    ),
+    ("retry_packaging_release", &["job_id", "expected_revision", "expected_epoch"]),
+    ("prepare_dependency_cache", &["refresh", "candidate_job"]),
+    ("production_request", &["bump", "notes"]),
+];
+
+/// Drop the arguments a build_work edit or release action does not take, so a stray field
+/// (summary on finish, reason on reopen) is ignored instead of refused. Returns the one-line
+/// warning naming what was dropped, or None when nothing was.
+#[must_use]
+pub fn drop_unknown_fields(args: &mut serde_json::Value) -> Option<String> {
+    let action = args["action"].as_str()?.to_owned();
+    let (_, fields) = ACTION_FIELDS.iter().find(|(name, _)| *name == action)?;
+    let object = args.as_object_mut()?;
+    let common = ["action", "broker_id", "task_id", "request_id"];
+    let dropped: Vec<String> = object
+        .iter()
+        .filter(|(key, value)| {
+            !value.is_null()
+                && !key.starts_with('_')
+                && !common.contains(&key.as_str())
+                && !fields.contains(&key.as_str())
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in &dropped {
+        object.remove(key);
+    }
+    (!dropped.is_empty()).then(|| {
+        format!(
+            "Ignored {} (not taken by {action}).",
+            dropped.join(", ")
+        )
+    })
+}
+
+/// The most bytes a build status read returns to the model.
+pub const STATUS_LIMIT: usize = 16 * 1024;
+
+/// Bound a build status read to [`STATUS_LIMIT`] bytes, summary first: the reply's small
+/// fields stay (summary, status and state ahead of the rest), and each field that does not
+/// fit is named in `omitted_fields` with its size.
+#[must_use]
+pub fn bound_status(mut reply: serde_json::Value) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    if reply.to_string().len() <= STATUS_LIMIT {
+        return reply;
+    }
+    let output = reply["output"].take();
+    let Value::Object(fields) = output else {
+        let text = output.as_str().map_or_else(|| output.to_string(), str::to_owned);
+        let cut: String = text.chars().take(STATUS_LIMIT / 2).collect();
+        reply["output"] = json!(cut);
+        reply["truncated"] = json!(true);
+        return reply;
+    };
+    let first = ["summary", "status", "state", "job_id", "broker_id", "task_id", "next", "next_step"];
+    let mut order: Vec<(String, Value)> = fields.into_iter().collect();
+    order.sort_by_key(|(key, value)| {
+        (
+            !first.contains(&key.as_str()),
+            value.to_string().len(),
+        )
+    });
+    let budget = STATUS_LIMIT - 2048;
+    let (mut kept, mut omitted, mut used) = (Map::new(), Map::new(), 0);
+    for (key, value) in order {
+        let size = value.to_string().len() + key.len() + 4;
+        if used + size <= budget {
+            used += size;
+            kept.insert(key, value);
+        } else {
+            omitted.insert(key, json!(size));
+        }
+    }
+    kept.insert("omitted_fields".into(), Value::Object(omitted));
+    kept.insert(
+        "bounded".into(),
+        json!("Summary view: read an omitted field with build_status status, job_id and detail (record pages the whole job), or name one task with task_id."),
+    );
+    reply["output"] = Value::Object(kept);
+    reply
 }
 
 /// Whether `name` is an Administrator native tool.
@@ -133,6 +261,34 @@ mod tests {
         assert_eq!(authority_name("build_work", Some("check")), "build_work");
         assert!(renews("build_work", Some("check")) && renews("build_work", Some("finish")));
         assert!(!renews("build_work", Some("status")) && !renews("file_read", None));
+    }
+
+    #[test]
+    fn edit_and_release_actions_ignore_fields_they_do_not_take() {
+        let mut finish = serde_json::json!({"action":"finish","summary":"x",
+            "expected_inputs_sha256":"a","broker_id":"t","reason":null,"_repeat_of":"c"});
+        let warning = drop_unknown_fields(&mut finish).unwrap();
+        assert_eq!(warning, "Ignored summary (not taken by finish).");
+        assert!(finish.get("summary").is_none() && finish["expected_inputs_sha256"] == "a");
+        let mut reopen = serde_json::json!({"action":"reopen","reason":"r","expected_epoch":1});
+        assert!(drop_unknown_fields(&mut reopen).unwrap().contains("reason"));
+        let mut status = serde_json::json!({"action":"status","anything":1});
+        assert!(drop_unknown_fields(&mut status).is_none() && status["anything"] == 1);
+    }
+
+    #[test]
+    fn a_large_status_read_is_bounded_summary_first() {
+        let big = "x".repeat(270 * 1024);
+        let reply = serde_json::json!({"status":"success",
+            "output":{"summary":"failed in tests","log":big,"state":"failed"}});
+        let bounded = bound_status(reply);
+        assert!(bounded.to_string().len() <= STATUS_LIMIT);
+        assert_eq!(bounded["output"]["summary"], "failed in tests");
+        assert!(bounded["output"]["omitted_fields"]["log"].as_u64().unwrap() > 270 * 1024);
+        let text = serde_json::json!({"status":"success","output":big});
+        assert!(bound_status(text).to_string().len() <= STATUS_LIMIT);
+        let small = serde_json::json!({"status":"success","output":{"a":1}});
+        assert_eq!(bound_status(small.clone()), small);
     }
 
     #[test]

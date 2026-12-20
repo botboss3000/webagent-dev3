@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_administration::arguments;
 use webagent_administration::find_ranking::Ranking;
-use webagent_administration::tools::{authority_name, renews};
+use webagent_administration::tools::{authority_name, bound_status, drop_unknown_fields, renews};
 use webagent_host_core::digest;
 
 /// A hint belongs only on a refusal whose own text carries the phrase: a successful
@@ -75,7 +75,7 @@ pub async fn execute(
                     reply["error_kind"] = json!("claim_queued");
                     reply["next"] = json!(
                         "Your task is now queued for these files behind the \
-                        blockers named here. Call build_work wait with your broker_id and end \
+                        blockers named here. Call build_release wait with your broker_id and end \
                         your turn; a background notice wakes you when the claim is granted."
                     );
                 }
@@ -141,11 +141,16 @@ pub async fn execute(
         }
         "build_work" => {
             let mut request = args.clone();
+            // A stray argument an edit or release action does not take is dropped with a
+            // one-line warning instead of being refused by the broker.
+            let warning = drop_unknown_fields(&mut request);
             if request["request_id"].is_null() {
                 request["request_id"] = json!(arguments::retry_id(sid, pending_id));
             }
-            let request_id = request["request_id"].as_str().unwrap_or_default();
-            match args["action"].as_str() {
+            let request_id = request["request_id"].as_str().unwrap_or_default().to_owned();
+            let request_id = request_id.as_str();
+            let action = args["action"].as_str();
+            let reply = match action {
                 // A read of the job; the run then follows it like a finish (engine recovery).
                 // A wait on a Broker ID follows the task's queued claim request instead.
                 Some("wait") if args["job_id"].is_null() && args["broker_id"].is_string() => {
@@ -180,7 +185,27 @@ pub async fn execute(
                     broker_call(host, sid, run_id, name, &request, cancel).await
                 }
                 _ => broker_call(host, sid, run_id, name, &request, cancel).await,
+            };
+            let mut reply = reply?;
+            // Status reads return a bounded, summary-first view (one read once returned 270 KB).
+            if matches!(
+                action,
+                Some(
+                    "status"
+                        | "notes"
+                        | "reservations"
+                        | "preflight"
+                        | "production_list"
+                        | "maintenance"
+                        | "takeover_preview"
+                )
+            ) {
+                reply = bound_status(reply);
             }
+            if let Some(warning) = warning {
+                reply["warning"] = json!(warning);
+            }
+            Ok(reply)
         }
         // Steward reads and records: the broker grants them only to an administrator.
         "broker_events" | "broker_incidents" | "steward_action" => {

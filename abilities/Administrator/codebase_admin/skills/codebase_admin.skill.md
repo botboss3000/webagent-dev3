@@ -106,7 +106,7 @@ not check.
 New or changed behaviour ships with a test that fails without the change: a
 `#[test]` beside Rust code, a `*.browser.test.mjs` or `*.test.mjs` fixture in the
 same `web/` folder for UI (it runs when that folder changes), a `tests/test_*.py`
-case for the broker. Run it with `build_work check` (`test`, `ui_test`,
+case for the broker. Run it with `build_release check` (`test`, `ui_test`,
 `python_test`) before `finish`. Text, config and pure refactors need none; say so
 in your report. `finish` reminds you when source changed and no test did.
 
@@ -190,7 +190,11 @@ Batch independent searches and reads in one step.
 | HTTP routes, storage lookups, request input, cross-user features | `security_practices` |
 | Any configuration value or setting | `configuration_settings` |
 | Abilities, guidance, JSON, UI assets, Python or other non-Rust files: choosing a release lane | `live_plugin_publication` |
-| Any UI change, or diagnosing a UI bug (focus, scroll, layout): controls, theming, option lists | `ui_design` |
+| UI layout, phone/desktop widths, buttons, tap/focus, haptics, borders, UI bug diagnosis | `ui_layout` |
+| Live-updating UI elements (lists, chips, progress, badges) | `ui_live_updates` |
+| Colours, palette, dark/light mode, edge fades, keyboard reactions | `ui_theming` |
+| Option lists, settings rows, config pages | `ui_option_lists` |
+| Broker work: begin and manage / check and release / read status | tools `build_edit`, `build_release`, `build_status` |
 | The user wants UI options or variants to choose from | `ui_proposals` |
 
 Parked future work and decided design directions live in `docs/roadmap/`, one file per

@@ -15,7 +15,7 @@
   profile; a restart of the app's own containers interrupts this chat briefly.
 - `packages_upgrade {}`: apt upgrade; saves the package list first (best-effort undo).
 - `broker_install {"task_id","tree_hash"}`: install a broker task's reviewed tree (the
-  `tree_hash` its build_work task reports). Do not drain first: once approved, the
+  `tree_hash` its build_status status reports). Do not drain first: once approved, the
   supervisor drains the broker, waits up to an hour for running jobs to end, and resumes
   it when done (also on failure). It saves the running
   release, stops, installs, restarts and health-tests the broker, and restores the saved
@@ -23,7 +23,7 @@
   restores the release it replaced. Add `"allow_stale_tree": true` only for a deliberate
   rollback the user asked for. Request it only when none of your jobs run or queue: a job
   whose receipt changes during the restart fails the health test. Once it is installed,
-  `build_work finish` on the same task publishes it (host_service_deploy, commit and claim
+  `build_release finish` on the same task publishes it (host_service_deploy, commit and claim
   release included); do that before the next install, which is refused as stale until then.
 - `supervisor_update {}`: replace the host helper with the installed broker release's copy
   (after a broker_install that changed `host_helper.py`); the old copy comes back if the

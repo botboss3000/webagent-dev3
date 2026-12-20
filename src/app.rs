@@ -725,8 +725,11 @@ impl App {
 /// Tools whose arguments the build broker (`build-service/`, released through the broker's own
 /// lane) reads and validates itself: an asset-only release cannot be checked against that code,
 /// and the broker refuses an action or argument it does not know with a precise error.
-const BROKER_SERVED_TOOLS: [&str; 5] = [
+const BROKER_SERVED_TOOLS: [&str; 8] = [
     "build_work",
+    "build_edit",
+    "build_release",
+    "build_status",
     "performance_work",
     "broker_events",
     "broker_incidents",

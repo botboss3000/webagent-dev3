@@ -487,6 +487,9 @@ pub(crate) fn normalize_native_schemas(mut schemas: Vec<Value>) -> Vec<Value> {
                     | "file_edit"
                     | "file_write"
                     | "build_work"
+                    | "build_edit"
+                    | "build_release"
+                    | "build_status"
             )
         ) {
             let required = schema["parameters"]["required"]
@@ -532,6 +535,9 @@ mod definition_tests {
         "browser_input",
         "browser_read",
         "browser_record",
+        "build_edit",    // Broker passthrough, run as build_work.
+        "build_release", // Broker passthrough, run as build_work.
+        "build_status",  // Broker passthrough, run as build_work.
         "build_work",
         "checkout_edit",   // Worker passthrough.
         "commit_and_push", // Worker passthrough.

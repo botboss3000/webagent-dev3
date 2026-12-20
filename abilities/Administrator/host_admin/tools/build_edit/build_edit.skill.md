@@ -1,0 +1,27 @@
+# build_edit
+
+Begin and manage broker work. One task per independently deployable outcome; edits go
+through `file_edit`/`file_write`, which continue your current task but never start one.
+Calls run as the internal `build_work` tool. A field an action does not take is ignored
+with a one-line `warning` instead of refused.
+
+| Action | Takes |
+| --- | --- |
+| `begin` | `broker_id: new`, `label` (unique lowercase hyphenated slug), `summary` (one sentence; it becomes the release note), optional `paths` |
+| `review` | none: `expected_inputs_sha256`, per-file counts and a bounded diff |
+| `reservations` / `reserve` | none / `paths`, `expected_revision`, `expected_epoch` |
+| `rebase` | `expected_revision`, `expected_epoch`, `request_id`; conflicting files in `keep_draft`, `take_live` or `revert` |
+| `take_over` | `task_id`, optional `reason`: recover a stopped task with its draft and claims |
+| `recover`, `heartbeat` | `expected_revision`, `expected_epoch` (rarely needed) |
+| `suspend` | none: drops claims, keeps the draft |
+| `note` / `note_remove` | `target_task_id`, `reason` / `note_id`, `kind` (clear needs `reason`) |
+| `ui_waivers` | the full list of `{test: "web/x.test.mjs::exact name", reason}` (≤ 8); `[]` clears |
+
+- Order: `begin` before the first write; the first write quotes `begin`'s
+  `workspace_inputs_sha256`. A closed task (failed release) is reopened with build_release
+  `reopen` before any edit or waiver.
+- Claims are advisory except root build files (`Cargo.toml`, `Cargo.lock`, `Dockerfile`)
+  and binaries. An edit refused with `ownership_conflict` is kept and queued: call
+  build_release `wait` with your `broker_id` (no `job_id`) and end your turn.
+- A Cargo.toml edit may add only crates already in Cargo.lock.
+- When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.

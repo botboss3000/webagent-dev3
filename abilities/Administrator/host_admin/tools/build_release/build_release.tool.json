@@ -1,0 +1,68 @@
+{
+  "name": "build_release",
+  "description": "Check and release broker work: run checks, finish (release), reopen, abandon, and control jobs.",
+  "effect": "write",
+  "retention": {
+    "output": "log",
+    "tail_lines": 40
+  },
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["check", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request"]
+      },
+      "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
+      "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "task_key": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "request_id": {"type": "string"},
+      "job_id": {"type": "string"},
+      "check": {"type": "string", "enum": ["check", "test", "fmt", "clippy", "crate", "ui_test", "python_test"]},
+      "expected_inputs_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "test_filter": {"type": "string", "pattern": "^[A-Za-z0-9_:]{1,160}(,[A-Za-z0-9_:]{1,160}){0,15}$"},
+      "feature_profile": {"type": "string", "enum": ["default", "live", "core"]},
+      "ui_tests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 600}},
+      "python_tests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+      "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
+      "source": {"type": "string", "enum": ["draft", "published"]},
+      "requests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "pattern": "^u[1-9][0-9]{0,5}$"}},
+      "part": {"type": "string", "minLength": 1, "maxLength": 200},
+      "if_checked": {"type": "boolean"},
+      "sync_decision": {"type": "string", "enum": ["synchronize", "proceed", "cancel"]},
+      "expected_sync_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "expected_revision": {"type": "integer", "minimum": 0},
+      "expected_epoch": {"type": "integer", "minimum": 1},
+      "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+      "paths": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"type": "string", "maxLength": 240}},
+      "phase_id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "priority": {"type": "integer", "minimum": -2, "maximum": 2},
+      "criterion": {"type": "string", "minLength": 1, "maxLength": 200},
+      "evidence": {"type": "string", "minLength": 1, "maxLength": 4000},
+      "checks": {"type": ["array", "object"], "items": {"type": "string"}},
+      "reconcile": {"type": "string", "enum": ["adopt", "mark_not_installed"]},
+      "rebuild_if_stale": {"type": "boolean"},
+      "refresh": {"type": "boolean"},
+      "candidate_job": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
+      "bump": {"type": "string", "enum": ["patch", "minor", "major"]},
+      "notes": {"type": "string", "maxLength": 4000},
+      "summary": {"type": "string", "maxLength": 200}
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "usage_hint": "A field the action does not take is ignored with a one-line warning. finish, check and wait return a job ID at once; end your turn and wait for the notice.",
+  "hints": {
+    "actions": {
+      "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), timeout_seconds.",
+      "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part and if_checked. The begin summary is the release note.",
+      "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
+      "wait": "wait takes job_id, or none to follow your task's queued claim request. End your turn."
+    }
+  }
+}

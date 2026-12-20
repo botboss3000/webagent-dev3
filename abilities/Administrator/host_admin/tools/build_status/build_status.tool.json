@@ -1,0 +1,49 @@
+{
+  "name": "build_status",
+  "description": "Read broker work: task and job status, notes, receipts, preflight and production state. Results are bounded and summary first.",
+  "effect": "read",
+  "retention": {
+    "output": "log",
+    "tail_lines": 40
+  },
+  "default_policy": {
+    "operator": "auto",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["status", "notes", "receipt", "preflight", "dependency_cache_status", "production_status", "production_list", "maintenance", "takeover_preview"]
+      },
+      "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
+      "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "job_id": {"type": "string"},
+      "detail": {"type": "string", "enum": ["tests", "artifacts", "preparation", "phases", "log", "record"]},
+      "offset": {"type": "integer", "minimum": 0},
+      "focus": {"type": "string", "minLength": 3, "maxLength": 300},
+      "request_id": {"type": "string"},
+      "target_task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "archived": {"type": "boolean"},
+      "release_id": {"type": "string", "minLength": 36, "maxLength": 36},
+      "mode": {"type": "string", "enum": ["status"]},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "usage_hint": "Reads only. Omit broker_id for your current work; add job_id (and detail, offset or focus) to read one job.",
+  "hints": {
+    "arguments": {
+      "detail": "detail pages one part of a job: tests, artifacts, preparation or phases (25 a page), log or record (4 KB a page), from offset.",
+      "focus": "Only with status, job_id and detail=log: a sentence naming what you need from the log; only matching lines come back.",
+      "mode": "maintenance here reads the queue (mode status, administrators only); drain and resume stay on build_work."
+    },
+    "actions": {
+      "status": "status takes broker_id, optional job_id (detail, offset, focus) or task_id (another task, read-only). Over 16 KB the result is a summary view naming omitted_fields and their sizes.",
+      "receipt": "receipt takes the request_id of an earlier call and returns its recorded result."
+    }
+  }
+}

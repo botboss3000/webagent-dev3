@@ -196,6 +196,18 @@ what they cannot do.
 
 ## 4. Broker actions (`build_work` tool)
 
+Agents call the broker through three front tools, each with its own actions and small skill:
+`build_edit` (begin, review, reservations, reserve, rebase, heartbeat, take_over, recover,
+suspend, note, note_remove, ui_waivers), `build_release` (check, finish, reopen, abandon, job
+control, evidence, reconcile, dependency-cache and production requests) and `build_status`
+(status, notes, receipt, preflight and the other reads). The engine renames each call to the
+internal `build_work` at reply ingestion (`canonical_build_calls` in the engine output module),
+only when the action belongs to that tool, so policy, approvals, the repeat guard and the deploy
+gate still see `build_work`; maintenance drain and resume stay on `build_work` itself. The
+administration host drops fields an action does not take with a one-line `warning`, and bounds
+read results (status, notes, reservations, preflight, production_list, maintenance,
+takeover_preview) to 16 KB, summary first, listing the rest in `omitted_fields`.
+
 Agents run the ordinary task cycle (begin, reserve, check, finish, status, wait, cancel,
 abandon, notes and the claim actions) on their own tasks (BUILD-1). Since 2026-12-07 these
 operator actions also accept a live administrator caller:
