@@ -27,6 +27,11 @@
     ],
     "additionalProperties": false
   },
+  "hints": {
+    "arguments": {
+      "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full."
+    }
+  },
   "match": {
     "examples": [
       "show details of an agent",

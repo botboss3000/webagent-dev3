@@ -26,6 +26,9 @@ every new session needs exact owner approval, even in Auto mode.
 Agents: use list_my_agents/get_agent before updates and provide the current
 owning API revision. create_agent uses safe platform defaults; models and
 permissions remain separate. One call changes only its named ability or tool.
+get_agent, list_agent_tools and manage_agent_chat_config answer a result over
+about 7 KB with a summary; each shortened part names its JSON pointer
+(`[list of N items; path /x]`), and calling again with that `path` reads it in full.
 manage_agent_skills edits caller-managed agent skills with exact revisions.
 manage_widget_triggers reads or replaces an agent's website widget trigger rules
 (page events that become suggestions or auto-runs next to its chat widget).
