@@ -13,6 +13,7 @@ const LABELS = {
   supply_chain_stale: 'Dependency scan stale',
   opt_in_tests_failed: 'Nightly opt-in tests failed',
   memory_high: 'Container memory near its limit',
+  broker_queue_held: 'Build queue held by an uncertain release',
 };
 const CHANNELS = {in_app: 'In-app (this page)', ntfy: 'ntfy push', email: 'Email', twilio: 'SMS (Twilio)'};
 

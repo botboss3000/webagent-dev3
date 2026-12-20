@@ -88,6 +88,12 @@ pub async fn opt_in_tests(host: &dyn AdministrationHost) -> Result<Value, ApiErr
     broker(host, "v3_opt_in_tests", json!({})).await
 }
 
+/// The dashboard feed's `queue_hold` block for the alert watch: null when no uncertain release
+/// holds the build queue.
+pub async fn queue_hold(host: &dyn AdministrationHost) -> Result<Value, ApiError> {
+    Ok(broker(host, "v3_build_dashboard", json!({})).await?["queue_hold"].take())
+}
+
 /// Mark one retained-work notice reviewed.
 pub async fn review_leftover(host: &dyn AdministrationHost, id: &str) -> Result<Value, ApiError> {
     if !valid_notice_id(id) {

@@ -18,7 +18,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 /// `opt_in_tests_failed` comes from the nightly opt-in test watch: a new set of failed tests.
 /// `memory_high` comes from the API's memory watch: a container's program memory stayed at or
 /// above its alert value (`config/system/capacity.json`).
-pub const KINDS: [&str; 9] = [
+/// `broker_queue_held` comes from the build queue watch (administration module): a release that
+/// ended uncertain has held every later release past the alert wait.
+pub const KINDS: [&str; 10] = [
     "login_failed",
     "login_blocked",
     "rate_limited",
@@ -28,6 +30,7 @@ pub const KINDS: [&str; 9] = [
     "supply_chain_stale",
     "opt_in_tests_failed",
     "memory_high",
+    "broker_queue_held",
 ];
 /// Delivery channels; only `in_app` is implemented.
 pub const CHANNELS: [&str; 4] = ["in_app", "ntfy", "email", "twilio"];
@@ -274,6 +277,10 @@ impl Raised {
             ),
             "memory_high" => format!(
                 "A container's program memory is near its limit{}; see the Capacity page",
+                self.detail()
+            ),
+            "broker_queue_held" => format!(
+                "An uncertain release holds the build queue{}; see the Builds page",
                 self.detail()
             ),
             other => format!("{} {other} events within {minutes} min", self.count),

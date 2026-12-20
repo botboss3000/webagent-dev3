@@ -8,7 +8,9 @@
 //!
 //! The nightly opt-in test run (`v3_opt_in_tests`, parsed by
 //! `webagent_administration::opt_in_tests`) shares the route layer and the watch: it is the
-//! other report-only host check the Dashboard shows and alerts on.
+//! other report-only host check the Dashboard shows and alerts on. The watch also reads the
+//! build queue hold from the dashboard feed (`webagent_administration::queue_hold`) and raises
+//! `broker_queue_held` once per uncertain release that holds the queue.
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
@@ -119,23 +121,35 @@ async fn read_opt_in() -> Api {
 // The administrator account it reads as comes from the Unix-only Host Admin adapter.
 #[cfg(all(feature = "administrator", unix))]
 pub(crate) async fn watch(app: App) {
-    // Let start-up finish before the first broker read.
+    // Let start-up finish before the first broker read. The held build queue is read every
+    // QUEUE_HOLD_SECONDS; the scan and opt-in checks keep their own check_seconds cadence.
     let mut wait = std::time::Duration::from_secs(60);
+    let mut scan_due = tokio::time::Instant::now();
     loop {
         tokio::select! {
             () = app.stop.cancelled() => break,
             () = tokio::time::sleep(wait) => {}
         }
-        let (thresholds, every) = limits();
-        wait = std::time::Duration::from_secs(every);
-        if let Err(error) = check(&app, thresholds).await {
-            tracing::debug!("Dependency scan check deferred: {error}");
+        wait = std::time::Duration::from_secs(QUEUE_HOLD_SECONDS);
+        if tokio::time::Instant::now() >= scan_due {
+            let (thresholds, every) = limits();
+            scan_due = tokio::time::Instant::now() + std::time::Duration::from_secs(every);
+            if let Err(error) = check(&app, thresholds).await {
+                tracing::debug!("Dependency scan check deferred: {error}");
+            }
+            if let Err(error) = check_opt_in(&app).await {
+                tracing::debug!("Opt-in test check deferred: {error}");
+            }
         }
-        if let Err(error) = check_opt_in(&app).await {
-            tracing::debug!("Opt-in test check deferred: {error}");
+        if let Err(error) = check_queue_hold(&app).await {
+            tracing::debug!("Build queue hold check deferred: {error}");
         }
     }
 }
+
+/// Seconds between reads of the build queue hold (one cached dashboard read from the broker).
+#[cfg(all(feature = "administrator", unix))]
+const QUEUE_HOLD_SECONDS: u64 = 60;
 
 #[cfg(not(all(feature = "administrator", unix)))]
 pub(crate) async fn watch(_app: App) {}
@@ -234,6 +248,44 @@ async fn check_opt_in(app: &App) -> anyhow::Result<()> {
     let stamp = i64::try_from(crate::now()).unwrap_or(i64::MAX);
     if let Some(detail) = decision.alert {
         if let Some(mut alert) = alerts::single(&alerts::Config::live(), "opt_in_tests_failed") {
+            alert.detail = Some(detail);
+            alerts::deliver(pool, &alert, stamp).await?;
+        }
+    }
+    // Remember only after the alert is recorded: a failed write retries on the next pass.
+    if decision.memory != memory {
+        alerts::remember(pool, MEMORY_KEY, &decision.memory.to_value(), stamp).await?;
+    }
+    Ok(())
+}
+
+/// One pass over the build queue: alert once per uncertain release that holds it past the wait.
+#[cfg(all(feature = "administrator", unix))]
+async fn check_queue_hold(app: &App) -> anyhow::Result<()> {
+    use webagent_administration::queue_hold::{self, Memory, MEMORY_KEY};
+    use webagent_notifications::alerts;
+    if !webagent_administration::tools::installed() {
+        return Ok(());
+    }
+    let mut caller = app.clone();
+    caller.store = app
+        .store
+        .for_user(&super::host_admin::watch_administrator(app).await?)
+        .await?;
+    // A broker that cannot be reached, or a refused feed, decides nothing.
+    let output = webagent_administration_host::dashboard::queue_hold(
+        &crate::tools::administrator::Host(&caller),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let hold = queue_hold::parse(&output)?;
+    let pool = &app.store.app_pool;
+    let memory = Memory::from_value(alerts::memory(pool, MEMORY_KEY).await?.as_ref());
+    #[allow(clippy::cast_precision_loss)]
+    let decision = queue_hold::decide(hold.as_ref(), &memory, crate::now() as f64);
+    let stamp = i64::try_from(crate::now()).unwrap_or(i64::MAX);
+    if let Some(detail) = decision.alert {
+        if let Some(mut alert) = alerts::single(&alerts::Config::live(), "broker_queue_held") {
             alert.detail = Some(detail);
             alerts::deliver(pool, &alert, stamp).await?;
         }
