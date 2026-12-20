@@ -97,7 +97,7 @@ fn write_read_list_edit_and_search_a_workspace_file() {
     assert!(found["output"]
         .as_str()
         .expect("text")
-        .ends_with("a.txt:2:three"));
+        .ends_with("a.txt (1 match)\n  2:three"));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn reads_page_by_lines_and_report_the_next_offset() {
     let bad = fixture.call("file_read", json!({"path":path,"offset":0}));
     assert_eq!(bad["output"], "offset must be a positive line number");
     let bad = fixture.call("file_read", json!({"path":path,"limit":true}));
-    assert_eq!(bad["output"], "limit must be between 1 and 2000 lines");
+    assert_eq!(bad["output"], "limit must be a positive number of lines");
 }
 
 #[test]
@@ -453,25 +453,30 @@ fn search_honours_globs_comments_and_regex_options() {
     assert!(globbed["output"]
         .as_str()
         .expect("text")
-        .ends_with("b.py:1:note = 2"));
+        .ends_with("b.py (1 match)\n  1:note = 2"));
     let comments = fixture.call(
         "file_search",
         json!({"path":folder,"query":"note","comments_only":true}),
     );
     let comments = comments["output"].as_str().expect("text");
-    assert!(comments.ends_with("a.rs:1:// note here"), "{comments}");
-    assert_eq!(comments.lines().count(), 1);
+    assert!(
+        comments.ends_with("a.rs (1 match)\n  1:// note here"),
+        "{comments}"
+    );
+    assert_eq!(comments.lines().count(), 2);
     let empty = fixture.call("file_search", json!({"path":folder,"query":""}));
     assert_eq!(empty["output"], "query must not be empty: pass the text to find as query (file_list with pattern finds files by name)");
-    // A brace glob would match nothing, so it is refused with the way forward.
+    // A brace glob is expanded, and the result names the correction.
     let braces = fixture.call(
         "file_search",
         json!({"path":folder,"query":"note","file_glob":"*.{rs,py}"}),
     );
-    assert_eq!(
-        braces["output"],
-        "file_glob does not support {a,b} braces: search once per pattern, for example *.js then *.mjs"
+    let text = braces["output"].as_str().expect("text");
+    assert!(
+        text.contains("a.rs (2 matches)") && text.contains("b.py (1 match)"),
+        "{braces}"
     );
+    assert_eq!(braces["corrections"], json!(["glob braces expanded"]));
     // file_list with a pattern lists matching paths recursively.
     let names = fixture.call("file_list", json!({"path":folder,"pattern":"*.py"}));
     let names = names["output"].as_str().expect("text");
@@ -497,7 +502,7 @@ fn path_globs_match_nested_and_direct_files_relative_to_the_search_path() {
     );
     let found = found["output"].as_str().expect("text");
     assert!(
-        found.contains("src/lib.rs:1:") && found.contains("src/deep/mod.rs:1:"),
+        found.contains("src/lib.rs (1 match)") && found.contains("src/deep/mod.rs (1 match)"),
         "{found}"
     );
     assert!(!found.contains("other/x.rs"), "{found}");
@@ -523,7 +528,7 @@ fn regex_escapes_of_plain_punctuation_are_dropped() {
         json!({"path":fixture.workspace.to_string_lossy(),"query":r#"\"key\": \d"#,"regex":true}),
     );
     assert!(
-        found["output"].as_str().expect("text").contains(":1:"),
+        found["output"].as_str().expect("text").contains("  1:"),
         "{found}"
     );
 }
@@ -661,8 +666,9 @@ fn reads_page_beyond_the_first_mebibyte() {
     );
     let focused = fixture.call("file_read", json!({"path":path,"limit":3,"focus":"line 5"}));
     assert!(focused["hint"].is_null(), "{focused}");
-    let bad = fixture.call("file_read", json!({"path":path,"limit":2001}));
-    assert_eq!(bad["output"], "limit must be between 1 and 2000 lines");
+    let clamped = fixture.call("file_read", json!({"path":path,"limit":2001}));
+    assert_eq!(clamped["limit"], 200, "{clamped}");
+    assert_eq!(clamped["corrections"], json!(["limit clamped"]));
 }
 
 #[test]
@@ -882,7 +888,7 @@ fn search_treats_a_pipe_as_alternation() {
     );
     let output = found["output"].as_str().expect("output");
     assert!(
-        output.contains(":1:alpha") && output.contains(":3:gamma"),
+        output.contains("  1:alpha") && output.contains("  3:gamma"),
         "{found}"
     );
     let bad = fixture.call(
@@ -985,7 +991,7 @@ fn cut_short_search_names_the_rest_and_the_next_call() {
         "{found}"
     );
     assert!(
-        text.ends_with(" next.") || text.ends_with("file_glob."),
+        text.ends_with(" next.") || text.ends_with("best-matching blocks."),
         "{found}"
     );
     // A clipped long line is marked on that line and is not a cut-short search.
@@ -998,6 +1004,60 @@ fn cut_short_search_names_the_rest_and_the_next_call() {
     let text = clipped["output"].as_str().expect("text");
     assert!(text.contains("[line clipped]"), "{clipped}");
     assert!(!text.contains("Search incomplete"), "{clipped}");
+}
+
+#[test]
+fn search_cuts_lines_short_by_default_and_full_lines_shows_more() {
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(
+        fixture.workspace.join("w.txt"),
+        format!("needle {}\n", "y".repeat(300)),
+    )
+    .expect("file");
+    let path = fixture.path("w.txt");
+    let short = fixture.call("file_search", json!({"path":path,"query":"needle"}));
+    let text = short["output"].as_str().expect("text");
+    assert!(text.contains("[line clipped]"), "{short}");
+    assert!(text.lines().all(|line| line.len() < 220), "{short}");
+    assert_eq!(short["truncated"], false, "{short}");
+    let full = fixture.call(
+        "file_search",
+        json!({"path":path,"query":"needle","full_lines":true}),
+    );
+    let text = full["output"].as_str().expect("text");
+    assert!(!text.contains("[line clipped]"), "{full}");
+    assert!(text.contains(&"y".repeat(300)), "{full}");
+}
+
+#[test]
+fn read_clamps_a_limit_over_200_and_warns() {
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    let lines: String = (1..=300).map(|n| format!("{n}\n")).collect();
+    std::fs::write(fixture.workspace.join("long.txt"), lines).expect("file");
+    let read = fixture.call(
+        "file_read",
+        json!({"path":fixture.path("long.txt"),"limit":500}),
+    );
+    assert_eq!(read["status"], "success", "{read}");
+    assert_eq!(read["limit"], 200, "{read}");
+    assert_eq!(read["next_offset"], 201, "{read}");
+    assert_eq!(read["corrections"], json!(["limit clamped"]));
+    assert!(
+        read["warning"]
+            .as_str()
+            .is_some_and(|text| text.contains("continue with offset 201")),
+        "{read}"
+    );
+}
+
+#[test]
+fn brace_globs_expand_to_each_alternative() {
+    assert_eq!(brace_expanded("*.{js,mjs}"), ["*.js", "*.mjs"]);
+    assert_eq!(brace_expanded("a{b"), ["a{b"]);
+    assert!(glob_matches("x.mjs", "*.{js,mjs}"));
+    assert!(!glob_matches("x.ts", "*.{js,mjs}"));
 }
 
 #[test]

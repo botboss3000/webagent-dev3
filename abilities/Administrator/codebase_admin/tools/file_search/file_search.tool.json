@@ -22,6 +22,9 @@
       "comments_only": {
         "type": "boolean"
       },
+      "full_lines": {
+        "type": "boolean"
+      },
       "task_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{8,80}$"
@@ -54,8 +57,9 @@
       "query": "The text to find, at most 200 characters (120 for a broker draft): literal and case-sensitive unless regex is true, except that on published source a query containing | is always a regex. With find: true, a plain-language question. Only comments_only on one file may omit it.",
       "find": "true or false. true treats query as a plain-language question and returns the best-matching named blocks with line ranges; no regex or comments_only; published source only, so omit broker_id.",
       "regex": "true or false. Regex syntax is ripgrep (Rust regex), case-sensitive and matched one line at a time: . * + ? {n,m} [a-z] [^x] ^ $ \\b \\d \\s \\w (a|b); start with (?i) to ignore case; put \\ before ( ) [ ] { } . * + ? ^ $ | \\ to match them literally; \\\" and \\/ are accepted as plain \" and /; no look-around or backreferences. Works on published source and on a broker draft (a draft search stops after 10 seconds; narrow path or simplify the pattern if it does).",
-      "file_glob": "Searches only files whose name or path matches: * ? [seq] [!seq], case-sensitive, where * also crosses /, for example *.rs or crates/*/src/*.rs; a path pattern may also be relative to path, and dir/**/*.rs includes files directly in dir; {a,b} braces are not supported. Published source only.",
+      "file_glob": "Searches only files whose name or path matches: * ? [seq] [!seq], case-sensitive, where * also crosses /, for example *.rs or crates/*/src/*.rs; a path pattern may also be relative to path, and dir/**/*.rs includes files directly in dir; {a,b} braces are expanded (one pattern per alternative) with a warning. Published source only.",
       "comments_only": "true or false. true matches only comment lines of .rs .js .ts .c .h .css .py .sh .toml and .yaml files; on one file without a query it lists its comments. Published source only.",
+      "full_lines": "true or false. Matches are grouped by file with per-file counts and each line is cut at about 120 characters; true shows each matched line in full (up to the line budget). Published source only.",
       "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
       "broker_id": "A returned Broker ID searches that task's private draft (a literal query and optional path only); new is not for reads and is treated as published source. Omit to search published source; never invent an ID.",
       "focus": "A sentence naming what you need. The result then keeps only the matching part of the full results and says which lines it kept. Omit for every match."

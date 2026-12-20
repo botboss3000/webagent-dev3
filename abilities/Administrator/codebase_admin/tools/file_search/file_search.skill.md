@@ -13,6 +13,8 @@
 - A match line names its enclosing block and line range (`⟨#chat-pill-stats-strip 165-174⟩`): read that range instead of a wide page.
 - `find` scores each named block (function, type, CSS rule, heading) on its name, the comment above it and its first lines, then a model reranks the best; describe the behaviour in the comment's words. A literal or regex search matches raw text, comments included.
 - With many matches, add `focus` (a sentence naming what you need): the result keeps only the matching part and lists `scout.kept_lines`; call again without `focus` for every match.
+- Matches come grouped by file (`path (N matches)`, then `  line:text`), each line cut at about 120 characters; send `full_lines: true` for whole lines. Past the output cap, narrow with `path` or `file_glob`, or use `find: true`.
+- `file_glob` `{a,b}` braces are expanded (one pattern per alternative); the result's `warning` says so.
 - A bounded result does not prove absence.
 - Searches show published source; your own edits are only in the draft.
 - A folder search reads up to 48 MiB in 5 s and shows up to 200 matches. A "Search incomplete" line means it stopped early, so a match may still exist: it says which budget ran out, lists the top-level entries not searched (or only partly), and ends with the `Next:` call that continues. Binaries and files over 1 MiB are skipped and listed under "Not searched"; read those directly if needed.

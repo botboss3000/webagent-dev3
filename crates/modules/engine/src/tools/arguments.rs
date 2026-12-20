@@ -750,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn file_read_over_limit_rejection_says_how_to_continue() {
+    fn file_read_over_limit_passes_to_be_clamped() {
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../abilities/Administrator/codebase_admin/tools/file_read/file_read.tool.json"
@@ -766,13 +766,7 @@ mod tests {
                 tool.usage_hint.as_deref(),
                 &tool.hints,
             ),
-            Err(
-                "file_read argument limit must be at most 200. At most 200 lines per \
-                call: read 200, then continue with offset set to the result's next_offset. \
-                For a large file, call with outline: true first, then read only the range \
-                you need."
-                    .to_owned()
-            )
+            Ok(())
         );
         // Every argument has its own text, and none of it travels in the schema.
         let properties = tool.parameters["properties"].as_object().unwrap();

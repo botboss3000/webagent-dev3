@@ -20,16 +20,6 @@ const MAX_CALLS: usize = 8;
 /// The words of the section close refusal ([`blocking`]); a result saying them is the
 /// reports' own gate, not friction.
 const GATE_REFUSAL: &str = "cannot close while its improvement reports are unsettled";
-/// Refusal kinds that tell the agent how to correct its own call (a missing path, a missing
-/// argument, a denied or claimed target); filing each one buried real tool faults, so they are
-/// not friction. `invalid_arguments` stays: a high count points at a schema or hint to fix.
-const AGENT_CORRECTABLE: &[&str] = &[
-    "not_found",
-    "missing_argument",
-    "denied",
-    "broker_rejected",
-    "own_session",
-];
 /// The folder a proposed spec must be in.
 pub const SPEC_FOLDER: &str = "docs/improvements/";
 
@@ -376,9 +366,18 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
             .as_str()
             .filter(|kind| !kind.is_empty())
             .unwrap_or(status);
-        if !AGENT_CORRECTABLE.contains(&kind) {
-            keyed(format!("{name}: {kind}"), &mut events);
-        }
+        keyed(format!("{name}: {kind}"), &mut events);
+    }
+    // A tool that corrected the call instead of refusing it (a clamped limit, expanded glob
+    // braces) names each correction; each is its own key.
+    for correction in result["corrections"]
+        .as_array()
+        .or_else(|| result["output"]["corrections"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        keyed(format!("{name}: {correction}"), &mut events);
     }
     // A bounded page that names its next offset, or a ranked find capped by design, is not
     // cut short; only a result that lost content is.
@@ -394,7 +393,10 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
     let bytes = result["output"]["full_output_bytes"]
         .as_u64()
         .unwrap_or_else(|| result.to_string().len() as u64);
-    events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call,"meta":meta}));
+    let focus = args["focus"].is_string();
+    events.push(
+        json!({"metric":"bytes","tool":name,"n":bytes,"focus":focus,"call":call,"meta":meta}),
+    );
     if name == "recall_compacted" && args["tool_call_id"].is_string() {
         keyed(
             "recall_compacted: cut result paged back".into(),
@@ -505,7 +507,10 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
             "empty" => format!("{tool}: {limit} empty searches in a row"),
             "pages" => format!("{tool}: one result paged {limit}+ times"),
             "calls" => format!("step: {limit}+ tool calls"),
-            "bytes" => format!("{tool}: result over {limit} bytes"),
+            "bytes" if event["focus"] == true => {
+                format!("{tool}: result over {limit} bytes (focus)")
+            }
+            "bytes" => format!("{tool}: result over {limit} bytes (no focus)"),
             _ => format!("{tool}: call over {limit}s"),
         };
         hits.push(Hit {

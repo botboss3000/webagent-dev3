@@ -749,10 +749,20 @@ fn operation(
     };
     let encoded = output.as_bytes();
     let cut = &encoded[..encoded.len().min(LIMIT)];
-    Ok(
-        json!({"status":"success","output":String::from_utf8_lossy(cut),
-        "truncated":encoded.len() > LIMIT || scan_limited}),
-    )
+    let mut result = json!({"status":"success","output":String::from_utf8_lossy(cut),
+        "truncated":encoded.len() > LIMIT || scan_limited});
+    // Brace globs are expanded rather than refused; the result says so.
+    if name == "file_search"
+        && args
+            .get("file_glob")
+            .and_then(Value::as_str)
+            .is_some_and(|glob| brace_expanded(glob).len() > 1)
+    {
+        result["corrections"] = json!(["glob braces expanded"]);
+        result["warning"] =
+            json!("file_glob {a,b} braces were expanded into one pattern per alternative.");
+    }
+    Ok(result)
 }
 
 /// File tools reach only this session's workspace and the checkout's source files;
@@ -1442,9 +1452,16 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     let offset = int_argument(args, "offset", 1)
         .filter(|offset| (1..=10_000_000).contains(offset))
         .ok_or_else(|| rejected("offset must be a positive line number"))?;
-    let limit = int_argument(args, "limit", 2000)
-        .filter(|limit| (1..=2000).contains(limit))
-        .ok_or_else(|| rejected("limit must be between 1 and 2000 lines"))?;
+    let asked = int_argument(args, "limit", 2000)
+        .filter(|limit| *limit >= 1)
+        .ok_or_else(|| rejected("limit must be a positive number of lines"))?;
+    // A limit over the page maximum is read as the maximum, with a warning, not refused.
+    let clamped = args.contains_key("limit") && asked > READ_MAX_LINES;
+    let limit = if clamped {
+        READ_MAX_LINES
+    } else {
+        asked.min(2000)
+    };
     let budget = if args.contains_key("limit") {
         READ_LIMIT
     } else {
@@ -1522,6 +1539,13 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         "sha256":hex::encode(hasher.finalize())});
     if let Some(source) = scout_source {
         result["scout_source"] = source;
+    }
+    if clamped {
+        result["corrections"] = json!(["limit clamped"]);
+        result["warning"] = json!(format!(
+            "limit {asked} is over the {READ_MAX_LINES}-line maximum, so {READ_MAX_LINES} lines were read{}.",
+            next_offset.map_or(String::new(), |next| format!("; continue with offset {next}"))
+        ));
     }
     if let Some(line) = cut_line {
         result["hint"] = json!(format!(
@@ -1703,6 +1727,53 @@ struct Search<'a> {
     stop: Option<(&'static str, String, usize)>,
     /// Top-level entries under the search path that were not searched, or only partly.
     unsearched: Vec<String>,
+    /// Show each matched line up to `line_bytes` instead of cutting it at [`SHORT_LINE`].
+    full_lines: bool,
+    /// The byte length of each content match's file label in `found`, for grouping by file.
+    label_lens: Vec<usize>,
+}
+
+/// Characters of a matched line shown by default; `full_lines` shows up to the line budget.
+const SHORT_LINE: usize = 120;
+/// The most lines one file_read page returns; a larger limit is clamped to it.
+const READ_MAX_LINES: i64 = 200;
+
+/// Expands `{a,b}` braces in a glob into one pattern per alternative (at most 64).
+fn brace_expanded(pattern: &str) -> Vec<String> {
+    let Some(open) = pattern.find('{') else {
+        return vec![pattern.to_owned()];
+    };
+    let Some(close) = pattern[open..].find('}').map(|at| open + at) else {
+        return vec![pattern.to_owned()];
+    };
+    let (head, tail) = (&pattern[..open], &pattern[close + 1..]);
+    pattern[open + 1..close]
+        .split(',')
+        .flat_map(|alternative| brace_expanded(&format!("{head}{alternative}{tail}")))
+        .take(64)
+        .collect()
+}
+
+/// Content matches grouped under their file with a per-file count.
+fn grouped(found: &[String], label_lens: &[usize]) -> String {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < found.len() {
+        let label = &found[at][..label_lens[at]];
+        let end = (at..found.len())
+            .find(|&next| &found[next][..label_lens[next]] != label)
+            .unwrap_or(found.len());
+        let count = end - at;
+        out.push(format!(
+            "{label} ({count} match{})",
+            if count == 1 { "" } else { "es" }
+        ));
+        for (entry, len) in found[at..end].iter().zip(&label_lens[at..end]) {
+            out.push(format!("  {}", &entry[len + 1..]));
+        }
+        at = end;
+    }
+    out.join("\n")
 }
 
 fn comment_markers(label: &str) -> &'static [&'static str] {
@@ -1754,6 +1825,10 @@ fn split_lines(text: &str) -> Vec<&str> {
 /// Python's `fnmatch.fnmatchcase`: `*`, `?`, `[seq]` and `[!seq]`, case-sensitive, where
 /// `*` also matches `/`.
 fn glob_matches(name: &str, pattern: &str) -> bool {
+    let expanded = brace_expanded(pattern);
+    if expanded.len() != 1 || expanded[0] != pattern {
+        return expanded.iter().any(|one| glob_matches(name, one));
+    }
     let name: Vec<char> = name.chars().collect();
     let pattern: Vec<char> = pattern.chars().collect();
     let (mut n, mut p) = (0, 0);
@@ -2002,6 +2077,8 @@ fn finder(query: &str, limits: find::Limits) -> Search<'_> {
         skipped: Vec::new(),
         stop: None,
         unsearched: Vec::new(),
+        full_lines: false,
+        label_lens: Vec::new(),
     }
 }
 
@@ -2226,17 +2303,23 @@ impl Search<'_> {
                 }
             }
             let mut shown = line.to_owned();
-            if line.len() > self.line_bytes {
+            let cap = if self.full_lines {
+                self.line_bytes
+            } else {
+                SHORT_LINE.min(self.line_bytes)
+            };
+            if line.chars().count() > cap {
                 let start = if !self.query.is_empty() && !self.regex {
                     line.find(self.query)
                         .map_or(0, |at| line[..at].chars().count())
-                        .saturating_sub(self.line_bytes / 3)
+                        .saturating_sub(cap / 3)
                 } else {
                     0
                 };
-                shown = line.chars().skip(start).take(self.line_bytes).collect();
+                shown = line.chars().skip(start).take(cap).collect();
                 shown.push_str(" …[line clipped]");
-                self.limited = true;
+                // The short default cut is by design; only a full line over the budget lost content.
+                self.limited |= self.full_lines;
             }
             let blocks = blocks.get_or_insert_with(|| outline::blocks(label, &text));
             let mut result = format!("{label}:{index}:{shown}");
@@ -2246,12 +2329,18 @@ impl Search<'_> {
                     result.push_str(&format!("  ⟨{} {}-{}⟩", block.name, block.start, block.end));
                 }
             }
-            let encoded = result.len() + usize::from(!self.found.is_empty());
+            // A new file adds its group header line.
+            let header = match (self.found.last(), self.label_lens.last()) {
+                (Some(last), Some(&len)) if &last[..len] == label => 0,
+                _ => label.len() + 16,
+            };
+            let encoded = result.len() + usize::from(!self.found.is_empty()) + header;
             if self.size + encoded > self.output_bytes || self.found.len() >= 200 {
                 self.halt("output budget (200 matches or the byte cap)", label, index);
                 return Ok(());
             }
             self.found.push(result);
+            self.label_lens.push(label.len());
             self.size += encoded;
         }
         Ok(())
@@ -2374,8 +2463,11 @@ fn incomplete(
     }
     let next = if why.starts_with("output") {
         match unsearched.get(1) {
-            Some(after) => format!("narrow query or file_glob, or search path \"{after}\" next"),
-            None => "narrow query, path or file_glob".to_owned(),
+            Some(after) => format!(
+                "narrow with path or file_glob, use find=true for the best-matching blocks, or search path \"{after}\" next"
+            ),
+            None => "narrow with path or file_glob, or use find=true for the best-matching blocks"
+                .to_owned(),
         }
     } else if let Some(first) = unsearched.first() {
         format!("the same file_search with path \"{first}\"")
@@ -2454,12 +2546,8 @@ fn search(
     if file_glob.contains(['\\', '\0']) {
         return Err(rejected("invalid file glob"));
     }
-    // A brace pattern matches nothing here, so refuse it instead of returning an empty search.
-    if file_glob.contains(['{', '}']) {
-        return Err(rejected(
-            "file_glob does not support {a,b} braces: search once per pattern, for example *.js then *.mjs",
-        ));
-    }
+    let full_lines = flag("full_lines")
+        .ok_or_else(|| rejected("invalid search options: full_lines (flags true or false)"))?;
     let target = open_at(
         directory,
         leaf,
@@ -2494,6 +2582,8 @@ fn search(
         skipped: Vec::new(),
         stop: None,
         unsearched: Vec::new(),
+        full_lines,
+        label_lens: Vec::new(),
     };
     match FileType::from_raw_mode(fstat(&target)?.st_mode) {
         FileType::RegularFile => search.scan_file(&target, raw)?,
@@ -2508,6 +2598,12 @@ fn search(
         _ => return Err(rejected("search path must be a regular file or directory")),
     }
     *scan_limited = search.limited;
+    if !names_only {
+        search.found = match grouped(&search.found, &search.label_lens) {
+            text if text.is_empty() => Vec::new(),
+            text => vec![text],
+        };
+    }
     let skipped = match search.skipped.len() {
         0 => String::new(),
         count => format!(

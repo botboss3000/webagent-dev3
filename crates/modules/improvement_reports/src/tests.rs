@@ -26,13 +26,26 @@ fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
         keys(&mut run, "file_edit", json!({}), refused),
         ["file_edit: invalid_arguments"]
     );
-    for kind in AGENT_CORRECTABLE {
+    // Correctable refusals are friction too.
+    for kind in [
+        "not_found",
+        "missing_argument",
+        "denied",
+        "broker_rejected",
+        "own_session",
+    ] {
         let refused = json!({"status":"rejected","error_kind":kind});
-        assert!(
-            keys(&mut run, "file_read", json!({}), refused).is_empty(),
-            "{kind}"
+        assert_eq!(
+            keys(&mut run, "file_read", json!({}), refused),
+            [format!("file_read: {kind}")]
         );
     }
+    // A corrected call names each correction as its own key.
+    let corrected = json!({"status":"success","corrections":["limit clamped"]});
+    assert_eq!(
+        keys(&mut run, "file_read", json!({"path":"z.rs"}), corrected),
+        ["file_read: limit clamped"]
+    );
     let cut = json!({"status":"success","output":{"context_truncated":true}});
     assert_eq!(
         keys(&mut run, "file_write", json!({}), cut),
@@ -80,7 +93,7 @@ fn token_waste_kinds_are_noted() {
         is_core,
     );
     assert!(noted.contains(
-        &json!({"metric":"bytes","tool":"file_read","n":9000,"call":"c2",
+        &json!({"metric":"bytes","tool":"file_read","n":9000,"focus":false,"call":"c2",
         "meta":{"tool":"file_read"}})
     ));
 }
@@ -149,6 +162,7 @@ fn metrics_become_hits_at_their_thresholds() {
         json!({"metric":"wait","tool":"build_work","n":90}),
         json!({"metric":"bytes","tool":"file_read","n":8191}),
         json!({"metric":"bytes","tool":"file_read","n":20000}),
+        json!({"metric":"bytes","tool":"file_read","n":20000,"focus":true}),
         json!({"metric":"unknown","tool":"x","n":99}),
     ];
     let builds = json!(["build_work: check failed"]);
@@ -162,7 +176,8 @@ fn metrics_become_hits_at_their_thresholds() {
             "file_read: one result paged 3+ times",
             "step: 15+ tool calls",
             "build_work: call over 60s",
-            "file_read: result over 8192 bytes",
+            "file_read: result over 8192 bytes (no focus)",
+            "file_read: result over 8192 bytes (focus)",
             "build_work: check failed",
         ]
     );
@@ -186,7 +201,7 @@ fn settings_change_the_thresholds_and_default_off() {
     assert_eq!(
         keys,
         [
-            "file_read: result over 1024 bytes",
+            "file_read: result over 1024 bytes (no focus)",
             "file_search: 2 empty searches in a row"
         ]
     );

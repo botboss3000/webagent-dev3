@@ -79,12 +79,13 @@ pub enum Step {
 }
 
 /// The source of a result, or `None` when it is too short to narrow or has no text.
-/// `file_read` offers the worker's whole text (`scout_source`); `build_work` the broker's
+/// `file_read` offers the worker's whole text (`scout_source`, or `output.scout_source` from a
+/// broker draft read); `build_work` the broker's
 /// whole job log (`output.scout_source`, only for `detail=log`); the others their `output`.
 pub fn source(name: &str, content: &Value) -> Option<Source> {
     let (text, blocks, file, log) = match name {
         "file_read" => {
-            let source = &content["scout_source"];
+            let source = file_source(content);
             (
                 source["text"].as_str()?,
                 source["blocks"].as_array(),
@@ -463,11 +464,19 @@ pub fn judged_as<'a>(name: &'a str, args: &Value) -> &'a str {
 /// Bytes of the whole text Scout reads from a result (before it is narrowed or stripped).
 pub fn source_bytes(name: &str, content: &Value) -> u64 {
     let text = match name {
-        "file_read" => content["scout_source"]["text"].as_str(),
+        "file_read" => file_source(content)["text"].as_str(),
         "build_work" => content["output"]["scout_source"].as_str(),
         _ => content["output"].as_str(),
     };
     text.map_or(0, |text| text.len() as u64)
+}
+
+/// A file_read result's whole text: the worker's top-level field or a broker draft's nested one.
+fn file_source(content: &Value) -> &Value {
+    match &content["scout_source"] {
+        Value::Null => &content["output"]["scout_source"],
+        top => top,
+    }
 }
 
 /// The measurement of a finished Scout step, from the result's `scout` field; `None` when the
@@ -751,5 +760,14 @@ mod tests {
         assert!(measured("shell", &json!({"status":"failed"}), 0, 1).is_none());
         let log = json!({"output":{"scout_source":"abc"}});
         assert_eq!(source_bytes("build_work", &log), 3);
+    }
+
+    /// A broker draft read nests the whole text under `output`; Scout reads it there too.
+    #[test]
+    fn a_draft_file_read_offers_its_nested_source() {
+        let text: String = (1..=80).map(|n| format!("line {n}\n")).collect();
+        let draft = json!({"status":"success","output":{"scout_source":{"text":text,"blocks":[]}}});
+        assert!(source("file_read", &draft).is_some());
+        assert_eq!(source_bytes("file_read", &draft), text.len() as u64);
     }
 }

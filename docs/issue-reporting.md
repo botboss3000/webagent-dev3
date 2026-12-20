@@ -5,7 +5,7 @@ summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its 
 
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-15
+Status: living · Last updated: 2026-12-20
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
@@ -209,12 +209,14 @@ report steps enter its context, and nothing holds a turn or a task section open.
 
 - After each tool result the engine notes friction events (`events` in
   `crates/modules/improvement_reports`, the detection rules): refused, failed, not run, held
-  or denied calls, except refusals whose kind tells the agent how to correct its own call
-  (`not_found`, `missing_argument`, `denied`, `broker_rejected`, `own_session`:
-  `AGENT_CORRECTABLE`); results cut short; a cut result paged back; a large `file_write` that
+  or denied calls (every kind, including ones the agent can correct such as `not_found`,
+  `missing_argument` and `denied`); calls a tool corrected instead of refusing, one key per
+  correction the result names in `corrections` (`file_read: limit clamped`,
+  `file_search: glob braces expanded`); results cut short; a cut result paged back; a large `file_write` that
   changes little; the same `file_read` range read again; and metrics checked against fixed
   thresholds (3 empty searches in a row, one result paged 3 times, 15 tool calls since the
-  last `task_list_write`, a call over 60 s, a result over 8192 bytes). Builds that end stale
+  last `task_list_write`, a call over 60 s, a result over 8192 bytes, keyed `(focus)` or `(no focus)` by whether the
+  call sent `focus`). Builds that end stale
   (not failed: a failing check is the agent's own code, already told in the notice) are queued by their background notice in `improvement_pending:<sid>`.
 - The flush (`improvement_flush` in the engine's `run.rs`, at each model step, before each
   tool call and at turn end) turns them into hits and files each with `file_detected`: an
