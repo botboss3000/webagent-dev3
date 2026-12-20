@@ -1725,6 +1725,35 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.trusted.pop("local_caller");self.trusted["lease_until"]=time.time()+30
             app=self.broker.jobs[self.call("build_work",{**args,"request_id":"app-check-request"})["job_id"]]
             self.assertLessEqual(app["lease_until"],time.time()+30+120)
+    def test_a_check_a_broker_stop_interrupts_is_queued_again_after_the_restart(self):
+        # 12-20: a broker install's restart cancelled checks 778724ee, 174a9868 and 699d794e: the stop's
+        # PermissionError overwrote the running state request_shutdown leaves for the restart to requeue.
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            job=self.broker.jobs[self.call("build_work",args)["job_id"]]
+        call=self.broker.check_runs[job["job_id"]]
+        # Revoked, expired and cancel-requested checks still end cancelled; the plain one runs last and stays.
+        for change,expected in (({"revoked":True,"revoke_reason":"revoked: build permission changed"},"cancelled"),
+                                ({"lease_until":0},"cancelled"),({"cancel_request":True},"cancelled"),({},"running")):
+            job.update(status="queued",revoked=False,lease_until=time.time()+600)
+            for key in("cancel_request","revoke_reason","shutdown_requeue","check_result"):job.pop(key,None)
+            def stop(*arguments,change=change):
+                self.broker.request_shutdown();job.update(change)
+                raise PermissionError("host job stop requested; reconcile any interrupted effects")
+            with patch.object(self.runner.executor,"check",side_effect=stop),patch.object(self.broker,"_start_next"):
+                self.broker._execute_check(*call)
+            self.assertEqual(job["status"],expected,change)
+        self.assertNotIn("check_result",job);self.assertIn("queued again",job["reason"])
+        # The restarted broker removes its containers, queues it again and rebuilds it from the unchanged draft.
+        def run(argv,**kw):
+            return fixtures.host.subprocess.CompletedProcess(argv,0,stdout="c1\n" if argv[:2]==["docker","ps"] else "",stderr="")
+        self.broker.shutdown()
+        with patch.object(fixtures.host.subprocess,"run",run),patch.object(fixtures.host.Broker,"_start_next"):
+            self.broker=fixtures.host.Broker(self.root/"jobs",self.runner)
+        self.broker.scheduler.mode="enforce"
+        restarted=self.broker.jobs[job["job_id"]]
+        self.assertEqual((restarted["status"],restarted["reason"]),("queued","broker restarted; check queued again"))
+        self.assertTrue(self.broker._restore_queued_check(restarted));self.assertIn(job["job_id"],self.broker.check_runs)
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):

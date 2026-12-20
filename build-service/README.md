@@ -165,7 +165,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    task tree and always restarts the service; the app keeps running), then preflight again.
    The Host Admin `broker_install` waits after its drain for running release jobs and production releases to end and
    never kills them. Running checks do not hold it: every container a job starts carries the label
-   `webagent.job=<job id>` (`label_job_container` in `Runner.command`), and at startup the new broker removes a running
+   `webagent.job=<job id>` (`label_job_container` in `Runner.command`). The stop marks each running check
+   `shutdown_requeue`, and the check's own stop error leaves it running (until 12-20 the check path saved it
+   cancelled: checks 778724ee, 174a9868 and 699d794e); a revoked, expired or cancel-requested one still ends
+   cancelled. At startup the new broker removes a running
    check's labelled containers (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
    below; when docker cannot confirm the removal the check is marked interrupted instead, so it never runs twice.
    Queued checks keep starting while drained; only release work waits. Queued jobs do not hold it, and a queued job that never started stays queued across

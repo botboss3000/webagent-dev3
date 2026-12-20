@@ -9452,6 +9452,10 @@ class Broker:
             status="completed"
         except Exception as error:
             log=scrub(str(error));status="cancelled"if isinstance(error,PermissionError)else"failed"
+            # A broker stop (an install's restart) stopped it: like the job runner, leave it running for the restarted
+            # broker, which removes its containers and queues it again. Revoked, expired and cancel-requested checks end.
+            if(isinstance(error,PermissionError)and self.stopping and job.get("shutdown_requeue")and not job.get("revoked")
+               and not job.get("cancel_request")and not event.is_set()and job.get("lease_until",0)>time.time()):status="running"
             # Every failed check records its cause (compile and clippy errors as well as failed tests).
             job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
                         for key,value in failure_fields(error).items()})
@@ -9464,6 +9468,9 @@ class Broker:
                 except (OSError,ValueError,tarfile.TarError):pass  # keep the executor's own message
         finally:
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=None;self.runner.job_context.event=None
+        if status=="running":
+            with self.lock:job["reason"]="broker restarting: the check is queued again after the restart";self._save(job)
+            return job.get("check_result")
         with self.lock:
             after=context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]if root is not None else before
             carried=(item or{}).get("checks_carried")or{}
