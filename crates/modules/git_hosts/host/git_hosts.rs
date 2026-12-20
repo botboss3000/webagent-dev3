@@ -2,8 +2,9 @@
 //! `api.github.com`, access grants and repository reads.
 //!
 //! Rules (grant shapes, scope checks, branch patterns, redaction, proposal validation) live
-//! in `webagent_git_hosts` and are tested without a GitHub account. This file compiles into
-//! the main binary and never places the token in a result, an error or a log.
+//! in `webagent_git_hosts` and are tested without a GitHub account. This crate
+//! (`webagent-git-hosts-host`) links into the main binary and never places the token in a
+//! result, an error or a log.
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;
@@ -19,8 +20,8 @@ use webagent_native_tools::{Call, NativeHost};
 /// Tools this adapter runs; each has its folder under the ability.
 pub const TOOLS: &[&str] = rules::TOOLS;
 
-#[cfg(test)]
-/// Argument types of this family's tools, checked against their tool.json by the crate test.
+#[cfg(any(test, feature = "test-support"))]
+/// Argument types of this family's tools, checked against their tool.json by the root's test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("gh_access", AccessArgs),
     webagent_abilities::argument_type!("gh_access_write", AccessWriteArgs),
@@ -584,13 +585,13 @@ async fn save_meta(store: &StoreCore, name: &str, meta: &Value) -> Result<()> {
 }
 
 /// The user's grants, read from their own database plane.
-pub(crate) async fn load_grants(store: &StoreCore) -> Result<Vec<rules::Grant>> {
+pub async fn load_grants(store: &StoreCore) -> Result<Vec<rules::Grant>> {
     let saved = store.module_state(GRANTS).await?;
     Ok(rules::grants_from_state(&saved["state"]))
 }
 
 /// Replace the grants when their stored revision is still `expected`.
-pub(crate) async fn save_grants(
+pub async fn save_grants(
     store: &StoreCore,
     expected: u64,
     grants: &[rules::Grant],
@@ -611,7 +612,7 @@ pub(crate) async fn save_grants(
 }
 
 /// The grants revision the panel's decision applies to.
-pub(crate) async fn grants_revision(store: &StoreCore) -> Result<u64> {
+pub async fn grants_revision(store: &StoreCore) -> Result<u64> {
     Ok(store.module_state(GRANTS).await?["revision"]
         .as_u64()
         .unwrap_or(0))
@@ -818,7 +819,7 @@ async fn verify(credential: &Credential) -> Result<Value> {
 }
 
 /// Check one saved token now and refresh its stored metadata; used by the Abilities page.
-pub(crate) async fn check_credential(store: &StoreCore, name: &str) -> Result<Value> {
+pub async fn check_credential(store: &StoreCore, name: &str) -> Result<Value> {
     let Some(credential) = read_credential(store, name).await? else {
         bail!("credential_missing: no GitHub credential named \"{name}\" is stored");
     };
@@ -971,7 +972,7 @@ async fn repo_meta(credential: &Credential, repo: &str) -> Result<Value> {
 }
 
 /// Resolve `names` to repository refs with their provider IDs, for a new grant.
-pub(crate) async fn resolve_repos(
+pub async fn resolve_repos(
     store: &StoreCore,
     credential_name: &str,
     names: &[String],
@@ -995,7 +996,7 @@ pub(crate) async fn resolve_repos(
 }
 
 /// The account's credentials and grants for the Abilities page and `gh_access` action list.
-pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
+pub async fn access_view(store: &StoreCore) -> Result<Value> {
     let grants = load_grants(store).await?;
     let mut names: std::collections::BTreeSet<String> = grants
         .iter()
@@ -1029,7 +1030,7 @@ pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
 }
 
 /// Resolve GitLab project paths to refs with their numeric project IDs, for a grant.
-pub(crate) async fn resolve_gl_repos(
+pub async fn resolve_gl_repos(
     store: &StoreCore,
     credential_name: &str,
     names: &[String],
@@ -1061,7 +1062,7 @@ pub(crate) async fn resolve_gl_repos(
 }
 
 /// The GitLab login for `credential_name`, verified now.
-pub(crate) async fn gl_account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
+pub async fn gl_account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
     let meta = stored_meta(store, credential_name).await?;
     let origin = meta["origin"]
         .as_str()
@@ -1075,7 +1076,7 @@ pub(crate) async fn gl_account_login(store: &StoreCore, credential_name: &str) -
 }
 
 /// Check one saved GitLab token now and refresh its metadata.
-pub(crate) async fn gl_check_credential(store: &StoreCore, name: &str) -> Result<Value> {
+pub async fn gl_check_credential(store: &StoreCore, name: &str) -> Result<Value> {
     let prior = stored_meta(store, name).await?;
     let origin = prior["origin"]
         .as_str()
@@ -1121,18 +1122,18 @@ pub(crate) async fn gl_check_credential(store: &StoreCore, name: &str) -> Result
 }
 
 /// The origin stored with a credential's metadata, or `None` before its first check.
-pub(crate) async fn credential_origin(store: &StoreCore, name: &str) -> Result<Option<String>> {
+pub async fn credential_origin(store: &StoreCore, name: &str) -> Result<Option<String>> {
     let meta = stored_meta(store, name).await?;
     Ok(meta["origin"].as_str().map(str::to_owned))
 }
 
 /// The provider a stored credential's metadata names, or `None` when it is not checked.
-pub(crate) async fn credential_provider(store: &StoreCore, name: &str) -> Result<Option<String>> {
+pub async fn credential_provider(store: &StoreCore, name: &str) -> Result<Option<String>> {
     let meta = stored_meta(store, name).await?;
     Ok(meta["provider"].as_str().map(str::to_owned))
 }
 
-pub(crate) async fn account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
+pub async fn account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
     let Some(credential) = read_credential(store, credential_name).await? else {
         bail!("credential_missing: no GitHub credential named \"{credential_name}\" is stored");
     };

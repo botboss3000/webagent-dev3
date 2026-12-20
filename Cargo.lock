@@ -2546,6 +2546,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-cloudflare-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "webagent-abilities",
+ "webagent-cloudflare",
+ "webagent-native-tools",
+]
+
+[[package]]
 name = "webagent-configuration"
 version = "0.1.0"
 dependencies = [
@@ -2752,6 +2770,22 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "webagent-git-hosts-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio-util",
+ "webagent-abilities",
+ "webagent-git-hosts",
+ "webagent-host-core",
+ "webagent-native-tools",
 ]
 
 [[package]]
@@ -3152,6 +3186,7 @@ dependencies = [
  "webagent-capability-contracts",
  "webagent-chat",
  "webagent-cloudflare",
+ "webagent-cloudflare-host",
  "webagent-configuration",
  "webagent-context-assembly",
  "webagent-context-assets",
@@ -3162,6 +3197,7 @@ dependencies = [
  "webagent-files",
  "webagent-gate",
  "webagent-git-hosts",
+ "webagent-git-hosts-host",
  "webagent-host-core",
  "webagent-inference",
  "webagent-issue-reporting",

@@ -1,8 +1,8 @@
-//! Cloudflare ability rules shared by the root adapter: API paths, response envelopes,
+//! Cloudflare ability rules shared by the host adapter: API paths, response envelopes,
 //! credential shape checks, account choice and HTML snippet insertion.
 //!
-//! Nothing here reaches the network, the vault or the sandbox. The adapter in
-//! `host/cloudflare.rs` compiles into the main binary and calls these rules, so every one
+//! Nothing here reaches the network, the vault or the sandbox. The adapter crate in
+//! `host/` (`webagent-cloudflare-host`) links into the main binary and calls these rules, so every one
 //! of them is covered by ordinary tests without a Cloudflare account.
 
 use anyhow::{anyhow, bail, Result};

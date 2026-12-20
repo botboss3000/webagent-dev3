@@ -2,8 +2,9 @@
 //! `api.cloudflare.com`, account choice, Pages reads and sandbox snippet edits.
 //!
 //! Rules (paths, envelopes, redaction, account choice, snippet insertion) live in
-//! `webagent_cloudflare` and are tested without a Cloudflare account. This file compiles
-//! into the main binary and never places the token in a result, an error or a log.
+//! `webagent_cloudflare` and are tested without a Cloudflare account. This crate
+//! (`webagent-cloudflare-host`) links into the main binary and never places the token in a
+//! result, an error or a log.
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine as _;
@@ -18,8 +19,8 @@ use webagent_native_tools::{Call, NativeHost};
 /// Tools this adapter runs; each has its folder under the ability.
 pub const TOOLS: &[&str] = rules::TOOLS;
 
-#[cfg(test)]
-/// Argument types of this family's tools, checked against their tool.json by the crate test.
+#[cfg(any(test, feature = "test-support"))]
+/// Argument types of this family's tools, checked against their tool.json by the root's test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("cf_account", AccountArgs),
     webagent_abilities::argument_type!("cf_pages_read", PagesReadArgs),

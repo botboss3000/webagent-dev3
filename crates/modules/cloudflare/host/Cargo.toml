@@ -1,0 +1,31 @@
+[package]
+name = "webagent-cloudflare-host"
+version = "0.1.0"
+edition = "2021"
+
+# The Cloudflare ability's network and sandbox adapter. Its own crate (not the root
+# package) so it compiles beside the root and only rebuilds when it changes; the root
+# links it and calls `owns`/`execute` from the engine's native tool dispatch.
+[lib]
+path = "cloudflare.rs"
+
+[features]
+# `ARGUMENT_TYPES` for the root's tool-argument registry test.
+test-support = []
+
+[dependencies]
+anyhow = "1"
+base64 = "=0.22.1"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+webagent-abilities = { path = "../../abilities" }
+webagent-cloudflare = { path = ".." }
+webagent-native-tools = { path = "../../abilities/native" }
+
+[lints]
+workspace = true

@@ -75,7 +75,9 @@ webagent-issue-reporting = { path = "crates/modules/issue_reporting" }
 webagent-notifications = { path = "crates/modules/notifications" }
 webagent-browser = { path = "crates/modules/browser" }
 webagent-cloudflare = { path = "crates/modules/cloudflare" }
+webagent-cloudflare-host = { path = "crates/modules/cloudflare/host" }
 webagent-git-hosts = { path = "crates/modules/git_hosts" }
+webagent-git-hosts-host = { path = "crates/modules/git_hosts/host" }
 webagent-actions = { path = "crates/modules/actions" }
 webagent-storage = { path = "crates/modules/storage" }
 webagent-storage-host = { path = "crates/modules/storage/host" }
@@ -130,6 +132,8 @@ webagent-diagnostics = { path = "src/plugin_packages/diagnostics", features = ["
 webagent-engine = { path="crates/modules/engine", default-features=false, features=["test-support"] }
 webagent-models = { path = "crates/modules/models", features = ["test-support"] }
 webagent-host-core = { path = "crates/host-core", features = ["test-support"] }
+webagent-cloudflare-host = { path = "crates/modules/cloudflare/host", features = ["test-support"] }
+webagent-git-hosts-host = { path = "crates/modules/git_hosts/host", features = ["test-support"] }
 webagent-context-assets={path="crates/context-assets"}
 webagent-capability-context={path="crates/capability-context"}
 webagent-provider-projection={path="crates/provider-projection"}

@@ -2,8 +2,8 @@
 //! user's token, the scope shapes the access panel stores, branch patterns, credential and
 //! origin policy, result text and redaction.
 //!
-//! Nothing here reaches the network or storage. The root adapter in `host/git_hosts.rs`
-//! fetches the token, checks the caller's grants with these rules, and calls the provider.
+//! Nothing here reaches the network or storage. The adapter crate in `host/`
+//! (`webagent-git-hosts-host`) fetches the token, checks the caller's grants with these rules, and calls the provider.
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};

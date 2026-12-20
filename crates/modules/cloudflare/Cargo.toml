@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 # Cloudflare ability rules: API paths, response envelopes, credential and account choice,
-# and HTML snippet insertion. The root adapter that reaches the network and the sandbox
-# lives in `host/cloudflare.rs` and is compiled into the main binary.
+# and HTML snippet insertion. The adapter that reaches the network and the sandbox is the
+# `webagent-cloudflare-host` crate in `host/`, linked into the main binary.
 
 [dependencies]
 anyhow = "1"
