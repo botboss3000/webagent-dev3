@@ -5,6 +5,8 @@ summary: Resumed-run notice card stays in the chat page until it is reopened (pa
 
 # Chat page: resumed-run notice card stays until reopen (parked 2026-12-20)
 
+**Review 2026-12-20 (session "Roadmapper").** Package: `work/roadmap-prs/chat-resumed-run-notice/` in the control project. The review found a second deleter of notice rows, the loop-stall sweep in `src/api/loop_stall.rs`.
+
 When a failed or error-stopped run resumes, the server deletes that run's notice row
 (`notice:<run id>`, kept by `sync_run_notice` in `crates/modules/engine/src/repository.rs`,
 which says a run that leaves that state "loses its notice"). The chat page never learns of the

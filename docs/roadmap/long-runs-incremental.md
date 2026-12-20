@@ -5,6 +5,8 @@ summary: Long runs read and save only the new part of a run (open 2026-12-03) - 
 
 # Long runs: read only the new part of a run (open, 2026-12-03)
 
+**Review 2026-12-20 (session "Roadmapper").** A staged design now exists: `work/roadmap-prs/long-runs-incremental/PR.md` in the control project (per-item hashes and a chained total; stage 0 adds only counters, later stages are gated on tester levels).
+
 No design yet; the user asked for one on 12-03. A run on a long chat keeps its whole input
 history in one run record (about 410 kB in the tester's 100-message chats), and a step that
 decodes or saves it handles all of it, even though only the tail is new. At 200 long-chat users

@@ -5,6 +5,8 @@ summary: Roadmap, partly shipped. Shipped so far - covers front matter and a doc
 
 # Docs enforcement and cleanup (roadmap)
 
+**Review 2026-12-20 (session "Roadmapper").** Review findings, with packages in `work/roadmap-prs/docs-cleanup-pass/` in the control project, `docs-decision-at-finish/` and `docs-pointer-check/`: almost every doc already has `status` and `summary` front matter, so cleanup step 1 is nearly done; `build_work` is now the tools `build_edit`, `build_release` and `build_status` (commit `2649da78`), so the names below are old; the decision at finish does nothing until more docs carry `covers`, so the cleanup comes first.
+
 Category: broker, build audit, documentation.
 
 Shipped so far: `covers` front matter and a docs reviewer that runs as its own launch after

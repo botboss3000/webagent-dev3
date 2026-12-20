@@ -5,6 +5,8 @@ summary: Guest limits parked follow-ups (2026-12-14) - archive expired guest dat
 
 # Guest limits: parked follow-ups (2026-12-14)
 
+**Review 2026-12-20 (session "Roadmapper").** Package for the parts that need no decision (queue position, explicit default of 500) and a verdict per bullet: `work/roadmap-prs/guest-limits-buildable/` in the control project.
+
 From the guest-limits design (`docs/guest-accounts.md`, `docs/person-limits.md`). None is built.
 
 - **Archive expired guest data instead of deleting it.** The retention pass (`docs/guest-accounts.md`,

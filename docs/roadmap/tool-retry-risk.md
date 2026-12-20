@@ -5,6 +5,8 @@ summary: Tool retry-risk framework (parked 2026-11-03) - per-run repeat boundary
 
 # Tool retry-risk framework (2026-11-03)
 
+**Review 2026-12-20 (session "Roadmapper").** Review findings (`work/roadmap-prs/tool-retry-other/STATUS.md` in the control project): most bullets are covered by what shipped since (the critical tool guard, the action ledger, Issue Reporting, `_repeat_of`). Still buildable, with packages: the Abilities page rows (`abilities-page-retry-risk/`, which also reports that the existing Advanced policies panel does not render) and per-tool repeat counts (`tool-audit-repeat-counts/`).
+
 - Repeat boundary: a repeat matches only within one run. After the v2 task
   progress ability is ported, consider grouping by task instead.
 - Agent-written approval wording at the approval gate, beside the fixed

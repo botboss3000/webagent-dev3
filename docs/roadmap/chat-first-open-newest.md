@@ -1,9 +1,11 @@
 ---
-status: parked
+status: done
 summary: Chat page first open loads only the newest part (parked 2026-12-02)
 ---
 
 # Chat page: first open loads only the newest part (parked 2026-12-02)
+
+**Review 2026-12-20 (session "Roadmapper").** Shipped on 2026-12-03 (commit `47bbe14c`, "Chat opens only its tail; older pages load on scroll"). The text below is the parked state from before that release. What is still open is in `chat-long-saved-copy-memory.md`.
 
 What it is: a chat opened without the browser's saved copy asks the server for only the newest
 messages (for example 60) with a cursor, and older parts load when the reader scrolls up; the

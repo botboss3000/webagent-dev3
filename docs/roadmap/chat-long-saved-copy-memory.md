@@ -5,6 +5,8 @@ summary: A very long saved chat loads its whole saved copy into page memory (par
 
 # Chat page: a very long saved chat is read whole (parked 2026-12-20)
 
+**Review 2026-12-20 (session "Roadmapper").** Package (measure first): `work/roadmap-prs/chat-long-saved-copy/` in the control project. The review adds that the saved copy is also rewritten whole on every open.
+
 The browser's saved copy (`web/chat/core/conversation-cache.js`, IndexedDB; at most 30
 conversations per user, each for 7 days) bounds how many chats it keeps but not how long one
 may be. On open, `open()` in `web/chat/core/client.js` reads the whole saved copy, merges the

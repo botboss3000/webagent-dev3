@@ -5,6 +5,8 @@ summary: User consent for issue reports (parked 2026-12-19) - a panel asking a n
 
 # User consent for issue reports (2026-12-19)
 
+**Review 2026-12-20 (session "Roadmapper").** Package, in two stages: `work/roadmap-prs/issue-report-consent/` in the control project.
+
 Today friction is detected and filed only for administrators' runs
 (`improvement_flush` in `crates/modules/engine/src/runtime/run.rs` checks
 `task_admin`), and an occurrence's `note` holds the tool's own message text. Before

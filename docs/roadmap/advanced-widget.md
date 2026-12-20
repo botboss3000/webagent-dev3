@@ -5,6 +5,8 @@ summary: Roadmap, not scheduled. Let an embedded chat widget act on the host sit
 
 # Advanced widget: acting on the host site (roadmap)
 
+**Review 2026-12-20 (session "Roadmapper").** Package for a pilot (scroll, highlight, owner-listed links): `work/roadmap-prs/advanced-widget-pilot/` in the control project.
+
 Status: roadmap, not scheduled (2026-12-11, session "Chat UI configuration restructuring").
 Category: feature, security.
 Related: chat appearance design (frame growth, host theme mode) is the MVP this builds on.

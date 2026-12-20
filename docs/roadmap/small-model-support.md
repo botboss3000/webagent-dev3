@@ -5,6 +5,8 @@ summary: Roadmap, partly shipped - tool and guidance fixes so small models stop 
 
 # Small-model support and escalation (roadmap)
 
+**Review 2026-12-20 (session "Roadmapper").** Packages: `work/roadmap-prs/build-run-all-checks/` in the control project (item 2), `skill-file-validation/` (items 3 and 4), `small-model-guidance/` (Part 2; the callers rule goes in the `build_edit` tool skill now that `build_work` is split), `model-escalation/` (Part 3). Item 2 as written says "apply rustfmt"; the broker never rewrites a draft, so the package reports format findings instead.
+
 Category: agent tools, model assignment.
 Related: `docs/model-assignment.md`, `docs/task-progress.md`, `docs/build-audit.md`.
 

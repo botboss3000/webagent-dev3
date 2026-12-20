@@ -5,6 +5,8 @@ summary: Flaky UI test press.browser.test.mjs "a cancelled touch pulses only on 
 
 # Flaky UI test: "a cancelled touch pulses only on down" (parked 2026-12-20)
 
+**Review 2026-12-20 (session "Roadmapper").** The press test was changed on 2026-12-06 (commit `1719ede9`) and the review found no press failure in job receipts since. A release's UI test stage already reruns failing files once (`build-service/ui_publication.py`); the gap that remains is the standalone `ui_test` check, which never reruns, and that nothing marks a UI pass-on-rerun as flaky. Package: `work/roadmap-prs/ui-test-flaky-rerun/` in the control project. The other UI test that timed out repeatedly (the phone edge-swipe test in `shell.browser.test.mjs`) was fixed in `e511291f`; a regression test is packaged in `shell-edge-swipe-flake/`.
+
 `web/components/press/press.browser.test.mjs` ("a cancelled touch pulses only on down") failed
 once and passed on the same inputs on 2026-12-03: broker check `484efa99` failed 143 of 144,
 check `1d2f74bd` passed 144 of 144, in a release that did not touch that file

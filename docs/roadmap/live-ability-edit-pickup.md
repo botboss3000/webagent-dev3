@@ -5,6 +5,8 @@ summary: Cheaper pickup of live ability file edits (2026-11-27) - about 10-13% o
 
 # Cheaper pickup of live ability file edits (2026-11-27)
 
+**Review 2026-12-20 (session "Roadmapper").** The abilities folder watch this file treats as future work exists since 2026-11-23 (commit `654d7c53`). The review found three costs that still ignore it (skill-body hashing in `live_version`, the drift walk every 5 s, per-call copies of skill text); the 10-13 % figure has not been re-measured. Package: `work/roadmap-prs/live-ability-edit-pickup/` in the control project.
+
 Not built and not decided. Picking up checkout edits to ability JSON and Markdown
 without a release costs an estimated 10-13 % of the agent loop's processor time
 per run (11-27 profile): repeated skill-body hashing (`live_version`) and file

@@ -5,6 +5,8 @@ summary: Roadmap. Make the repeat guard treat calls its tool's schema sees as on
 
 # Schema-aware normalization of repeat-guard identity
 
+**Review 2026-12-20 (session "Roadmapper").** The review found no recorded case of a duplicate the guard missed, and recommends closing step 2 apart from one small rule (keep `null` where the declared type includes `null`). Evidence and the rule: `work/roadmap-prs/repeat-guard-schema-aware/` in the control project.
+
 Status: proposed (step 1, schema-free canonicalization, is implemented in task
 `repeat-guard-reason-and-normalization`; step 2 below is not started)
 Category: correctness risk, workflow friction
