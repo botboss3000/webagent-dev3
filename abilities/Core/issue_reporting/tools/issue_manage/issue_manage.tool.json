@@ -35,7 +35,7 @@
       "entry": {
         "type": "integer",
         "minimum": 1,
-        "description": "merge: the duplicate entry; revise: the open entry to reword; resolve_cause: the entry the cause belongs to."
+        "description": "merge: the duplicate entry; revise: the entry to reword (open) or refile with feature/kind (any status); resolve_cause: the entry the cause belongs to."
       },
       "into": {
         "type": "integer",

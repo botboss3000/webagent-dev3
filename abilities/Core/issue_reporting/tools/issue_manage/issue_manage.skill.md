@@ -50,7 +50,11 @@ Work the queue in this order, and write what you actually verified.
   note must say so and the commit is only the baseline point.
 - Correct wording or a misfiled entry with `revise` (`entry` plus any of `title`, `body`,
   `detail`, `error_signature`, `feature` to move it, `kind`): the replaced text is kept as a comment, so a correction never
-  erases history. Closed rows are never revisable.
+  erases history. A closed row can still be refiled with `feature` or `kind` only; its text
+  stays as it was closed.
+- `resolve` lists entries it left unchanged in `skipped`, with the reason for each in
+  `skip_reasons` (missing, or already closed so its note was not stored). Add a `comment`
+  to a closed entry instead of resolving it again.
 - Duplicate rows in the same feature fold with `merge` (`entry` into `into`), which keeps
   `merged_into` pointing at the canonical row. `claim` records the broker task doing the
   work; `set_priority`, `feature_rename`, `feature_merge` curate.

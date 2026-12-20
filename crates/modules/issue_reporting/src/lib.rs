@@ -1468,6 +1468,7 @@ impl Issues {
         let resolved_at = if status == "unverified" { 0 } else { now };
         let mut resolved = Vec::new();
         let mut skipped = Vec::new();
+        let mut skip_reasons = Vec::new();
         for entry in entries {
             let changed = sqlx::query(
                 "UPDATE entries SET status=?,resolution_commit=?,resolution_note=?,
@@ -1485,6 +1486,7 @@ impl Issues {
                 resolved.push(*entry);
             } else {
                 skipped.push(*entry);
+                skip_reasons.push(json!({"entry": entry, "reason": self.resolve_skip_reason(*entry).await?}));
             }
         }
         Ok(json!({
@@ -1492,7 +1494,22 @@ impl Issues {
             "status": status,
             "resolved": resolved,
             "skipped": skipped,
+            "skip_reasons": skip_reasons,
         }))
+    }
+
+    /// Say why resolve left an entry unchanged: it does not exist or is already closed.
+    async fn resolve_skip_reason(&self, entry: i64) -> Result<String> {
+        let status: Option<String> = sqlx::query_scalar("SELECT status FROM entries WHERE id=?")
+            .bind(entry)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(match status {
+            None => format!("No entry is numbered {entry}"),
+            Some(status) => format!(
+                "already {status}; resolve takes open, in_progress or unverified entries, so its note was not stored"
+            ),
+        })
     }
 
     /// Mark duplicate `entry` as merged into canonical `into`.
@@ -1539,11 +1556,12 @@ impl Issues {
         }))
     }
 
-    /// Replace an open entry's title, body, detail or error signature, keeping each replaced
-    /// text as a comment so a correction never erases what it changed.
+    /// Replace an open entry's title, body, detail or error signature, or refile any entry
+    /// (closed ones too) under another feature or kind, keeping each replaced text as a
+    /// comment so a correction never erases what it changed.
     ///
-    /// `revised: false` with a reason when the entry is missing, already closed, or every
-    /// given field already holds that value.
+    /// `revised: false` with a reason when the entry is missing, a closed entry is given
+    /// text fields, or every given field already holds that value.
     pub async fn revise(&self, entry: i64, args: &ManageArgs, user: &str) -> Result<Value> {
         let row = sqlx::query(
             "SELECT e.title,e.body,e.detail,e.error_signature,e.status,e.kind,e.feature_id,
@@ -1558,9 +1576,13 @@ impl Issues {
                 "reason":format!("No entry is numbered {entry}")}));
         };
         let status: String = row.get("status");
-        if status != "open" && status != "in_progress" {
+        let rewords = args.title.is_some()
+            || args.body.is_some()
+            || args.detail.is_some()
+            || args.error_signature.is_some();
+        if status != "open" && status != "in_progress" && rewords {
             return Ok(json!({"action":"revise","revised":false,
-                "reason":"revise takes an open or in_progress entry; resolve and merge own closed rows"}));
+                "reason":format!("entry {entry} is {status}: a closed entry can only be refiled with feature or kind; its title, body, detail and error_signature stay as closed")}));
         }
         let previous = [
             ("title", row.get::<String, _>("title")),
@@ -3039,10 +3061,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(closed["revised"], false);
-        assert_eq!(
-            closed["reason"],
-            "revise takes an open or in_progress entry; resolve and merge own closed rows"
-        );
+        assert!(closed["reason"]
+            .as_str()
+            .unwrap()
+            .contains("a closed entry can only be refiled with feature or kind"));
     }
 
     #[test]
@@ -3427,5 +3449,56 @@ mod tests {
             ..args
         })
         .is_some());
+    }
+
+    #[tokio::test]
+    async fn revise_refiles_a_closed_entry_but_keeps_its_text() {
+        let (_root, issues) = tracker().await;
+        let entry = only_entry(
+            &issues
+                .submit(&submission("bug", "Agent stops early", "broker"), "s", "u")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        issues.resolve(&[entry], "resolved", "abc", "fixed").await.unwrap();
+        let refile = ManageArgs {
+            action: "revise".to_owned(),
+            entry: Some(entry),
+            feature: Some("Agent behaviour".to_owned()),
+            ..ManageArgs::default()
+        };
+        assert_eq!(issues.revise(entry, &refile, "u").await.unwrap()["revised"], true);
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["entry"]["feature"], "Agent behaviour");
+        assert_eq!(read["entry"]["status"], "resolved");
+        let reword = ManageArgs {
+            title: Some("New title".to_owned()),
+            ..refile
+        };
+        let refused = issues.revise(entry, &reword, "u").await.unwrap();
+        assert_eq!(refused["revised"], false);
+        assert!(refused["reason"].as_str().unwrap().contains("closed"));
+    }
+
+    #[tokio::test]
+    async fn resolve_says_why_it_skipped_an_entry() {
+        let (_root, issues) = tracker().await;
+        let entry = only_entry(
+            &issues
+                .submit(&submission("bug", "Agent stops early", "broker"), "s", "u")
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        issues.resolve(&[entry], "resolved", "abc", "fixed").await.unwrap();
+        let again = issues
+            .resolve(&[entry, 99999], "resolved", "def", "docs only")
+            .await
+            .unwrap();
+        assert_eq!(again["skipped"], json!([entry, 99999]));
+        let reasons = again["skip_reasons"].as_array().unwrap();
+        assert!(reasons[0]["reason"].as_str().unwrap().contains("already resolved"));
+        assert!(reasons[1]["reason"].as_str().unwrap().contains("No entry"));
     }
 }

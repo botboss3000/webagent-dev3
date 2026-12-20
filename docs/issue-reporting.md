@@ -147,17 +147,20 @@ resolve` takes `entries` (one or many), `status` `resolved`, `wontfix` or `unver
 and note are stored on every entry it changes (`resolution_commit`, `resolution_note`), so
 related entries are resolved together with the reason and the release that fixed them.
 Resolving as `unverified` records the fix without setting `resolved_at`; a later `resolve`
-with status `resolved` confirms the behaviour and sets `resolved_at`. `issue_manage claim`
+with status `resolved` confirms the behaviour and sets `resolved_at`. Entries `resolve` leaves
+unchanged are listed in `skipped`, and `skip_reasons` gives `{entry, reason}` for each
+(missing, or already closed so its commit and note were not stored). `issue_manage claim`
 takes `entries` and the
 `broker_id` of the task doing the work, and records it in `claimed_task` beside
 `claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
 feature, and the duplicate keeps `merged_into` pointing at the canonical entry. `revise`
-takes one open or in-progress entry plus any of `title`, `body`, `detail`,
+takes one entry plus any of `title`, `body`, `detail`,
 `error_signature`, `feature` (moves that one entry; a new name is created) and `kind`,
 replaces them, and stores each replaced text as an append-only comment
 (each previous value capped at 3,600 characters so a trail with several large fields still
-fits one comment), so correcting an entry never erases what it said before; a closed row is
-never revisable, because `resolve` and `merge` own it.
+fits one comment), so correcting an entry never erases what it said before. A closed row
+keeps its text (`resolve` and `merge` own it) and can only be refiled with `feature` or
+`kind`; a text field on a closed row returns `revised: false` with the reason.
 
 ## Causes
 
