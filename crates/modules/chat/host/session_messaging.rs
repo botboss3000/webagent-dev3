@@ -1111,6 +1111,54 @@ mod tests {
             "Broker check fmt (job j8) ended: completed.\nJob j8 completed."
         );
     }
+    /// Stage one background notice for `sid` the way the action module does.
+    async fn stage_notice(app: &App, sid: &str, event: &str) -> String {
+        let key = format!("background_notice:{sid}:{event}");
+        app.store
+            .put(
+                &key,
+                &json!({"source":"action","title":"source_publish","status":"uncertain",
+                    "task_id":event,"key":key,"event_key":event,"session_id":sid,"created_at":now()}),
+            )
+            .await
+            .unwrap();
+        key
+    }
+    /// A conversation whose delivery fails (its session names an agent missing from the
+    /// agent directory, so opening the agent store is refused) keeps its notices staged,
+    /// and the same pass still delivers the other conversation's notices.
+    #[tokio::test]
+    async fn a_failed_conversation_keeps_its_notices_and_the_pass_delivers_the_next() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let healthy = crate::runtime_tests::conversation(&app).await;
+        // The pass visits conversations in session-id order; "0-" sorts before any UUID,
+        // so the failing conversation goes first.
+        let broken = "0-broken".to_owned();
+        app.store
+            .put(
+                &key("session", &broken),
+                &json!({"id":broken,"status":"active","agent_id":"missing-agent"}),
+            )
+            .await
+            .unwrap();
+        let broken_key = stage_notice(&app, &broken, "action:a1:1").await;
+        let healthy_key = stage_notice(&app, &healthy, "action:a2:1").await;
+
+        deliver_notices(&app).await.unwrap();
+
+        assert!(app.store.get(&broken_key).await.unwrap().is_some());
+        assert!(app
+            .store
+            .get("receipt:background_notice:action:a1:1")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(app.store.get(&healthy_key).await.unwrap().is_none());
+        let queue = app.store.followup_queue(&healthy).await.unwrap();
+        let entries = queue["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["platform_notice"]["label"], "Background update");
+    }
     #[tokio::test]
     async fn admission_follows_tool_policy_and_retries_do_not_duplicate_chat_or_queue() {
         let (_root, app) = crate::runtime_tests::fixture().await;

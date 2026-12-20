@@ -8,11 +8,7 @@ pub const MAX_ADDRESS_BYTES: usize = 2_000;
 pub const MAX_ATTEMPTS: u8 = 6;
 pub const RECEIPT_LIMIT: usize = 20;
 pub const DELIVERY_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
-pub const CALLBACK_EVENTS: [&str; 3] = [
-    "run.completed",
-    "run.failed",
-    "run.waiting_approval",
-];
+pub const CALLBACK_EVENTS: [&str; 3] = ["run.completed", "run.failed", "run.waiting_approval"];
 
 /// Parses the live callback policy and rejects malformed or unsafe settings.
 #[derive(Clone, Debug, Deserialize)]
@@ -97,7 +93,10 @@ impl Settings {
             || self.concurrency == 0
             || self.concurrency > 4
             || self.disable_after_failed_events == 0
-            || self.allowed_hosts.iter().any(|host| !valid_allowed_host(host))
+            || self
+                .allowed_hosts
+                .iter()
+                .any(|host| !valid_allowed_host(host))
         {
             return Err("callback settings are invalid");
         }
@@ -122,8 +121,14 @@ fn valid_allowed_host(host: &str) -> bool {
             && label
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .as_bytes()
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric)
     }) && host.contains('.')
 }
 
@@ -148,7 +153,9 @@ pub fn signature_message(timestamp: &str, event_id: &str, body: &[u8]) -> Vec<u8
 
 /// Uses the configured default lifetime or validates an explicit requested lifetime.
 pub fn expiry_seconds(request: &CreateRequest, settings: &Settings) -> Result<u64, &'static str> {
-    let seconds = request.expires_in.unwrap_or(settings.default_expiry_seconds);
+    let seconds = request
+        .expires_in
+        .unwrap_or(settings.default_expiry_seconds);
     if seconds == 0 || seconds > settings.max_expiry_seconds {
         return Err("callback expiration is outside the allowed range");
     }
@@ -157,7 +164,11 @@ pub fn expiry_seconds(request: &CreateRequest, settings: &Settings) -> Result<u6
 
 /// Generates a one-time 256-bit callback secret using two UUIDv4 values.
 pub fn new_secret() -> String {
-    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 /// Returns only the next permitted retry time and never extends beyond the attempt limit.
@@ -209,9 +220,32 @@ mod tests {
     #[test]
     fn expiration_and_retry_are_bounded() {
         let config = settings();
-        assert_eq!(expiry_seconds(&CreateRequest { url: String::new(), expires_in: None }, &config), Ok(7 * 24 * 60 * 60));
-        assert!(expiry_seconds(&CreateRequest { url: String::new(), expires_in: Some(0) }, &config).is_err());
-        assert!(expiry_seconds(&CreateRequest { url: String::new(), expires_in: Some(31 * 24 * 60 * 60) }, &config).is_err());
+        assert_eq!(
+            expiry_seconds(
+                &CreateRequest {
+                    url: String::new(),
+                    expires_in: None
+                },
+                &config
+            ),
+            Ok(7 * 24 * 60 * 60)
+        );
+        assert!(expiry_seconds(
+            &CreateRequest {
+                url: String::new(),
+                expires_in: Some(0)
+            },
+            &config
+        )
+        .is_err());
+        assert!(expiry_seconds(
+            &CreateRequest {
+                url: String::new(),
+                expires_in: Some(31 * 24 * 60 * 60)
+            },
+            &config
+        )
+        .is_err());
         assert_eq!(retry_at(1, 100, &config), Some(110));
         assert_eq!(retry_at(5, 100, &config), Some(3700));
         assert_eq!(retry_at(6, 100, &config), None);
