@@ -7,10 +7,22 @@ build = "build.rs"
 # The native tool catalog's host side (schemas, tool policy, later NativeHost/NativeSchemas),
 # kept out of the root package so it compiles beside it (root split 3b).
 [features]
-# The Administrator tier: Source Control's read-only tools count as reads (root forwards it).
-administrator = []
+# The Administrator tier: Source Control's read-only tools count as reads, and the
+# Administrator pack's schemas are offered (root forwards it).
+administrator = ["dep:webagent-administration"]
+# Root tests: the owner-purchase fixture tool is in the core schema list.
+test-support = []
 
 [dependencies]
+serde_json = "1"
+webagent-actions = { path = "../../actions" }
+webagent-administration = { path = "../../administration", optional = true }
+webagent-browser = { path = "../../browser" }
+webagent-cloudflare = { path = "../../cloudflare" }
+webagent-extensions = { path = "../../extensions" }
+webagent-git-hosts = { path = "../../git_hosts" }
+webagent-media = { path = "../../media" }
+webagent-native-tools = { path = "../native" }
 webagent-abilities = { path = ".." }
 webagent-engine = { path = "../../engine", default-features = false }
 webagent-extensions-registry = { path = "../../extensions/registry" }

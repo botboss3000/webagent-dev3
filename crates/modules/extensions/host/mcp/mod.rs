@@ -4,33 +4,8 @@ mod connections;
 use crate::{json, App, CancellationToken, Result, Value};
 pub(crate) use connections::{configured, inspect, put, read, remove, search};
 
-/// Handled here; schemas and guidance live in `abilities/Core/mcp`.
-pub(crate) const TOOLS: &[&str] = &[
-    "mcp_list_connections",
-    "mcp_search_servers",
-    "mcp_inspect_server",
-    "mcp_list_tools",
-    "mcp_call_tool",
-    "mcp_add_connection",
-];
-pub(crate) fn owns(name: &str) -> bool {
-    TOOLS.contains(&name)
-}
-/// Schemas from the MCP tool folders; a missing or invalid folder drops only its tool.
-pub(crate) fn all_schemas() -> Vec<Value> {
-    TOOLS
-        .iter()
-        .filter_map(|name| webagent_abilities::tool_definitions::get(name))
-        .map(webagent_abilities::tool_definitions::ToolDefinition::schema)
-        .collect()
-}
-pub(crate) fn schemas() -> Vec<Value> {
-    if bridge::available() {
-        all_schemas()
-    } else {
-        Vec::new()
-    }
-}
+// The schema side (tool list, ownership, schemas) lives in the native catalog crate.
+pub(crate) use webagent_native_catalog::mcp::{all_schemas, owns, schemas, TOOLS};
 pub(crate) async fn execute(
     app: &App,
     sid: &str,

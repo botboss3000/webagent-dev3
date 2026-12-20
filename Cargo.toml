@@ -146,6 +146,7 @@ webagent-engine = { path="crates/modules/engine", default-features=false, featur
 webagent-models = { path = "crates/modules/models", features = ["test-support"] }
 webagent-host-core = { path = "crates/host-core", features = ["test-support"] }
 webagent-extensions-registry = { path = "crates/modules/extensions/registry", features = ["test-support"] }
+webagent-native-catalog = { path = "crates/modules/abilities/catalog", features = ["test-support"] }
 webagent-cloudflare-host = { path = "crates/modules/cloudflare/host", features = ["test-support"] }
 webagent-git-hosts-host = { path = "crates/modules/git_hosts/host", features = ["test-support"] }
 webagent-context-assets={path="crates/context-assets"}

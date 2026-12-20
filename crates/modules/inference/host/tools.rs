@@ -16,12 +16,7 @@ use webagent_accounts_host::AccountsStore;
 use crate::{api, shared_chat, App, State};
 
 /// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.
-pub const TOOLS: &[&str] = &[
-    "find_setting",
-    "change_user_setting",
-    "change_agent_setting",
-    "change_app_setting",
-];
+pub const TOOLS: &[&str] = webagent_native_catalog::tool_lists::CONFIG_CONTROLLER;
 
 /// True when this adapter executes tool `name`.
 pub fn owns(name: &str) -> bool {

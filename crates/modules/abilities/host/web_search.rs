@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 /// Tool folders of the ability; their schemas live in `tools/<tool>/<tool>.tool.json`.
-pub const TOOLS: &[&str] = &["web_search", "web_read"];
+pub const TOOLS: &[&str] = webagent_native_catalog::tool_lists::WEB_SEARCH;
 
 /// Whether the plugin serves `name`.
 pub fn owns(name: &str) -> bool {

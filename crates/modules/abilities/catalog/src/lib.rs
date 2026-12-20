@@ -3,6 +3,16 @@
 //! application state. Today the tool policy: repeat risk, read-only tools and the Codebase
 //! Admin / workspace tool lists. The root re-exports these under `crate::tools`.
 
+pub mod administrator;
+pub mod mcp;
+mod schemas;
+pub mod tool_lists;
+pub use schemas::{
+    actions_supported, advertise_repeat, core_native_supported, definition_problems,
+    folder_handlers, folder_schemas, live_tool_names, native_schemas,
+    native_schemas_without_administrator, normalize_native_schemas,
+};
+
 /// Source Control's read-only tools, from the optional Administrator pack's
 /// `git_control/remote/reads.rs` (the pack's own `is_read` is the same function).
 #[cfg(administrator_pack)]

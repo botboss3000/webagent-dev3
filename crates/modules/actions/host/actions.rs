@@ -10,13 +10,8 @@ use webagent_actions::outcome;
 pub(crate) use webagent_actions::{response, strip, summary, Protection};
 use webagent_actions_host_storage::ActionStore;
 
-/// Whether the ledger handles `name`: its `tool.json` declares repeat protection or marks it
-/// critical (or it is the owner-purchase fixture).
-pub(crate) fn supported(name: &str) -> bool {
-    webagent_actions::supported(name)
-        || tool_definitions::get(name)
-            .is_some_and(|d| d.duplicate_protection.is_some() || d.critical)
-}
+/// Whether the ledger handles `name` (the native catalog crate decides it for schemas too).
+pub(crate) use webagent_native_catalog::actions_supported as supported;
 
 /// Whether repeat protection is on for `name` when no setting chooses otherwise.
 pub(crate) fn default_on(name: &str) -> bool {

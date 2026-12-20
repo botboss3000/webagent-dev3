@@ -10,10 +10,7 @@ use tokio_util::sync::CancellationToken;
 /// No broker steward in this build: events are dropped.
 pub(crate) fn steward_event(_: &std::path::Path, _: &str, _: &str, _: &str, _: Value) {}
 
-/// Whether `name` is an Administrator native tool: never in this build.
-pub(crate) fn supported_schema_name(_: &str) -> bool {
-    false
-}
+pub(crate) use webagent_native_catalog::administrator::{pack_tools, schemas, supported_schema_name};
 
 /// No Administrator tool has a plugin in this build.
 pub(crate) fn plugin(_: &str) -> Option<&'static str> {
@@ -28,29 +25,6 @@ pub fn owns(_: &str) -> bool {
 /// No Administrator tool decodes arguments in this build.
 #[cfg(test)]
 pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[];
-
-/// Tool folders of an installed Administrator pack, which this build has no handlers for:
-/// the definition check counts them as handled, since the catalog skips that group and
-/// they report unavailable like a missing ability.
-pub(crate) fn pack_tools() -> Vec<String> {
-    use webagent_abilities::tool_definitions as definitions;
-    let Some(root) = definitions::root() else {
-        return Vec::new();
-    };
-    std::fs::read_dir(root.join("Administrator"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|ability| definitions::read_folder(&ability.path()).ok().flatten())
-        .flatten()
-        .map(|tool| tool.name)
-        .collect()
-}
-
-/// Administrator schemas: none in this build.
-pub fn schemas() -> Vec<Value> {
-    Vec::new()
-}
 
 /// Without the Administration module nothing grants live-checkout access.
 pub(crate) async fn checkout_grant(

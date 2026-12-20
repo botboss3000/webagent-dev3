@@ -18,7 +18,7 @@ pub fn owns(name: &str) -> bool {
     name == image::TOOL
 }
 /// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.
-pub const TOOLS: &[&str] = &[image::TOOL];
+pub const TOOLS: &[&str] = webagent_native_catalog::tool_lists::IMAGE_GENERATION;
 /// Model-facing schemas for [`TOOLS`].
 pub fn schemas() -> Vec<Value> {
     crate::tools::folder_schemas(TOOLS)

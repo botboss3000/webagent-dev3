@@ -50,9 +50,7 @@ pub(crate) fn steward_event(
 }
 
 /// Whether `name` is an Administrator native tool.
-pub(crate) fn supported_schema_name(name: &str) -> bool {
-    webagent_administration::tools::supported(name)
-}
+pub(crate) use webagent_native_catalog::administrator::{pack_tools, schemas, supported_schema_name};
 
 /// The ability folder whose plugin serves Administrator tool `name`, if a plugin does.
 pub(crate) fn plugin(name: &str) -> Option<&'static str> {
@@ -78,30 +76,6 @@ pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentT
     ),
     webagent_abilities::argument_type!("test_login", webagent_accounts::TestLoginArguments),
 ];
-
-/// Administrator tools the definition check counts as handled: the compiled ones when the
-/// optional pack has folders in the current catalog, else none, since without the pack
-/// its compiled tools have no folders by design.
-pub(crate) fn pack_tools() -> Vec<String> {
-    if !webagent_administration::tools::installed() {
-        return Vec::new();
-    }
-    webagent_administration::tools::TOOLS
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect()
-}
-
-/// Administrator schemas from the tool folders this process reads definitions from,
-/// normalized for the model. Catalog snapshots carry their own copy.
-pub fn schemas() -> Vec<Value> {
-    let definitions = webagent_administration::tools::TOOLS
-        .iter()
-        .filter_map(|name| webagent_abilities::tool_definitions::get(name))
-        .map(webagent_abilities::tool_definitions::ToolDefinition::schema)
-        .collect();
-    tools::normalize_native_schemas(definitions)
-}
 
 /// The tool worker's live-checkout grant for `name` in this call of `run` in session `sid`:
 /// `trusted` with `"checkout": true` added when the Administrator pack is installed and

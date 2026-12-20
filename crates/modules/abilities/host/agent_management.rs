@@ -10,22 +10,7 @@ use tower::ServiceExt;
 /// Tool folders of the ability the plugin serves; their schemas live in
 /// `tools/<tool>/<tool>.tool.json`. The session and sub agent tools in the same folder are served
 /// by Chat and Orchestration and listed in `orchestration::TOOLS`.
-pub const TOOLS: &[&str] = &[
-    "list_agent_templates",
-    "list_my_agents",
-    "get_agent",
-    "list_agent_tools",
-    "create_agent",
-    "update_agent",
-    "set_agent_tool",
-    "edit_agent_prompt",
-    "set_agent_ability",
-    "manage_agent_skills",
-    "manage_agent_chat_config",
-    "manage_widget_triggers",
-    "manage_session",
-    "watch_sessions",
-];
+pub const TOOLS: &[&str] = webagent_native_catalog::tool_lists::AGENT_MANAGEMENT;
 
 /// Whether the plugin serves `name`.
 pub fn owns(name: &str) -> bool {

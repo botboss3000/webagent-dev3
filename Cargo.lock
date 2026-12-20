@@ -3048,9 +3048,18 @@ dependencies = [
 name = "webagent-native-catalog"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "webagent-abilities",
+ "webagent-actions",
+ "webagent-administration",
+ "webagent-browser",
+ "webagent-cloudflare",
  "webagent-engine",
+ "webagent-extensions",
  "webagent-extensions-registry",
+ "webagent-git-hosts",
+ "webagent-media",
+ "webagent-native-tools",
 ]
 
 [[package]]
