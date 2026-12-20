@@ -85,6 +85,16 @@ def merge_policy(scheduler):
     size=scheduler.get("merge_max_members",4)
     if type(size)is not int or not 1<=size<=6:return False,1
     return scheduler.get("merge_queued_releases")is True and size>1,size
+def merge_light_size(scheduler):
+    """scheduler.merge_light_max_members (default 2, 1-4): the most members of a merged build that holds a release
+    admitted on the lighter route (a passed compile check). 1, or any invalid value, turns that route off."""
+    size=(scheduler or{}).get("merge_light_max_members",2)if isinstance(scheduler,dict)else 1
+    return size if type(size)is int and 1<=size<=4 else 1
+def merge_route(job):
+    """Which check admitted a release to merged builds: "test" (a full check=test or ui_test) or "compile" (the lighter
+    route: a passed compile check on the exact inputs)."""
+    evidence=job.get("check_evidence")or{}
+    return evidence.get("route")or("compile"if evidence.get("check_task")=="check"else"test")
 def merge_member(job):
     return isinstance(job.get("merge"),dict)
 def merge_quiet(job):
@@ -97,21 +107,32 @@ def merge_eligible(job):
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
         and(job.get("check_evidence")or{}).get("status")=="passed"
         and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS))
-def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True):
+def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1):
     """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
     session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
-    paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for."""
+    paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for.
+    light (merge_light_size) caps a group that holds any member admitted on the compile route; 1 keeps such releases
+    out of merged builds (a compile-route head then builds alone)."""
+    cap=size
+    if merge_route(head)=="compile":
+        if light<2:return[head]
+        cap=min(size,light)
     head_paths=paths_of(head)
     if not head_paths:return[head]
     members=[head];used=set(head_paths);sessions={session_of(head):1}
     for job in queued:
-        if len(members)>=size:break
+        if len(members)>=cap:break
         if job is head or not merge_eligible(job)or merge_cohort(job)!=merge_cohort(head):continue
+        joined=cap
+        if merge_route(job)=="compile":
+            if light<2:continue
+            joined=min(cap,light)
+            if len(members)+1>joined:continue
         session=session_of(job)
         if sessions.get(session,0)>=MERGE_PER_SESSION or not admit(job):continue
         paths=paths_of(job)
         if not paths or used.intersection(paths):continue
-        members.append(job);used.update(paths);sessions[session]=sessions.get(session,0)+1
+        members.append(job);used.update(paths);sessions[session]=sessions.get(session,0)+1;cap=joined
     return members
 def merge_crates(entries):
     """The workspace crates of a release candidate ({archive path: (mode, bytes)}): {package: {"dir", "deps" (local

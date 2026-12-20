@@ -7338,7 +7338,8 @@ class Broker:
             return None
         try:
             checkout = self._checkout_live()
-            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved)
+            light = scheduler_module.merge_light_size(self._merge_settings() or {})
+            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light)
             if len(members) < 2:
                 return None
             # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
@@ -7360,7 +7361,7 @@ class Broker:
             return None
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
 
-    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None):
+    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1):
         """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
         reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only."""
         checkout = self._checkout_live()
@@ -7395,7 +7396,7 @@ class Broker:
             return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
 
         queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
-        return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit), prepared
+        return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light), prepared
 
     def _merge_candidate(self, members, live, checkout):
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
@@ -7432,11 +7433,13 @@ class Broker:
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
-                 **({"merge_precheck": precheck} if precheck else {})}
+                 **({"merge_precheck": precheck} if precheck else {}),
+                 "merge_route": "compile" if any(scheduler_module.merge_route(m) == "compile" for m in members) else "test"}
         for member in members:
             changed, report = prepared[member["job_id"]]
             member.update(status="running", phase="batched_waiting", changed_paths=list(changed),
-                          merge=dict(member.get("merge") or {}, group=identity, size=len(members)))
+                          merge=dict(member.get("merge") or {}, group=identity, size=len(members),
+                                     route=scheduler_module.merge_route(member)))
             if report is not None:
                 member["synchronization"] = report
             member.pop("waiting_reason", None)
@@ -7444,7 +7447,8 @@ class Broker:
         self.jobs[identity] = group
         self.requests[group["request_key"]] = identity
         self._save(group)
-        broker_log("merged build " + identity[:8] + " of %d releases" % len(members))
+        self._merge_count(group["merge_route"], groups=1)
+        broker_log("merged build " + identity[:8] + " of %d releases (%s route)" % (len(members), group["merge_route"]))
         return group, merged
 
     # Ahead-of-time check of the next merged source (README "Merged releases", design-merge-precheck): while a
@@ -7574,7 +7578,7 @@ class Broker:
                 return None
             base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
             base_digest = context_digest(base)[0]
-            members, _ = self._merge_selection(head, pending, base, size)
+            members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings))
             if not members:
                 return None
             # After an unattributed failure ("split"), the older half is checked next.
@@ -7738,6 +7742,25 @@ class Broker:
                                        (folder / "base.tar").read_bytes(), context_digest, allow_empty=True)
         return changed
 
+    def _merge_count(self, route, **added):
+        """Per-route counters of merged builds (groups, failed, extra_builds) in coordination/merge-stats.json, so the
+        lighter route's limit (merge_light_max_members) can be raised on evidence. A group counts on the "compile"
+        route when any member was admitted on a compile check. Best effort: a counter never fails a build."""
+        path = self.state / "coordination" / "merge-stats.json"
+        try:
+            with self.lock:
+                stats = json.loads(path.read_text()) if path.is_file() else {}
+                row = stats.setdefault(route, {"groups": 0, "failed": 0, "extra_builds": 0})
+                for key, value in added.items():
+                    row[key] = row.get(key, 0) + value
+                stats["updated_at"] = time.time()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = path.with_name(".merge-stats-%s.json" % uuid.uuid4().hex)
+                temporary.write_text(json.dumps(stats, sort_keys=True))
+                os.replace(temporary, path)
+        except (OSError, ValueError) as error:
+            broker_log("merge stats not written: " + type(error).__name__)
+
     def _merge_waiting(self, group):
         """The members still waiting in this merged build, in queue order."""
         return [self.jobs[key] for key in group.get("merge_members", ()) if key in self.jobs
@@ -7816,6 +7839,7 @@ class Broker:
             for member in rest:
                 self._merge_requeue(member, cohort, round_)
             return
+        route = group.get("merge_route", "test")
         kind = group.get("failure_kind")
         pinned, failed, crates = None, set(), {}
         text = str(error) + "\n" + (getattr(error, "log", None) or "")
@@ -7839,18 +7863,22 @@ class Broker:
                                     group.get("failure_line") or kind),
                                     {"failure_kind": kind, "failure_line": group.get("failure_line") or "",
                                      "failing_tests": group.get("failing_tests") or []}, excerpt)
-            for other in rest:
-                if other is not member:
-                    self._merge_requeue(other, identity + ":rest", nxt, alone)
+            others = [other for other in rest if other is not member]
+            for other in others:
+                self._merge_requeue(other, identity + ":rest", nxt, alone)
+            # Extra builds this failure causes: the rest together once, or each alone past the round limit.
+            self._merge_count(route, failed=1, extra_builds=(len(others) if alone else 1) if others else 0)
         elif kind in ("compile", "test"):
             first, second = scheduler_module.merge_split([m["job_id"] for m in rest])
             for half, tag in ((first, ":a"), (second, ":b")):
                 for key in half:
                     self._merge_requeue(self.jobs[key], identity + tag, nxt, alone or len(half) == 1)
+            self._merge_count(route, failed=1, extra_builds=len(rest) if alone else sum(1 for half in (first, second) if half))
         else:
             # Packaging, candidate checks or input drift rarely belong to one change: retry the same members.
             for member in rest:
                 self._merge_requeue(member, identity + ":retry", nxt, alone)
+            self._merge_count(route, failed=1, extra_builds=len(rest) if alone else 1)
 
     def _merge_settle(self, group):
         """Give each member still waiting in a finished merged build its own outcome; returns the members to close
@@ -12852,6 +12880,11 @@ class Broker:
                         if task_kind == "test":
                             if (check_job.get("rust_tests") or {}).get("status") != "passed":
                                 refused("the latest check=test did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
+                        elif task_kind == "check":
+                            # The lighter merge route (README "Merged releases"): a passed default or live compile check
+                            # on these exact inputs; a merged build still runs the whole suite.
+                            if check_job.get("feature_profile") not in (None, "default", "live"):
+                                refused("a core-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
                         elif task_kind == "ui_test":
                             ui = check_job.get("ui_test_result") or {}
                             if ui.get("partial") or ui.get("probe"):
@@ -12859,8 +12892,9 @@ class Broker:
                             if ui.get("status") not in {"passed", "passed_with_waivers"}:
                                 refused("the latest check=ui_test did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
                         else:
-                            refused(str(task_kind or "this") + " check is not full suite evidence.", "Run check=test or a full check=ui_test, then finish --if-checked.")
+                            refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
+                                          "route": "compile" if task_kind == "check" else "test",
                                           "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
@@ -13027,6 +13061,7 @@ class Broker:
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
                             "inputs_sha256": current, **({"advice": advice} if advice else {}),
+                            **({"check_route": check_evidence["route"]} if check_evidence else {}),
                             **({"queued_patch": queued_notice} if queued_notice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")

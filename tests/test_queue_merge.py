@@ -130,7 +130,7 @@ class QueueMergeTests(unittest.TestCase):
         self.assertIsNone(group["task_id"])
         for member in (a, b, f):
             self.assertEqual(("running", "batched_waiting"), (member["status"], member["phase"]))
-            self.assertEqual({"group": group["job_id"], "size": 3}, member["merge"])
+            self.assertEqual({"group": group["job_id"], "size": 3, "route": "test"}, member["merge"])
         for other in (c, d, e, g):
             self.assertEqual(("queued", "waiting"), (other["status"], other["phase"]))
             self.assertNotIn("merge", other)
@@ -373,7 +373,7 @@ class QueueMergeTests(unittest.TestCase):
         a, c = jobs
         self.runner.build = lambda *args: (_ for _ in ()).throw(self.compile_error("crates/a/src/lib.rs", "crates/c/src/lib.rs"))
         self.broker._run(group, blob)
-        self.assertEqual({"cohort", "round"}, set(c["merge"]))
+        self.assertEqual({"cohort", "round", "route"}, set(c["merge"]))
         self.assertIs(c, self.pool.calls[-1][1][0])
         c.update(status="running", phase="building_api", started_at=time.time(),
                  phase_history=[{"phase": "building_api", "at": time.time()}])

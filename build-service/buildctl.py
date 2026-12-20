@@ -805,7 +805,8 @@ def main():
     finish.add_argument("--expected", required=True, help="inputs_sha256 obtained from inputs")
     finish.add_argument("--sync-decision", choices=("synchronize", "proceed", "cancel"))
     finish.add_argument("--sync-digest", help="exact digest returned by preflight")
-    finish.add_argument("--if-checked", action="store_true", help="queue only when the latest full check passed for these inputs")
+    finish.add_argument("--if-checked", action="store_true", help="queue only when the latest check passed for these inputs: "
+                        "a full check=test or ui_test, or a default/live compile check (the lighter merged-build route)")
     preflight = commands.add_parser("preflight", help="read content-free checkout drift for a task")
     preflight.add_argument("task_id")
     preflight.add_argument("--offset", type=int, default=0)

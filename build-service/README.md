@@ -2596,6 +2596,15 @@ after effects it is refused. Broker restart: a group that had not started effect
 is reconciled like any release. Rebuilds seed from the latest completed build as before
 (warm-target reuse is separate work).
 
+Lighter route (user decision 12-20): `finish --if-checked` (and build_work `finish` with `if_checked`) also
+accepts a passed default or live compile check (`check=check`) on the exact inputs; its `check_evidence.route` is
+`compile` (a full `check=test` or `ui_test` gives `test`) and the finish reply says `check_route`. A group that holds
+any compile-route member has at most `scheduler.merge_light_max_members` members (default 2, 1-4, read live; 1 keeps
+compile-route releases out of merged builds). The merged build still runs the whole suite, and a failure takes the
+usual attribution and split path. Each member's `merge.route` and the group's `merge_route` record the route;
+`<state_root>/coordination/merge-stats.json` counts per route `groups`, `failed` and `extra_builds` (the builds a
+failure adds), so the limit can be raised on evidence.
+
 Ahead-of-time check (`scheduler.merge_precheck`, default `false`, read live; only while merging is on):
 while a Rust build holds the slot, a broker thread (`_precheck_watch`, every 30 s) takes the set that would start
 next (the same selection as a merged build, on current live source, also a release that would build alone) and
