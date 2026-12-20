@@ -410,7 +410,6 @@ fn field(path: &str, key: &str) -> Option<u64> {
         .find_map(|line| {
             line.strip_prefix(key)?
                 .trim_start_matches(':')
-                .trim()
                 .split_whitespace()
                 .next()?
                 .parse()
@@ -436,6 +435,37 @@ fn process() -> Process {
     }
 }
 
+/// The allocator values the settings file holds now, read the way a process reads them at its
+/// start (blocking file read). An invalid or missing section is glibc's own values with the
+/// automatic release off, which is what a process started now would run with.
+fn allocator_file() -> webagent_system::memory::FileSetting {
+    use webagent_system::memory::{AllocatorSetting, AutoRelease, FileSetting, AUTO_RELEASE_OFF};
+    let roots = webagent_configuration::live::roots();
+    FileSetting {
+        allocator: webagent_storage::settings::start_allocator(&roots)
+            .map(|(arena_max, trim_threshold_bytes)| AllocatorSetting {
+                arena_max,
+                trim_threshold_bytes,
+            })
+            .unwrap_or_default(),
+        auto_release: webagent_storage::settings::start_auto_release(&roots)
+            .map(|(enabled, interval_seconds, min_free_bytes)| AutoRelease {
+                enabled,
+                interval_seconds,
+                min_free_bytes,
+            })
+            .unwrap_or(AUTO_RELEASE_OFF),
+    }
+}
+
+/// The file's values when the read task itself failed: glibc's own values, release off.
+fn allocator_file_defaults() -> webagent_system::memory::FileSetting {
+    webagent_system::memory::FileSetting {
+        allocator: webagent_system::memory::AllocatorSetting::default(),
+        auto_release: webagent_system::memory::AUTO_RELEASE_OFF,
+    }
+}
+
 /// Read every input once.
 async fn fill(app: &App) -> Value {
     let reason = |error: anyhow::Error| {
@@ -450,7 +480,10 @@ async fn fill(app: &App) -> Value {
     let bound = u64::try_from(webagent_storage::pool::max_connected_users()).unwrap_or(0);
     let free = u64::try_from(slots.available()).unwrap_or(0);
     let waiting = u64::try_from(slots.waiting()).unwrap_or(0);
-    let (process, mut api_storage, api_memory) = tokio::task::spawn_blocking(|| {
+    let file = tokio::task::spawn_blocking(allocator_file)
+        .await
+        .unwrap_or_else(|_| allocator_file_defaults());
+    let (process, mut api_storage, mut api_memory) = tokio::task::spawn_blocking(|| {
         let memory = webagent_system::memory::report(
             webagent_system::memory::container(),
             webagent_system::memory::allocator(),
@@ -488,11 +521,23 @@ async fn fill(app: &App) -> Value {
         }
         Err(error) => json!(reason(error.into())),
     };
+    // MEMORY-BOUND: each process's values come from its own start; `restart_pending` says the
+    // settings file now holds others (null: the row does not carry its setting).
+    let pending = |memory: &Value| {
+        webagent_system::memory::restart_pending(memory, file).map_or(Value::Null, Value::Bool)
+    };
+    api_memory["restart_pending"] = pending(&api_memory);
     let loop_memory: Vec<Value> = loop_storage
         .as_array()
         .map(|rows| {
             rows.iter()
-                .map(|row| json!({"index": row["index"], "memory": row["counters"]["memory"]}))
+                .map(|row| {
+                    let mut memory = row["counters"]["memory"].clone();
+                    if memory.is_object() {
+                        memory["restart_pending"] = pending(&memory);
+                    }
+                    json!({"index": row["index"], "memory": memory})
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -505,7 +550,8 @@ async fn fill(app: &App) -> Value {
         access: webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await,
         thresholds: thresholds(),
         storage: json!({"api": api_storage, "loops": loop_storage}),
-        memory: json!({"api": api_memory, "loops": loop_memory}),
+        memory: json!({"api": api_memory, "loops": loop_memory,
+            "file": webagent_system::memory::file_report(file)}),
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

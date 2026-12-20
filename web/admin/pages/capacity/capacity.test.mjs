@@ -118,3 +118,18 @@ test('kept free is program memory minus in use, never below zero, and the automa
   const mapped={container:{anon:mib(900),max:mib(2048)},process:{anon:mib(600)},allocator:{taken:mib(150),in_use:mib(100),free:mib(50),mapped:mib(300)},at:1000};
   assert.equal(memoryFields(view({memory:{api:mapped,loops:[]}})).find(f=>f.label==='API allocator').value,'100 MiB in use · 200 MiB kept free');
 });
+
+test('each process shows the allocator settings it started with and a marker when the file now differs', () => {
+  const mib=n=>n*1048576;
+  const report=(extra={})=>({container:{anon:mib(500),max:mib(2048)},process:{anon:mib(500)},allocator:{taken:mib(400),in_use:mib(100),free:mib(300),mapped:0},
+    allocator_setting:{arena_max:0,trim_threshold_bytes:mib(32)},auto_release:{enabled:true,interval_seconds:300,min_free_bytes:mib(1024),releases:0,last_release_at:0,last_given_back_bytes:0,longest_ms:0},at:1000,...extra});
+  const rows=memoryFields(view({memory:{api:report({restart_pending:false}),loops:[{index:0,memory:report({restart_pending:true,allocator_setting:{arena_max:2,trim_threshold_bytes:0}})},{index:1,memory:report({restart_pending:null,allocator_setting:undefined})}]}}));
+  const row=label=>rows.find(f=>f.label===label);
+  assert.equal(row('API allocator settings').value,'memory pools glibc default · trim at 32 MiB');
+  assert.equal(row('API automatic release').value.startsWith('on every 300 s from 1.0 GiB kept'),true);
+  assert.equal(row('API settings file'),undefined);
+  assert.equal(row('Loop 0 allocator settings').value,'memory pools at most 2 · trim at glibc default');
+  assert.equal(row('Loop 0 settings file').value,'differs from these values · takes effect at next restart');
+  assert.equal(row('Loop 1 allocator settings'),undefined);
+  assert.equal(row('Loop 1 settings file'),undefined);
+});

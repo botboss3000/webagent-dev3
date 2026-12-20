@@ -59,7 +59,9 @@ pub fn allocator() -> Option<Allocator> {
 
 /// [`allocator`] at most once per `interval`; the figures of the last read in between.
 pub fn allocator_every(interval: Duration) -> Option<Allocator> {
-    static LAST: OnceLock<Mutex<Option<(Instant, Option<Allocator>)>>> = OnceLock::new();
+    /// When the figures were last read, and what they were.
+    type LastRead = Option<(Instant, Option<Allocator>)>;
+    static LAST: OnceLock<Mutex<LastRead>> = OnceLock::new();
     let mut last = LAST
         .get_or_init(Mutex::default)
         .lock()
@@ -141,6 +143,7 @@ pub fn rss_anon(status: &str) -> Option<u64> {
 pub fn report(container: Container, allocator: Option<Allocator>, at: u64) -> Value {
     json!({"container": container.to_value(),
         "allocator": allocator.map(Allocator::to_value),
+        "allocator_setting": allocator_in_force().to_value(),
         "process": {"anon": process_anon()},
         "auto_release": auto_release_report(),
         "at": at})
@@ -154,6 +157,35 @@ pub struct AllocatorSetting {
     /// Free bytes at the top of an arena before it is given back (`M_TRIM_THRESHOLD`); 0 =
     /// glibc's dynamic default.
     pub trim_threshold_bytes: u64,
+}
+
+impl AllocatorSetting {
+    /// The setting as the Capacity answer shows it: 0 keeps glibc's own value.
+    fn to_value(self) -> Value {
+        json!({"arena_max": self.arena_max, "trim_threshold_bytes": self.trim_threshold_bytes})
+    }
+}
+
+/// What `apply` really changed in this process (0 = glibc's own value), set once at start.
+static ALLOCATOR_IN_FORCE: Mutex<AllocatorSetting> = Mutex::new(AllocatorSetting {
+    arena_max: 0,
+    trim_threshold_bytes: 0,
+});
+
+/// Record what this process runs with; values glibc refused stay 0.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn record_in_force(setting: AllocatorSetting) {
+    *ALLOCATOR_IN_FORCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = setting;
+}
+
+/// The allocator setting this process applied at its start (glibc's own values when the file
+/// was missing or invalid, or glibc refused a value).
+pub fn allocator_in_force() -> AllocatorSetting {
+    *ALLOCATOR_IN_FORCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Apply `setting` with `mallopt`. Call it first in `main`, before any thread or runtime
@@ -182,6 +214,18 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
             refused.push(name);
         }
     }
+    record_in_force(AllocatorSetting {
+        arena_max: if refused.contains(&"arena_max") {
+            0
+        } else {
+            setting.arena_max
+        },
+        trim_threshold_bytes: if refused.contains(&"trim_threshold_bytes") {
+            0
+        } else {
+            setting.trim_threshold_bytes
+        },
+    });
     if refused.is_empty() {
         Ok(())
     } else {
@@ -343,6 +387,52 @@ pub fn auto_release_report() -> Value {
         "min_free_bytes": setting.min_free_bytes, "releases": load(&RELEASES),
         "last_release_at": load(&LAST_RELEASE_AT), "last_given_back_bytes": load(&LAST_GIVEN_BACK),
         "longest_ms": load(&LONGEST_MS)})
+}
+
+/// The allocator values the settings file holds now, read the way a starting process reads
+/// them: an invalid or missing section is glibc's own values with the release off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileSetting {
+    pub allocator: AllocatorSetting,
+    pub auto_release: AutoRelease,
+}
+
+/// The settings file's values as the Capacity answer shows them, beside each process's own.
+pub fn file_report(file: FileSetting) -> Value {
+    json!({"allocator_setting": file.allocator.to_value(),
+        "auto_release": {"enabled": file.auto_release.enabled,
+            "interval_seconds": file.auto_release.interval_seconds,
+            "min_free_bytes": file.auto_release.min_free_bytes}})
+}
+
+/// Whether a process's `report` (its values from its start) differs from the file now, so the
+/// file "takes effect at next restart": any allocator value, the release switch, and, while the
+/// release is on, its interval and threshold. `None` when the report carries no setting (a
+/// process started before it was reported, or an unreadable row).
+pub fn restart_pending(report: &Value, file: FileSetting) -> Option<bool> {
+    let number = |value: &Value| value.as_u64();
+    let allocator = report.get("allocator_setting")?;
+    let release = report.get("auto_release")?;
+    let running = (
+        number(&allocator["arena_max"])?,
+        number(&allocator["trim_threshold_bytes"])?,
+        release["enabled"].as_bool()?,
+    );
+    let wanted = (
+        file.allocator.arena_max,
+        file.allocator.trim_threshold_bytes,
+        file.auto_release.enabled,
+    );
+    if running != wanted {
+        return Some(true);
+    }
+    if !running.2 {
+        return Some(false);
+    }
+    Some(
+        number(&release["interval_seconds"])? != file.auto_release.interval_seconds
+            || number(&release["min_free_bytes"])? != file.auto_release.min_free_bytes,
+    )
 }
 
 /// When the memory alert is raised and cleared (`config/system/capacity.json`).
@@ -594,6 +684,89 @@ mod tests {
         assert_eq!(rss_anon("RssAnon:\tmany kB\n"), None);
         #[cfg(target_os = "linux")]
         assert!(process_anon().is_some_and(|bytes| bytes > 0));
+    }
+
+    /// The Capacity page's "takes effect at next restart" marker: only a difference that would
+    /// change what the process does counts, and a row without the setting says nothing.
+    #[test]
+    fn a_changed_file_is_a_pending_restart_only_when_it_would_change_the_process() {
+        const MIB: u64 = 1 << 20;
+        let file = |arena_max, trim, enabled, interval, min_free| FileSetting {
+            allocator: AllocatorSetting {
+                arena_max,
+                trim_threshold_bytes: trim,
+            },
+            auto_release: AutoRelease {
+                enabled,
+                interval_seconds: interval,
+                min_free_bytes: min_free,
+            },
+        };
+        let report = |arena_max: u64, trim: u64, enabled: bool, interval: u64, min_free: u64| {
+            json!({"allocator_setting": {"arena_max": arena_max, "trim_threshold_bytes": trim},
+                "auto_release": {"enabled": enabled, "interval_seconds": interval,
+                    "min_free_bytes": min_free}})
+        };
+        let running = report(0, 32 * MIB, true, 300, 1024 * MIB);
+        assert_eq!(
+            restart_pending(&running, file(0, 32 * MIB, true, 300, 1024 * MIB)),
+            Some(false)
+        );
+        for changed in [
+            file(2, 32 * MIB, true, 300, 1024 * MIB),
+            file(0, 0, true, 300, 1024 * MIB),
+            file(0, 32 * MIB, false, 300, 1024 * MIB),
+            file(0, 32 * MIB, true, 60, 1024 * MIB),
+            file(0, 32 * MIB, true, 300, 256 * MIB),
+        ] {
+            assert_eq!(restart_pending(&running, changed), Some(true));
+        }
+        // Off in the process: the interval and threshold in the file change nothing.
+        let off = report(0, 32 * MIB, false, 60, 256 * MIB);
+        assert_eq!(
+            restart_pending(&off, file(0, 32 * MIB, false, 300, 1024 * MIB)),
+            Some(false)
+        );
+        assert_eq!(
+            restart_pending(&off, file(0, 32 * MIB, true, 60, 256 * MIB)),
+            Some(true)
+        );
+        // A report without the setting, or with a damaged one, is not guessed at.
+        assert_eq!(
+            restart_pending(&json!({}), file(0, 0, false, 60, 256 * MIB)),
+            None
+        );
+        assert_eq!(
+            restart_pending(
+                &json!({"allocator_setting": {"arena_max": "many"}, "auto_release": {}}),
+                file(0, 0, false, 60, 256 * MIB)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_file_report_shows_the_values_a_new_process_would_start_with() {
+        let shown = file_report(FileSetting {
+            allocator: AllocatorSetting {
+                arena_max: 2,
+                trim_threshold_bytes: 33_554_432,
+            },
+            auto_release: AUTO_RELEASE_OFF,
+        });
+        assert_eq!(
+            shown,
+            json!({"allocator_setting": {"arena_max": 2, "trim_threshold_bytes": 33_554_432},
+                "auto_release": {"enabled": false, "interval_seconds": 60,
+                    "min_free_bytes": 268_435_456}})
+        );
+    }
+
+    #[test]
+    fn the_report_names_the_allocator_setting_in_force() {
+        let answer = report(Container::default(), None, 0);
+        assert!(answer["allocator_setting"]["arena_max"].is_u64());
+        assert!(answer["allocator_setting"]["trim_threshold_bytes"].is_u64());
     }
 
     #[test]

@@ -160,6 +160,20 @@ from the file until the next release) and each process's container task limit ar
 `storage_in_force` of the administrator's `GET /api/v3/admin/system/capacity`: `api` for the
 answering API process, `loops` for each agent-loop process as it recorded them at its start. Each also carries `counters` since its start: `evictions`, `released`, `reopens`, slots `open`, requests `waiting` now and `wait_timeouts` (503s); the loops report theirs every 10 s.
 
+The Capacity page's Memory section shows, per process (the API and each loop), the allocator
+values that process applied when it started, as the answer's `memory` part: `allocator_setting`
+(`arena_max`, `trim_threshold_bytes`; 0 is glibc's own value, also when the file was invalid or
+glibc refused the value) and `auto_release` (`enabled`, `interval_seconds`, `min_free_bytes`, with
+its counters). Each process records them itself at its start (`webagent_system::memory`; the
+loops report them in their counters row), so they are not the settings file's current text.
+`memory.file` is what the file holds now, read the way a starting process reads it (an invalid
+or missing section is glibc's values with the release off), and each process's
+`restart_pending` is `true` when that differs from the process in a way that would change what
+it does (the release's interval and threshold only count while it is on), `false` when not, and
+`null` for a row that does not carry its values (a process started before they were reported).
+The page then adds "takes effect at next restart" for that process. The values are read-only
+here; they change only in `config/storage/storage-settings.json`.
+
 The JSON files under `config/` are the app's single live settings files. Change them in the
 administrator's All Settings pages or through a broker task; each has a settings descriptor that
 states its range.

@@ -43,7 +43,8 @@ const later=(label,section)=>({label,value:'Not measured yet (release '+(section
 export function keptFree(anon,inUse){return count(anon)&&count(inUse)?Math.max(0,anon-inUse):null;}
 
 /** Memory rows: each process's program memory against its container's limit (Watch from the
- * memory alert's percent), then the allocator's in use and free; a loop's figures are as of its
+ * memory alert's percent), then the allocator's in use and free, the allocator settings and automatic
+ * release this process started with, and a marker when the settings file now differs; a loop's figures are as of its
  * last counters row. Missing figures read Unavailable, never zero. */
 export function memoryFields(view){
  const alert=count(view.thresholds?.memory_alert_percent)?view.thresholds.memory_alert_percent:80;
@@ -61,8 +62,13 @@ export function memoryFields(view){
   // Kept free is this process's own program memory minus in use and its large mapped blocks: a loop container holds every loop process.
   const own=report?.process?.anon;
   fields.push(object(a)&&count(a.in_use)?plain(name+' allocator',bytes(a.in_use)+' in use'+(count(own)?' · '+bytes(keptFree(own,a.in_use+(count(a.mapped)?a.mapped:0)))+' kept free':'')):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
+  // What this process applied at its own start (not the file's current text): 0 is glibc's own value.
+  const set=report?.allocator_setting;
+  if(object(set)&&count(set.arena_max)&&count(set.trim_threshold_bytes))fields.push(plain(name+' allocator settings','memory pools '+(set.arena_max?'at most '+set.arena_max:'glibc default')+' · trim at '+(set.trim_threshold_bytes?bytes(set.trim_threshold_bytes):'glibc default')));
   const r=report?.auto_release;
   if(object(r))fields.push(plain(name+' automatic release',!r.enabled?'off':'on every '+r.interval_seconds+' s from '+bytes(r.min_free_bytes)+' kept · '+plural(r.releases,'release')+(r.releases?', last '+bytes(r.last_given_back_bytes)+' given back, longest '+r.longest_ms+' ms':'')));
+  // The file on disk now holds other allocator values than this process started with.
+  if(report?.restart_pending===true)fields.push(plain(name+' settings file','differs from these values · takes effect at next restart'));
  }
  fields.push(plain('Memory alert from','program memory at '+alert+' % of the limit'));
  return fields;

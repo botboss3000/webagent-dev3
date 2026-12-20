@@ -1,9 +1,13 @@
 ---
-status: roadmap
-summary: Allocator values missing from storage_in_force in the Capacity answer (parked 2026-12-20)
+status: wip
+summary: Allocator values in force per process on the Capacity page, with a restart marker (in progress, broker task capacity-allocator-settings, 2026-12-20)
 ---
 
-# Capacity: allocator values in force (parked 2026-12-20)
+# Capacity: allocator values in force (in progress, broker task capacity-allocator-settings, 2026-12-20)
+
+In progress: the memory report of each process now carries the allocator setting it applied
+at its start, `memory.file` holds the file's current values and each process has a
+`restart_pending` flag (`docs/capacity.md`). The text below is the original parked entry.
 
 `storage_in_force` in the administrator's capacity answer (`src/api/system/capacity.rs`, filled
 from `webagent_storage::pool::in_force()` and the loops' own records) shows the storage values each
