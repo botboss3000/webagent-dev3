@@ -6,6 +6,7 @@ import io
 import hashlib
 import json
 import os
+import posixpath
 import re
 from pathlib import Path
 import stat
@@ -947,12 +948,33 @@ def _stamp(data):
     return hashlib.sha256(data).hexdigest()[:12]
 
 
+# A literal module path in `import ... from '…'`, `import '…'` or `import(…)`, relative or /web/.
+_WEB_IMPORT = re.compile(rb"""(\b(?:from|import)\s*\(?\s*)(['"`])((?:\.{1,2}/|/web/)[A-Za-z0-9._/${}-]*\.js)\2""")
+
+
+def _stamp_imports(name, data, files, version):
+    """Give each literal module import of a release file the release-wide stamp, so the
+    browser keeps every module without revalidating it. One stamp for all modules keeps a
+    module that is imported along two paths a single instance."""
+    folder = posixpath.dirname(name)
+    def replace(match):
+        path = match.group(3).decode()
+        target = "v3" + path if path.startswith("/web/") else posixpath.normpath(posixpath.join(folder, path))
+        if "${" not in path and target not in files:
+            return match.group(0)
+        quote = match.group(2)
+        return match.group(1) + quote + match.group(3) + b"?v=" + version + quote
+    return _WEB_IMPORT.sub(replace, data)
+
+
 # Set the web UI cache stamps from content hashes when freezing a release copy.
 def stamp_web_assets(files):
     """Each `/web/<file>?v=` in the release pages becomes the first 12 hex digits of that
     file's SHA-256, so only changed files refetch; WEB_ASSET_VERSION becomes the same
     length of SHA-256 over every web/ file's name and bytes (sorted, before stamping).
-    A reference to a file the release lacks keeps its source stamp. Source is untouched."""
+    A reference to a file the release lacks keeps its source stamp. Every literal module
+    import inside web/ code (vendor/ aside) gets `?v=` plus WEB_ASSET_VERSION, so the server
+    serves modules as immutable too. Source is untouched."""
     web = sorted(name for name in files if name.startswith("v3/web/"))
     if not web:
         return files
@@ -968,9 +990,13 @@ def stamp_web_assets(files):
             target = files.get("v3" + match.group(1).decode())
             return match.group(0) if target is None else match.group(1) + b"?v=" + _stamp(target[1]).encode()
         files[name] = (mode, _WEB_REFERENCE.sub(replace, data))
+    version = whole.hexdigest()[:12].encode()
+    for name in web:
+        if name.endswith(".js") and not name.startswith("v3/web/vendor/"):
+            mode, data = files[name]
+            files[name] = (mode, _stamp_imports(name, data, files, version))
     if WEB_VERSION_FILE in files:
         mode, data = files[WEB_VERSION_FILE]
-        version = whole.hexdigest()[:12].encode()
         files[WEB_VERSION_FILE] = (mode, _WEB_VERSION.sub(lambda m: m.group(1) + version + m.group(2), data, count=1))
     return files
 

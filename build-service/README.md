@@ -853,7 +853,12 @@ so a release refetches only files whose bytes changed; a reference to a file the
 lacks keeps its source stamp. `WEB_ASSET_VERSION` in `web/shell/version.js` (also used for
 the chat partial in `web/chat/chat.js`) becomes the first 12 hex digits of a SHA-256 over
 every `web/` file's path and content hash, taken before stamping. Source keeps a
-placeholder stamp for development and draft previews. Only the frozen copy is stamped, and
+placeholder stamp for development and draft previews. Every literal module path in
+`import … from '…'`, `import '…'` and `import(…)` inside `web/` JavaScript (`vendor/` aside)
+that names a release file also gets `?v=` plus `WEB_ASSET_VERSION`, so the server serves
+modules as immutable and a warm load revalidates none of them; one stamp for every module
+keeps a module reached along two paths a single instance. Module URLs built at run time
+use `stampedModule()` from `web/shell/version.js` to carry the same stamp. Only the frozen copy is stamped, and
 the shell check below compares `/app` with that stamped copy.
 
 ## Served app shell verification

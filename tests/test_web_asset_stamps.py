@@ -1,4 +1,5 @@
 import hashlib
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -45,6 +46,19 @@ class WebAssetStampTests(unittest.TestCase):
         version = first["v3/web/shell/version.js"][1]
         self.assertRegex(version, rb"WEB_ASSET_VERSION = '[0-9a-f]{12}';")
         self.assertNotEqual(version, second["v3/web/shell/version.js"][1])
+
+    def test_module_imports_get_the_release_stamp(self):
+        files = self.files()
+        files["v3/web/c/c.js"] = (0o644, b"import { x } from '../b.js';\nimport('./gone.js');\n"
+                                          b"import(`./p/${n}.js`);\nimport '/web/b.js';")
+        files["v3/web/vendor/v.js"] = (0o644, b"import '../b.js';")
+        stamped = release.stamp_web_assets(files)
+        version = re.search(rb"'([0-9a-f]{12})'", stamped["v3/web/shell/version.js"][1]).group(1)
+        self.assertEqual(stamped["v3/web/c/c.js"][1],
+                         b"import { x } from '../b.js?v=" + version + b"';\nimport('./gone.js');\n"
+                         b"import(`./p/${n}.js?v=" + version + b"`);\nimport '/web/b.js?v=" + version + b"';")
+        self.assertEqual(stamped["v3/web/vendor/v.js"], files["v3/web/vendor/v.js"])
+        self.assertEqual(stamped["v3/web/b.js"], files["v3/web/b.js"])
 
 
 if __name__ == "__main__":
