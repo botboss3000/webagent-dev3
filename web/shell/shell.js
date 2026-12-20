@@ -15,6 +15,7 @@ import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
+import { stampedModule } from './version.js';
 import { mountAccountPanel } from './account-panel.js';
 import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
 import { createShelf } from '../components/shelf/shelf.js';
@@ -419,7 +420,7 @@ async function resolvePage(route) {
 
 async function loadPage(specifier, key) {
   if (!state.pages.has(key)) {
-    const module = await import(specifier);
+    const module = await import(stampedModule(specifier));
     state.pages.set(key, module);
     state.keys.set(module, key);
   }

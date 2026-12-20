@@ -4,3 +4,9 @@
 // (build-service/README.md, "Web cache stamps"). Never bump it by hand.
 
 export const WEB_ASSET_VERSION = 'dev';
+
+// A module URL built at run time, with the release stamp the release gives every import
+// path it can read (release.stamp_web_assets), so both load the same module once.
+export function stampedModule(url) {
+  return WEB_ASSET_VERSION === 'dev' ? url : `${url}?v=${WEB_ASSET_VERSION}`;
+}

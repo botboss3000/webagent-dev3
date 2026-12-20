@@ -14,12 +14,13 @@ import { applySurface, loadSharedStyles, resolveSurface } from '../../components
 import { tipBadge } from '../../components/tooltip/tooltip.js';
 import { createConfigText } from '../../components/config-text/config-text.js';
 import { createSwitch } from '../../components/config-controls/config-controls.js';
+import { stampedModule } from '../../shell/version.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
 async function live(body, path, draw) {
   try {
-    draw(await import(new URL(path, import.meta.url).href));
+    draw(await import(stampedModule(new URL(path, import.meta.url).href)));
   } catch {
     body.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This part needs the running app to draw.' }));
   }
@@ -450,7 +451,7 @@ function linkCss(href) {
 async function chatSpecimen(component, body) {
   if (component.css) linkCss(new URL(component.css, CHAT_BASE).href);
   try {
-    const module = await import(new URL(component.js, CHAT_BASE).href);
+    const module = await import(stampedModule(new URL(component.js, CHAT_BASE).href));
     const make = module.create || module.createTypingEllipsis;
     const made = make({});
     // The typing element returns a handle that starts hidden; show it as if a run were active.
@@ -587,8 +588,8 @@ async function presentedPanels(module, reply) {
 // with rows drawn by the chat's own activity and row code from sample tool events.
 async function activityPanel() {
   linkCss(new URL('core/composer-progress.css', CHAT_BASE).href);
-  const { activityRows } = await import(new URL('core/activity.js', CHAT_BASE).href);
-  const { createTranscriptRow, patchTranscriptRow } = await import(new URL('elements/mini-transcript/rows.js', CHAT_BASE).href);
+  const { activityRows } = await import(stampedModule(new URL('core/activity.js', CHAT_BASE).href));
+  const { createTranscriptRow, patchTranscriptRow } = await import(stampedModule(new URL('elements/mini-transcript/rows.js', CHAT_BASE).href));
   const call = (id, tool) => ({ kind: 'tool_call', event_id: 'c' + id, run_id: 'run', payload: { tool, tool_call_id: 't' + id } });
   const result = (id, output) => ({ kind: 'tool_result', event_id: 'r' + id, run_id: 'run', payload: { tool_call_id: 't' + id, output: JSON.stringify(output) } });
   const events = [
@@ -622,7 +623,7 @@ async function activityPanel() {
 // A finished run's activity, grouped by the chat's own activityGroups, for the activity group and
 // mini transcript specimens: a finished read, a failed browser read and a site request.
 async function sampleActivityGroup() {
-  const { activityGroups } = await import(new URL('core/activity.js', CHAT_BASE).href);
+  const { activityGroups } = await import(stampedModule(new URL('core/activity.js', CHAT_BASE).href));
   const event = (seq, kind, payload) => ({ seq, kind, event_id: 'g' + seq, run_id: 'run', payload });
   const events = [
     event(1, 'tool_call', { tool: 'file_read', tool_call_id: 't1' }),
@@ -640,8 +641,8 @@ async function sampleActivityGroup() {
 async function activityGroupSpecimen(open) {
   linkCss(new URL('elements/activity-group/style.css', CHAT_BASE).href);
   linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
-  const { createActivityGroup } = await import(new URL('elements/activity-group/index.js', CHAT_BASE).href);
-  const { createMiniTranscript } = await import(new URL('elements/mini-transcript/index.js', CHAT_BASE).href);
+  const { createActivityGroup } = await import(stampedModule(new URL('elements/activity-group/index.js', CHAT_BASE).href));
+  const { createMiniTranscript } = await import(stampedModule(new URL('elements/mini-transcript/index.js', CHAT_BASE).href));
   const group = createActivityGroup({ transcript: createMiniTranscript() });
   group.update(await sampleActivityGroup());
   if (open) group.element.open = true;
@@ -651,7 +652,7 @@ async function activityGroupSpecimen(open) {
 // The mini transcript on its own, as any trigger opens it.
 async function miniTranscriptSpecimen() {
   linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
-  const { createMiniTranscript } = await import(new URL('elements/mini-transcript/index.js', CHAT_BASE).href);
+  const { createMiniTranscript } = await import(stampedModule(new URL('elements/mini-transcript/index.js', CHAT_BASE).href));
   const transcript = createMiniTranscript();
   transcript.update(await sampleActivityGroup());
   transcript.open();
@@ -676,8 +677,8 @@ async function mountActionPanels(host) {
   let module;
   let reply;
   try {
-    module = await import(new URL('core/chat-action-panel.js', CHAT_BASE).href);
-    reply = await import(new URL('core/reply-panel.js', CHAT_BASE).href);
+    module = await import(stampedModule(new URL('core/chat-action-panel.js', CHAT_BASE).href));
+    reply = await import(stampedModule(new URL('core/reply-panel.js', CHAT_BASE).href));
   } catch {
     host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The chat panels need the running chat to draw.' }));
     return;
