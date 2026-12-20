@@ -26,6 +26,13 @@ fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
         keys(&mut run, "file_edit", json!({}), refused),
         ["file_edit: invalid_arguments"]
     );
+    for kind in AGENT_CORRECTABLE {
+        let refused = json!({"status":"rejected","error_kind":kind});
+        assert!(
+            keys(&mut run, "file_read", json!({}), refused).is_empty(),
+            "{kind}"
+        );
+    }
     let cut = json!({"status":"success","output":{"context_truncated":true}});
     assert_eq!(
         keys(&mut run, "file_write", json!({}), cut),

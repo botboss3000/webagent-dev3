@@ -1226,7 +1226,9 @@ fn build_friction_key(record: &serde_json::Value) -> Option<String> {
     if record["source"] != "build" {
         return None;
     }
-    let status @ ("failed" | "stale") = record["status"].as_str()? else {
+    // A failed build is the agent's own code failing a check, already told in the notice;
+    // only a stale one (inputs moved while it waited) is friction worth filing.
+    let status @ "stale" = record["status"].as_str()? else {
         return None;
     };
     let title = record["title"].as_str().unwrap_or("job");
@@ -1238,14 +1240,11 @@ mod build_friction_tests {
     use super::build_friction_key;
     use serde_json::json;
 
-    /// Failed and stale builds are friction; finished builds and other notices are not.
+    /// Stale builds are friction; failed and finished builds and other notices are not.
     #[test]
-    fn only_failed_or_stale_builds_are_friction() {
+    fn only_stale_builds_are_friction() {
         let build = |status: &str| json!({"source":"build","title":"check","status":status});
-        assert_eq!(
-            build_friction_key(&build("failed")).as_deref(),
-            Some("build_work: check failed")
-        );
+        assert_eq!(build_friction_key(&build("failed")), None);
         assert_eq!(
             build_friction_key(&build("stale")).as_deref(),
             Some("build_work: check stale")

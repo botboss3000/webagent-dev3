@@ -209,11 +209,13 @@ report steps enter its context, and nothing holds a turn or a task section open.
 
 - After each tool result the engine notes friction events (`events` in
   `crates/modules/improvement_reports`, the detection rules): refused, failed, not run, held
-  or denied calls; results cut short; a cut result paged back; a large `file_write` that
+  or denied calls, except refusals whose kind tells the agent how to correct its own call
+  (`not_found`, `missing_argument`, `denied`, `broker_rejected`, `own_session`:
+  `AGENT_CORRECTABLE`); results cut short; a cut result paged back; a large `file_write` that
   changes little; the same `file_read` range read again; and metrics checked against fixed
   thresholds (3 empty searches in a row, one result paged 3 times, 15 tool calls since the
-  last `task_list_write`, a call over 60 s, a result over 8192 bytes). Builds that end failed
-  or stale are queued by their background notice in `improvement_pending:<sid>`.
+  last `task_list_write`, a call over 60 s, a result over 8192 bytes). Builds that end stale
+  (not failed: a failing check is the agent's own code, already told in the notice) are queued by their background notice in `improvement_pending:<sid>`.
 - The flush (`improvement_flush` in the engine's `run.rs`, at each model step, before each
   tool call and at turn end) turns them into hits and files each with `file_detected`: an
   open or in-progress entry with the same `error_signature` (the hit's key, such as

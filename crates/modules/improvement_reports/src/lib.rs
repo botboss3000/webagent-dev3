@@ -20,6 +20,16 @@ const MAX_CALLS: usize = 8;
 /// The words of the section close refusal ([`blocking`]); a result saying them is the
 /// reports' own gate, not friction.
 const GATE_REFUSAL: &str = "cannot close while its improvement reports are unsettled";
+/// Refusal kinds that tell the agent how to correct its own call (a missing path, a missing
+/// argument, a denied or claimed target); filing each one buried real tool faults, so they are
+/// not friction. `invalid_arguments` stays: a high count points at a schema or hint to fix.
+const AGENT_CORRECTABLE: &[&str] = &[
+    "not_found",
+    "missing_argument",
+    "denied",
+    "broker_rejected",
+    "own_session",
+];
 /// The folder a proposed spec must be in.
 pub const SPEC_FOLDER: &str = "docs/improvements/";
 
@@ -300,7 +310,10 @@ mod user_side_tests {
             ("denied", "approval_expired"),
             ("denied", "repeat_declined"),
         ] {
-            assert!(user_side(&json!({"status":status,"error_kind":kind})), "{status} {kind}");
+            assert!(
+                user_side(&json!({"status":status,"error_kind":kind})),
+                "{status} {kind}"
+            );
         }
         for result in [
             json!({"status":"denied","output":"Execution mode is not permitted"}),
@@ -363,7 +376,9 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
             .as_str()
             .filter(|kind| !kind.is_empty())
             .unwrap_or(status);
-        keyed(format!("{name}: {kind}"), &mut events);
+        if !AGENT_CORRECTABLE.contains(&kind) {
+            keyed(format!("{name}: {kind}"), &mut events);
+        }
     }
     // A bounded page that names its next offset, or a ranked find capped by design, is not
     // cut short; only a result that lost content is.
