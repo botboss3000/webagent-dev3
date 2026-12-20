@@ -59,13 +59,19 @@ test('every stylesheet and script the page names exists inside web/', () => {
 
 // Source carries the placeholder `dev`; a release copy frozen by the broker carries each file's
 // content hash (build-service/release.py stamp_web_assets). Either way no one edits stamps by hand.
+// A script that imports modules is stamped from its served bytes, which carry the release's import
+// stamps; the UI-test copy removes those (release.unstamp_web_tree), so here such a script's stamp
+// can only be checked to be a release stamp, not recomputed. Files without imports must match exactly.
 test('every stamp is the dev placeholder or the content hash of its file', async () => {
   const { WEB_ASSET_VERSION } = await import('./version.js');
   assert.match(WEB_ASSET_VERSION, /^(dev|[0-9a-f]{12})$/);
   for (const url of pageUrls.filter((url) => url.startsWith('/web/') && !url.includes('/vendor/'))) {
     const stamp = new URL(url, 'http://x').searchParams.get('v');
-    const hash = crypto.createHash('sha256').update(fs.readFileSync(toFile(url))).digest('hex').slice(0, 12);
-    assert.ok(stamp === 'dev' || stamp === hash, `${url}: use ?v=dev; the broker sets the real stamp at release`);
+    const file = toFile(url);
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 12);
+    const imports = file.endsWith('.js') && importsOf(path.relative(REPO, file)).length > 0;
+    assert.ok(stamp === 'dev' || stamp === hash || (imports && /^[0-9a-f]{12}$/.test(stamp)),
+      `${url}: use ?v=dev; the broker sets the real stamp at release`);
   }
 });
 
