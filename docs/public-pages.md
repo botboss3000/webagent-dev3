@@ -23,10 +23,12 @@ Archivo, Bricolage Grotesque, IBM Plex Sans, IBM Plex Mono, Libre Baskerville, C
 Prime) come from `web/vendor/fonts/display.css`, which only the landing page loads. They
 are latin subsets vendored from `@fontsource` 5.3.x under the SIL Open Font License 1.1.
 
-The demo chats, the role switches, each demo's minimize button and launcher, and the
-early-access form are scripted previews: nothing on the page calls the app API or sends
-data. The page follows the "WebAgent landing page" design artifact; the footer keeps the
-artifact's Sign in and Proceed to app links, both pointing to `/app`. A UI-only change to these files releases
+The demo chats, the role switches and each demo's minimize button and launcher are
+scripted previews: nothing on the page calls the app API or sends data. The page follows
+the "WebAgent landing page" design artifact. The header's Proceed to app button (and the
+hero and pricing buttons) point to `/app`; the page has no footer and no early-access form.
+The wheel shows six demos and Admin first; a "More demos" slide after Admin opens the other
+six one at a time or all at once, below Admin. A UI-only change to these files releases
 through the broker's `ui_deploy` lane with no Rust build.
 
 ## Search and link-preview tags
