@@ -422,6 +422,8 @@ class Executor:
         admission_started=time.monotonic()
         self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap)
         admission_seconds=time.monotonic()-admission_started
+        # Checks budget only execution: queued time for a slot is added to the job's wait total.
+        with self.job_lock():job["admission_wait_seconds"]=round(job.get("admission_wait_seconds",0)+admission_seconds,3)
         # The phase's time limit starts at admission: time queued for a slot is recorded, not charged.
         identity=None;success=False;diagnostic_complete=False;primary=False
         parent="webagent-build-"+self.config["instance"]+".slice"
@@ -1572,6 +1574,12 @@ class Executor:
         finally:
             proof["seconds"]=round(time.monotonic()-started,3);progress(job)
 
+    @staticmethod
+    def budget_left(job,timeout,start,waited):
+        """Seconds left of a check's timeout, counting only execution: slot and headroom
+        waits since start (the job's admission_wait_seconds growth) are not charged."""
+        spent=time.monotonic()-start-(job.get("admission_wait_seconds",0)-waited)
+        return timeout-int(max(0,spent))
     def check(self,job,blob,task,timeout,extract):
         """Use the same attributable recipes for bounded foreground checks and release compilation."""
         profile=check_profile(job.get("feature_profile"));argv=None if task=="dependencies"or task in LINT_TASKS else check_argv(task,profile)
@@ -1580,6 +1588,7 @@ class Executor:
         root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
         blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
         application=source/"v3";before=self.runner.execution_source_digest(source);start=time.monotonic()
+        waited=job.get("admission_wait_seconds",0);left=lambda:Executor.budget_left(job,timeout,start,waited)
         binding=None;key=None
         if task!="dependencies":
             binding=self.verification_binding(job,blob,task,profile);key,cached=self.cached_check_result(binding)
@@ -1589,13 +1598,15 @@ class Executor:
                 getattr(self.runner,"resource_progress",lambda _:None)(job)
                 return "Reused completed verification from "+cached["job_id"]+"; no compiler or tests executed for this receipt.\n"+cached["log"]
         if task in LINT_TASKS:
-            log=self.lint(job,application,output,task,max(1,timeout-int(time.monotonic()-start)))
+            log=self.lint(job,application,output,task,timeout)
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
             self.record_check_result(job,binding,key,log)
             return log
         log=self.dependencies(job,application,output,prepare=task=="dependencies",timeout=min(timeout,600))
         if task=="dependencies":return log
-        remaining=max(1,timeout-int(time.monotonic()-start))
+        remaining=max(1,left())
+        # The authority lease was sized at queue time; extend it past any admission wait.
+        if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
         recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
         log+=self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
@@ -1605,7 +1616,7 @@ class Executor:
             # A compile slowed by other jobs can use the whole check budget, which left the test run
             # a 1-2 s budget and a cancel ("authorization expired") while it waited for the engine.
             # The run keeps at least half the budget, and the check's authority covers it.
-            budget=max(timeout-int(time.monotonic()-start),max(1,timeout//2))
+            budget=max(left(),max(1,timeout//2))
             if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+budget+120)
             try:
                 log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
@@ -1614,7 +1625,7 @@ class Executor:
                 if len(listed)<2 or not failed:raise
                 # Tests run side by side can disturb each other (shared statics); a failure counts
                 # only if it also fails alone, so rerun just those, one at a time, once.
-                budget=max(timeout-int(time.monotonic()-start),60)
+                budget=max(left(),60)
                 log+=self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",budget)
                 job["rerun_passed_alone"]=failed
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
@@ -1661,7 +1672,8 @@ class Executor:
         crate compiles (with tests) only the packages those files belong to, a fast first check after edits."""
         paths=job.get("lint_paths")or[]
         if not paths:return "No changed Rust files in this task; nothing to "+task+".\n"
-        start=time.monotonic();log=""
+        start=time.monotonic();log="";waited=job.get("admission_wait_seconds",0)
+        left=lambda:max(1,Executor.budget_left(job,timeout,start,waited))
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
         elif task=="crate":
             log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
@@ -1669,7 +1681,7 @@ class Executor:
             argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
             # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
-            self.phase(job,phase,"engine",application,output,argv,recipe,max(1,timeout-int(time.monotonic()-start)))
+            self.phase(job,phase,"engine",application,output,argv,recipe,left())
             return (log+"Compiled "+", ".join(packages)+" with tests: no errors."
                     +(" Not compiled (no owning package): "+", ".join(skipped)+"."if skipped else"")
                     +" Run check=test for behaviour and check=check before finishing.\n")
@@ -1677,7 +1689,7 @@ class Executor:
             log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
             # --tests mirrors the release's test compile; --all-targets also checks the plain binary with dev-only features on.
             argv=["cargo","clippy","--locked","--offline","--tests","--message-format=short"];phase="compile_test";recipe="engine:rust1.90:clippy"
-        try:out=self.phase(job,phase,"engine",application,output,argv,recipe,max(1,timeout-int(time.monotonic()-start)))
+        try:out=self.phase(job,phase,"engine",application,output,argv,recipe,left())
         except RuntimeError as error:
             # rustfmt exits 1 for differences, including in unedited files it reaches through `mod`; anything else is a failure.
             if task!="fmt"or getattr(error,"exit_code",None)!=1:raise
@@ -2407,6 +2419,34 @@ for name in "$@"; do
 done
 exit 0
 '''
+    def rerun_failed_tests_alone(self,job,failed_tests,application,output,artifacts):
+        """Run each failing Rust test once more on its own (one thread) in the candidate's own
+        test executables. A test that passes alone is reported flaky; the job still fails.
+        Best effort and bounded: missing evidence returns unavailable, never changes the failure."""
+        failed_tests=list(dict.fromkeys(failed_tests or []))[:BASE_TEST_COMPARE_LIMIT]
+        result={"status":"unavailable","tests":{},"flaky":[],"reason":""}
+        if not failed_tests:result["reason"]="no failing Rust test names";return result
+        if job.get("revoked") or job.get("cancel_request"):result["reason"]="job is revoked; rerun skipped";return result
+        try:
+            manifest=self.test_manifest(artifacts)
+            self.restore_test_support(output,artifacts,manifest)
+            dirs=output/"base-compare-dirs";dirs.mkdir(parents=True,exist_ok=True)
+            for row in manifest.get("tests",[]):
+                file=str(row.get("file")or"")
+                if not file.startswith("tests/")or"/"in file.removeprefix("tests/"):continue
+                (dirs/file.removeprefix("tests/")).write_text(self.base_test_directory(application,row))
+            logs=self.phase(job,"test","test",application,output,["sh","-c",self.BASE_TEST_SCRIPT,"rerun-alone",*failed_tests],
+                            "engine:rust1.90:rerun-alone",BASE_TEST_RUN_SECONDS)
+        except Exception as error:
+            result["reason"]=("rerun failed: "+(getattr(error,"log",None)or str(error)))[:220];return result
+        outcomes={}
+        for line in logs.splitlines():
+            match=re.match(r"^BASE_TEST_(PASSED|FAILED|MISSING) (.+)$",line)
+            if match and match[2]in failed_tests:outcomes[match[2]]={"PASSED":"passed","FAILED":"failed","MISSING":"unknown"}[match[1]]
+        result["tests"]={name:outcomes.get(name,"unknown")for name in failed_tests}
+        result["flaky"]=[name for name in failed_tests if result["tests"][name]=="passed"]
+        result.update(status="rerun",reason="")
+        return result
     def compare_failed_tests_to_base(self,job,failed_tests,root,extract):
         """Best-effort bounded verdict for failing Rust tests against the published base snapshot.
 
@@ -2740,6 +2780,8 @@ exit 0
             try:
                 report=test_failure_report(getattr(test_failure,"log",None)or str(test_failure))
                 names=list(dict.fromkeys(getattr(test_failure,"failed_tests",None)or report.get("failed_tests")or[]))
+                if job.get("compile_kept",{}).get("decision")=="kept_without_test_proof":
+                    job["rust_test_rerun"]=self.rerun_failed_tests_alone(job,names,application,output,artifacts)
                 job["rust_test_base"]=self.compare_failed_tests_to_base(job,names,root,extract)
             except Exception as error:
                 job["rust_test_base"]={"status":"unavailable","tests":{},

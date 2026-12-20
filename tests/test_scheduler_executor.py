@@ -908,6 +908,43 @@ class PublishedBaseTestVerdictTests(unittest.TestCase):
         self.assertEqual([call[1] for call in self.calls],["engine:rust1.90:compile_test","engine:rust1.90:base-compare"])
         self.assertFalse(any(p.name.startswith("published-base-")for p in root.iterdir()))
 
+class RerunAloneTests(unittest.TestCase):
+    setUp=PublishedBaseTestVerdictTests.setUp
+    def phase(self,job,phase,kind,source,output,argv,recipe,timeout=3600):
+        self.calls.append((phase,recipe,argv))
+        if recipe=="engine:rust1.90:rerun-alone":return self.response
+        raise AssertionError(recipe)
+    def rerun(self,response,names):
+        self.response=response;out=self.root/"out";out.mkdir(exist_ok=True)
+        with unittest.mock.patch.object(self.worker,"test_manifest",return_value=self.manifest), \
+             unittest.mock.patch.object(self.worker,"restore_test_support"), \
+             unittest.mock.patch.object(self.worker,"phase",side_effect=self.phase):
+            return self.worker.rerun_failed_tests_alone(self.job,names,self.root/"app",out,out/"artifacts")
+    def test_passing_alone_is_flaky_and_failing_again_is_not(self):
+        result=self.rerun("BASE_TEST_PASSED a::one\nBASE_TEST_FAILED b::two\n",["a::one","b::two","c::gone"])
+        self.assertEqual(result["status"],"rerun");self.assertEqual(result["flaky"],["a::one"])
+        self.assertEqual(result["tests"],{"a::one":"passed","b::two":"failed","c::gone":"unknown"})
+        self.assertIn("rerun-alone",self.calls[0][2])
+        line=fixtures.host.rust_rerun_line(result)
+        self.assertIn("flaky: passed on rerun alone",line);self.assertIn("a::one",line);self.assertIn("failed again alone: b::two",line)
+    def test_no_names_or_error_is_unavailable(self):
+        self.assertEqual(self.rerun("",[])["status"],"unavailable")
+        def boom(*args,**kwargs):raise RuntimeError("no executables")
+        with unittest.mock.patch.object(self.worker,"test_manifest",side_effect=boom):
+            result=self.worker.rerun_failed_tests_alone(self.job,["a::one"],self.root,self.root,self.root)
+        self.assertEqual(result["status"],"unavailable");self.assertIn("no executables",result["reason"])
+        self.assertEqual(fixtures.host.rust_rerun_line(result),"")
+
+class CheckBudgetTests(unittest.TestCase):
+    def test_admission_waits_are_not_charged(self):
+        job={"admission_wait_seconds":5.0}
+        start=module.time.monotonic()-400
+        # 400 s since start, of which 360 s were spent waiting for admission after start.
+        job["admission_wait_seconds"]=365.0
+        self.assertGreaterEqual(module.Executor.budget_left(job,600,start,5.0),559)
+        self.assertLessEqual(module.Executor.budget_left(job,600,start,5.0),561)
+        self.assertLessEqual(module.Executor.budget_left({},600,start,0),201)
+
 class HostFocusedVerificationTests(unittest.TestCase):
     def setUp(self):
         import json

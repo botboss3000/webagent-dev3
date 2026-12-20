@@ -407,14 +407,20 @@ class Helper:
         return found
 
     def busy(self):
-        """Running jobs and production releases a broker restart would cut off; queued jobs are not busy, and
-        neither are running checks: the restarted broker removes their containers and queues them again."""
+        """Running jobs and production releases a broker restart would cut off; queued jobs are not busy,
+        neither are running checks (the restarted broker removes their containers and queues them again)
+        nor releases parked for a decision before any deployment effect."""
         root = Path(self.build_config()["state_root"])
         busy = []
         for path in root.glob("*.json"):
             if path.name == "maintenance.json":
                 continue
             receipt = json.loads(path.read_text())
+            # A release parked for a decision with no deployment effect started has no process a restart
+            # would cut off (its receipt survives the restart); counting it held installs, and with them the
+            # whole drained queue, until someone decided (12-19: a closed task's parked ui_deploy).
+            if receipt.get("status") == "needs_decision" and not receipt.get("effects_started"):
+                continue
             if receipt.get("status") in ("running", "needs_decision") and not (
                     receipt.get("operation") == "check" and receipt.get("status") == "running"):
                 busy.append(path.name)

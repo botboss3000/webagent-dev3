@@ -1076,6 +1076,17 @@ def rust_base_verdict_line(result):
     if unknown:pieces.append("published-base result unavailable for: "+", ".join(unknown[:5]))
     return "; ".join(pieces)
 
+def rust_rerun_line(result):
+    """The rerun-alone phrase for a failed Rust release test stage: tests that passed when
+    run again on their own are flaky; the release still failed."""
+    if not isinstance(result,dict) or result.get("status")!="rerun":return""
+    flaky=[str(name)for name in result.get("flaky")or[]]
+    still=[str(name)for name,outcome in (result.get("tests")or{}).items()if outcome=="failed"]
+    pieces=[]
+    if flaky:pieces.append("flaky: passed on rerun alone (release still failed; fix the test's shared state): "+", ".join(flaky[:5]))
+    if still:pieces.append("failed again alone: "+", ".join(still[:5]))
+    return "; ".join(pieces)
+
 def failure_fields(error,limit=20):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
@@ -6791,7 +6802,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -12260,7 +12271,7 @@ class Broker:
                 job["reason"] = scrub(str(error), self.runner.secrets)
                 job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
                            for key, value in failure_fields(error).items()})
-                base_line = scrub(rust_base_verdict_line(job.get("rust_test_base")), self.runner.secrets)
+                base_line = scrub("; ".join(p for p in (rust_rerun_line(job.get("rust_test_rerun")), rust_base_verdict_line(job.get("rust_test_base"))) if p), self.runner.secrets)
                 if base_line:
                     current = job.get("failure_line") or ""
                     job["failure_line"] = (base_line + (" | " + current if current else ""))[:4000]

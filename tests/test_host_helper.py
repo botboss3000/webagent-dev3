@@ -539,6 +539,13 @@ class SupervisorTests(unittest.TestCase):
         (self.state_root / "job3.json").write_text(json.dumps({"status": "running", "operation": "build_deploy"}))
         self.assertEqual(["job3.json"], self.helper.busy())
 
+    def test_parked_decisions_hold_the_drain_only_after_effects_started(self):
+        import json
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "needs_decision", "operation": "ui_deploy"}))
+        self.assertEqual([], self.helper.busy())
+        (self.state_root / "job3.json").write_text(json.dumps({"status": "needs_decision", "operation": "build_deploy", "effects_started": True}))
+        self.assertEqual(["job3.json"], self.helper.busy())
+
     def test_a_second_install_waits_while_one_runs_and_starts_when_it_ends(self):
         first, _ = self.install()
         second, _ = self.install()
