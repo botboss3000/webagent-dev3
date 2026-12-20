@@ -14,6 +14,11 @@ rejected; and the code that raises an event (a job ending, a refused edit, a not
 the next step in the event's own text. Place each piece in the first of these that reaches
 the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md` section 9.
 
+Every change to an ability or tool (behaviour, arguments, results, refusals, events) checks
+each of these layers in the same patch and updates every one it affects: the ability skill
+for general workflow guidance, the tool's skill, the `tool.json` `hints`, and the refusal
+or event text. Guidance left describing the old behaviour is a defect of that change.
+
 ## Source and release model
 
 - Source lives in `/code`. Application changes go through one isolated broker

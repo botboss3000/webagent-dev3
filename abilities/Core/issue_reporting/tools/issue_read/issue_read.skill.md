@@ -13,7 +13,16 @@ keywords: issue, tracker, search, calibration, relations
 - `search` filters by `query` (title, body or detail words), `feature`, `kind`, `status`
   (`open`, `in_progress`, `deferred`, `unverified`, `resolved`, `wontfix`, `duplicate`,
   `all`) and `limit`. Search before resolving: related rows must be resolved together.
-- `get` (`entry`) returns the row with its occurrences, comments and relations. A link's
+- `get` (`entry`) returns the row with its occurrences, comments, relations and `causes`.
+  Investigate by cause, not by the occurrence counter: each cause groups occurrences by their
+  error text up to the first clause (ids, numbers and paths masked) with `count`, `first_at`,
+  `last_at`, an `example`, its verdict (`status`, `commit`, `note`) and `came_back` when it
+  recurred after that verdict. A cause that is only the tool name means the refusal text
+  hides what was wrong: that wording is itself a defect to fix.
+- Each detected occurrence's `meta` holds pointers, never message text or arguments: the
+  session, `run_id`, `call_id`, tool, `action`, error code, elapsed time and any broker task
+  or job ID. Follow them to the failing call through the chat or run they name; that opens
+  only where the chat's own permissions already allow it. Older occurrences have none. A link's
   `direction` says whether the row filed it (`to`) or received it (`from`); `score` is
   the word overlap that created a suggestion, `1.0` an exact error signature.
 - `calibration` returns each feature's links grouped by kind with counts and average

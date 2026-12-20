@@ -41,6 +41,13 @@ Work the queue in this order, and write what you actually verified.
   resolved` with the fixing `commit`, or `expected` for a refusal working as designed).
   Resolve the whole entry only when every cause is settled. A cause with `came_back: true`
   was seen again after its verdict: the fix did not cover it.
+- Settle each cause from its real call (the occurrence `meta` pointers), as one of: a code
+  defect (fix it); unclear guidance or refusal text making agents call wrong (fix the
+  skill, `hints` or the refusal so it names the bad argument and the next step); or correct
+  behaviour (`expected`, only when the refusal already names the problem and next step).
+- `resolve` needs a `commit`. A resolved entry is never reopened: later occurrences file a
+  new entry, so resolving every entry starts a fresh baseline. When nothing was fixed, the
+  note must say so and the commit is only the baseline point.
 - Correct wording or a misfiled entry with `revise` (`entry` plus any of `title`, `body`,
   `detail`, `error_signature`, `feature` to move it, `kind`): the replaced text is kept as a comment, so a correction never
   erases history. Closed rows are never revisable.
