@@ -177,8 +177,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    A release's UI check retries each served file up to `UI_VERIFY_ATTEMPTS` (6) times, 5 s apart, on a
    timeout or refused connection, so an app still starting never leaves the release uncertain. Adopting an
    uncertain release (`reconcile` adopt) waits only for another running release, never for a check. When an
-   install would revert another open task's uncommitted install and that task's heartbeat is idle for
-   `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
+   install would revert another open task's uncommitted install (it changed the same lines, so stacking
+   cannot merge it) and that task's heartbeat is idle for `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
    finish it, which commits its install, then install again. A job waiting in line for resource admission
    keeps the lease time it had on entry (`resources.enter`), so only revocation or a stop cancels it there.
    A CPU rebalance skips another phase whose container is gone (not running, or already removed); only the
@@ -1219,9 +1219,9 @@ Each record also keeps the installing tree hash, and the guard looks that tree u
 in the broker's task list (`coordination/items.json`). Uncommitted bytes whose
 installing task is now `closed` or `abandoned` are dead: they never block, the
 install replaces them, and the new record lists them under `replaced` (file, tree,
-task, status). Uncommitted bytes of a task that is still open block the install, and
-an install over another open task's uncommitted install is refused before any other
-check (`--allow-stale-tree` does not override it).
+task, status). Uncommitted bytes of a task that is still open are merged in (the
+install stacks on them, see "Install trial, stacking and automatic rollback"); only a
+holder that changed the same lines refuses the install.
 Committed bytes block too when the tree is older: when both the installed bytes and the
 tree's base bytes of a file are in the checkout's history and the base is the older
 commit, the file is stale, even if the installing task has since closed (12-19: a tree
@@ -1235,6 +1235,104 @@ or `file=unrecorded`), then says that each clears when its task's finish is admi
 or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check
 for a task that needs a broker install and reports it as `install_conflict`
 (`stale` and `replaced` rows), so the conflict shows before an install request.
+
+## Install trial, stacking and automatic rollback
+
+12-19 incident: task module-stamps-tests changed `release.py` and `host.py`. Its broker install
+went live for every session before any of its own release stages ran; its UI-test mount copy
+wrote into the frozen release's read-only files, so every session's UI stage failed with
+Errno 13, and the refusal of installs over an uncommitted install then blocked other
+sessions until its owner committed. Three rules now keep one session's broker change from
+breaking or blocking the others. Settings are `scheduler.install_safety` (defaults in
+`scheduler-defaults.json`; the installed `build-service.json` may override single keys;
+`config.py` checks them, readers merge the defaults with `lifecycle.install_safety`):
+
+```json
+"install_safety": {
+  "trial_ui_fixture": "web/shell/signed-out.browser.test.mjs",
+  "trial_timeout_seconds": 600,
+  "rollback_window_seconds": 7200,
+  "rollback_min_tasks": 2,
+  "unreleased_limit_seconds": 10800
+}
+```
+
+**Trial before the swap.** Before `broker_install` drains anything, the host helper runs
+`lifecycle.py trial --install-tree HASH` from the running release: the running broker keeps
+building meanwhile. The trial first checks the install queue (`install_turn` with `peek`, which
+changes nothing) and the holders: when another task is ahead in the queue, or an open task's
+uncommitted install changes the same lines, the tree joins the queue behind it and the trial exits
+75 with `{"waiting": "..."}` naming that task and its session (from the task's provenance, or the
+`session=` in its summary). The helper then keeps the request `approved` with `waiting_for` and
+`retry_at`, posts one board note on the installing task, and tries again every 30 s
+(`watch_rollbacks` -> `start_waiting`); nothing is drained meanwhile, so a held install never holds
+the release queue, and `host cancel` drops it. It starts by itself once the holder commits or is
+abandoned; a holder that is not open (committed bytes the tree predates) refuses instead, since only
+a rebase clears that. Then the trial starts as root, then runs the stages as the service account with
+the new broker's own `release.py` (the task tree's broker files, or the stacked copy below), against
+the live release (the newest completed release's `candidate.tar`):
+- `stage_assets`: freeze that release with the new `release.stage_assets`, then set serve modes
+  (files 0444, or 0555 when executable; folders 0555, the strictest copy a stage may meet);
+- `ui_mount`: prepare the UI-test mount from that read-only copy with the new
+  `release.ui_test_mount` (the same function a release's UI stage calls) and run one real
+  fixture (`trial_ui_fixture`) in the pinned UI-test image with the same container arguments
+  (`release.ui_test_command`);
+- `deploy_dry_run`: merge the live release onto itself with the new `release.candidate`, freeze
+  it twice into one folder (a retried release's path), set serve modes and write its source receipt.
+
+Which stages run follows the changed broker files (`lifecycle.TRIAL_FILES`): docs alone run none;
+broker code that no stage list names runs all three. A failure refuses the install before any
+drain: the request fails with `Install trial failed, nothing installed; the running broker is
+unchanged: <stage>: <error>`, and the installing task gets a board note. A pass leaves a root-owned
+receipt (`<install_root>/trials/<tree>.json`, keyed by the exact code bytes, valid 6 h);
+`lifecycle.py install` reuses it, or runs the trial itself when there is none (an older helper, or
+`MANUAL_INSTALL`), then with the broker stopped. A release whose `lifecycle.py` has no trial skips it
+(the result says so), so the trial protects installs from the release after the one that adds it,
+and the helper runs it from the next `supervisor_update`.
+
+**Stacking instead of refusing.** An install whose tree lacks another open task's uncommitted
+installed bytes no longer waits for that task to commit: `lifecycle.stack` three-way merges the
+holder's installed bytes into a root-owned copy (`<install_root>/merged/<tree>`), the trial runs on
+that copy, and the installer installs it. Only a holder that changed the same lines refuses (the
+stale-tree refusal, naming every holder). The lineage entry lists the stacked trees
+(`merged_trees`): their bytes stay protected while any of those tasks is open or releasing, even
+after the stacking task commits. Each stacked task's own `host_service_deploy` still passes the
+installed-bytes check: a file that differs from its candidate passes when applying the candidate's
+change (published file to candidate) to the installed bytes changes nothing (`_stacked_carries`,
+`git merge-file`), so it publishes only code the broker already runs. `build_work preflight`
+names the install a task would stack on as `install_conflict.stacks_on`.
+
+**Front of the queue.** While a task's install is the running broker and uncommitted, that task's
+`host_service_deploy` and those of the tasks it stacked on (`merged_trees`) sort ahead of every
+other queued job, so the installs commit (the broker's ordinary closeout commits a completed release
+and releases its claims) as soon as they can run. A stacked install's release waits while a release
+of a task it stacked on is queued or running (`waiting_reason`), so the holder commits first; it
+does not wait on a holder that has no release in flight.
+
+**Automatic rollback.** A broker thread (`_install_watch`, every minute) asks
+`lifecycle.rollback_due` about the newest recorded install while it is the running broker; an
+install stacked on another is the only one ever reverted, so a revert never drops a stacked
+task's bytes (an older install under a stacked one stays and its tasks get the notes). It is due when:
+- *own release*: the installing task's release after the install failed or was cancelled, the task
+  was abandoned, or nothing released it within `unreleased_limit_seconds` (a queued, running,
+  parked or decision-paused release counts as on its way);
+- *cross task*: within `rollback_window_seconds` after the install, releases of at least
+  `rollback_min_tasks` different tasks failed in the same stage (a failed phase other than
+  admission and waiting, or twice-failed UI tests paused for a decision, counted as
+  `frontend_tests`) with the same failure signature (`lifecycle.failure_signature`: the last
+  error line, else the first failing test or compiler error, with quoted text, paths, ids and
+  numbers removed), no release failed that way in the same window before the install, and the
+  newest release of the same operation that ran that stage before the install passed it.
+
+The broker writes the request once per installed release (`<state_root>/coordination/broker-rollback.json`)
+and notes the installing task and every failing task. The host helper looks every 30 s
+(`Helper.auto_revert`): only when the request names the running broker and a supervised
+`broker_install` installed it, it drains with the label `broker-auto-revert` (no release starts),
+waits for running release work (never kills it; releases paused on a decision do not hold it), restores
+that install's last-known-good release with the health test (`host_revert`, recorded with
+`decided_by: auto-rollback`), resumes, and notes the tasks. The request is archived as
+`broker-rollback.done.json` whatever happens, so it runs once. An install not made by the helper
+(`MANUAL_INSTALL`) is not reverted; the note says why.
 
 ## Operator release from any SSH session
 

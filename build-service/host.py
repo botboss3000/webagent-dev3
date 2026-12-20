@@ -724,6 +724,8 @@ PARK_EXTENSION_SECONDS = 300
 PARK_MAX_SECONDS = 3600
 # How often the broker checks parked releases for a decided audit or a passed deadline.
 PARK_WATCH_SECONDS = 15
+# How often the install watcher asks lifecycle.rollback_due whether the running broker install must be reverted.
+INSTALL_WATCH_SECONDS = 60
 
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
@@ -3237,31 +3239,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # The container sees only the candidate's UI trees: fixture results cannot
             # depend on backend sources, which lets fixtures reuse evidence across
             # backend-only releases.
-            scratch=STATE/"ui-test-mounts";scratch.mkdir(mode=0o700,parents=True,exist_ok=True)
-            if scratch.is_symlink():raise ValueError("UI test mount directory symlink")
-            mount=Path(tempfile.mkdtemp(dir=scratch))
+            # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
+            mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
             try:
-                for tree in ("v3/ui","v3/web","ui"):
-                    if (root/tree).is_symlink():raise ValueError("UI tree symlink")
-                    if (root/tree).is_dir():shutil.copytree(root/tree,mount/tree,symlinks=True)
-                # Fixtures import modules by plain path; the release's import stamps would
-                # load a second copy of each (release.unstamp_web_tree).
-                release.unstamp_web_tree(mount/"v3/web")
-                (mount/".ui-trace.cjs").write_text(UI_TRACER)
-                for path in [mount,*mount.rglob("*")]:
-                    if path.is_dir()and not path.is_symlink():path.chmod(0o755)
-                (mount/".ui-trace.cjs").chmod(0o644)
-                # No application credentials, mounts, authentication state or external network.
-                try:reply=self.index_command(["docker","run","--rm","--network","none","--init","--read-only","--cap-drop","ALL",
-                    "--security-opt","no-new-privileges","--user",str(CONFIG["app_uid"])+":"+str(CONFIG["app_gid"]),
-                    "--memory","1g","--pids-limit","256","--cpus","1","--shm-size","256m",
-                    "--tmpfs","/tmp:rw,size=512m,mode=1777","--env","HOME=/tmp","--env","NODE_PATH=/opt/ui-tests/node_modules",
-                    "--env","PLAYWRIGHT_MODULE=/opt/ui-tests/playwright-entry.cjs",
-                    "--env","CHROMIUM_PATH=/opt/ui-tests/chromium","--env","BROWSER_EXECUTABLE=/opt/ui-tests/chromium",
-                    "--env","NODE_OPTIONS=--require=/candidate/.ui-trace.cjs",
-                    "--mount","type=bind,src="+str(mount)+",dst=/candidate,readonly","--workdir","/candidate/v3",
-                    "--entrypoint","node",image,"--experimental-vm-modules","--test","--test-concurrency=1",
-                    *["--test-name-pattern=^"+re.escape(n)+"$"for n in names],*["/candidate/"+p for p in pending]],timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
+                try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,pending),
+                    timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
                 except RuntimeError as error:
                     failed=ui_publication_module.failing_tests(str(error))
                     waived_ids={(w["test"],w["name"])for w in waivers}
@@ -6322,8 +6304,70 @@ class Broker:
         self._save(job)
         return True
 
+    def _lifecycle(self):
+        """The installed lifecycle.py (install lineage, trial and rollback rules), loaded once."""
+        if getattr(self,"_lifecycle_module",None) is None:
+            spec=importlib.util.spec_from_file_location("lifecycle_install",_broker_module_file("lifecycle.py"))
+            module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);self._lifecycle_module=module
+        return self._lifecycle_module
+
+    def _install_owner(self):
+        """(task, stacked tasks) of the broker install running now (newest lineage entry while its release is the running
+        broker): their host_service_deploy jobs go to the front of the queue, the stacked-on tasks' first. (None, ()) otherwise."""
+        try:
+            path=Path(CONFIG["install_root"])/"install-lineage.json";stamp=path.stat().st_mtime_ns
+            if getattr(self,"_install_owner_cache",(None,))[0]!=stamp:
+                entries=json.loads(path.read_text());last=entries[-1] if entries else {}
+                running=last.get("release")==Path(CONFIG["service_dir"]).name
+                label=lambda tree:(self.work.get(tree) or {}).get("task_id")
+                self._install_owner_cache=(stamp,label(last.get("tree")) if running else None,
+                                           tuple(filter(None,map(label,last.get("merged_trees") or ()))) if running else ())
+            return self._install_owner_cache[1:]
+        except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return None,()
+
+    def _install_watch_loop(self):
+        while not self.stopping:
+            try:self._install_watch()
+            except Exception as error:broker_log("install watch failed: "+type(error).__name__+": "+str(error)[:200])
+            time.sleep(INSTALL_WATCH_SECONDS)
+
+    def _install_watch(self):
+        """Ask the host helper to revert the running broker install when lifecycle.rollback_due finds it broken or never
+        released (build-service/README.md "Install trial, stacking and automatic rollback"): write the request once per
+        installed release and note the installing task and the tasks whose releases failed."""
+        if not CONFIG.get("install_root"):return
+        lifecycle=self._lifecycle();running=Path(CONFIG["service_dir"]).name
+        lineage=lifecycle.read_lineage(CONFIG["install_root"])
+        if not lineage or lineage[-1].get("release")!=running:return
+        with self.lock:
+            jobs=[dict(j) for j in self.jobs.values()]
+            # As lifecycle.task_states reads them: closed counts only once its release completed.
+            done={j.get("job_id") for j in jobs if j.get("status")=="completed"}
+            tasks={k:(v.get("task_id"),"releasing" if v.get("status")=="closed" and v.get("job_id") not in done else v.get("status"))
+                   for k,v in self.work.items() if isinstance(v,dict)}
+        due=lifecycle.rollback_due(jobs,lineage,running,time.time(),lifecycle.install_safety(CONFIG.get("scheduler")),tasks)
+        if not due:return
+        path=self.state/lifecycle.ROLLBACK_REQUEST
+        try:old=json.loads(path.read_text()) if path.is_file() else None
+        except (OSError,ValueError):old=None
+        if isinstance(old,dict) and old.get("release")==running:return
+        temporary=path.with_suffix(".tmp");temporary.write_text(json.dumps({**due,"requested_at":time.time()}));os.replace(temporary,path)
+        broker_log("broker install "+running[:12]+" will be reverted: "+due["why"][:300])
+        notes={due.get("task"):("Automatic: your broker install "+running[:8]+" is being reverted to the previous broker: "+due["why"]
+                                +". Other sessions keep working. Fix it, apply, and install again.")}
+        for task in due.get("tasks") or ():
+            notes.setdefault(task,"Automatic: your release failed in "+str(due.get("stage"))+" the same way as another task's, right after broker install "
+                             +running[:8]+" (task "+str(due.get("task"))+"); that install is being reverted. Retry the release once its revert note arrives.")
+        for task,text in notes.items():
+            if not task:continue
+            try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
+            except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
+
     def _start_next(self):
         self.scheduler.housekeeping()
+        if (getattr(self,"_install_watcher",None) is None or not self._install_watcher.is_alive()) and CONFIG.get("install_root") \
+                and (Path(CONFIG["install_root"])/"install-lineage.json").is_file():
+            self._install_watcher=threading.Thread(target=self._install_watch_loop,name="install-watch",daemon=True);self._install_watcher.start()
         controlled=self.scheduler.mode=="enforce"
         if self.stopping or (not controlled and(self.active is not None or self.active_ui is not None)):
             return
@@ -6331,9 +6375,16 @@ class Broker:
         held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
-        # UI releases pass queued image builds, but never an active release.
+        # UI releases pass queued image builds, but never an active release. The release of the task whose broker
+        # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
+        front,stacked=self._install_owner()
+        first=set(filter(None,(front,*stacked)))
         pending = sorted(self.jobs.values(), key=lambda value: (
+            not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
             value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
+        # A stacked install commits after the installs it stacked on: while one of their releases is queued or running, wait.
+        ahead_stacked=stacked and any(j.get("operation")=="host_service_deploy" and j.get("task_id") in stacked
+                                      and j.get("status") in ("queued","running") for j in self.jobs.values())
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
         for job in pending:
@@ -6355,6 +6406,8 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
+            if ahead_stacked and job.get("operation")=="host_service_deploy" and job.get("task_id")==front:
+                job["waiting_reason"]="waits for the release of the broker install it stacked on ("+", ".join(stacked)+")";continue
             if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
@@ -8767,9 +8820,33 @@ class Broker:
                 if not stat.S_ISREG(meta.st_mode)or meta.st_uid!=0 or meta.st_mode&0o022 or meta.st_nlink!=1:raise PermissionError("Protected installed broker code required")
                 with os.fdopen(fd,"rb",closefd=False)as stream:installed=stream.read(2*1024*1024+1)
                 candidate=files.get("v3/build-service/"+name)
-                if candidate is None or candidate[1]!=installed:return False
+                if candidate is None or (candidate[1]!=installed and not self._stacked_carries(name,candidate[1],installed)):return False
             finally:os.close(fd)
         return True
+
+    @staticmethod
+    def _stacked_carries(name,candidate,installed):
+        """A stacked install (lifecycle.stack) merged other open tasks' uncommitted bytes into an installed file, so it
+        differs from this candidate. It still carries the candidate's change when applying that change (published ->
+        candidate) to the installed bytes changes nothing: publishing it then adds no code the broker does not run."""
+        scratch=None
+        try:
+            published=(Path(CONFIG["checkout_root"])/"build-service"/name).read_bytes()
+            scratch=tempfile.mkdtemp(prefix="stacked-")
+            paths=[os.path.join(scratch,n) for n in ("installed","published","candidate")]
+            for path,body in zip(paths,(installed,published,candidate)):
+                with open(path,"wb") as stream:stream.write(body)
+            out=subprocess.run(["git","merge-file","-p","--quiet",*paths],capture_output=True,timeout=60)
+            return out.returncode==0 and out.stdout==installed
+        except Exception:return False  # noqa: BLE001 - unproven means not carried: the release is refused
+        finally:
+            # Plain unlinks: no stat-based tree removal (the check must not depend on more than writing three files).
+            if scratch:
+                for n in ("installed","published","candidate"):
+                    try:os.unlink(os.path.join(scratch,n))
+                    except OSError:pass
+                try:os.rmdir(scratch)
+                except OSError:pass
 
     def workspace_request(self,name,args,trusted,workspace):
         deadline,fingerprint=self._incoming_lease(trusted)
@@ -10966,13 +11043,13 @@ class Broker:
                                 lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
                                 install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
                                                                               CONFIG["checkout_root"], CONFIG["install_root"], self.state)
-                                # Name another open task's uncommitted install now, not only when broker_install is refused.
+                                # Another open task's uncommitted install is the running broker: this install stacks on it
+                                # (its bytes are merged in; "stale" rows are the files merged, a same-lines change refuses).
                                 holder = lifecycle.foreign_install(self.state / "coordination/trees" / key, lifecycle.read_lineage(CONFIG["install_root"]),
                                                                    lifecycle.task_states(self.state), lifecycle.task_sessions(self.state),
                                                                    running=Path(CONFIG["service_dir"]).name)
                                 if holder:
-                                    install_conflict["installed_by"] = holder
-                                    install_conflict["refusal"] = lifecycle.foreign_refusal(holder)
+                                    install_conflict["stacks_on"] = holder
                             except Exception as error:
                                 install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,

@@ -415,7 +415,7 @@ class SupervisorTests(unittest.TestCase):
         (root / "units").mkdir()
         self.unit = root / "units" / "webagent-build-development.service"
         self.unit.write_text("ExecStart=/releases/old/bootstrap.py\n")
-        self.commands, self.healthy = [], True
+        self.commands, self.healthy, self.trial_rc = [], True, 0
         profile = {**helper_module.DEFAULTS, "state": str(root / "host"), "app_uid": APP, "health_seconds": 120,
                    "operator_account": operator_name(), "build_config": str(self.config), "unit_dir": str(root / "units")}
         self.helper = helper_module.Helper(profile, clock=lambda: 1000.0, runner=self.fake)
@@ -433,6 +433,9 @@ class SupervisorTests(unittest.TestCase):
             out = json.dumps({"installed": True, "version": "new"})
         if command[:2] == ["systemctl", "is-active"]:
             out = "active" if self.healthy else "failed"
+        if "trial" in command:  # lifecycle.py trial: a passing report, or the stage that failed
+            return type("R", (), {"returncode": self.trial_rc, "stdout": '{"passed": true}' if not self.trial_rc else "",
+                                  "stderr": "Install trial failed, nothing installed: ui_mount: PermissionError: [Errno 13]"})()
         return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
 
     def install(self):
@@ -463,6 +466,122 @@ class SupervisorTests(unittest.TestCase):
         maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
         self.assertEqual(["drain", "resume"], maintenance)
         self.assertEqual("runuser", self.commands[0][0])
+
+    def with_trial(self):
+        """Point the running release at a lifecycle.py that has the trial (the fixture's /releases/old has none)."""
+        import json
+        old = Path(self.temp.name) / "releases/old"
+        old.mkdir(parents=True)
+        (old / "lifecycle.py").write_text("def install(args):pass\ndef trial(args):pass\n")
+        config = json.loads(self.config.read_text())
+        config["service_dir"] = str(old)
+        self.config.write_text(json.dumps(config))
+
+    def test_the_trial_runs_before_the_drain_and_a_failure_installs_nothing(self):
+        """12-19: an untested broker install broke every session's UI stage; the trial runs first, beside the running broker."""
+        self.with_trial()
+        self.trial_rc = 1
+        request, install = self.install()
+        with self.assertRaisesRegex(RuntimeError, "ui_mount: PermissionError"):
+            install()
+        # Nothing drained, stopped or installed: only the trial ran.
+        self.assertEqual(len(self.commands), 1)
+        self.assertIn("/releases/old", self.config.read_text())
+        self.trial_rc = 0
+        request, install = self.install()
+        result = install()
+        trial = [c for c in self.commands if "trial" in c]
+        self.assertEqual(self.commands[1], trial[1])
+        self.assertEqual(trial[1][-2:], ["--install-tree", self.TREE])
+        self.assertEqual(result["trial"], {"passed": True})
+
+    def test_an_install_the_trial_holds_back_waits_and_starts_by_itself(self):
+        """A refused install no longer fails: it waits (nothing drained) and is retried from its retry time on."""
+        self.with_trial()
+        self.trial_rc = helper_module.TRIAL_WAIT
+        waiting = '{"waiting": "behind task task-a (session Agent tools cleanup): it changes the same lines"}'
+        real = self.fake
+        def fake(command, **kw):
+            if "trial" in command and self.trial_rc == helper_module.TRIAL_WAIT:
+                self.commands.append(command)
+                return type("R", (), {"returncode": helper_module.TRIAL_WAIT, "stdout": waiting, "stderr": ""})()
+            return real(command, **kw)
+        self.helper.runner = fake
+        notes = []
+        self.helper.board_note = lambda task, text: notes.append((task, text))
+        request = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                           "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        record = self.helper.load(request["id"])
+        record["state"] = "running"
+        self.helper.settle(record)
+        record = self.helper.load(request["id"])
+        self.assertEqual(record["state"], "approved")
+        self.assertIn("behind task task-a (session Agent tools cleanup)", record["waiting_for"])
+        self.assertEqual(record["retry_at"], 1000.0 + helper_module.ROLLBACK_SECONDS)
+        self.assertEqual([c for c in self.commands if "maintenance" in c], [])
+        self.assertEqual([t for t, _ in notes], ["t-1"])
+        # Not before its retry time; a second wait posts no second note.
+        self.helper.start_waiting()
+        self.assertEqual([c for c in self.commands if c[0] == "systemd-run"], [])
+        record["state"] = "running"
+        self.helper.settle(record)
+        self.assertEqual(len(notes), 1)
+        self.helper.clock = lambda: 1000.0 + helper_module.ROLLBACK_SECONDS
+        self.helper.start_waiting()
+        self.assertEqual(len([c for c in self.commands if c[0] == "systemd-run"]), 1)
+
+    def test_a_release_without_the_trial_skips_it(self):
+        request, install = self.install()
+        self.assertEqual(install()["trial"], {"skipped": "the running lifecycle.py has no trial"})
+
+    def revert_request(self, release, task="t-1"):
+        import json
+        folder = self.state_root / "coordination"
+        folder.mkdir(exist_ok=True)
+        (folder / "broker-rollback.json").write_text(json.dumps({"release": release, "task": task, "tasks": ["t-2"],
+                                                                  "why": "its own release 1234abcd failed", "kind": "own_release"}))
+        return folder
+
+    def test_an_automatic_revert_restores_the_running_install_and_notes_the_tasks(self):
+        import json
+        request, install = self.install()
+        target = self.helper.load(request["id"])
+        target.update(state="done", result=install(), finished_at=1000.0)
+        self.helper.save(target)
+        self.assertIn("/releases/new", self.config.read_text())
+        # A release paused on a decision never holds the revert (it survives the restart).
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "needs_decision", "operation": "ui_deploy"}))
+        folder = self.revert_request("new")
+        notes = []
+        self.commands.clear()
+        with mock.patch.object(helper_module.time, "sleep"), mock.patch.object(self.helper, "board_note", lambda task, text: notes.append((task, text))):
+            outcome = self.helper.auto_revert()
+        self.assertTrue(outcome["reverted"], outcome)
+        self.assertIn("/releases/old", self.config.read_text())
+        self.assertEqual(outcome["request"], self.helper.load(request["id"])["reverted_by"])
+        record = self.helper.load(outcome["request"])
+        self.assertEqual((record["action"], record["state"], record["decided_by"]), ("host_revert", "done", "auto-rollback"))
+        maintenance = [c[c.index("maintenance") + 1:] for c in self.commands if "maintenance" in c]
+        self.assertEqual(maintenance, [["drain", "--task-id", "broker-auto-revert"], ["resume", "--task-id", "broker-auto-revert"]])
+        self.assertEqual([t for t, _ in notes], ["t-1", "t-2"])
+        self.assertIn("reverted to old", notes[0][1])
+        # Archived, so it runs once.
+        self.assertFalse((folder / "broker-rollback.json").exists())
+        self.assertTrue(json.loads((folder / "broker-rollback.done.json").read_text())["outcome"]["reverted"])
+        self.assertIsNone(self.helper.auto_revert())
+
+    def test_a_revert_request_for_another_release_changes_nothing(self):
+        request, install = self.install()
+        target = self.helper.load(request["id"])
+        target.update(state="done", result=install())
+        self.helper.save(target)
+        folder = self.revert_request("old")
+        self.commands.clear()
+        outcome = self.helper.auto_revert()
+        self.assertEqual(outcome, {"reverted": False, "why": "the request does not name the running broker"})
+        self.assertEqual(self.commands, [])
+        self.assertIn("/releases/new", self.config.read_text())
+        self.assertFalse((folder / "broker-rollback.json").exists())
 
     def test_failed_health_test_restores_the_previous_release(self):
         self.healthy = False

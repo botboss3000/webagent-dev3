@@ -8,6 +8,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 from pathlib import Path
 import stat
 import subprocess
@@ -1020,6 +1021,49 @@ def unstamp_web_tree(web):
     # Back to the source placeholder, so run-time stamped imports (stampedModule) stay plain too.
     version_file = web / "shell/version.js"
     _write_copy(version_file, _WEB_VERSION.sub(rb"\1dev\2", version_file.read_bytes(), count=1))
+
+
+def ui_test_mount(root, scratch, tracer):
+    """Copy a release's UI trees (v3/ui, v3/web, ui) from root into a fresh folder under scratch for
+    the fixture container, with the module import stamps undone and every folder 0755. root may be a
+    frozen release copy (0444 files, 0555 folders): the copy keeps those file modes. A broker install
+    trial (lifecycle.py trial) runs this same code from the candidate broker before it goes live."""
+    root, scratch = Path(root), Path(scratch)
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if scratch.is_symlink():
+        raise ValueError("UI test mount directory symlink")
+    mount = Path(tempfile.mkdtemp(dir=scratch))
+    try:
+        for tree in ("v3/ui", "v3/web", "ui"):
+            if (root / tree).is_symlink():
+                raise ValueError("UI tree symlink")
+            if (root / tree).is_dir():
+                shutil.copytree(root / tree, mount / tree, symlinks=True)
+        # Fixtures import modules by plain path; the release's import stamps would load a second copy of each.
+        unstamp_web_tree(mount / "v3/web")
+        (mount / ".ui-trace.cjs").write_text(tracer)
+        for path in [mount, *mount.rglob("*")]:
+            if path.is_dir() and not path.is_symlink():
+                path.chmod(0o755)
+        (mount / ".ui-trace.cjs").chmod(0o644)
+    except BaseException:
+        shutil.rmtree(mount, ignore_errors=True)
+        raise
+    return mount
+
+
+def ui_test_command(mount, image, uid, gid, names, tests):
+    """The fixture container: no application credentials, mounts, authentication state or external network."""
+    return ["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--user", str(uid) + ":" + str(gid),
+            "--memory", "1g", "--pids-limit", "256", "--cpus", "1", "--shm-size", "256m",
+            "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--env", "HOME=/tmp", "--env", "NODE_PATH=/opt/ui-tests/node_modules",
+            "--env", "PLAYWRIGHT_MODULE=/opt/ui-tests/playwright-entry.cjs",
+            "--env", "CHROMIUM_PATH=/opt/ui-tests/chromium", "--env", "BROWSER_EXECUTABLE=/opt/ui-tests/chromium",
+            "--env", "NODE_OPTIONS=--require=/candidate/.ui-trace.cjs",
+            "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3",
+            "--entrypoint", "node", image, "--experimental-vm-modules", "--test", "--test-concurrency=1",
+            *["--test-name-pattern=^" + re.escape(n) + "$" for n in names], *["/candidate/" + p for p in tests]]
 
 
 def _write_copy(path, data):

@@ -85,5 +85,12 @@
     "reopen_window_seconds": 86400,
     "max_runs": 1,
     "retry_seconds": 600
+  },
+  "install_safety": {
+    "trial_ui_fixture": "web/shell/signed-out.browser.test.mjs",
+    "trial_timeout_seconds": 600,
+    "rollback_window_seconds": 7200,
+    "rollback_min_tasks": 2,
+    "unreleased_limit_seconds": 10800
   }
 }

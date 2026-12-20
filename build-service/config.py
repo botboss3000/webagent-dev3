@@ -89,6 +89,9 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
  "needs_input_seconds":(60,86400),"approval_waiting_seconds":(60,86400),"install_refused_seconds":(0,86400),
  "timer_missed_periods":(1,10),"timer_default_period_seconds":(60,7*86400),"provider_error_seconds":(0,86400),
  "check_dropped_seconds":(0,86400),"reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
+# Allowed range of each install safety setting (trial_ui_fixture is a web/ or ui/ fixture path). Config: build-service/scheduler-defaults.json -> install_safety.
+INSTALL_SAFETY_LIMITS={"trial_ui_fixture":(0,0),"trial_timeout_seconds":(60,3600),"rollback_window_seconds":(600,7*86400),
+ "rollback_min_tasks":(2,10),"unreleased_limit_seconds":(1800,7*86400)}
 def scheduler_defaults():
  """Load reviewed source defaults; protected installation overrides remain the operator authority."""
  path=Path(__file__).with_name("scheduler-defaults.json")
@@ -106,7 +109,7 @@ def validate(value):
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -196,6 +199,14 @@ def validate(value):
  for key,(low,high) in STEWARD_LIMITS.items():
   if key in steward and(type(steward[key])is not int or not low<=steward[key]<=high):raise ValueError("Invalid steward policy: "+key)
  policy["steward"]=steward
+ # Broker install trial and automatic rollback (build-service/README.md "Install trial, stacking and automatic rollback").
+ # Validated only: readers merge the reviewed defaults (lifecycle.install_safety), so the frozen live file stays as it was.
+ safety=policy.get("install_safety",{})
+ if not isinstance(safety,dict)or set(safety)-set(INSTALL_SAFETY_LIMITS):raise ValueError("Invalid install safety policy")
+ for key,(low,high) in INSTALL_SAFETY_LIMITS.items():
+  if key!="trial_ui_fixture"and key in safety and(type(safety[key])is not int or not low<=safety[key]<=high):raise ValueError("Invalid install safety policy: "+key)
+ fixture=safety.get("trial_ui_fixture","web/x.test.mjs")
+ if not isinstance(fixture,str)or not re.fullmatch(r"(web|ui)/[A-Za-z0-9_./-]{1,200}\.(mjs|js|test\.cjs)",fixture)or ".." in fixture:raise ValueError("Invalid install safety policy: trial_ui_fixture")
  v["scheduler"]=policy
  # Legacy installations retain their prior budget until an explicit operator reconfiguration.
  v.setdefault("api_pids_limit",256)

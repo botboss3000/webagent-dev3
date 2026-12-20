@@ -57,7 +57,7 @@ def committed_blobs(checkout,name):
  return list(dict.fromkeys(f for line in out.stdout.splitlines() for f in line.split()[3:1:-1]))
 def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
 LINEAGE="install-lineage.json"
-def record_lineage(install_root,tree,release,replaced=(),files_dir=None):
+def record_lineage(install_root,tree,release,replaced=(),files_dir=None,merged_trees=()):
  """Remember what an install changed against its tree's base, so a later tree that carries those changes is not
  taken for a rollback while the install's own release never committed (its finish failed or was cancelled)."""
  import tarfile
@@ -72,7 +72,7 @@ def record_lineage(install_root,tree,release,replaced=(),files_dir=None):
   added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
   files[item.name]={"installed_blob":git_blob(body),"added":added}
  entries=json.loads(path.read_text()) if path.is_file() else []
- entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced)}]
+ entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced),"merged_trees":list(merged_trees)}]
  atomic(path,entries)
 def read_lineage(install_root):
  path=Path(install_root)/LINEAGE
@@ -124,8 +124,12 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    if entry is not None and all(l in lines for l in entry["files"][name]["added"]):continue
    # The same task reinstalling its own tree supersedes its earlier uncommitted install.
    if entry is not None and entry.get("tree")==tree.name:continue
-   owner=(tasks or {}).get(entry.get("tree")) if entry else None
-   holder={"file":name,"tree":entry.get("tree") if entry else None,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
+   owner=(tasks or {}).get(entry.get("tree")) if entry else None;holder_tree=entry.get("tree") if entry else None
+   # A stacked install also carries the bytes of every tree merged into it: they stay alive while one of those tasks is.
+   if owner and owner[1] in ("closed","abandoned"):
+    alive=next((t for t in entry.get("merged_trees") or () if ((tasks or {}).get(t) or (None,None))[1] in ("open","releasing")),None)
+    if alive:owner,holder_tree=tasks[alive],alive
+   holder={"file":name,"tree":holder_tree,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
    # Bytes a closed or abandoned task installed and never committed are dead: replace them, never block on them.
    # Committed bytes are never dead, even when the task that installed them has since closed.
    if owner and owner[1] in ("closed","abandoned") and not older_base:
@@ -139,16 +143,20 @@ def install_conflict(tree,installed,checkout,install_root,state_root):
  """What installing a task tree would do to the installed broker: files it would revert, each with its installing task, and dead uncommitted bytes it would replace."""
  report={}
  stale=stale_tree(tree,installed,lambda name:committed_blobs(checkout,name),read_lineage(install_root),task_states(state_root),report)
+ sessions=task_sessions(state_root)
+ for holder in [*report.get("holders",{}).values(),*report.get("replaced",[])]:
+  if sessions.get(holder.get("tree")):holder["session"]=sessions[holder["tree"]]
  return {"stale":[report["holders"][n] for n in stale],"replaced":report.get("replaced",[])}
 INSTALL_QUEUE="coordination/install-queue.json"
-def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False):
+def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=False):
  """The broker install queue (#312): ready installs go first come, first served.
 
  A task joins when its install is refused (blocked) or when another task waits ahead of it. Only the front task
  may install; a front that has not installed within front_seconds (park_after_minutes) of reaching the front
  drops to the back. Entries of tasks no longer open or releasing leave the line. Returns the queue entry ahead
  of this tree (with its position and line length) when this install must wait, else None; a None reply with
- blocked=False also takes this tree out of the line, since it is about to install."""
+ blocked=False also takes this tree out of the line, since it is about to install. peek=True answers without
+ changing the line (the install trial asks before anything drains)."""
  path=Path(state_root)/INSTALL_QUEUE
  try:line=json.loads(path.read_text()) if path.is_file() else []
  except (OSError,ValueError):line=[]
@@ -166,14 +174,16 @@ def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False):
  elif not blocked:
   line=[e for e in line if e.get("tree")!=tree]
   if line:line[0]["front_since"]=now
+ if peek:return ahead
  path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(line));os.replace(tmp,path)
  return ahead
 def queue_refusal(ahead):
  return ("Install queue: task %s is ahead (you are %d of %d). Its turn ends when it installs or in %d s; "
          "you get a board note when its release ends. Request the install again then."%(ahead.get("task_id"),ahead["position"],ahead["length"],ahead["turn_in"]))
 def describe_holder(h):
- """One short holder entry (file, installing task, status) so a truncated refusal still names every holder."""
- return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+")" if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
+ """One short holder entry (file, installing task, status, session) so a truncated refusal still names every holder."""
+ return h["file"]+"="+("task "+str(h["task_id"])+" ("+str(h["status"])+(", session "+h["session"] if h.get("session") else "")+")"
+                       if h["task_id"] else "tree "+h["tree"][:12] if h["tree"] else "unrecorded")
 # Seconds an open task holding uncommitted installed bytes may go without a heartbeat before its takeover is named.
 HOLDER_IDLE_SECONDS=1800
 # The takeover that commits an idle open holder's install (12-18: a stopped chat's install held every later install).
@@ -186,12 +196,17 @@ def stale_refusal(installed,stale):
          +". Each clears when its task's finish is admitted; retry then, or begin a fresh task from checkout HEAD and re-apply (release "+installed[:8]+"). --allow-stale-tree only for a deliberate rollback"
          +"".join(takeover_hint(h) for h in stale))
 def task_sessions(state_root):
- """Each broker task's owning session name by tree hash, read from the broker's task list; empty when unreadable."""
+ """Each broker task's owning session name by tree hash, read from the broker's task list; empty when unreadable.
+ Local operators' tasks carry it only in their summary's [...; session=NAME; ...] provenance."""
  try:items=json.loads((Path(state_root)/"coordination/items.json").read_text())
  except (OSError,ValueError):return {}
  if not isinstance(items,dict):return {}
- return {k:(v.get("provenance") or {}).get("session_name") for k,v in items.items() if isinstance(v,dict) and isinstance(v.get("provenance"),dict)}
-# Find another still-open task whose uncommitted install is the broker now running, so installing over it is refused.
+ def name(v):
+  given=v.get("provenance").get("session_name") if isinstance(v.get("provenance"),dict) else None
+  found=re.search(r"\bsession=([^;\]=]+)",str(v.get("summary") or ""))
+  return given or (found.group(1).strip()[:80] if found else None)
+ return {k:name(v) for k,v in items.items() if isinstance(v,dict)}
+# Another still-open task whose uncommitted install is the broker now running; an install over it stacks (merges it in).
 def foreign_install(tree,lineage,tasks,sessions=None,running=None):
  entries=list(lineage or [])
  if not entries:return None
@@ -202,11 +217,6 @@ def foreign_install(tree,lineage,tasks,sessions=None,running=None):
  holder={"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
  if len(owner)>2 and owner[2] is not None:holder["idle_seconds"]=owner[2]
  return holder
-def foreign_refusal(holder):
- """The refusal for installing over another open task's uncommitted install, naming that task and its session."""
- return ("The installed broker is task "+str(holder["task_id"])+"'s uncommitted install ("+str(holder["status"])+", session "
-         +str(holder.get("session") or "unknown")+"). Install after its release commits or it is abandoned; its board has a note."
-         +takeover_hint(holder))
 # Whether a job receipt keeps the broker busy for an install: release work does, a running check is requeued instead.
 def holds_install(job):
  status=job.get("status")
@@ -294,6 +304,273 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
  if changed:run(["systemctl","daemon-reload"],check=True)
  for timer in (base,docs):run(["systemctl","enable","--now",timer+".timer"],check=False)
  return {"timer":base+".timer","changed":changed}
+# Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback"): a trial run of the
+# new broker before the swap, stacking over another open task's uncommitted install, and the automatic revert rules.
+SAFETY_DEFAULTS={"trial_ui_fixture":"web/shell/signed-out.browser.test.mjs","trial_timeout_seconds":600,
+ "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":10800}
+def install_safety(scheduler=None):
+ """scheduler.install_safety over this release's reviewed defaults (scheduler-defaults.json -> install_safety)."""
+ try:reviewed=json.loads(Path(__file__).with_name("scheduler-defaults.json").read_text()).get("install_safety",{})
+ except (OSError,ValueError,AttributeError):reviewed={}
+ given=scheduler.get("install_safety") if isinstance(scheduler,dict) else None
+ return {**SAFETY_DEFAULTS,**(reviewed if isinstance(reviewed,dict) else {}),**(given if isinstance(given,dict) else {})}
+def merge_holders(tree,installed,stale,dest):
+ """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
+ import tarfile,shutil,tempfile
+ tree,installed,dest=Path(tree),Path(installed),Path(dest)
+ with tarfile.open(tree/"baseline.tar") as archive:
+  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
+        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+ if dest.exists():shutil.rmtree(dest)
+ shutil.copytree(tree/"v3/build-service",dest,symlinks=True)
+ failed=[]
+ for h in stale:
+  name=h["file"];theirs=installed/("bootstrap.py" if name=="install.py" else name)
+  with tempfile.TemporaryDirectory() as scratch:
+   paths=[Path(scratch,n) for n in ("ours","base","theirs")]
+   for p,body in zip(paths,((dest/name).read_bytes(),base.get(name,b""),theirs.read_bytes())):p.write_bytes(body)
+   out=subprocess.run(["git","merge-file","-p",*map(str,paths)],capture_output=True)
+  if out.returncode!=0:failed.append(h);continue
+  (dest/name).write_bytes(out.stdout)
+ return failed
+def stack(value,tree_dir,installed,stale):
+ """Stacking: merge every holder's installed bytes into a copy of the tree's broker files (install_root/merged/<tree>,
+ owned like task trees) instead of refusing; a holder that changes the same lines refuses (StackConflict)."""
+ secure_dirs(Path(value["install_root"])/"merged");os.chmod(Path(value["install_root"])/"merged",0o755)
+ merged=Path(value["install_root"])/"merged"/Path(tree_dir).name
+ failed=merge_holders(tree_dir,installed,stale,merged)
+ if failed:
+  steward_spool(value["state_root"],"install_refused",{"tree":Path(tree_dir).name,"reason":"another task's uncommitted install changes the same lines","holders":failed})
+  raise StackConflict(stale_refusal(Path(installed).name,failed),failed)
+ # The installer and the trial read task code as the service account's files; give the merged copy the same owner.
+ svc=pwd.getpwnam(value["service_account"]);os.chown(merged,svc.pw_uid,svc.pw_gid);os.chmod(merged,0o755)
+ for p in merged.iterdir():
+  if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
+ return merged
+class StackConflict(RuntimeError):
+ """A holder changed the same lines as the installing tree; .holders names each one."""
+ def __init__(self,text,holders):super().__init__(text);self.holders=holders
+# The install trial's exit status for "wait, then try again" (sysexits EX_TEMPFAIL): the host helper keeps the request.
+TRIAL_WAIT=75
+def stacked_trees(stale,lineage):
+ """Trees whose uncommitted bytes a stacked install carries: each holder's, and those its own install carried."""
+ trees={h["tree"] for h in stale if h.get("tree")}
+ return sorted(trees|{t for e in lineage or () if e.get("tree") in trees for t in e.get("merged_trees") or ()})
+# Broker files each trial stage runs; changed broker code outside these lists runs every stage.
+TRIAL_STAGES=("stage_assets","ui_mount","deploy_dry_run")
+TRIAL_FILES={"stage_assets":{"release.py","host.py","engine_components.py","monitoring_component.py","config.py"},
+ "ui_mount":{"release.py","host.py","ui_publication.py","ui_policy.py","ui-test.Dockerfile","config.py"},
+ "deploy_dry_run":{"release.py","host.py","executor.py","deploy.py","install.py","ui_publication.py","config.py"}}
+def trial_stages(changed):
+ """The trial stages for a change to these broker files (names in build-service/); none for docs alone."""
+ code={n for n in changed if not n.endswith(".md")}
+ if not code:return []
+ if code-set().union(*TRIAL_FILES.values()):return list(TRIAL_STAGES)
+ # The frozen release copy is every later stage's input.
+ return [s for s in TRIAL_STAGES if s=="stage_assets" or TRIAL_FILES[s]&code]
+def code_digest(folder):
+ """SHA-256 over a broker code folder's file names and bytes."""
+ digest=hashlib.sha256()
+ for path in sorted(Path(folder).iterdir()):
+  if path.is_file() and not path.is_symlink():digest.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+ return digest.hexdigest()
+def current_release_blob(state_root):
+ """The live release's source archive: the newest completed or adopted release's candidate.tar (as the broker picks it)."""
+ state=Path(state_root);rows=[]
+ for path in state.glob("*.json"):
+  if not re.fullmatch(r"[0-9a-f-]{36}\.json",path.name):continue
+  try:job=json.loads(path.read_text())
+  except (OSError,ValueError):continue
+  if isinstance(job,dict) and job.get("isolated") and (job.get("status")=="completed" or job.get("operator_adopted_at")):
+   rows.append((job.get("finished_at") or job.get("created_at") or 0,str(job.get("job_id"))))
+ for _,job in sorted(rows,reverse=True):
+  if (state/job/"candidate.tar").is_file():return (state/job/"candidate.tar").read_bytes()
+ raise RuntimeError("no live release source archive to try the new broker against")
+def frozen(root,folders=0o555):
+ """Serve modes (Runner.readable_assets): files 0444, or 0555 when executable; folders 0555 by default, the strictest
+ copy a stage may meet (12-19: a UI-test mount copy wrote into 0444 files and every release's UI stage failed)."""
+ for path in [Path(root),*Path(root).rglob("*")]:
+  if path.is_symlink():continue
+  if path.is_dir():path.chmod(folders)
+  else:path.chmod(0o555 if path.stat().st_mode&0o111 else 0o444)
+def remove_tree(root):
+ """Remove a copy whose folders may be read-only."""
+ import shutil
+ root=Path(root)
+ if not root.exists() or root.is_symlink():return
+ for path in [root,*root.rglob("*")]:
+  if path.is_dir() and not path.is_symlink():path.chmod(0o700)
+ shutil.rmtree(root,ignore_errors=True)
+TRIAL_TRACER="// install trial: fixture reads are not traced\n"
+def run_trial(code,value,settings,stages,scratch):
+ """The trial itself, as the service account: the candidate broker's release.py (from code) freezes the live release,
+ prepares the UI-test mount from that read-only copy and runs one real fixture, and dry-runs a deploy's asset freeze.
+ Returns seconds per stage; raises RuntimeError naming the stage that failed."""
+ code,scratch=Path(code),Path(scratch);report={};stage="load"
+ try:
+  release=module("trial_release",code/"release.py")
+  stage="stage_assets";started=time.time()
+  blob=current_release_blob(value["state_root"]);assets=scratch/"assets"
+  copy=release.stage_assets(assets,str(uuid.uuid4()),blob,lambda _:None)
+  frozen(copy);report[stage]=round(time.time()-started,1)
+  if "ui_mount" in stages:
+   stage="ui_mount";started=time.time();fixture="v3/"+settings["trial_ui_fixture"]
+   image=(value.get("scheduler") or {}).get("ui_test_image")
+   if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise RuntimeError("no pinned UI test image (scheduler.ui_test_image)")
+   mount=release.ui_test_mount(copy,scratch/"ui-test-mounts",TRIAL_TRACER)
+   if not (mount/fixture).is_file():raise RuntimeError("trial fixture "+fixture+" is not in the live release (install_safety.trial_ui_fixture)")
+   out=subprocess.run(release.ui_test_command(mount,image,value["app_uid"],value["app_gid"],[],[fixture]),capture_output=True,text=True,timeout=settings["trial_timeout_seconds"])
+   if out.returncode:raise RuntimeError("fixture "+fixture+" failed: "+(out.stdout+out.stderr)[-1500:])
+   report[stage]=round(time.time()-started,1)
+  if "deploy_dry_run" in stages:
+   stage="deploy_dry_run";started=time.time();job=str(uuid.uuid4())
+   candidate,_=release.candidate(blob,blob,blob,lambda _:None,allow_empty=True)
+   destination=release.stage_assets(assets,job,candidate,lambda _:None)
+   # A retried release freezes into its existing folder again: the same bytes must be accepted.
+   release.stage_assets(assets,job,candidate,lambda _:None)
+   frozen(destination,0o755);release.write_source_receipt(destination,job,hashlib.sha256(candidate).hexdigest())
+   report[stage]=round(time.time()-started,1)
+ except Exception as error:
+  raise RuntimeError(stage+": "+type(error).__name__+": "+str(error)[-1500:]) from None
+ return report
+def trial_receipt(install_root,tree):return Path(install_root)/"trials"/(Path(tree).name+".json")
+def board_note(value,task,text):
+ """Best effort: one board note on task from the broker (the board trusts root as the broker)."""
+ import socket
+ if not task:return
+ try:
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+   connection.settimeout(5);connection.connect(str(Path(value["runtime_root"]).parent/"board"/"board.sock"))
+   connection.sendall(json.dumps({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]}).encode()+b"\n")
+   connection.makefile("rb").readline(65536)
+ except (OSError,ValueError,KeyError):pass
+def ensure_trial(value,code,tree_dir,settings,config_path):
+ """Run the trial for this exact broker code unless a passing receipt for the same bytes is under 6 h old.
+ Starts as root, runs the stages as the service account, keeps a root-owned receipt; refuses the install on failure,
+ with the failure in the refusal and a board note on the installing task."""
+ code,tree_dir=Path(code),Path(tree_dir);path=trial_receipt(value["install_root"],tree_dir);digest=code_digest(code)
+ try:old=json.loads(path.read_text()) if path.is_file() else {}
+ except (OSError,ValueError):old={}
+ if old.get("passed") and old.get("code_sha256")==digest and time.time()-float(old.get("at",0))<6*3600:return {**old,"reused":True}
+ base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
+ stages=trial_stages(changed);result={"tree":tree_dir.name,"code_sha256":digest,"stages":stages,"changed":changed[:40],"at":time.time()}
+ if stages:
+  account=pwd.getpwnam(value["service_account"]);scratch=Path(value["state_root"])/"coordination/install-trials"/tree_dir.name
+  remove_tree(scratch);scratch.mkdir(parents=True,mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
+  command=["/usr/bin/python3","-I",str(Path(__file__).resolve()),"trial-run","--config",str(config_path),"--code",str(code),
+           "--stages",",".join(stages),"--scratch",str(scratch)]
+  try:
+   out=subprocess.run(command,user=account.pw_uid,group=account.pw_gid,extra_groups=os.getgrouplist(account.pw_name,account.pw_gid),
+                      capture_output=True,text=True,timeout=settings["trial_timeout_seconds"]+600,cwd="/",
+                      env={"PATH":"/usr/local/bin:/usr/bin:/bin","WEBAGENT_BUILD_CONFIG":str(config_path),"HOME":account.pw_dir})
+   reply=json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode==0 and out.stdout.strip() else None
+   result.update(passed=reply is not None,seconds=reply,error=None if reply is not None else (out.stderr or out.stdout).strip()[-1500:] or "trial exited %d"%out.returncode)
+  except (subprocess.TimeoutExpired,ValueError,IndexError) as error:
+   result.update(passed=False,error=type(error).__name__+": "+str(error)[-300:])
+  finally:remove_tree(scratch)
+ else:result.update(passed=True,seconds={},skipped="no broker code changed")
+ secure_dirs(path.parent);atomic(path,result)
+ if not result["passed"]:
+  task=(task_states(value["state_root"]).get(tree_dir.name) or (None,))[0]
+  steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":result["error"][-300:]})
+  board_note(value,task,"Automatic: your broker install was refused before going live: its trial run failed ("+result["error"][-700:]
+             +"). Nothing changed for other sessions. Fix it, apply and request the install again.")
+  raise RuntimeError("Install trial failed, nothing installed; the running broker is unchanged: "+result["error"])
+ return result
+def tree_base(tree):
+ """A task tree's broker files at its base (baseline.tar), by name."""
+ import tarfile
+ with tarfile.open(Path(tree)/"baseline.tar") as archive:
+  return {m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
+          if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+def trial(args):
+ """`lifecycle.py trial --install-tree HASH` (root; the host helper runs it before draining for broker_install):
+ check the install queue and the holders first, then try the broker code an install of that tree would run (stacked
+ over open holders as the install would) while the running broker keeps serving. Returns {"waiting": ...} when the
+ install must wait: another task is ahead in the install queue, or an open task's uncommitted install changes the same
+ lines (the tree joins the queue behind it); the helper keeps the request and tries again."""
+ if os.geteuid()!=0:raise PermissionError("The install trial starts as root")
+ if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
+ value=cfg.load(args.config);tree_dir=Path(value["state_root"])/"coordination/trees"/args.install_tree
+ installed=Path(value["service_dir"]);code=tree_dir/"v3/build-service"
+ states=task_states(value["state_root"]);front_seconds=60*int(((value.get("scheduler")or{}).get("park_after_minutes"))or 15)
+ if not args.allow_stale_tree:
+  conflict=install_conflict(tree_dir,installed,Path(value["checkout_root"]),value["install_root"],value["state_root"])
+  if conflict["stale"]:
+   try:code=stack(value,tree_dir,installed,conflict["stale"])
+   except StackConflict as error:
+    # Only open holders clear by themselves (their release commits or they are abandoned); anything else needs a rebase.
+    if not all(h.get("status") in ("open","releasing") for h in error.holders):raise
+    ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
+    return {"waiting":"behind "+", ".join("task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") for h in error.holders)
+            +": it changes the same lines and has not committed; this install starts by itself once it commits or is abandoned",
+            "holders":error.holders,"queue":ahead}
+ ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,peek=True)
+ if ahead:
+  install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
+  return {"waiting":queue_refusal(ahead),"queue":ahead}
+ return ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config)
+ROLLBACK_REQUEST="coordination/broker-rollback.json"
+RELEASE_OPERATIONS={"build_deploy","ui_deploy","plugin_deploy","host_service_deploy","index_deploy","deploy"}
+# Phases that are not a release stage (admission, waiting, decisions on the source): never a sign of a broken broker.
+NOT_STAGES={"admission_failed","admitted","waiting","queued","checking_checkout","finished","cancelled","superseded"}
+def failure_signature(reason):
+ """The line of a failure that names its cause, with quoted text, paths, ids and numbers taken out, so one broker
+ fault in two tasks' releases compares equal while their own test or compile errors differ."""
+ lines=[l.strip() for l in str(reason or "").splitlines() if l.strip()]
+ errors=[l for l in lines if re.search(r"(Error|Exception|Errno)\b",l)]
+ # Else the first failing test or compiler error, else the whole text: a bare "fixed command failed:" header names nothing.
+ marked=[l for l in lines if l.startswith(("\u2716","error","FAIL","not ok"))]
+ line=errors[-1] if errors else marked[0] if marked else " ".join(lines)
+ for pattern,mark in ((r"'[^']*'|\"[^\"]*\"|`[^`]*`","<q>"),(r"/[^\s:;,)]+","<path>"),(r"\b[0-9a-f]{8,}\b|\b[0-9a-f-]{36}\b","<id>"),(r"\d+","#")):
+  line=re.sub(pattern,mark,line)
+ return line[:200]
+def failed_stage(job):
+ """(stage, failure time) of a release that failed in a stage or paused on twice-failed UI tests, else None."""
+ if job.get("operation") not in RELEASE_OPERATIONS:return None
+ if job.get("status")=="needs_decision" and job.get("phase")=="awaiting_ui_test_decision":
+  return "frontend_tests",float((job.get("ui_test_failure") or {}).get("at") or job.get("finished_at") or 0)
+ if job.get("status")=="failed" and job.get("phase") not in NOT_STAGES:return job.get("phase"),float(job.get("finished_at") or 0)
+ return None
+def rollback_due(jobs,lineage,running,now,settings,tasks=None):
+ """Why the running broker install must be reverted, or None. Only the newest recorded install, while it is the
+ running broker, is ever reverted (an install stacked over it carries its bytes; reverting that would drop both).
+
+ own_release: the installing task's own release failed or was cancelled after the install, or the task was abandoned
+ (its bytes are dead), or nothing released it within unreleased_limit_seconds.
+ cross_task: within rollback_window_seconds of the install, releases of rollback_min_tasks different tasks failed in
+ the same stage with the same failure signature, no release failed that way in the window before the install, and the
+ newest release of the same operation that ran that stage before the install passed it."""
+ entries=list(lineage or [])
+ if not entries or entries[-1].get("release")!=running:return None
+ entry=entries[-1];at=float(entry.get("at") or 0);owner=(tasks or {}).get(entry.get("tree"))
+ base={"release":running,"tree":entry.get("tree"),"task":owner[0] if owner else None,"installed_at":at}
+ releases=[j for j in jobs if isinstance(j,dict) and j.get("operation") in RELEASE_OPERATIONS]
+ if owner and owner[1]!="closed":
+  own=sorted((j for j in releases if j.get("task_id")==owner[0] and float(j.get("created_at") or 0)>=at),key=lambda j:float(j.get("created_at") or 0))
+  last=own[-1] if own else None
+  if owner[1]=="abandoned":return {**base,"kind":"own_release","why":"its task was abandoned, so nothing will commit its bytes"}
+  if last and last.get("status") in ("failed","cancelled"):
+   return {**base,"kind":"own_release","job":last.get("job_id"),"why":"its own release "+str(last.get("job_id"))[:8]+" "+last["status"]}
+  if not any(j.get("status") in ("queued","running","completed","parked") for j in own) and now-at>=settings["unreleased_limit_seconds"]:
+   return {**base,"kind":"own_release","why":"no release of its task within %d min of the install"%(settings["unreleased_limit_seconds"]//60)}
+ window=settings["rollback_window_seconds"];groups={};before=set()
+ for job in releases:
+  found=failed_stage(job)
+  if not found:continue
+  key=(found[0],failure_signature(job.get("reason") or (job.get("ui_test_failure") or {}).get("output_tail")))
+  if at-window<=found[1]<at:before.add(key)
+  if at<=found[1]<=at+window and float(job.get("started_at") or job.get("created_at") or 0)>=at-60:groups.setdefault(key,[]).append(job)
+ for (stage,signature),group in sorted(groups.items()):
+  task_ids=sorted({str(j.get("task_id")) for j in group})
+  if len(task_ids)<settings["rollback_min_tasks"] or (stage,signature) in before or not signature:continue
+  ran=[j for j in releases if j.get("operation") in {g.get("operation") for g in group} and float(j.get("finished_at") or 0)<at
+       and (j.get("status")=="completed" or failed_stage(j)) and any(p.get("phase")==stage for p in j.get("phase_history") or ())]
+  newest=max(ran,key=lambda j:float(j.get("finished_at") or 0),default=None)
+  if newest and newest.get("status")=="completed":
+   return {**base,"kind":"cross_task","stage":stage,"signature":signature,"tasks":task_ids,"jobs":[j.get("job_id") for j in group][:10],
+           "passed_before":newest.get("job_id"),"why":"releases of %d tasks failed in %s the same way (%s); it passed under the previous broker"%(len(task_ids),stage,signature[:120])}
+ return None
 def install(args):
  if os.geteuid()!=0:raise PermissionError("Installation requires root")
  source=Path(__file__).resolve().parent;checkout=Path(args.checkout_root or source.parent)
@@ -320,27 +597,27 @@ def install(args):
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
- replaced=[];tree_dir=reviewed.parent.parent
+ replaced=[];tree_dir=reviewed.parent.parent;merged=None;stacked=[]
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
-   # No override reaches past another open task's uncommitted install; the broker notes that task's board.
-   holder=foreign_install(tree_dir,read_lineage(value["install_root"]),task_states(value["state_root"]),task_sessions(value["state_root"]),running=installed.name)
    front_seconds=60*int(((cfg.load(args.config).get("scheduler")or{}).get("park_after_minutes"))or 15)
    states=task_states(value["state_root"])
-   if holder:
-    install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
-    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"installed broker belongs to another open task","holder_task":holder["task_id"],"holder_session":holder["session"]})
-    raise RuntimeError(foreign_refusal(holder))
    conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
    if conflict["stale"] and not args.allow_stale_tree:
-    install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
-    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"tree would revert another task's uncommitted install","holders":conflict["stale"]})
-    raise RuntimeError(stale_refusal(installed.name,conflict["stale"]))
+    # Stacking: another open task's uncommitted install is merged into a copy instead of refusing; only a text conflict refuses.
+    try:merged=stack(value,tree_dir,installed,conflict["stale"])
+    except StackConflict:
+     install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True);raise
+    reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
+    stacked=stacked_trees(conflict["stale"],read_lineage(value["install_root"]))
+    steward_spool(value["state_root"],"install_merged",{"tree":args.install_tree,"holders":conflict["stale"]})
    ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds)
    if ahead:
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"install queue","holder_task":ahead.get("task_id")})
     raise RuntimeError(queue_refusal(ahead))
+   # Trial before the swap: reuses the host helper's passing receipt for these exact bytes, else runs it now.
+   ensure_trial(value,reviewed,tree_dir,install_safety(value.get("scheduler")),args.config)
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")
@@ -389,14 +666,16 @@ def install(args):
  atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
   installer=module("reviewed_service_installer",installation_entry(source))
-  installer.install(args.install_tree)
+  if merged is None:installer.install(args.install_tree)
+  elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
+  else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
  except BaseException:
   if previous:atomic(config_path,json.loads(previous))
   else:config_path.unlink(missing_ok=True)
   raise
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
-  try:record_lineage(value["install_root"],tree_dir,release,replaced)
+  try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None,stacked)
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"
@@ -466,14 +745,24 @@ def resource_policy(config_path,candidate_path,task_id,dry_run=False):
   return {"status":"completed","receipt_id":receipt_id,"policy_sha256":desired,"restart_required":False}
 
 def main():
- parser=argparse.ArgumentParser();parser.add_argument("action",choices=("install","validate","status","start","stop","drain","resume","reconfigure","resource-policy"))
+ parser=argparse.ArgumentParser();parser.add_argument("action",choices=("install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy"))
  parser.add_argument("--config",default=os.environ.get("WEBAGENT_BUILD_CONFIG"));parser.add_argument("--instance",default="development")
  parser.add_argument("--checkout-root");parser.add_argument("--service-account",default="webagent-build")
  parser.add_argument("--api-container");parser.add_argument("--loop-container")
  parser.add_argument("--bind-address",default="127.0.0.1");parser.add_argument("--port",type=int,default=8081);parser.add_argument("--public-origin",default="http://127.0.0.1:8081")
  parser.add_argument("--install-tree");parser.add_argument("--task-id");parser.add_argument("--candidate-config");parser.add_argument("--dry-run",action="store_true")
+ parser.add_argument("--code");parser.add_argument("--stages",default="");parser.add_argument("--scratch")
  parser.add_argument("--allow-stale-tree",action="store_true",help="install even if the tree lacks changes in the installed release");args=parser.parse_args()
  if args.action=="install":install(args);return
+ if args.action=="trial":
+  result=trial(args);print(json.dumps(result))
+  if "waiting" in result:raise SystemExit(TRIAL_WAIT)
+  return
+ if args.action=="trial-run":
+  # The unprivileged half of ensure_trial: never root, never the installed code folder.
+  if os.geteuid()==0:raise PermissionError("The trial stages run as the service account")
+  value=cfg.load(args.config)
+  print(json.dumps(run_trial(args.code,value,install_safety(value.get("scheduler")),[s for s in args.stages.split(",") if s],args.scratch)));return
  if args.action=="resource-policy":
   if not args.config or not args.candidate_config or not args.task_id:parser.error("Exact current/candidate protected configs and task ID required")
   print(json.dumps(resource_policy(args.config,args.candidate_config,args.task_id,args.dry_run)));return

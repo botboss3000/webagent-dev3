@@ -1,0 +1,362 @@
+"""Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback").
+
+12-19 incident: task module-stamps-tests' broker install went live before any of its own release stages ran; its UI-test
+mount copy wrote into the frozen release's read-only files, so every session's UI stage failed with Errno 13, and the
+uncommitted-install refusal then blocked every other install until its owner committed."""
+import importlib.util
+import io
+import json
+import os
+import shutil
+import tarfile
+import tempfile
+import time
+import types
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+
+lifecycle = module("install_safety_lifecycle", ROOT / "build-service/lifecycle.py")
+SETTINGS = lifecycle.install_safety({})
+ROOT_USER = os.geteuid() == 0
+
+
+def blob(files):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        for name, body in files.items():
+            data = body.encode() if isinstance(body, str) else body
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return stream.getvalue()
+
+
+# A live release with stamped web modules, as the broker freezes them (release.stamp_web_assets).
+LIVE = {"v3/web/index.html": '<script type="module" src="/web/shell/app.js?v=dev"></script>',
+        "v3/web/shell/app.js": "import { v } from './version.js';\nexport const app = v;\n",
+        "v3/web/shell/version.js": "export const WEB_ASSET_VERSION = 'dev';\nexport const v = 1;\n",
+        "v3/web/shell/signed-out.browser.test.mjs": "import test from 'node:test';\n",
+        "v3/Cargo.toml": "fixture"}
+
+
+class TrialTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: lifecycle.remove_tree(self.root))
+        self.state = self.root / "jobs"
+        job = str(uuid.uuid4())
+        (self.state / job).mkdir(parents=True)
+        (self.state / job / "candidate.tar").write_bytes(blob(LIVE))
+        (self.state / (job + ".json")).write_text(json.dumps({"job_id": job, "isolated": True, "status": "completed", "finished_at": 5}))
+        self.code = self.root / "code"
+        self.code.mkdir()
+        shutil.copy(ROOT / "build-service/release.py", self.code / "release.py")
+        self.value = {"state_root": str(self.state), "app_uid": os.getuid(), "app_gid": os.getgid(),
+                      "scheduler": {"ui_test_image": "sha256:" + "e" * 64}}
+
+    def trial(self, stages, returncode=0):
+        commands = []
+        def run(command, **_):
+            commands.append(command)
+            mount = Path(command[command.index("--mount") + 1].split(",")[1].removeprefix("src="))
+            commands.append((mount / "v3/web/shell/app.js").read_text())
+            return types.SimpleNamespace(returncode=returncode, stdout="✖ fixture" if returncode else "ok", stderr="")
+        with patch.object(lifecycle.subprocess, "run", run):
+            report = lifecycle.run_trial(self.code, self.value, SETTINGS, stages, self.root / "scratch")
+        return report, commands
+
+    def test_stages_follow_the_changed_broker_files(self):
+        self.assertEqual(lifecycle.trial_stages(["README.md"]), [])
+        self.assertEqual(lifecycle.trial_stages(["ui_publication.py"]), ["stage_assets", "ui_mount", "deploy_dry_run"])
+        self.assertEqual(lifecycle.trial_stages(["executor.py"]), ["stage_assets", "deploy_dry_run"])
+        # Broker code no stage list names (scheduler.py) runs every stage.
+        self.assertEqual(lifecycle.trial_stages(["scheduler.py", "README.md"]), list(lifecycle.TRIAL_STAGES))
+
+    def test_settings_merge_reviewed_defaults_with_the_installation(self):
+        self.assertEqual(SETTINGS["rollback_min_tasks"], 2)
+        self.assertEqual(lifecycle.install_safety({"install_safety": {"rollback_min_tasks": 3}})["rollback_min_tasks"], 3)
+        defaults = json.loads((ROOT / "build-service/scheduler-defaults.json").read_text())["install_safety"]
+        self.assertEqual(set(defaults), set(lifecycle.SAFETY_DEFAULTS))
+
+    def test_a_passing_trial_freezes_mounts_runs_one_fixture_and_dry_runs_a_deploy(self):
+        report, commands = self.trial(list(lifecycle.TRIAL_STAGES))
+        self.assertEqual(set(report), set(lifecycle.TRIAL_STAGES))
+        command = commands[0]
+        self.assertEqual(command[-1], "/candidate/v3/web/shell/signed-out.browser.test.mjs")
+        self.assertIn("sha256:" + "e" * 64, command)
+        self.assertIn("--network", command)
+        # The fixture saw plain module imports (release.unstamp_web_tree) read from the frozen copy.
+        self.assertIn("from './version.js';", commands[1])
+
+    def test_a_failing_fixture_names_the_stage(self):
+        with self.assertRaisesRegex(RuntimeError, "^ui_mount: RuntimeError: fixture v3/web/shell/signed-out.browser.test.mjs failed"):
+            self.trial(["stage_assets", "ui_mount"], returncode=1)
+
+    @unittest.skipIf(ROOT_USER, "root ignores file modes")
+    def test_the_incident_copy_that_writes_into_frozen_files_fails_the_trial(self):
+        """The 12-19 mount copy rewrote stamped modules in place; the frozen copy's 0444 files refuse that."""
+        text = (self.code / "release.py").read_text()
+        broken = text.replace("def _write_copy(path, data):\n", "def _write_copy(path, data):\n    path.write_bytes(data)\n    return\n", 1)
+        self.assertNotEqual(text, broken)
+        (self.code / "release.py").write_text(broken)
+        # The release stamps its imports, so the mount copy has something to unstamp.
+        with self.assertRaisesRegex(RuntimeError, "^ui_mount: PermissionError"):
+            self.trial(["stage_assets", "ui_mount"])
+
+    def test_no_live_release_archive_is_a_stage_assets_failure(self):
+        shutil.rmtree(self.state)
+        self.state.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "^stage_assets: RuntimeError: no live release source archive"):
+            self.trial(["stage_assets"])
+
+
+class QueueAndSessionTests(unittest.TestCase):
+    def test_a_peek_at_the_install_queue_changes_nothing(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        tasks = {"a": ("task-a", "open"), "b": ("task-b", "open")}
+        self.assertIsNone(lifecycle.install_turn(root, "a", tasks, 100.0, 900, blocked=True))
+        line = (root / lifecycle.INSTALL_QUEUE).read_text()
+        ahead = lifecycle.install_turn(root, "b", tasks, 101.0, 900, peek=True)
+        self.assertEqual((ahead["task_id"], ahead["position"]), ("task-a", 2))
+        self.assertEqual((root / lifecycle.INSTALL_QUEUE).read_text(), line)
+
+    def test_holders_are_named_with_the_session_from_the_task_summary(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "coordination").mkdir()
+        (root / "coordination/items.json").write_text(json.dumps({
+            "t1": {"task_id": "task-a", "summary": "Fix it [origin=claude-code; session=Agent tools cleanup; session_id=x]"},
+            "t2": {"task_id": "task-b", "provenance": {"session_name": "Chat form tool"}, "summary": "[session=ignored]"},
+            "t3": {"task_id": "task-c", "summary": "no provenance"}}))
+        self.assertEqual(lifecycle.task_sessions(root), {"t1": "Agent tools cleanup", "t2": "Chat form tool", "t3": None})
+        holder = {"file": "host.py", "tree": "t1", "task_id": "task-a", "status": "open", "session": "Agent tools cleanup"}
+        self.assertEqual(lifecycle.describe_holder(holder), "host.py=task task-a (open, session Agent tools cleanup)")
+
+    def test_a_same_lines_holder_makes_the_trial_wait_before_anything_drains(self):
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        trial = source[source.index("\ndef trial(args):"):source.index("\nROLLBACK_REQUEST")]
+        # The queue and the holders are checked before the stages run; an open holder means wait, anything else refuses.
+        self.assertLess(trial.index("except StackConflict"), trial.index("ensure_trial("))
+        self.assertLess(trial.index("peek=True"), trial.index("ensure_trial("))
+        self.assertIn('h.get("status") in ("open","releasing")', trial)
+        self.assertEqual(lifecycle.TRIAL_WAIT, 75)
+
+
+class StackingTests(unittest.TestCase):
+    def layout(self, base, tree):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        folder = root / ("%064x" % uuid.uuid4().int)
+        (folder / "v3/build-service").mkdir(parents=True)
+        with tarfile.open(folder / "baseline.tar", "w") as archive:
+            for name, body in base.items():
+                info = tarfile.TarInfo("v3/build-service/" + name)
+                info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+        for name, body in tree.items():
+            (folder / "v3/build-service" / name).write_bytes(body)
+        return folder
+
+    def test_a_second_install_merges_the_first_tasks_uncommitted_bytes(self):
+        base = {"host.py": b"one\ntwo\nthree\nfour\nfive\n"}
+        installed = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, installed)
+        (installed / "host.py").write_bytes(b"one\nfrom A\ntwo\nthree\nfour\nfive\n")
+        b = self.layout(base, {"host.py": b"one\ntwo\nthree\nfour\nfive\nfrom B\n"})
+        merged = installed.parent / (installed.name + "-merged")
+        self.addCleanup(shutil.rmtree, merged, True)
+        self.assertEqual(lifecycle.merge_holders(b, installed, [{"file": "host.py"}], merged), [])
+        self.assertEqual((merged / "host.py").read_bytes(), b"one\nfrom A\ntwo\nthree\nfour\nfive\nfrom B\n")
+        # The same lines changed by both refuse; the first task's bytes are never dropped silently.
+        (installed / "host.py").write_bytes(b"one\ntwo\nthree\nfour\nfive\nfrom A\n")
+        self.assertEqual(lifecycle.merge_holders(b, installed, [{"file": "host.py"}], merged), [{"file": "host.py"}])
+
+    def test_a_stacked_install_keeps_its_merged_tasks_bytes_alive(self):
+        """B stacked on A; B's release committed while A is still open: a third tree must not drop A's lines."""
+        base = {"host.py": b"one\n"}
+        b = self.layout(base, {"host.py": b"one\nfrom A\nfrom B\n"})
+        install_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, install_root)
+        a_tree = "a" * 64
+        lifecycle.record_lineage(install_root, b, "r2", merged_trees=[a_tree])
+        lineage = lifecycle.read_lineage(install_root)
+        self.assertEqual(lineage[-1]["merged_trees"], [a_tree])
+        release = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, release)
+        (release / "host.py").write_bytes(b"one\nfrom A\nfrom B\n")
+        c = self.layout(base, {"host.py": b"one\nfrom C\n"})
+        report = {}
+        tasks = {b.name: ("task-b", "closed"), a_tree: ("task-a", "open")}
+        self.assertEqual(lifecycle.stale_tree(c, release, lineage=lineage, tasks=tasks, report=report), ["host.py"])
+        self.assertEqual(report["holders"]["host.py"]["task_id"], "task-a")
+        self.assertEqual(lifecycle.stacked_trees([{"tree": b.name}], lineage), sorted([a_tree, b.name]))
+        # Once A is closed too, the bytes are committed or dead and C replaces them.
+        tasks[a_tree] = ("task-a", "closed")
+        self.assertEqual(lifecycle.stale_tree(c, release, lineage=lineage, tasks=tasks), [])
+
+    def test_the_old_refusal_is_gone_and_install_merges(self):
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        self.assertNotIn("foreign_refusal", source)
+        self.assertIn("merged=stack(value,tree_dir,installed,conflict[\"stale\"])", source)
+        self.assertIn("ensure_trial(value,reviewed,tree_dir", source)
+
+
+def release_job(task, operation="build_deploy", status="failed", phase="frontend_tests", at=1000.0, reason="", history=("frontend_tests",)):
+    return {"job_id": str(uuid.uuid4()), "task_id": task, "operation": operation, "status": status, "phase": phase,
+            "created_at": at - 50, "started_at": at - 40, "finished_at": at, "reason": reason,
+            "phase_history": [{"phase": p, "at": at - 30} for p in history]}
+
+
+class RollbackTests(unittest.TestCase):
+    INSTALL = 10000.0
+    ERRNO = "PermissionError: [Errno 13] Permission denied: '/home/ar/webagent-dev3/build-jobs/ui-test-mounts/tmp%s/v3/web/x.js'"
+
+    def due(self, jobs, owner=("task-x", "releasing"), now=None):
+        lineage = [{"release": "r0", "tree": "t0", "at": 1.0}, {"release": "r1", "tree": "tx", "at": self.INSTALL}]
+        return lifecycle.rollback_due(jobs, lineage, "r1", now or self.INSTALL + 600, SETTINGS, {"tx": owner})
+
+    def test_two_tasks_failing_the_same_new_way_after_an_install_revert_it(self):
+        passed = release_job("task-p", status="completed", phase="finished", at=self.INSTALL - 100)
+        jobs = [passed, release_job("task-a", at=self.INSTALL + 100, reason=self.ERRNO % "ab12"),
+                release_job("task-b", operation="build_deploy", at=self.INSTALL + 200, reason=self.ERRNO % "cd34")]
+        due = self.due(jobs)
+        self.assertEqual((due["kind"], due["stage"], due["tasks"], due["task"]), ("cross_task", "frontend_tests", ["task-a", "task-b"], "task-x"))
+        self.assertEqual(due["passed_before"], passed["job_id"])
+        # One task twice is not two tasks.
+        self.assertIsNone(self.due([passed, release_job("task-a", at=self.INSTALL + 100, reason=self.ERRNO % "1"),
+                                    release_job("task-a", at=self.INSTALL + 200, reason=self.ERRNO % "2")]))
+
+    def test_task_caused_failures_differ_and_old_failures_are_not_new(self):
+        passed = release_job("task-p", status="completed", phase="finished", at=self.INSTALL - 100)
+        a = release_job("task-a", at=self.INSTALL + 100, reason="fixed command failed:\n✖ chat panel shows the composer")
+        b = release_job("task-b", at=self.INSTALL + 200, reason="fixed command failed:\n✖ sidebar keeps its width")
+        self.assertIsNone(self.due([passed, a, b]))
+        # The same failure already seen before the install (published source broke) is not the broker's.
+        before = release_job("task-c", at=self.INSTALL - 50, reason=self.ERRNO % "zz")
+        jobs = [passed, before, release_job("task-a", at=self.INSTALL + 100, reason=self.ERRNO % "1"),
+                release_job("task-b", at=self.INSTALL + 200, reason=self.ERRNO % "2")]
+        self.assertIsNone(self.due(jobs))
+
+    def test_a_stage_that_never_passed_under_the_previous_broker_proves_nothing(self):
+        failing_before = release_job("task-p", at=self.INSTALL - 100, reason="other error")
+        jobs = [failing_before, release_job("task-a", at=self.INSTALL + 100, reason=self.ERRNO % "1"),
+                release_job("task-b", at=self.INSTALL + 200, reason=self.ERRNO % "2")]
+        self.assertIsNone(self.due(jobs))
+        # Admission and checks are not release stages.
+        jobs = [release_job("task-p", status="completed", phase="finished", at=self.INSTALL - 100, history=("admission_failed",)),
+                release_job("task-a", phase="admission_failed", at=self.INSTALL + 100, reason="source conflict: a"),
+                release_job("task-b", phase="admission_failed", at=self.INSTALL + 200, reason="source conflict: b")]
+        self.assertIsNone(self.due(jobs))
+
+    def test_a_ui_test_decision_counts_as_a_frontend_failure(self):
+        passed = release_job("task-p", status="completed", phase="finished", at=self.INSTALL - 100)
+        paused = [dict(release_job(t, status="needs_decision", phase="awaiting_ui_test_decision", at=self.INSTALL + 100 * i),
+                       ui_test_failure={"at": self.INSTALL + 100 * i, "output_tail": "TypeError: x is not a function"}) for i, t in ((1, "task-a"), (2, "task-b"))]
+        self.assertEqual(self.due([passed, *paused])["stage"], "frontend_tests")
+
+    def test_the_installing_tasks_own_release_decides(self):
+        own = lambda status: release_job("task-x", operation="host_service_deploy", status=status, phase="finished", at=self.INSTALL + 100)
+        self.assertEqual(self.due([own("failed")])["kind"], "own_release")
+        self.assertIn("cancelled", self.due([own("cancelled")])["why"])
+        self.assertIsNone(self.due([own("queued")], now=self.INSTALL + 10 ** 6))
+        self.assertIsNone(self.due([own("completed")], owner=("task-x", "closed")))
+        self.assertIn("abandoned", self.due([], owner=("task-x", "abandoned"))["why"])
+        # Unreleased: nothing within the limit.
+        self.assertIsNone(self.due([], owner=("task-x", "open"), now=self.INSTALL + SETTINGS["unreleased_limit_seconds"] - 1))
+        self.assertIn("no release", self.due([], owner=("task-x", "open"), now=self.INSTALL + SETTINGS["unreleased_limit_seconds"])["why"])
+        # A failure before this install belongs to an earlier attempt.
+        early = release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL - 10)
+        self.assertIsNone(self.due([early], owner=("task-x", "open")))
+
+    def test_only_the_running_newest_install_is_reverted(self):
+        lineage = [{"release": "r1", "tree": "tx", "at": self.INSTALL}, {"release": "r2", "tree": "ty", "at": self.INSTALL + 1}]
+        own = release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL + 100)
+        # r1's task failed, but r2 stacked on it is running: reverting would drop both.
+        self.assertIsNone(lifecycle.rollback_due([own], lineage, "r2", self.INSTALL + 200, SETTINGS, {"tx": ("task-x", "releasing")}))
+        self.assertIsNone(lifecycle.rollback_due([own], lineage[:1], "r0", self.INSTALL + 200, SETTINGS, {"tx": ("task-x", "releasing")}))
+
+    def test_signatures_drop_paths_ids_and_numbers(self):
+        self.assertEqual(lifecycle.failure_signature(self.ERRNO % "ab12cd34ef"), lifecycle.failure_signature(self.ERRNO % "0099"))
+        self.assertEqual(lifecycle.failure_signature("Traceback\n  File x\nPermissionError: [Errno 13] Permission denied: '/a/b'"),
+                         "PermissionError: [Errno #] Permission denied: <q>")
+        self.assertEqual(lifecycle.failure_signature(None), "")
+
+
+class BrokerSideTests(unittest.TestCase):
+    """host.py: the stacked byte check, the revert request and the queue front."""
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_admin_build as fixtures
+        cls.host = fixtures.host
+
+    def test_installed_bytes_that_carry_the_candidates_change_pass(self):
+        checkout = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, checkout)
+        (checkout / "build-service").mkdir()
+        (checkout / "build-service/host.py").write_bytes(b"one\ntwo\nthree\nfour\n")
+        with patch.dict(self.host.CONFIG, {"checkout_root": str(checkout)}):
+            carries = self.host.Broker._stacked_carries
+            stacked = b"one\nfrom A\ntwo\nthree\nfour\nfrom B\n"
+            self.assertTrue(carries("host.py", b"one\ntwo\nthree\nfour\nfrom B\n", stacked))
+            self.assertTrue(carries("host.py", b"one\nfrom A\ntwo\nthree\nfour\n", stacked))
+            # A change the installed broker does not run is still refused.
+            self.assertFalse(carries("host.py", b"one\ntwo\nthree\nfour\nfrom C\n", stacked))
+            self.assertFalse(carries("host.py", b"one\ntwo\nthree\nfour\nfrom B\n", b"one\ntwo\nthree\nfour\n"))
+
+    def test_the_watcher_asks_once_and_notes_the_tasks(self):
+        import threading
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "coordination").mkdir()
+        install_root = root / "install"
+        install_root.mkdir()
+        (install_root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "tx", "at": 1000.0}]))
+        notes = []
+        broker = types.SimpleNamespace(lock=threading.Lock(), state=root, work={"tx": {"task_id": "task-x", "status": "open"}},
+                                       jobs={"j": release_job("task-x", operation="host_service_deploy", status="failed", at=1100.0)},
+                                       scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)),
+                                       _lifecycle=lambda: lifecycle)
+        with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r1"}):
+            self.host.Broker._install_watch(broker)
+            request = json.loads((root / lifecycle.ROLLBACK_REQUEST).read_text())
+            self.assertEqual((request["release"], request["task"], request["kind"]), ("r1", "task-x", "own_release"))
+            self.assertEqual([n["to_task"] for n in notes], ["task-x"])
+            self.host.Broker._install_watch(broker)
+            self.assertEqual(len(notes), 1)
+            # Once reverted, the running release is no longer the install: nothing more is asked.
+            (root / lifecycle.ROLLBACK_REQUEST).unlink()
+        with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r0"}):
+            self.host.Broker._install_watch(broker)
+            self.assertFalse((root / lifecycle.ROLLBACK_REQUEST).exists())
+
+    def test_the_installing_tasks_release_goes_first_after_the_installs_it_stacked_on(self):
+        source = (ROOT / "build-service/host.py").read_text()
+        self.assertIn('not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first)', source)
+        self.assertIn("waits for the release of the broker install it stacked on", source)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "tx", "at": 1.0, "merged_trees": ["ta", "gone"]}]))
+        work = {"tx": {"task_id": "task-x"}, "ta": {"task_id": "task-a"}}
+        with patch.dict(self.host.CONFIG, {"install_root": str(root), "service_dir": "/releases/r1"}):
+            self.assertEqual(self.host.Broker._install_owner(types.SimpleNamespace(work=work)), ("task-x", ("task-a",)))
+        with patch.dict(self.host.CONFIG, {"install_root": str(root), "service_dir": "/releases/r0"}):
+            self.assertEqual(self.host.Broker._install_owner(types.SimpleNamespace(work=work)), (None, ()))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -115,8 +115,10 @@ class StaleTreeGuardTests(unittest.TestCase):
         self.assertTrue(refusal.startswith("Tree would revert uncommitted installs: host.py=task task-a (open); scheduler.py=tree ffffffffffff. "),refusal)
         lifecycle.record_lineage(root,b,"r2",report.get("replaced",[{"file":"host.py"}]))
         self.assertEqual(lifecycle.read_lineage(root)[-1]["replaced"],[{"file":"host.py"}])
-    def test_an_install_over_another_open_tasks_uncommitted_install_is_refused(self):
-        """12-18: broker-rebase-live-base2 installed over broker-draft-live-files' uncommitted install and cancelled its release."""
+    def test_an_install_over_another_open_tasks_uncommitted_install_stacks_on_it(self):
+        """12-18: broker-rebase-live-base2 installed over broker-draft-live-files' uncommitted install and cancelled its release.
+        12-19: that refusal blocked every other install instead; the install now stacks (merges the holder in) and the
+        holder's release passes because the installed bytes still carry its change (host.py _stacked_carries)."""
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
         a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
         lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
@@ -125,8 +127,7 @@ class StaleTreeGuardTests(unittest.TestCase):
         for status in ("open","releasing"):
             holder=lifecycle.foreign_install(b,lineage,{a.name:("task-a",status)},{a.name:"Chat form tool"})
             self.assertEqual(holder,{"tree":a.name,"task_id":"task-a","status":status,"session":"Chat form tool"})
-            text=lifecycle.foreign_refusal(holder)
-            self.assertIn("task-a",text);self.assertIn("Chat form tool",text)
+        self.assertFalse(hasattr(lifecycle,"foreign_refusal"))
         # A takeover is allowed once the holder is closed (release committed) or abandoned.
         for status in ("closed","abandoned"):
             self.assertIsNone(lifecycle.foreign_install(b,lineage,{a.name:("task-a",status)}))
@@ -142,8 +143,9 @@ class StaleTreeGuardTests(unittest.TestCase):
         tasks={a.name:("task-a","open")}
         self.assertEqual(lifecycle.foreign_install(b,lineage,tasks,running="r1")["task_id"],"task-a")
         self.assertIsNone(lifecycle.foreign_install(b,lineage,tasks,running="r0"))
-        source=Path(lifecycle.__file__).read_text()
-        self.assertIn("running=installed.name",source)
+        # preflight names the holder an install would stack on only while its install is the running broker.
+        source=(Path(__file__).resolve().parents[1]/"build-service/host.py").read_text()
+        self.assertIn("running=Path(CONFIG[\"service_dir\"]).name",source)
     def test_a_running_check_does_not_hold_the_install_but_release_work_does(self):
         self.assertFalse(lifecycle.holds_install({"status":"running","operation":"check"}))
         self.assertFalse(lifecycle.holds_install({"status":"queued"}))
@@ -165,12 +167,9 @@ class StaleTreeGuardTests(unittest.TestCase):
         active={}
         lifecycle.stale_tree(b,release,lineage=lineage,tasks={a.name:("task-a","open",30)},report=active)
         self.assertNotIn("take_over",lifecycle.stale_refusal("e08dee74abcd",[active["holders"]["host.py"]]))
-        # The same takeover is named when the install is refused because another open task's tree is the one installed.
+        # The holder an install would stack on carries its idle time too.
         c,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom C\n"},installed={})
-        stopped=lifecycle.foreign_install(c,lineage,{a.name:("task-a","open",idle)})
-        self.assertIn("build_work take_over task_id=task-a, then finish it",lifecycle.foreign_refusal(stopped))
-        working=lifecycle.foreign_install(c,lineage,{a.name:("task-a","open",30)})
-        self.assertNotIn("take_over",lifecycle.foreign_refusal(working))
+        self.assertEqual(lifecycle.foreign_install(c,lineage,{a.name:("task-a","open",idle)})["idle_seconds"],idle)
     def test_install_conflict_reads_the_broker_task_list(self):
         import json
         root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
@@ -199,9 +198,9 @@ class StaleTreeGuardTests(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)
         self.assertIn('if conflict["stale"] and not args.allow_stale_tree:',source)
-        # The override never reaches past another open task's uncommitted install.
-        self.assertLess(source.index("foreign_install("),source.index('if conflict["stale"] and not args.allow_stale_tree:'))
-        self.assertNotIn("merge_holders",source)
+        # Without the override, another open task's uncommitted install is merged in (stacked), never reverted.
+        install=source[source.index("\ndef install(args):"):]
+        self.assertLess(install.index('if conflict["stale"] and not args.allow_stale_tree:'),install.index("merged=stack("))
 
 class BootPinTests(unittest.TestCase):
     """Broker installs repoint the boot host's reviewed-release drop-in instead of leaving it stale."""
