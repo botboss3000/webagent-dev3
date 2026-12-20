@@ -126,9 +126,13 @@ page shows a checkbox per client, and a model with some unticked is offered only
 "Offline" is then judged by those clients alone. The same model can be added once per client, with
 one entry listed as the other's alias, so one computer backs up another.
 
-**Detected models.** The client reads an OpenCode route's offered model ids with
-`opencode models --standalone` in that route's sign-in home (background, refreshed every 5
-minutes) and reports up to 512 valid model ids with the route on its next poll. The server
+**Detected models.** The client asks each route's harness CLI, in that route's sign-in home,
+which models it offers, without a model call: OpenCode `opencode models --standalone`, Claude the
+`initialize` reply of `claude -p --input-format stream-json` (resolved model ids), Codex
+`codex debug models`, Gemini `gemini --list-models`, Grok `grok models` and Antigravity
+`agy models` (background, refreshed every 5 minutes; a failed run keeps the last good list).
+Copilot (no listing; its ACP session offers only "auto") and Muse keep the provider file's list.
+It reports up to 512 valid model ids with the route on its next poll. The server
 validates and stores them on the paired client record; `/models/discovery` replaces the bridge
 provider's provider-file listing with those live ids, keeping the provider file's name, vision
 and free metadata for listed ids and giving unknown ids a basic text row. When no client has

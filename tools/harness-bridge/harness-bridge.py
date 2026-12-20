@@ -432,9 +432,11 @@ def limits_of(keys):
         return {key: LIMITS[key] for key in keys if key in LIMITS}
 
 
-# Each OpenCode route home's detected model ids (from `opencode models --standalone`), keyed by
-# (provider, harness home): {"models": [...], "tried": unix seconds}. Sent with every poll so
-# WebAgent's Models page lists the models the harness offers without a hand-edited provider file.
+# Each bridge route home's detected model ids, keyed by (provider, harness home):
+# {"models": [...], "tried": unix seconds}. Sent with every poll so WebAgent's Models page lists the
+# models the harness offers without a hand-edited provider file. Every lister asks the CLI itself and
+# makes no model call. Copilot (CLI 1.0.120) has no listing (its ACP session offers only "auto") and
+# Muse is not a CLI, so both keep their provider file's list.
 ROUTE_MODELS, ROUTE_MODELS_LOCK = {}, threading.Lock()
 MODELS_REFRESH_SECS = 300
 MODELS_TIMEOUT_SECS = 30
@@ -451,9 +453,14 @@ def route_model_key(route):
 
 def parse_opencode_models(text):
     """Valid, unique model ids from `opencode models` output, in order (bounded like the server)."""
+    return valid_models(text.splitlines())
+
+
+def valid_models(ids):
+    """Valid, unique model ids in order, bounded like the server."""
     models = []
-    for line in text.splitlines():
-        model = line.strip()
+    for model in ids:
+        model = str(model).strip()
         if MODEL_ID_RE.fullmatch(model) and model not in models:
             models.append(model)
             if len(models) >= MAX_ROUTE_MODELS:
@@ -461,26 +468,77 @@ def parse_opencode_models(text):
     return models
 
 
-def opencode_models(route):
-    """Run `opencode models --standalone` in the route's sign-in home; [] when unavailable."""
-    if route.get("provider") != "opencode_bridge":
+def parse_claude_models(text):
+    """Resolved model ids from the `initialize` reply of `claude -p --input-format stream-json`."""
+    for line in text.splitlines():
+        try:
+            reply = json.loads(line).get("response", {}).get("response", {})
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(reply, dict) and isinstance(reply.get("models"), list):
+            return valid_models(m.get("resolvedModel") or m.get("value", "")
+                                for m in reply["models"] if isinstance(m, dict))
+    return []
+
+
+def parse_codex_models(text):
+    """Slugs from `codex debug models` JSON."""
+    try:
+        rows = json.loads(text).get("models", [])
+    except (ValueError, AttributeError):
         return []
+    return valid_models(row.get("slug", "") for row in rows if isinstance(row, dict))
+
+
+def parse_gemini_models(text):
+    """Ids from `gemini --list-models`: each model starts an unindented line "id (name)"."""
+    return valid_models(m.group(1) for m in re.finditer(r"(?m)^([A-Za-z0-9._/:-]+) \(", text))
+
+
+def parse_grok_models(text):
+    """Ids from `grok models`: indented "* id (default)" or "- id" lines."""
+    return valid_models(m.group(1) for m in re.finditer(r"(?m)^\s+[*-] ([A-Za-z0-9._/:-]+)", text))
+
+
+def parse_agy_models(text):
+    """Ids from `agy models`: one "id<TAB>name" line per model."""
+    return valid_models(line.split("\t", 1)[0] for line in text.splitlines() if "\t" in line)
+
+
+CLAUDE_INIT = '{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n'
+MODEL_LISTERS = {
+    "opencode_bridge": (lambda: [OPENCODE, "models", "--standalone"], None, parse_opencode_models),
+    "claude_bridge": (lambda: ["claude", "-p", "--input-format", "stream-json", "--output-format",
+                               "stream-json", "--verbose"], CLAUDE_INIT, parse_claude_models),
+    "codex_bridge": (lambda: [CODEX, "debug", "models"], None, parse_codex_models),
+    "gemini_bridge": (lambda: [GEMINI, "--list-models"], None, parse_gemini_models),
+    "grok_bridge": (lambda: [GROK, "models"], None, parse_grok_models),
+    "antigravity_bridge": (lambda: [AGY, "models"], None, parse_agy_models),
+}
+
+
+def harness_models(route):
+    """Ask the route's harness CLI, in its sign-in home, which models it offers; [] when unavailable."""
+    lister = MODEL_LISTERS.get(route.get("provider"))
+    if not lister:
+        return []
+    command, stdin, parse = lister
     env = {**os.environ, "HOME": str(model_home(route))}
     try:
-        done = subprocess.run([OPENCODE, "models", "--standalone"], env=env, capture_output=True,
-                              text=True, timeout=MODELS_TIMEOUT_SECS)
+        done = subprocess.run(command(), input=stdin or "", env=env, capture_output=True, text=True,
+                              timeout=MODELS_TIMEOUT_SECS, cwd=tempfile.gettempdir())
     except (OSError, subprocess.TimeoutExpired):
         return []
-    return parse_opencode_models(done.stdout) if done.returncode == 0 else []
+    return parse(done.stdout) if done.returncode == 0 or stdin else []
 
 
 def refresh_route_models(routes=None):
-    """Refresh each OpenCode route home's cached model list (at most every MODELS_REFRESH_SECS).
+    """Refresh each route home's cached model list (at most every MODELS_REFRESH_SECS).
     A failed run keeps the last good list, so a transient CLI error does not empty the picker."""
     routes = load_routes() if routes is None else routes
     seen = set()
     for route in routes:
-        if route.get("provider") != "opencode_bridge":
+        if route.get("provider") not in MODEL_LISTERS:
             continue
         key = route_model_key(route)
         if key in seen:
@@ -490,15 +548,13 @@ def refresh_route_models(routes=None):
             entry = ROUTE_MODELS.get(key)
         if entry and time.time() - entry.get("tried", 0) < MODELS_REFRESH_SECS:
             continue
-        models = opencode_models(route)
+        models = harness_models(route)
         with ROUTE_MODELS_LOCK:
             previous = ROUTE_MODELS.get(key, {}).get("models", [])
             ROUTE_MODELS[key] = {"models": models if models else previous, "tried": time.time()}
 
 
 def models_for_route(route):
-    if route.get("provider") != "opencode_bridge":
-        return []
     with ROUTE_MODELS_LOCK:
         entry = ROUTE_MODELS.get(route_model_key(route))
         return list(entry.get("models", [])) if entry else []
@@ -3746,11 +3802,24 @@ def selftest():
     except ValueError:
         pass
     assert [r["id"] for r in routes_of({"client_id": "c2"}, good)] == ["grok"]
-    # Detected OpenCode models: valid, unique, bounded, and reported only on OpenCode routes.
+    # Detected OpenCode models: valid, unique, bounded, and reported only for routes that have them.
     assert parse_opencode_models("opencode/a-free\n\nbad model\nopencode/a-free\nopencode/b:v1\r\n") == [
         "opencode/a-free", "opencode/b:v1"]
     assert len(parse_opencode_models("\n".join(f"p/m{i}" for i in range(MAX_ROUTE_MODELS + 20)))) == MAX_ROUTE_MODELS
     assert not parse_opencode_models(f"p/{'m' * 128}") and not parse_opencode_models("p/a b")
+    # Other harnesses' listings parse to valid ids (captured CLI output shapes).
+    assert parse_claude_models('{"type":"x"}\n{"response":{"response":{"models":[{"value":"default",'
+                               '"resolvedModel":"claude-opus-5-5"},{"value":"fable","resolvedModel":'
+                               '"claude-fable-5-2"},{"value":"opus","resolvedModel":"claude-opus-5-5"}]}}}') == [
+        "claude-opus-5-5", "claude-fable-5-2"]
+    assert parse_codex_models('{"models":[{"slug":"gpt-6-luna"},{"slug":"bad slug"}]}') == ["gpt-6-luna"]
+    assert parse_codex_models("not json") == []
+    assert parse_gemini_models("Available Gemini Models:\n\nauto (Auto)\n  Description: x (y)\n"
+                               "gemini-2.5-pro (gemini-2.5-pro)\n") == ["auto", "gemini-2.5-pro"]
+    assert parse_grok_models("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n"
+                             "  - grok-4.5\n") == ["grok-4.6", "grok-4.5"]
+    assert parse_agy_models("Fetching available models...\ngemini-helium-high\tGemini Helium (High)\n") == [
+        "gemini-helium-high"]
     saved_models = dict(ROUTE_MODELS)
     try:
         ROUTE_MODELS.clear()
