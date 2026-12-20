@@ -276,7 +276,15 @@ advisory: note any divergence, and still release through the broker.
   notices and wait cycles, `notes TASK --archived` its archive, and `note-remove YOUR_TASK
   NOTE_ID --kind retract|resolve|clear [--reason …]` removes one (clear needs a reason and
   tells the author once). The monitor prints a new note on your task, with the exact reply
-  command, and wakes; a queued job names an uncertain release that holds the queue. When the
+  command, and wakes; a queued job names an uncertain release that holds the queue, with its
+  task, owning session and the exact reconcile call (the monitor's "queued behind" line too).
+  A task whose uncertain release holds the queue still takes notes after it closed
+  (`Scheduler.holds_queue`) and stays on the board's live list, so an in-app owner's chat gets
+  them until it is reconciled; for a local owner the note waits on its board. The hold itself
+  stays for every release kind: an uncertain release may have moved the asset pointer, the
+  serving containers or the checkout, every later release (broker installs too) rebases onto
+  that live source and promotes the checkout, and `reconcile=adopt` compares what is serving,
+  so no kind is provably independent (12-20, release 6dd9d958). When the
   progress read reports a `wait_cycle`, agree on the board which side gives way instead of
   waiting, and clear stale notes you find. Removed notes and notes on ended tasks move to the
   archive, open notes are archived after 30 days, and the archive is deleted after 30 days.

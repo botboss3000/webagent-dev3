@@ -418,7 +418,8 @@ def status_line(progress):
     if progress.get("status") == "queued":
         ahead = progress.get("queued_behind") or []
         return "queued" + (" behind " + "; ".join(f"{a.get('task_id')} (session \"{a.get('session') or 'unknown'}\", job {a['job_id'][:8]}, "
-                                                           + ("uncertain, holds the queue until reconciled" if a.get("status") == "uncertain" else str(a.get("phase"))) + ")"
+                                                           + ("uncertain, holds the queue until reconciled" + (": " + a["next"] if a.get("next") else "")
+                                                              if a.get("status") == "uncertain" else str(a.get("phase"))) + ")"
                                                    for a in ahead) if ahead else "")
     low, high = progress.get("remaining_seconds") or [0, 0]
     left = f"; about {low / 60:.1f}-{high / 60:.1f} min left" if high else ""

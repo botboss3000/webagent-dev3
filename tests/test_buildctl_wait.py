@@ -70,6 +70,11 @@ class WaitTests(unittest.TestCase):
             if "python_tests" not in extra:
                 self.assertNotIn("python_tests", sent)
 
+    def test_a_queue_held_by_an_uncertain_release_names_the_reconcile_action(self):
+        line = client.status_line({"status": "queued", "queued_behind": [{"job_id": "6dd9d958-0000", "task_id": "t-x", "session": "S2",
+            "status": "uncertain", "next": "call build_work action=reconcile job_id=6dd9d958-0000 with reconcile=adopt"}]})
+        self.assertIn('t-x (session "S2", job 6dd9d958, uncertain, holds the queue until reconciled: call build_work action=reconcile', line)
+
     def test_cli_requires_explicit_shared_batch_stop(self):
         with patch.object(client, "call", return_value={"cancellation":{"affected_job_ids":["job-1","peer"]}}) as request, patch("sys.argv", ["buildctl", "cancel", "job-1"]):
             with self.assertRaisesRegex(ValueError, "include-batch"):

@@ -792,13 +792,19 @@ class Scheduler:
         """An open task by its label, whoever owns it: notes may address any operator's task."""
         if not isinstance(label,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",label):raise ValueError("Bounded task ID required")
         named=[i for i in self.broker.work.values()if i.get("task_id")==label]
-        found=[i for i in named if self.live(i.get("key"))]
+        # A finished task whose uncertain release holds every other release still takes notes: its session must
+        # reconcile it, and the board delivers to it while it holds the queue (12-20, release 6dd9d958).
+        found=[i for i in named if self.live(i.get("key"))or self.holds_queue(i)]
         if not found and named:
             finished=max(named,key=lambda i:i.get("created_at",0));session=self.session(finished["key"])
             where=(" its session is \""+session+"\"; message that session instead")if session else""
             raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes."+where)
         if not found:raise ValueError("No open task "+label)
         return max(found,key=lambda i:i.get("created_at",0))
+    def holds_queue(self,item):
+        """Whether this task's uncertain release holds the release queue until it is reconciled."""
+        try:return any(j.get("task_id")==item.get("task_id")for j in self.broker._unresolved_releases())
+        except Exception:return False  # noqa: BLE001 - reachability only; never refuse a note over it
     def live(self,key):
         """A task that has not completed or been abandoned keeps its notes."""
         item=self.broker.work.get(key)
@@ -875,7 +881,8 @@ class Scheduler:
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
         self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles()
-        self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())if self.live(i.get("key"))])
+        self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())
+                         if self.live(i.get("key"))or self.holds_queue(i)])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running

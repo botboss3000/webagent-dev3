@@ -949,6 +949,25 @@ class SchedulerBrokerTests(unittest.TestCase):
         archived=self.call("build_work",{"action":"notes","task_id":"board-target","archived":True})["notes"]
         self.assertEqual({n["removal"]for n in archived},{"task-ended"})
 
+    def test_a_finished_task_whose_uncertain_release_holds_the_queue_still_takes_notes(self):
+        """12-20 release 6dd9d958: its task was closed, so no note reached the session that had to reconcile it."""
+        import time,uuid
+        self.board()
+        self.begin("hold-author");target=self.begin("hold-target")
+        target["status"]="abandoned";self.broker.scheduler.housekeeping()
+        job={"job_id":str(uuid.uuid4()),"task_id":"hold-target","operation":"plugin_deploy","status":"uncertain","effects_started":True,
+             "isolated":True,"created_at":time.time(),"finished_at":time.time()}
+        self.broker.jobs[job["job_id"]]=job
+        self.assertTrue(self.broker.scheduler.holds_queue(target))
+        posted=self.call("build_work",{"action":"note","task_id":"hold-author","target_task_id":"hold-target","reason":"please reconcile"})
+        self.assertEqual(posted["status"],"posted")
+        self.broker.scheduler.board.last_push=0;self.broker.scheduler.housekeeping()
+        self.assertEqual([n["text"]for n in self.broker.scheduler.board.notes("hold-target")["notes"]],["please reconcile"])
+        # Reconciled: the task is plainly finished again and refuses notes.
+        job["status"]="completed"
+        with self.assertRaisesRegex(ValueError,"has finished"):
+            self.call("build_work",{"action":"note","task_id":"hold-author","target_task_id":"hold-target","reason":"late"})
+
     def test_board_service_rules(self):
         """Callers by kind, retract and clear rules, one-time notices, backstop, archive deletion and import."""
         now=[1000.0];module,board=self.board(clock=lambda:now[0])
@@ -1039,7 +1058,11 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.broker.jobs["mine-job"].update(user_id="codex-local",workspace=self.workspace)
         self.call("build_work",{"action":"note","task_id":"cycle-fix","target_task_id":"cycle-mine","reason":"Can you release module:broker?"})
         progress=self.call("v3_build_progress",{"job_id":"mine-job"})
-        self.assertIn({"job_id":"held-job","task_id":"cycle-holder","session":"UI shared","status":"uncertain","phase":"checking_ui"},progress["queued_behind"])
+        held=[row for row in progress["queued_behind"]if row["job_id"]=="held-job"]
+        self.assertEqual([{k:v for k,v in row.items()if k!="next"}for row in held],
+                         [{"job_id":"held-job","task_id":"cycle-holder","session":"UI shared","status":"uncertain","phase":"checking_ui"}])
+        # The waiting job also gets the exact reconcile call (12-20).
+        self.assertIn("action=reconcile job_id=held-job",held[0]["next"])
         self.assertEqual([n["text"]for n in progress["notes"]],["Can you release module:broker?"])
         self.assertEqual(len(progress["wait_cycles"]),1)
         with store.transaction()as db:db.execute("UPDATE tasks SET state='owned',requested='[]' WHERE id=?",(fix["key"],))

@@ -11853,8 +11853,10 @@ class Broker:
                                               if other is not job and other.get("status") in {"queued", "running"}
                                               and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.
+                    # The exact reconcile action rides along, so a waiting session can pass it on (or act, if it owns it).
+                    hold = str(self._unresolved_release_error(job["job_id"]) or "")
                     value["queued_behind"] += [{"job_id": other["job_id"], "task_id": other.get("task_id"), "session": session(other.get("task_id")),
-                                                "status": "uncertain", "phase": other.get("phase")}
+                                                "status": "uncertain", "phase": other.get("phase"), "next": hold}
                                                for other in self._unresolved_releases(job["job_id"])][:4]
                 item = next((i for i in self.work.values() if i.get("job_id") == job["job_id"]), None)
                 if item is not None:
