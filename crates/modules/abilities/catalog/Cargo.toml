@@ -1,0 +1,19 @@
+[package]
+name = "webagent-native-catalog"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+
+# The native tool catalog's host side (schemas, tool policy, later NativeHost/NativeSchemas),
+# kept out of the root package so it compiles beside it (root split 3b).
+[features]
+# The Administrator tier: Source Control's read-only tools count as reads (root forwards it).
+administrator = []
+
+[dependencies]
+webagent-abilities = { path = ".." }
+webagent-engine = { path = "../../engine", default-features = false }
+webagent-extensions-registry = { path = "../../extensions/registry" }
+
+[lints]
+workspace = true

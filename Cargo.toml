@@ -33,7 +33,7 @@ live-context = ["webagent-engine/live-context", "local-worker", "administrator",
 # The Administrator tier: the Administration module behind the optional Administrator
 # pack (build broker, source promotion, live-checkout grants). Without it the app is a
 # non-coding platform: no Administrator routes, and its tools report unavailable.
-administrator = ["dep:webagent-administration", "dep:webagent-administration-host"]
+administrator = ["dep:webagent-administration", "dep:webagent-administration-host", "webagent-native-catalog/administrator"]
 # The local tool worker: file tools, commands, terminals, browsers and Git under the
 # Linux workspace sandbox. Builds for platforms without it (phones, remote clients)
 # leave it out; their tool calls then report that no local worker is available.
@@ -60,6 +60,7 @@ webagent-abilities = { path = "crates/modules/abilities" }
 webagent-administration = { path = "crates/modules/administration", optional = true }
 webagent-administration-host = { path = "crates/modules/administration/host", optional = true }
 webagent-native-tools = { path = "crates/modules/abilities/native" }
+webagent-native-catalog = { path = "crates/modules/abilities/catalog" }
 webagent-extensions = { path = "crates/modules/extensions" }
 webagent-extensions-registry = { path = "crates/modules/extensions/registry" }
 webagent-abilities-host = { path = "crates/modules/abilities/host/storage" }

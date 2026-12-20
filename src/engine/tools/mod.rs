@@ -47,82 +47,10 @@ pub(crate) use dispatch::call_foreground;
 pub(crate) use dispatch::call_raw;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
-/// A tool's repeat policy: reads are never repeat-guarded; a write uses its `<tool>.tool.json`
-/// retry fields. Without them, workspace-confined coding tools (shell, python) are low
-/// risk, since their effects can be inspected and reverted, and every other write is high.
-pub fn retry(name: &str) -> webagent_engine::tools::retry_guard::Retry {
-    use webagent_abilities::tool_definitions::RetryRisk;
-    use webagent_engine::tools::retry_guard::{Retry, Risk, EXEMPT};
-    if EXEMPT.contains(&name) {
-        return Retry {
-            risk: Risk::Exempt,
-            ..Retry::default()
-        };
-    }
-    if is_read(name) {
-        return Retry {
-            risk: Risk::None,
-            ..Retry::default()
-        };
-    }
-    let fallback = || Retry {
-        risk: if webagent_engine::tools::execution::workspace_confined(name) {
-            Risk::Low
-        } else {
-            Risk::High
-        },
-        ..Retry::default()
-    };
-    webagent_abilities::tool_definitions::get(name).map_or_else(fallback, |definition| Retry {
-        risk: match definition.repeat_guard.risk {
-            Some(RetryRisk::None) => Risk::None,
-            Some(RetryRisk::Low) => Risk::Low,
-            Some(RetryRisk::High) | None => Risk::High,
-        },
-        hint: definition.repeat_guard.hint.clone(),
-        warning: definition.repeat_guard.warning.clone(),
-    })
-}
-
-/// Whether a tool only reads. A tool folder's `effect` decides; tools still defined in
-/// code use the lists below, and an unknown tool counts as a write.
-pub fn is_read(name: &str) -> bool {
-    if let Some(definition) = webagent_abilities::tool_definitions::get(name) {
-        return definition.is_read();
-    }
-    crate::source_control::is_read(name)
-        || crate::modules::is_read(name)
-        || matches!(
-            name,
-            "file_list"
-                | "file_read"
-                | "file_search"
-                | "source_review"
-                | "state_inspect"
-                | "prompt_slot_read"
-        )
-}
-
-/// Codebase Admin tools handled here, defined in `abilities/Administrator/codebase_admin/tools/`.
-/// Without the Administrator pack their folders are absent and the tools unavailable.
-pub(crate) const CODEBASE_TOOLS: [&str; 11] = [
-    "file_list",
-    "file_read",
-    "file_search",
-    "file_edit",
-    "file_write",
-    "checkout_edit",
-    "prompt_slot_read",
-    "prompt_slot_write",
-    "state_inspect",
-    "shell",
-    "python",
-];
-
-/// Session-workspace source tools handled here, defined in
-/// `abilities/Administrator/native_tools/tools/` since no ability attaches them. Without the
-/// Administrator pack their folders are absent and the tools unavailable.
-pub(crate) const WORKSPACE_TOOLS: [&str; 3] = ["workspace_seed", "source_review", "source_patch"];
+// The tool policy (repeat risk, read-only tools, Codebase Admin and workspace tool lists)
+// lives in the native catalog crate, below the root.
+pub use webagent_native_catalog::{is_read, retry};
+pub(crate) use webagent_native_catalog::{CODEBASE_TOOLS, WORKSPACE_TOOLS};
 
 /// Compiled handlers whose schemas, effect and role defaults live in tool folders.
 pub(crate) fn folder_handlers() -> impl Iterator<Item = &'static str> {

@@ -30,9 +30,10 @@ pub const TOOLS: [&str; 8] = [
 pub fn owns(name: &str) -> bool {
     TOOLS.contains(&name)
 }
-pub fn is_read(name: &str) -> bool {
-    matches!(name, "source_remote_read" | "source_site_status")
-}
+// The read-only tool list is shared with the native catalog crate (below the root).
+#[path = "reads.rs"]
+mod reads;
+pub use reads::is_read;
 async fn authority(app: &App, identity: &Value, agent: &str) -> Result<Store> {
     let uid = identity["_user_id"]
         .as_str()

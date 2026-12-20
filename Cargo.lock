@@ -3045,6 +3045,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-native-catalog"
+version = "0.1.0"
+dependencies = [
+ "webagent-abilities",
+ "webagent-engine",
+ "webagent-extensions-registry",
+]
+
+[[package]]
 name = "webagent-native-tools"
 version = "0.1.0"
 dependencies = [
@@ -3325,6 +3334,7 @@ dependencies = [
  "webagent-model-discovery",
  "webagent-models",
  "webagent-module-service",
+ "webagent-native-catalog",
  "webagent-native-tools",
  "webagent-notifications",
  "webagent-notifications-host-storage",
