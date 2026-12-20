@@ -201,6 +201,14 @@ the live checkout or containers by hand. All commands below run **on the server*
    cannot merge it) and that task's heartbeat is idle for `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
    finish it, which commits its install, then install again. A job waiting in line for resource admission
    keeps the lease time it had on entry (`resources.enter`), so only revocation or a stop cancels it there.
+   A release step after compile and tests and before any deployment effect is repeated when it fails on a
+   broker or machine fault (`_repeat_step`, `STEP_FAULTS`: resource helper errors, a vanished container, a
+   lost BuildKit session or connection), `STEP_FAULT_ATTEMPTS` (3) times in all with `STEP_FAULT_PAUSE_SECONDS`
+   (10 s) between; each repeat is in `step_retries`, and a fault that persists fails the release naming the
+   step. Repeated: `building_loop`, `preparing_plugins`, `rollback_export` (writes a temporary file, then
+   replaces), `checking_candidate_images`, `checking_runtime_mounts`. Never repeated: the api build (it runs
+   the compile and tests), `creating_candidates` (failed candidates are renamed aside), and every step from
+   `stopping_loop` on (deployment effects). Compile errors, test failures and other refusals never match.
    A CPU rebalance skips another phase whose container is gone (not running, already removed, or exited
    between the helper's lookup and its `cpu.max` write, which leaves no cgroup: `FileNotFoundError`); the
    starting phase's own missing container is retried once and then fails it (12-20: release aba506b0 failed

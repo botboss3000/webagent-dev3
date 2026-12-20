@@ -720,6 +720,14 @@ REVIEW_DIFF_BYTES = 6000
 REVIEW_RESULT_BYTES = 7000
 # How often a release that cannot park rechecks the build audit gate while it waits (at most park_after_minutes).
 AUDIT_HOLD_POLL_SECONDS = 10
+# Broker or machine faults a release step can meet after compile and tests passed (12-20, release aba506b0): the
+# resource helper, a container that vanished, a lost BuildKit session or connection. Matched on the error text;
+# compile errors, test failures and every other refusal never match, so they still fail at once.
+STEP_FAULTS = ("Protected resource operation", "Resource control unavailable", "Build container not running",
+               "Scheduler container unavailable", "No such container", "no active session", "failed to get session",
+               "rpc error: code = Unavailable", "transport is closing", "connection reset by peer")
+STEP_FAULT_ATTEMPTS = 3
+STEP_FAULT_PAUSE_SECONDS = 10
 # Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
 RESUME_POSITION = "next"
 # One "+5 min" extension of a parked release's deadline, and the longest a release may stay parked in all.
@@ -6424,6 +6432,30 @@ class Broker:
         broker install is live and uncommitted (first, from _install_owner), then hot UI operations, then age."""
         return (not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
                 value.get("operation") not in HOT_OPERATIONS, value["created_at"])
+
+    def _repeat_step(self, job, step, work):
+        """Run one release step with no deployment effect, repeating it (STEP_FAULT_ATTEMPTS in all, a pause
+        between) when it fails on a broker or machine fault (STEP_FAULTS). A fault that persists fails the
+        release naming the step; any other error, and cancellation, propagates at once. Each repeat is recorded
+        in job["step_retries"]. Only steps before effects_started may use this."""
+        for attempt in range(1, STEP_FAULT_ATTEMPTS + 1):
+            try:
+                return work()
+            except PermissionError:
+                raise
+            except Exception as error:
+                text = str(error)
+                if job.get("effects_started") or not any(mark in text for mark in STEP_FAULTS):
+                    raise
+                if attempt == STEP_FAULT_ATTEMPTS:
+                    raise RuntimeError("Release step %s failed %d times on a broker or machine fault: %s"
+                                       % (step, attempt, text[:600])) from error
+                with self.lock:
+                    job.setdefault("step_retries", []).append({"step": step, "attempt": attempt, "at": time.time(),
+                                                               "fault": scrub(text, self.runner.secrets)[:240]})
+                    self._save(job)
+                broker_log("release " + job["job_id"][:8] + " repeats step " + step + " after a fault")
+                time.sleep(STEP_FAULT_PAUSE_SECONDS)
 
     def _install_watch_loop(self):
         while not self.stopping:
@@ -12656,7 +12688,9 @@ class Broker:
                         with self.lock:
                             job["rust_tests"] = {"status": "running"}
                             self._save(job)
-                    image, log = self.runner.build(blob, job["job_id"], role)
+                    # The api build runs the compile and the tests: it is never repeated; the loop image is.
+                    image, log = (self._repeat_step(job, "building_loop", lambda: self.runner.build(blob, job["job_id"], role))
+                                  if role == "loop" else self.runner.build(blob, job["job_id"], role))
                     with self.lock:
                         job["images"][role] = image
                         if role == "api":
@@ -12668,8 +12702,10 @@ class Broker:
                 if self.scheduler.mode=="enforce":
                     self._phase(job,"preparing_plugins")
                     # Prepare confined artifacts first; freeze assets only after the final locked rebase.
-                    job["engine_artifacts"]=self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"]))
-                    job["plugin_artifacts"]=self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"]))
+                    job["engine_artifacts"]=self._repeat_step(job,"preparing_plugins",
+                        lambda:self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"])))
+                    job["plugin_artifacts"]=self._repeat_step(job,"preparing_plugins",
+                        lambda:self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"])))
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
                 if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
@@ -12720,7 +12756,8 @@ class Broker:
                         finally:
                             os.close(directory)
                     else:
-                        self.runner.export(wanted, private / "rollback-images.tar")
+                        # The export writes a temporary file and replaces the destination: safe to repeat.
+                        self._repeat_step(job, "rollback_export", lambda: self.runner.export(wanted, private / "rollback-images.tar"))
                 if job.get("isolated"):
                     prepared = release.snapshot(Path(job["release_root"]), CONTEXT, context_digest)
                     if context_digest(prepared)[0] != job["inputs_sha256"]:
@@ -12738,11 +12775,12 @@ class Broker:
                 # An absent output must fail while both original consumers still run.
                 self._phase(job, "checking_candidate_images")
                 with host_phase(job,"checking_candidate_images"):
-                    self.runner.preflight_deploy_images(job["images"],job["job_id"])
+                    self._repeat_step(job,"checking_candidate_images",lambda:self.runner.preflight_deploy_images(job["images"],job["job_id"]))
                 self._phase(job,"checking_runtime_mounts")
                 # Production Runner always implements this gate; legacy test adapters can omit it.
                 if hasattr(self.runner,"preflight_runtime_mounts"):
-                    with host_phase(job,"checking_runtime_mounts"):self.runner.preflight_runtime_mounts(job,previous)
+                    with host_phase(job,"checking_runtime_mounts"):
+                        self._repeat_step(job,"checking_runtime_mounts",lambda:self.runner.preflight_runtime_mounts(job,previous))
                 # Create both replacements stopped beside the running consumers, so a
                 # rejected configuration fails before anything they serve changes.
                 self._phase(job, "creating_candidates")

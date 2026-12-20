@@ -3029,6 +3029,45 @@ class InstalledUIPolicyPublicationTests(unittest.TestCase):
    broker.shutdown()
 
 
+class StepFaultRetryTests(unittest.TestCase):
+ """12-20 (user approved 11:15): a broker or machine fault in a step after compile and tests repeats that step."""
+ def broker(self):
+  import threading,types
+  saved=[]
+  value=types.SimpleNamespace(lock=threading.Lock(),runner=types.SimpleNamespace(secrets=()),_save=saved.append)
+  return value,saved
+ def run_step(self,errors,job=None):
+  h=fixtures.host;broker,saved=self.broker();job=job or {"job_id":"0"*36};calls=[]
+  def work():
+   calls.append(1)
+   if errors:raise errors.pop(0)
+   return "done"
+  with patch.object(h,"STEP_FAULT_PAUSE_SECONDS",0):
+   try:return h.Broker._repeat_step(broker,job,"preparing_plugins",work),calls,job
+   except BaseException as error:return error,calls,job
+ def test_a_passing_fault_repeats_only_the_step(self):
+  fault=RuntimeError("Protected resource operation cpu failed: FileNotFoundError: [Errno 2] No such file or directory")
+  result,calls,job=self.run_step([fault])
+  self.assertEqual((result,len(calls)),("done",2));self.assertEqual([r["step"]for r in job["step_retries"]],["preparing_plugins"])
+ def test_a_persisting_fault_fails_naming_the_step(self):
+  result,calls,_=self.run_step([RuntimeError("failed to get session")for _ in range(5)])
+  self.assertEqual(len(calls),fixtures.host.STEP_FAULT_ATTEMPTS)
+  self.assertIsInstance(result,RuntimeError);self.assertIn("Release step preparing_plugins failed 3 times",str(result))
+ def test_real_failures_cancellation_and_started_effects_are_never_repeated(self):
+  for error,job in ((ValueError("Dependency archive checksum mismatch: x.crate"),None),
+                    (PermissionError("cancelled"),None),
+                    (RuntimeError("Protected resource operation cpu failed"),{"job_id":"0"*36,"effects_started":True})):
+   with self.subTest(error=str(error)):
+    result,calls,_=self.run_step([error],job)
+    self.assertIs(result,error);self.assertEqual(len(calls),1)
+ def test_only_steps_before_any_effect_repeat_and_the_api_build_does_not(self):
+  source=Path(fixtures.host.__file__).read_text()
+  for step in ("building_loop","preparing_plugins","rollback_export","checking_candidate_images","checking_runtime_mounts"):
+   self.assertIn('_repeat_step(job, "%s"'%step if step in("building_loop","rollback_export")else '_repeat_step(job,"%s"'%step,source)
+  for step in ("creating_candidates","stopping_loop","switching_ui","promoting_checkout"):
+   self.assertNotIn('_repeat_step(job,"%s"'%step,source);self.assertNotIn('_repeat_step(job, "%s"'%step,source)
+
+
 class IgnoredConfigKeyTests(unittest.TestCase):
  def test_unread_keys_are_listed_for_a_startup_warning_and_still_load(self):
   """Cleanup audit 12-20: accepted keys nothing reads (failure_grace_seconds is not what keeps failed claims)."""
