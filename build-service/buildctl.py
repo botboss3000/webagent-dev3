@@ -483,7 +483,10 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             task = own_task(task_id, request)
             if task.get("status") == "abandoned":
                 print(json.dumps({"task_id": task_id, "result": "task abandoned"}));return 1
-            if not task.get("job_id"):
+            # An open task has no live release: a job_id it still carries is the previous release, kept after
+            # reopen (failed) or continue (completed). Following it reported that old outcome at once, the
+            # watcher's early "completed" exit; wait for finish to bind the new release instead.
+            if not task.get("job_id") or task.get("status") == "open":
                 check_id = task.get("last_check_job_id")
                 if check_id:
                     # A check-only task has no release job yet: follow its check job instead of

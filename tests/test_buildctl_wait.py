@@ -320,6 +320,28 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(pauses), 1)
         self.assertIn('"status": "completed"', out.getvalue())
 
+    def test_a_reopened_task_waits_for_its_new_release_not_the_old_job(self):
+        """Root cause of the early exit 0: an open task (after continue or reopen) still carries its previous
+        release's job_id. The watcher must not report that old job; it waits for finish to bind a new one."""
+        replies = iter([{"task_id": "t-1", "status": "open", "job_id": "old-job"},
+                        {"task_id": "t-1", "status": "closed", "job_id": "new-job"}, self.progress(status="completed")])
+        followed = []
+        def request(name, arguments):
+            if name == "v3_build_work":
+                return {"own": [next(replies)]}
+            if name == "v3_build_progress":
+                followed.append(arguments["job_id"]);return next(replies)
+            if name == "v3_worker_job":
+                return {"job_id": arguments["job_id"], "status": "completed"}
+            if name == "v3_build_status":
+                return {"containers": {"api": {"health": "healthy"}, "loop": {"health": "healthy"}}}
+            raise AssertionError(name)
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = client.monitor("t-1", None, request, lambda s: None, lambda: 0.0, self.state)
+        self.assertEqual(code, 0)
+        self.assertEqual(followed, ["new-job"])
+        self.assertIn('"job_id": "new-job"', out.getvalue())
+
     def test_stage_finish_wakes_once_then_relaunch_waits_for_the_next_event(self):
         compile_tests = {"stage": "compile tests", "id": "2", "seconds": 60}
         first = self.progress(running=[compile_tests], upcoming=[{"stage": "run tests", "id": "3a"}, {"stage": "release build", "id": "3b"}])

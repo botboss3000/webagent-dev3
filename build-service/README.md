@@ -262,7 +262,12 @@ advisory: note any divergence, and still release through the broker.
   archive, open notes are archived after 30 days, and the archive is deleted after 30 days.
   The service trusts callers by Linux user: root is the broker, the app's user the app, the
   checkout owner and the release login local operators; everyone else is refused.
-- Work dropped: `abandon TASK` releases its claims and queued requests.
+- Work dropped: `abandon TASK` releases its claims and queued requests. Every route that abandons a task
+  (`abandon`, a finish answered with `sync_decision=cancel`, an ownership transfer) also takes it out of
+  the install queue at once, so the next install's turn starts.
+- `buildctl monitor --task` follows a release only once the task is closed by `finish`: an open task
+  (after `reopen` or `continue`) still names its previous release job, and following that one reported
+  its old outcome at once (the early exit 0, found 12-20).
 - Restricted release keys run `operator_shell.py` as a forced command: only release commands,
   file arguments from stdin (`schedule --input -`, `apply --patch -`), and the key's own identity
   (listed in `scheduler.operators`). Broker installs and drains still need full operator access.

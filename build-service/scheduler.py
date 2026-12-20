@@ -1194,7 +1194,7 @@ class Scheduler:
         if destination.get("acquisition_revision")!=target["revision"]:
             destination["acquisition_refresh"]={"revision":target["revision"]};self.broker._save_work()
             self.refresh_waiter(destination,target)
-        item["status"]="abandoned";self.broker._save_work();return result
+        self.broker.mark_abandoned(item);return result
     def reconcile_continuation(self,args,trusted,workspace):
         """Settle an already switched, unchanged correction baseline; never replay a release."""
         required={"action","task_id","original_request_id","expected_transition_sha256","expected_revision","expected_epoch","request_id"}

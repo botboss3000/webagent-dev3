@@ -6324,6 +6324,13 @@ class Broker:
         self._save(job)
         return True
 
+    def mark_abandoned(self, item):
+        """Mark a task abandoned and take it out of the broker install queue at once, so the next install's turn
+        starts. Every abandon route (owner/administrator abandon, sync-decision cancel, ownership transfer) uses this."""
+        item.update(status="abandoned", finished_at=time.time())
+        self._save_work()
+        try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
+        except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
     def _lifecycle(self):
         """The installed lifecycle.py (install lineage, trial and rollback rules), loaded once."""
         if getattr(self,"_lifecycle_module",None) is None:
@@ -11439,13 +11446,9 @@ class Broker:
                                 "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
                                 "message": "Task cannot be abandoned until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then abandon."}
                     record_owner(item, "abandon", trusted, workspace, reason=reason)
-                    item.update(status="abandoned", finished_at=time.time())
                     if reason is not None:
                         item["abandoned_by"] = {"administrator": trusted["user_id"], "reason": reason}
-                    self._save_work()
-                    # An abandoned task leaves the broker install queue at once, so the next install's turn starts.
-                    try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
-                    except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
+                    self.mark_abandoned(item)
                     released = {"scopes": [], "requested": []}
                     previous_state = None
                     if item.get("mode") == "isolated" and self.scheduler.mode == "enforce":
@@ -11597,8 +11600,7 @@ class Broker:
                             return {"task_id": task_id, "status": "needs_decision", "reason": "Fresh synchronization decision required", "synchronization": report,
                                     "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "cancel":
-                            item.update(status="abandoned", finished_at=time.time())
-                            self._save_work()
+                            self.mark_abandoned(item)
                             return {"task_id": task_id, "status": "abandoned", "synchronization": report}
                         if decision is None:
                             return {"task_id": task_id, "status": "needs_decision", "synchronization": report, "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}

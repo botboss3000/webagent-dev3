@@ -202,6 +202,26 @@ class InstallQueueFileTests(unittest.TestCase):
         source = (ROOT / "build-service/host.py").read_text()
         self.assertIn('self._lifecycle().leave_install_queue(self.state, item.get("key") or "")', source)
 
+    def test_every_abandon_route_leaves_the_install_queue(self):
+        """The sync-decision cancel and the ownership transfer marked tasks abandoned without leaving the queue;
+        every route now goes through mark_abandoned, which does."""
+        import types
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        tasks = {"a": ("task-a", "open"), "b": ("task-b", "open")}
+        lifecycle.install_turn(root, "a", tasks, 100.0, 900, blocked=True)
+        lifecycle.install_turn(root, "b", tasks, 101.0, 900, blocked=True)
+        host = module("install_safety_host", ROOT / "build-service/host.py")
+        broker = types.SimpleNamespace(state=root, _save_work=lambda: None, _lifecycle=lambda: lifecycle)
+        item = {"key": "a", "status": "open"}
+        host.Broker.mark_abandoned(broker, item)
+        self.assertEqual(item["status"], "abandoned")
+        self.assertEqual([e["tree"] for e in json.loads((root / lifecycle.INSTALL_QUEUE).read_text())], ["b"])
+        hostsrc = (ROOT / "build-service/host.py").read_text()
+        schedsrc = (ROOT / "build-service/scheduler.py").read_text()
+        self.assertEqual(hostsrc.count('item.update(status="abandoned"'), 1)
+        self.assertNotIn('item["status"]="abandoned"', schedsrc)
+
 
 class StackingTests(unittest.TestCase):
     def layout(self, base, tree):
