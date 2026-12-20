@@ -62,6 +62,9 @@
   "merge_queued_releases": false,
   "merge_max_members": 4,
   "session_reconcile": "own",
+  "uncertain_auto_resolve": "observe",
+  "uncertain_alert_minutes": 5,
+  "uncertain_alert_repeat_minutes": 30,
   "worker_container": false,
   "secret_env_names": [],
   "sidekick": {

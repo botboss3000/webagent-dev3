@@ -933,8 +933,11 @@ def merge3(base, ours, theirs):
     return b"".join(merged)
 
 
-def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None):
+def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None,
+                     dry_run=False):
     """Copy a healthy release's changed files into the shared source checkout.
+
+    dry_run runs every check and returns the number of files it would write, writing nothing.
 
     A live file is checked against the task's `base_blob` bytes when given: the
     released copy is stale by design, and an in-place edit since the task began
@@ -986,6 +989,8 @@ def promote_checkout(root, before_blob, after_blob, changed, validate, standalon
             continue
         if current != target:
             actions.append((path, target))
+    if dry_run:
+        return len(actions)
     for path, target in actions:
         if target is None:
             path.unlink()

@@ -24,8 +24,20 @@ def validate_tuning(policy):
  weights=policy.get("cpu_phase_weights")
  if not isinstance(weights,dict)or any(not isinstance(k,str)or type(v)is not int or not 1<=v<=10 for k,v in weights.items()):raise ValueError("Invalid build tuning: cpu_phase_weights")
 RESOURCE_KEYS=MEMORY_KEYS|CPU_KEYS
-# Read live at each decision (host.py Broker._merge_policy), so a live edit never needs a broker restart.
-LIVE_KEYS={"merge_queued_releases","merge_max_members"}
+# The automatic check of an uncertain release holding the queue (host.py Broker.uncertain_watch; README
+# "Uncertain release check"). Config: build-service/scheduler-defaults.json -> uncertain_auto_resolve,
+# uncertain_alert_minutes, uncertain_alert_repeat_minutes; installation JSON overrides, read live.
+UNCERTAIN_KEYS={"uncertain_auto_resolve","uncertain_alert_minutes","uncertain_alert_repeat_minutes"}
+UNCERTAIN_MODES=("off","observe","on","on_conflict_adopt")
+def uncertain_policy(policy):
+ """mode ("off" only alerts, "observe" records what it would do, "on" also acts, "on_conflict_adopt" also adopts a
+ served, healthy release whose only obstacle is a checkout promotion conflict as the queue base) and alert timing in seconds."""
+ mode=policy.get("uncertain_auto_resolve","observe");first=policy.get("uncertain_alert_minutes",5);repeat=policy.get("uncertain_alert_repeat_minutes",30)
+ if mode not in UNCERTAIN_MODES:raise ValueError("Invalid uncertain_auto_resolve: off, observe, on or on_conflict_adopt")
+ if type(first)is not int or not 1<=first<=1440 or type(repeat)is not int or not 5<=repeat<=1440:raise ValueError("Invalid uncertain alert minutes")
+ return {"mode":mode,"alert_seconds":first*60,"repeat_seconds":repeat*60}
+# Read live at each decision (host.py Broker._merge_policy, Broker._uncertain_policy), so a live edit never needs a broker restart.
+LIVE_KEYS={"merge_queued_releases","merge_max_members"}|UNCERTAIN_KEYS
 # Processor weight, optional processor cap, memory and task limit of each app container, and the
 # build jobs' processor weight (docs/capacity.md). Config: build-service/scheduler-defaults.json ->
 # container_capacity; the installed build-service.json may override any key of any role.
@@ -120,7 +132,7 @@ def validate(value):
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members"}-RESOURCE_KEYS-TUNING_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members"}-RESOURCE_KEYS-TUNING_KEYS-UNCERTAIN_KEYS:raise ValueError("Invalid scheduler policy")
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -135,6 +147,7 @@ def validate(value):
  # (build_work reconcile / rebuild_checkout). "off" keeps both local-operator only and
  # "confirm" also demands a bounded host-authorization lease.
  if policy.get("session_reconcile","own")not in {"off","own","confirm"}:raise ValueError("Invalid session reconciliation policy")
+ uncertain_policy(policy)
  # Stream D4: the tool worker in its own container (`<api>-worker`, a follower of the API image).
  # Off by default; on only takes effect once the host has its network and firewall (README).
  if type(policy.get("worker_container",False))is not bool:raise ValueError("Invalid worker_container switch")

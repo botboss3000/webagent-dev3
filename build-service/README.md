@@ -1688,6 +1688,85 @@ of `waiting` jobs, and each queued job's `waiting_reason`), and its reconcile bu
 `v3_build_reconcile` `{job_id, reconcile, reason, request_id}`, which applies the same
 bounds as `build_work` `reconcile`.
 
+### Uncertain release check
+
+A release that ends uncertain is never a quiet blocker. Once a minute while one holds the
+queue (started from the broker's minute loop on its own thread, `Broker.uncertain_watch_start`,
+since a health probe can wait 90 s on an unhealthy container; skipped while a release runs, since
+probes would read a half-switched state, but not for a running check), the broker runs the checks the
+reconcile actions already run and decides from what they prove:
+
+- **adopt** — this build is served and healthy (`_runtime_release_matches`: candidate digest
+  equals `inputs_sha256`; for a hot release its asset snapshot is the active one, both app
+  containers are healthy on the recorded images and the changed files are served as
+  recorded; for a build release the new images run healthy with the rollback containers
+  stopped), and its checkout promotion would complete (`Runner.promotion_preview`, the
+  promotion's own checks without writing, on the inputs adopt would use).
+- **not_installed** — the release before it is served and healthy: the active asset snapshot
+  is exactly this job's `asset_previous` and that job's record exists, both containers are
+  healthy on the recorded images, every changed file is served as the active snapshot holds
+  it (`verify_ui`), and the checkout does not already hold this release's files. A
+  host-only broker release also needs the running broker to have started before the job was
+  created, as `not-installed` does. A build release (`build_deploy`) never gets this
+  decision: there is no not-installed path for it (container replacement failures are
+  restored automatically by `_auto_restore`).
+- **hold** — anything else: neither matches, both match, the app is unhealthy, the
+  predecessor's record is missing, a probe raises, the promotion would conflict, a newer
+  uncertain release exists, or it ended inside a merged build. Nothing is guessed.
+
+`scheduler.uncertain_auto_resolve` (read live from the installed settings at each check,
+like the merge settings) is one of:
+
+- `off`: no check; alerts only.
+- `observe` (default): records "would adopt" / "would mark not installed" and changes nothing.
+- `on`: also carries out adopt or not-installed through the operator's own paths
+  (`_adopt_verified_release(strict=True)`, `_mark_not_installed`). With strict, a promotion
+  conflict raises and keeps the hold instead of accepting the release as the queue base.
+- `on_conflict_adopt`: as `on`, and when this build is served and healthy (not mixed) and the
+  only obstacle is a checkout promotion conflict (`evidence.conflict_only`), it adopts the
+  release as the queue base exactly as the operator path does (non-strict): the conflicting
+  paths stay on the receipt as `unpromoted_paths` and the owner's note lists every one to
+  merge by hand. Never for an unhealthy, mixed or unproven state.
+
+Before acting, the broker compares again under its lock with fresh probes and acts only when
+that proves the same decision (the record keeps the fresh evidence, and the earlier unlocked
+one as `evidence_unlocked`). It never decides or acts while the broker is stopping, while
+`coordination/maintenance.json` says drained (an install draining or installing, or a
+revert), or while a `lifecycle.py trial|install|rollback` process runs (the host helper's
+request records are root-only, so the process list is what the broker can see).
+Not-installed also waits for a minute with no running check, as the operator command does.
+
+Each decision is appended to the job receipt as `uncertain_auto` (time, mode, decision,
+`would`, `needs_mode`: the least acting mode that would act on it, why, and the evidence:
+candidate and recorded digests, active and previous asset snapshot, health per container,
+served-file and promotion results, and `acted` with its `action` in an acting mode). An
+unchanged decision (same mode, decision, why, evidence and act outcome) only bumps
+`checks`/`checked_at`; three identical failed acts set `act_paused` and stop acting on that
+job until its decision or evidence changes, said once in the record and the owner's note.
+A changed decision posts a board note to the release's task (at most one per 10 minutes per
+job; an act's outcome is always noted) saying what was decided and the command that clears
+the hold. A release cleared this way also carries `uncertain_auto_resolved` and a reason
+starting "automatic uncertain check:", and the tasks with queued work get the usual
+hold-cleared note.
+
+Alerts: once a hold has lasted `scheduler.uncertain_alert_minutes` (default 5), the broker
+posts a board note to the holding release's task and to every task with queued work. Every
+`scheduler.uncertain_alert_repeat_minutes` (default 30) while it lasts it notes the holding
+task again, and once any task that queued work since (`uncertain_alerts.told` keeps who heard),
+naming
+the release, its operation, task and owning session, how many builds wait, what the check
+found and the exact clearing command (`buildctl.py adopt JOB` / `not-installed JOB`, or
+`build_work action=reconcile`). The receipt keeps `uncertain_alerts` (`first_at`, `last_at`,
+`count`, `told`), so a broker restart neither repeats an alert early nor forgets one. For the
+administrator, the same hold opens a Steward incident `uncertain_hold` (waiting on the
+user) on the Builds page Steward card until it clears.
+
+`buildctl.py uncertain-check [JOB]` prints the decision the check would take, read-only
+(local operator or administrator; request `v3_build_uncertain_check`). Without `JOB` it
+checks every release holding the queue; with a job id or unique prefix it also checks a
+release that no longer holds anything (adopted, or older than a completed release): its
+`decision` is then `none` with why, and `if_held` gives what the comparison finds now.
+
 Any other orphaned task keeps its claims until its owner or an administrator
 runs `take_over` (any time, no stall wait; the reply carries `warning` when the
 task had a heartbeat in the last two minutes) or `abandon`. Nothing is released

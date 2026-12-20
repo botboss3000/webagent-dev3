@@ -862,6 +862,9 @@ def main():
     adopt.add_argument("job_id")
     not_installed = commands.add_parser("not-installed", help="close an uncertain UI release whose files never went live; never replays effects")
     not_installed.add_argument("job_id")
+    uncertain = commands.add_parser("uncertain-check", help="read-only: the decision the broker's automatic check would take "
+                                    "for an uncertain release (default: every release holding the queue); changes nothing")
+    uncertain.add_argument("job_id", nargs="?", help="job id or unique prefix; also checks a release that no longer holds")
     job = commands.add_parser("job")
     job.add_argument("job_id")
     job.add_argument("--log-cursor", type=int, help="Read only retained events after this job cursor")
@@ -1073,6 +1076,8 @@ def main():
         result = call("v3_build_adopt_release", {"job_id": args.job_id})
     elif args.command == "not-installed":
         result = call("v3_build_mark_not_installed", {"job_id": args.job_id})
+    elif args.command == "uncertain-check":
+        result = call("v3_build_uncertain_check", {"job_id": args.job_id} if args.job_id else {})
     elif args.command == "progress":
         result = call("v3_build_progress", {"job_id": args.job_id})
     elif args.command == "job":

@@ -415,6 +415,12 @@ LOOP_DRAIN_STOP_SECONDS = 240
 RESTART_CAUSE = Path(CONFIG["runtime_root"]).parent / "control" / "restart-cause.json"
 # Replacement phases before any new consumer has passed its health check.
 ADOPTABLE_PHASES = ("promoting_checkout", "checking_api", "checking_loop")
+# Automatic uncertain-check records kept on one job receipt (oldest dropped first).
+UNCERTAIN_RECORDS = 20
+# Identical failed automatic acts on one job before acting pauses until its decision or evidence changes.
+UNCERTAIN_ACT_ATTEMPTS = 3
+# At most one owner note per job for a changed decision in this many seconds (an act's outcome is always noted).
+UNCERTAIN_NOTE_SECONDS = 600
 AUTO_RESTORE_PHASES = {"stopping_loop", "stopping_api", "switching_ui", "promoting_settings", "renaming_api", "activating_api", "starting_api",
                        "renaming_loop", "activating_loop", "starting_loop", "checking_api"}
 LOCAL_WORKSPACE = "71440aad-a6ba-4ba8-adc8-1fcf66250be6"
@@ -2865,6 +2871,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def checkout_matches(self, blob, changed):
         return release.checkout_matches(self.source, blob, changed, context_digest, standalone=True)
 
+    def promotion_preview(self, before, after, changed, base=None):
+        """promote_checkout's checks without writing: raises the ValueError a promotion would hit (uncertain check)."""
+        return release.promote_checkout(self.source, before, after, changed, context_digest, standalone=True,
+                                        base_blob=base, dry_run=True)
+
     def readable_assets(self,destination):
         # Only allowlisted, frozen source/index artifacts cross into application
         # containers. Private task inspection snapshots are never published here.
@@ -4941,6 +4952,8 @@ class Broker:
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
                                  self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
+                try:found.update(self._uncertain_incidents(now))
+                except Exception:pass  # noqa: BLE001 - the queue-hold incident is advisory; the other rules stand
                 return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             return []
@@ -8167,7 +8180,7 @@ class Broker:
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False}
 
-    def _reconcile_build_promotion(self, job, trusted=None):
+    def _reconcile_build_promotion(self, job, trusted=None, strict=False):
         # Continuation after an uncertain checkout promotion of a healthy isolated build (an
         # operator, or the releasing session through build_work reconcile). Never rebuild,
         # recreate or restart: retry only the checked promotion from the release the job was
@@ -8193,6 +8206,7 @@ class Broker:
         try:
             self.runner.promote_checkout(admitted,candidate,job.get("changed_paths",()))
         except ValueError as error:
+            if strict:raise  # the automatic check keeps the hold rather than adopting with paths left to merge
             unpromoted=self._promote_clean_files(admitted,candidate,job.get("changed_paths",()))
             job["operator_adopted_at"]=time.time()
             job["unpromoted_paths"]=unpromoted
@@ -8400,14 +8414,17 @@ class Broker:
                          "(see left_for_merge): merge them into this task's draft and finish again, or finish again with "
                          "sync_decision proceed and this report's digest as expected_sync_digest to release over them")}
 
-    def _adopt_verified_release(self, job):
-        """Promote the exact source of a release that is already serving, or adopt it as the queue base."""
+    def _adopt_verified_release(self, job, strict=False):
+        """Promote the exact source of a release that is already serving, or adopt it as the queue base.
+
+        strict (the automatic uncertain check): a checkout promotion conflict raises, so the hold stays,
+        instead of accepting the release as the queue base with paths left for a hand merge."""
         # A build release interrupted while its UI was checked continues through the same verify-then-promote step.
         if job.get("operation") == "build_deploy" and job.get("phase") == "checking_ui" and not job.get("hot_assets"):
             return self._reconcile_build_ui_check(job, None, None)
         if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
                 and (self.state / job["job_id"] / "admitted_base.tar").is_file()):
-            return self._reconcile_build_promotion(job)
+            return self._reconcile_build_promotion(job, strict=strict)
         if not self._runtime_release_matches(job):
             raise ValueError("uncertain release does not match healthy runtime, so adopt cannot accept it: "
                              + ("its UI assets are not the ones served; use reconcile=mark_not_installed"
@@ -8429,6 +8446,8 @@ class Broker:
         try:
             self.runner.promote_checkout(before, candidate, job.get("changed_paths", ()), self._task_base(job))
         except ValueError as error:
+            if strict:
+                raise
             unpromoted = self._promote_clean_files(before, candidate, job.get("changed_paths", ()), self._task_base(job))
             job["operator_adopted_at"] = time.time()
             job["unpromoted_paths"] = unpromoted
@@ -8507,6 +8526,476 @@ class Broker:
                 return False
             current = later.get("asset_previous")
         return False
+
+    # ---- Uncertain release check (scheduler.uncertain_auto_resolve; README "Uncertain release check") ----
+    # A release that ends uncertain holds every later release until it is reconciled. Once a minute while one
+    # holds the queue, the broker runs the checks the reconcile actions run and records what they prove: this
+    # build served and healthy (adopt), the release before it served and healthy (not installed), or neither
+    # (keep the hold). "observe" records "would ..." and changes nothing; "on" also acts; "off" only alerts.
+    # A hold kept past uncertain_alert_minutes is never quiet: board notes and a Steward incident name it.
+
+    def _uncertain_policy(self):
+        """mode, alert_seconds and repeat_seconds, read at each check from the installed settings file like
+        _merge_policy, so switching needs no install. An unreadable file reads as observe (acts on nothing)."""
+        try:
+            scheduler = (_config_module.load()["scheduler"] if os.environ.get("WEBAGENT_BUILD_CONFIG")
+                         else CONFIG.get("scheduler", {}))
+            return _config_module.uncertain_policy(scheduler)
+        except Exception as error:  # noqa: BLE001 - the check is optional; the hold stays either way
+            broker_log("uncertain check settings unreadable, observing: " + type(error).__name__)
+            return _config_module.uncertain_policy({})
+
+    def uncertain_decision(self, job_id, settled_too=False):
+        """What the broker would do with one uncertain release; reads only (buildctl uncertain-check prints it).
+
+        Returns {job_id, at, holds_queue, decision, why, evidence}. decision is "adopt" (this build is served and
+        healthy and its checkout promotion is clean), "not_installed" (the release before it is served and
+        healthy), "hold" (anything else, including a failed comparison) or "none" (it holds nothing). With
+        settled_too, a release that no longer holds the queue still gets the comparison, under "if_held"."""
+        now = time.time()
+        with self.lock:
+            job = self.jobs.get(job_id) if isinstance(job_id, str) else None
+            if job is None:
+                return {"job_id": job_id, "at": now, "holds_queue": False, "decision": "none",
+                        "why": "unknown broker job", "evidence": {}}
+            job = copy.deepcopy(job)
+            holding = any(other["job_id"] == job["job_id"] for other in self._unresolved_releases())
+            newer = [other["job_id"] for other in self.jobs.values()
+                     if other.get("status") == "uncertain" and other.get("effects_started")
+                     and not other.get("operator_adopted_at")
+                     and other.get("finished_at", 0) > job.get("finished_at", 0)]
+        base = {"job_id": job["job_id"], "at": now, "holds_queue": holding}
+        evidence = self._uncertain_evidence(job)
+        settled = None
+        if job.get("status") != "uncertain" or not job.get("effects_started"):
+            settled = "not an uncertain release whose effects started (status %s)" % job.get("status")
+        elif job.get("operator_adopted_at"):
+            how = (job.get("session_reconcile") or {}).get("mode")
+            settled = ("already adopted %s (%s); it no longer holds the queue"
+                       % (time.strftime("%Y-%m-%d %H:%M", time.localtime(job["operator_adopted_at"])),
+                          "by session reconcile " + how if how else "by the local operator"))
+        elif not holding:
+            settled = "a later release completed after it, so it no longer holds the queue"
+        if settled and not (settled_too and job.get("status") == "uncertain"):
+            return {**base, "decision": "none", "why": settled, "evidence": evidence}
+        if scheduler_module.merge_member(job):
+            decision, why = "hold", "it ended inside merged build %s, which is reconciled once" % (job.get("merge") or {}).get("group")
+        elif newer and not settled:
+            decision, why = "hold", "newer uncertain release %s is settled first" % newer[0]
+        else:
+            try:
+                decision, why = self._uncertain_compare(job, evidence)
+            except Exception as error:  # noqa: BLE001 - anything not proven keeps the hold
+                decision, why = "hold", "comparison failed (%s: %s), so nothing is proven" % (
+                    type(error).__name__, scrub(str(error), self.runner.secrets)[:200])
+        if settled:
+            return {**base, "decision": "none", "why": settled, "evidence": evidence,
+                    "if_held": {"decision": decision, "why": why}}
+        return {**base, "decision": decision, "why": why, "evidence": evidence}
+
+    @staticmethod
+    def _uncertain_evidence(job):
+        """The recorded side of the comparison: what the receipt says was released."""
+        return {"operation": job.get("operation"), "phase": job.get("phase"), "hot_assets": bool(job.get("hot_assets")),
+                "inputs_sha256": job.get("inputs_sha256"), "asset_previous": job.get("asset_previous"),
+                "images": job.get("images") or {}}
+
+    def _uncertain_compare(self, job, evidence):
+        """(decision, why) from the adopt check and the not-installed checks; raises when a probe fails."""
+        candidate = self.state / job["job_id"] / "candidate.tar"
+        evidence["candidate_sha256"] = context_digest(candidate.read_bytes())[0] if candidate.is_file() else None
+        evidence["active_assets"] = self.runner.current_asset_id()
+        # The adopt check: candidate digest, asset snapshot or images, health and served files.
+        this = bool(self._runtime_release_matches(job))
+        evidence["serves_this_build"] = this
+        previous, previous_why = self._uncertain_serves_previous(job, evidence)
+        evidence["serves_previous"] = previous
+        if this and previous:
+            return "hold", "mixed: both this build and the release before it matched"
+        if this:
+            conflict = self._uncertain_promotion_conflict(job)
+            evidence["promotion"] = conflict or "clean"
+            if conflict:
+                # The only obstacle is the promotion: on_conflict_adopt adopts it as the queue base, as operators did.
+                evidence["conflict_only"] = True
+                return "hold", "this build is served and healthy, but its checkout promotion cannot complete: " + conflict
+            return "adopt", ("this build is served and healthy (candidate digest, %s and served files match) and its "
+                             "checkout promotion is clean" % ("asset snapshot" if job.get("hot_assets") else "images"))
+        if previous:
+            return "not_installed", previous_why
+        return "hold", "neither this build nor the release before it is provably served: " + previous_why
+
+    def _uncertain_serves_previous(self, job, evidence):
+        """(True, why) only when the release before this one is provably what is served, healthy and unmixed:
+        the not-installed checks, with the predecessor's asset snapshot required to be the active one."""
+        operation = job.get("operation")
+        if operation in ("build_deploy", "deploy"):
+            return False, ("a build release has no not-installed path (container replacement failures are restored "
+                           "automatically); the local operator decides the rest")
+        if not job.get("isolated"):
+            return False, "not an isolated release"
+        active = evidence["active_assets"]
+        if active == job["job_id"]:
+            return False, "its own asset snapshot is active"
+        predecessor = job.get("asset_previous")
+        if operation in HOT_OPERATIONS or job.get("hot_assets"):
+            if not predecessor:
+                return False, "no predecessor asset snapshot is recorded"
+            if predecessor not in self.jobs:
+                return False, "the predecessor's record %s is missing" % predecessor
+            if active != predecessor:
+                return False, "the active asset snapshot %s is neither this release nor its predecessor %s" % (active, predecessor)
+        if operation == "host_service_deploy":
+            started = getattr(self, "broker_started_at", None)
+            evidence["broker_started_at"] = started
+            if started is None or started >= float(job.get("created_at") or 0):
+                return False, "the running broker started after this release was created, so it may run its code"
+        elif operation not in HOT_OPERATIONS:
+            return False, "operation %s has no not-installed path" % operation
+        images = job.get("images") or {}
+        health = {role: bool(images.get(role)) and bool(self.runner.healthy(name, images[role]))
+                  for role, name in zip(("api", "loop"), TARGETS)}
+        evidence["health"] = health
+        if not all(health.values()):
+            return False, "the app is not healthy on its recorded images: " + ", ".join(r for r, ok in health.items() if not ok)
+        changed = job.get("changed_paths", ())
+        if operation in HOT_OPERATIONS:
+            self.runner.verify_ui(changed)  # raises when a changed file is served differently from the active snapshot
+            evidence["served_files"] = "match the active snapshot"
+        candidate = self.state / job["job_id"] / "candidate.tar"
+        if changed and candidate.is_file() and self.runner.checkout_matches(candidate.read_bytes(), changed):
+            evidence["checkout"] = "holds this release's files"
+            return False, "mixed: the release before it is served, but the checkout already holds this release's files"
+        return True, ("the release before it is served and healthy" + (
+            " (asset snapshot %s active, changed files served as it holds them)" % predecessor if operation in HOT_OPERATIONS
+            else " (the running broker predates it, its assets are not active)"))
+
+    def _uncertain_promotion_conflict(self, job):
+        """Why adopt's checkout promotion would not complete, or None; reads the checkout without writing.
+        Mirrors the inputs _adopt_verified_release and _reconcile_build_promotion choose."""
+        folder = self.state / job["job_id"]
+        changed = job.get("changed_paths", ())
+        if job.get("operation") == "build_deploy":
+            if job.get("phase") == "checking_ui" and not job.get("hot_assets"):
+                return "a build release stopped in its UI check continues only through the operator's adopt"
+            if job.get("batch_members"):
+                return "a shared build is reconciled by the local operator"
+            if job.get("revoked"):
+                return "a revoked release needs the local operator's lease"
+        if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
+                and (folder / "admitted_base.tar").is_file()):
+            before, base = (folder / "admitted_base.tar").read_bytes(), None
+        else:
+            baseline = folder / "publication-base.tar"
+            before, base = (baseline if baseline.is_file() else folder / "base.tar").read_bytes(), self._task_base(job)
+        try:
+            self.runner.promotion_preview(before, (folder / "candidate.tar").read_bytes(), changed, base)
+        except ValueError as error:
+            return scrub(str(error), self.runner.secrets)[:300]
+        return None
+
+    def uncertain_watch(self, now=None):
+        """Once a minute (main loop): check every release holding the queue, record or act on the decision, and
+        alert while a hold lasts. Restart-safe: records and alert times live on the job receipt."""
+        now = time.time() if now is None else now
+        policy = self._uncertain_policy()
+        with self.lock:
+            holding = [job["job_id"] for job in self._unresolved_releases()]
+            # Probes against a running release read half-switched state; the next minute without one decides.
+            # Checks keep starting under a hold, so a running check never defers it.
+            busy = any(job.get("status") == "running" and job.get("operation") in RELEASE_OPERATIONS
+                       for job in self.jobs.values())
+        decided = []
+        if policy["mode"] != "off" and not busy and not self._uncertain_blocked():
+            for job_id in holding:
+                decided.append(self._uncertain_settle(job_id, policy, now))
+        self._uncertain_alert(policy, now)
+        return decided
+
+    def uncertain_watch_start(self):
+        """Start one uncertain_watch pass on its own thread unless the last is still running: its health probes can
+        wait up to 90 s each on an unhealthy container, which must not delay the shared minute loop."""
+        running = getattr(self, "_uncertain_thread", None)
+        if self.stopping or (running is not None and running.is_alive()):
+            return False
+        def run():
+            try:
+                call_labelled("uncertain_watch", self.uncertain_watch)
+            except Exception as error:  # noqa: BLE001 - the hold stays; the next minute tries again
+                broker_log("uncertain release check deferred: " + type(error).__name__)
+        self._uncertain_thread = threading.Thread(target=run, name="uncertain-watch", daemon=True)
+        self._uncertain_thread.start()
+        return True
+
+    def _uncertain_blocked(self):
+        """Why the check must not decide or act now, or None: the broker is stopping (self.stopping), maintenance is
+        drained (coordination/maintenance.json "drained": an install draining or installing, or a revert), or the host
+        helper runs an install trial, install or rollback (lifecycle.py in the process list: the helper's request
+        records are root-only, so that is what the broker can see)."""
+        if self.stopping:
+            return "the broker is stopping"
+        try:
+            if self._maintenance().get("drained"):
+                return "maintenance is drained"
+        except Exception as error:  # noqa: BLE001 - unknown state never acts
+            return "maintenance state unreadable (%s)" % type(error).__name__
+        if self._install_process_running():
+            return "a broker install, trial or rollback is running"
+        return None
+
+    @staticmethod
+    def _install_process_running():
+        """Whether a `lifecycle.py trial|install|rollback` process runs now; an unreadable process list reads as yes."""
+        try:
+            for entry in os.scandir("/proc"):
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    argv = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if any(arg.endswith(b"lifecycle.py") for arg in argv) and {b"trial", b"install", b"rollback"} & set(argv):
+                    return True
+        except OSError:
+            return True
+        return False
+
+    @staticmethod
+    def _uncertain_action(decision, mode):
+        """What "on" (or on_conflict_adopt) would do for a decision: adopt, not_installed, adopt_queue_base or None."""
+        if mode not in ("on", "on_conflict_adopt"):
+            return None
+        if decision["decision"] in ("adopt", "not_installed"):
+            return decision["decision"]
+        if mode == "on_conflict_adopt" and decision["evidence"].get("conflict_only"):
+            return "adopt_queue_base"
+        return None
+
+    def _uncertain_settle(self, job_id, policy, now):
+        """Record one release's decision on its receipt (and carry it out in an acting mode); tell its task.
+
+        An unchanged decision (same mode, decision, why and evidence, and the same act outcome) only bumps checks.
+        Three identical failed acts pause acting on the job until its decision or evidence changes. Notes for a
+        changed decision are at most one per UNCERTAIN_NOTE_SECONDS per job; an act's outcome is always noted."""
+        decision = self.uncertain_decision(job_id)
+        if decision["decision"] not in ("adopt", "not_installed", "hold"):
+            return decision
+        action = self._uncertain_action(decision, policy["mode"])
+        signature = hashlib.sha256(canonical([policy["mode"], decision["decision"], decision["why"],
+                                              decision["evidence"]])).hexdigest()
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                return decision
+            last = (job.get("uncertain_auto") or [None])[-1]
+            paused = bool(last and last.get("signature") == signature and last.get("act_paused"))
+        acted = None
+        if action and not paused:
+            acted = self._uncertain_act(job_id, action)
+            if acted == "defer":
+                return decision
+        record = {"at": now, "mode": policy["mode"], "decision": decision["decision"],
+                  "would": action is None and decision["decision"] != "hold",
+                  "why": decision["why"][:500], "evidence": decision["evidence"], "signature": signature,
+                  # The least acting mode that would act on this decision (observe records it for the switch).
+                  "needs_mode": ("on" if decision["decision"] in ("adopt", "not_installed") else
+                                 "on_conflict_adopt" if decision["evidence"].get("conflict_only") else None)}
+        if acted is not None:
+            fresh = acted.pop("evidence", None)
+            if fresh is not None:
+                record["evidence_unlocked"], record["evidence"] = record["evidence"], fresh
+            record["acted"] = dict(acted, action=action)
+        outcome = None if acted is None else (acted.get("ok"), acted.get("error"))
+        note = None
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                return decision
+            records = job.setdefault("uncertain_auto", [])
+            last = records[-1] if records else None
+            last_outcome = None if not last or "acted" not in last else (last["acted"].get("ok"), last["acted"].get("error"))
+            if last and last.get("signature") == signature and (paused or last_outcome == outcome) and not (outcome or (None,))[0]:
+                last["checked_at"], last["checks"] = now, last.get("checks", 1) + 1
+                if outcome is None:
+                    return decision  # unchanged observation: the next save of the receipt keeps the count
+                last["failures"] = last.get("failures", 1) + 1
+                if last["failures"] < UNCERTAIN_ACT_ATTEMPTS:
+                    return decision
+                last["act_paused"] = True
+                self._save(job)
+                note = ("Automatic uncertain check of release %s: stopped trying to %s after %d identical failures (%s); "
+                        "it tries again when its decision or evidence changes. Clear it: %s"
+                        % (job_id, action.replace("_", " "), last["failures"], acted.get("error"),
+                           self._uncertain_clear_command(job_id, decision["decision"])))[:1000]
+            else:
+                if outcome is not None and not outcome[0]:
+                    record["failures"] = 1
+                records.append(record)
+                del records[:-UNCERTAIN_RECORDS]
+                if acted is not None or now - job.get("uncertain_note_at", 0) >= UNCERTAIN_NOTE_SECONDS:
+                    job["uncertain_note_at"] = now
+                    note = self._uncertain_note(job_id, record)
+                self._save(job)
+            item = self.work.get(job.get("ownership_id")) or {"task_id": job.get("task_id")}
+        if note and item.get("task_id"):
+            self._draft_notice(item, note)
+        return decision
+
+    def _uncertain_act(self, job_id, action):
+        """Carry out a decision through the operator's own path. Under the broker lock it first compares again with
+        fresh probes and acts only when that proves the same decision; the fresh evidence comes back for the record.
+        "defer" (nothing recorded) while the check is blocked (install, drain, stop) or, for not installed, while
+        the operator path's idle-queue rule refuses, as it does while a check runs."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if self._uncertain_blocked() or (action == "not_installed" and (self.active is not None or self.active_ui is not None)):
+                return "defer"
+            if job is None or job.get("status") != "uncertain" or job.get("operator_adopted_at") or self._release_in_flight():
+                return {"ok": False, "error": "the release or the queue changed before acting; checked again next minute"}
+            fresh = self._uncertain_evidence(job)
+            try:
+                again, why = self._uncertain_compare(copy.deepcopy(job), fresh)
+            except Exception as error:  # noqa: BLE001 - not proven now, so not acted
+                return {"ok": False, "evidence": fresh, "error": "fresh comparison failed: %s: %s" % (
+                    type(error).__name__, scrub(str(error), self.runner.secrets)[:200])}
+            proven = (again == action if action != "adopt_queue_base"
+                      else again == "hold" and fresh.get("conflict_only"))
+            if not proven:
+                return {"ok": False, "evidence": fresh,
+                        "error": "the fresh comparison under the lock found %s (%s), so nothing was done" % (again, why[:200])}
+            try:
+                result = (self._mark_not_installed(job_id) if action == "not_installed"
+                          else self._adopt_verified_release(job, strict=action == "adopt"))
+            except Exception as error:  # noqa: BLE001 - the hold stays; the record says why
+                return {"ok": False, "evidence": fresh,
+                        "error": type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:300]}
+            job["reason"] = "automatic uncertain check: " + str(job.get("reason", ""))
+            job["uncertain_auto_resolved"] = {"decision": action, "at": time.time()}
+            self._save(job)
+            self._notify_hold_cleared(job, "automatic " + action.replace("_", " "))
+        return {"ok": True, "evidence": fresh, "status": result.get("status"),
+                "checkout_promotion": result.get("checkout_promotion"), "unpromoted_paths": result.get("unpromoted_paths")}
+
+    @staticmethod
+    def _uncertain_clear_command(job_id, decision):
+        """The exact call that clears a hold, matched to what the check found."""
+        if decision == "adopt":
+            return ("buildctl.py adopt %s (local operator), or build_work action=reconcile job_id=%s reconcile=adopt "
+                    "reason=... (administrator session)" % (job_id, job_id))
+        if decision == "not_installed":
+            return ("buildctl.py not-installed %s (local operator), or build_work action=reconcile job_id=%s "
+                    "reconcile=mark_not_installed reason=... (administrator session)" % (job_id, job_id))
+        return ("buildctl.py uncertain-check %s shows what does not match; then buildctl.py adopt %s if this build is "
+                "serving, or buildctl.py not-installed %s if it never went live" % (job_id, job_id, job_id))
+
+    def _uncertain_note(self, job_id, record):
+        """The owner's board note for one recorded decision."""
+        verbs = {"adopt": "adopt it as the live release", "not_installed": "mark it not installed",
+                 "adopt_queue_base": "adopt it as the queue base with its conflicting checkout paths left to merge",
+                 "hold": "keep the queue held"}
+        acted = record.get("acted")
+        if acted is not None:
+            verb = verbs[acted.get("action", record["decision"])]
+            outcome = ("did %s" % verb) if acted.get("ok") else ("tried to %s and kept the hold: %s" % (verb, acted.get("error")))
+        elif record["decision"] == "hold":
+            outcome = "kept the queue held"
+        else:
+            outcome = "would %s (%s mode: nothing changed)" % (verbs[record["decision"]], record["mode"])
+        text = "Automatic uncertain check of release %s: the broker %s, because %s." % (job_id, outcome, record["why"])
+        if acted is not None and acted.get("ok") and acted.get("unpromoted_paths"):
+            paths = acted["unpromoted_paths"]
+            listed = ", ".join(paths)
+            text += (" Merge these %d paths by hand: %s." % (len(paths), listed) if len(text) + len(listed) < 900 else
+                     " Merge %d paths by hand; the job receipt lists every one under unpromoted_paths." % len(paths))
+        if not (acted or {}).get("ok"):
+            text += " Clear it: " + self._uncertain_clear_command(job_id, record["decision"])
+        return text[:1000]
+
+    def _uncertain_hold_view(self, policy, now):
+        """(job, hold, held_seconds, text) for a hold past the alert time, or None. Caller holds the lock."""
+        hold = self._queue_hold()
+        job = self.jobs.get(hold["job_id"]) if hold else None
+        if job is None:
+            return None
+        held = now - float(job.get("finished_at") or job.get("created_at") or now)
+        if held < policy["alert_seconds"]:
+            return None
+        last = (job.get("uncertain_auto") or [{}])[-1]
+        found = ("the automatic check is off" if policy["mode"] == "off" else
+                 "not checked yet" if not last else
+                 "the check found: %s (%s)" % (last.get("decision"), last.get("why", "")[:200]))
+        text = ("Queue held %d min by uncertain release %s (%s, task %s, session %s); %d builds wait. %s. Clear it: %s"
+                % (held // 60, job["job_id"], job.get("operation"), hold.get("task_id"), hold.get("session") or "unknown",
+                   hold.get("waiting", 0), found[:1].upper() + found[1:], self._uncertain_clear_command(job["job_id"], last.get("decision"))))
+        return job, hold, held, text
+
+    def _uncertain_alert(self, policy, now):
+        """Board notes, after uncertain_alert_minutes and again every uncertain_alert_repeat_minutes while the hold
+        lasts, to the holding release's task and every task with queued work; the Steward incident carries the same
+        text to the administrator's Builds page. Returns the alerted job id or None."""
+        with self.lock:
+            view = self._uncertain_hold_view(policy, now)
+            if view is None:
+                return None
+            job, hold, held, text = view
+            alerts = job.get("uncertain_alerts") or {}
+            if alerts.get("last_at") and now - alerts["last_at"] < policy["repeat_seconds"]:
+                return None
+            # The owner hears every repeat; a task with queued work hears once (the first alert, or the first one
+            # after it queued). The Steward incident stays open throughout.
+            told = set(alerts.get("told") or [])
+            queued = {other.get("task_id") for other in self.jobs.values()
+                      if other.get("status") == "queued" and other.get("task_id")} - {job.get("task_id"), None}
+            waiting = sorted(queued - told)
+            job["uncertain_alerts"] = {"first_at": alerts.get("first_at", now), "last_at": now,
+                                       "count": alerts.get("count", 0) + 1, "told": sorted(told | queued)[-200:]}
+            self._save(job)
+        for task in [job.get("task_id"), *waiting]:
+            if not task:
+                continue
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - the incident and the receipt still carry the alert
+                pass
+        broker_log("queue held %d min by uncertain release %s; %d builds wait" % (held // 60, job["job_id"], hold.get("waiting", 0)))
+        return job["job_id"]
+
+    def _uncertain_incidents(self, now):
+        """The Steward incident for a hold past the alert time (shown on the Builds page Steward card)."""
+        policy = self._uncertain_policy()
+        with self.lock:
+            view = self._uncertain_hold_view(policy, now)
+            if view is None:
+                return {}
+            job, hold, held, text = view
+            owner = self.event_owner(self.work.get(job.get("ownership_id")))
+        key = "uncertain_hold:" + job["job_id"]
+        return {key: {"rule": "uncertain_hold", "key": key, "since": now - held, "summary": text[:500],
+                      "task": owner.get("task") or job.get("task_id"), "session_name": owner.get("session_name"),
+                      "session_id": owner.get("session_id") or job.get("workspace"), "timer": None,
+                      "detail": {"job_id": job["job_id"], "operation": job.get("operation"), "waiting": hold.get("waiting", 0),
+                                 "next": self._uncertain_clear_command(job["job_id"], ((job.get("uncertain_auto") or [{}])[-1]).get("decision"))},
+                      "waiting_on_user": True}}
+
+    def uncertain_check_request(self, args, trusted, workspace):
+        """buildctl uncertain-check [JOB]: the decision the broker would take, read-only. Local operator or administrator."""
+        if not ((trusted.get("local_caller") and trusted["user_id"] in scheduler_module.LOCAL_OPERATORS)
+                or self.administrator(trusted)):
+            raise PermissionError("uncertain check is for the local operator or an administrator")
+        if set(args) - {"job_id"} or ("job_id" in args and not (isinstance(args["job_id"], str)
+                                                                  and re.fullmatch(r"[0-9a-f-]{8,36}", args["job_id"]))):
+            raise ValueError("uncertain check takes an optional job_id")
+        policy = self._uncertain_policy()
+        if "job_id" in args:
+            with self.lock:
+                matches = [key for key in self.jobs if key.startswith(args["job_id"])]
+            if len(matches) != 1:
+                raise ValueError("job_id prefix matches %d jobs" % len(matches))
+            return {"mode": policy["mode"], "checks": [self.uncertain_decision(matches[0], settled_too=True)]}
+        with self.lock:
+            holding = [job["job_id"] for job in self._unresolved_releases()]
+        return {"mode": policy["mode"], "checks": [self.uncertain_decision(job_id) for job_id in holding],
+                "note": None if holding else "no uncertain release holds the queue"}
 
 
     def unified_files(self, request, trusted, workspace, args):
@@ -10591,6 +11080,8 @@ class Broker:
         if not isinstance(name,str):raise ValueError("Broker tool name required")
         # Steward requests work while drained: they neither start nor change build work.
         if name in {"broker_events","steward_event","broker_incidents","steward_action"}:return self.steward_request(name,trusted,workspace,args)
+        # Read-only, and its health probes can wait 90 s: never under the broker lock.
+        if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         # The normalized recursive call carries legacy task_id and cannot create/select again.
@@ -13241,7 +13732,7 @@ async def serve(broker, listener, bridge_listener=None):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production"):
                     raise ValueError("local caller operation denied")
                 request["workspace"] = LOCAL_WORKSPACE
                 request["trusted"] = {"user_id": operator, "session_id": LOCAL_WORKSPACE,
@@ -13366,6 +13857,10 @@ def main():
                     await asyncio.to_thread(call_labelled, "stall_watch", broker.stall_watch)
                 except Exception:
                     print("Stall watch deferred", flush=True)
+                try:
+                    broker.uncertain_watch_start()
+                except Exception:
+                    print("Uncertain release check deferred", flush=True)
                 try:
                     await asyncio.to_thread(write_performance, broker.work_dir / "performance.json")
                 except Exception:
