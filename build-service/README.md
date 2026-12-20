@@ -121,6 +121,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
    fixtures or tests. That result says `PARTIAL run, not a full gate`, lists skipped
    fixtures, and records nothing for reuse; releases ignore it.
+   A Rust check (check, test, crate, clippy, test groups) the local operator queues with enforced resources
+   (`dependency_fetch_allowed`, set by the broker) runs that locked download step itself on a cache miss,
+   including after a rebase that changed `Cargo.lock`, and continues; an in-app check still stops with
+   "Offline dependency cache miss" (12-20, root-split-box check 14ae4859).
    `dependencies` (local operator only; also `buildctl check --check dependencies`) runs
    the locked download step for the task's manifests and lock, the step a release adding a
    crate needs first (12-20: Root split 2 had to send it as a hand-built request).

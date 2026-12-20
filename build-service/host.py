@@ -10555,7 +10555,10 @@ class Broker:
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
-                "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
+                "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),
+                # The local operator may run the locked download step (check=dependencies) itself, so its checks run it
+                # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
+                "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True or trusted.get("bridge_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:

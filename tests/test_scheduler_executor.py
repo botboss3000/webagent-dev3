@@ -1186,6 +1186,27 @@ class CheckTestBudgetTests(unittest.TestCase):
             self.assertEqual(budgets[-1],("test",300))
             self.assertGreater(job["lease_until"],module.time.time()+300)
 
+class CheckDependencyFetchTests(unittest.TestCase):
+    def test_an_operator_check_fetches_on_a_miss_and_an_in_app_check_does_not(self):
+        """12-20 root-split-box check 14ae4859 failed in 0.3 min on a dependency cache miss and sent its session to
+        the operator; a check the local operator runs now runs the locked download step itself."""
+        from unittest.mock import Mock
+        # (A full check=test now runs evidence_test after this same dependency step; crate covers a second path.)
+        for allowed,task in ((True,"check"),(False,"check"),(True,"clippy"),(None,"crate")):
+            with self.subTest(allowed=allowed,task=task),tempfile.TemporaryDirectory() as directory:
+                runner=Mock();runner.execution_application_blob=lambda blob:blob;runner.execution_source_digest=lambda source:"same"
+                worker=module.Executor(runner,None,{"state_root":directory})
+                worker.phase=Mock(return_value="");worker.dependencies=Mock(return_value="")
+                worker.verification_binding=Mock(return_value={});worker.cached_check_result=Mock(return_value=(None,None))
+                worker.record_check_result=Mock()
+                job={"job_id":str(uuid.uuid4()),"lease_until":module.time.time()+10,"lint_paths":["src/main.rs"],
+                     **({"dependency_fetch_allowed":allowed}if allowed is not None else{})}
+                worker.check(job,b"snapshot",task,600,lambda source,blob:None)
+                self.assertEqual(worker.dependencies.call_args.kwargs["prepare"],allowed is True)
+        # The broker sets the flag only for the local operator with enforced resources (as check=dependencies requires).
+        host=(Path(module.__file__).with_name("host.py")).read_text()
+        self.assertIn('"dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled)',host)
+
 class ExecutionObservationProbeTests(unittest.TestCase):
     def test_probe_is_fixed_source_free_and_has_no_application_mount(self):
         from unittest.mock import Mock

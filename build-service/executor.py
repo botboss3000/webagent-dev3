@@ -72,6 +72,10 @@ TEST_STACK_BYTES=32*1024*1024
 # test threads must stay a pinned recipe value so test_proof stays deterministic.
 # How a check that found no verified offline downloads begins its error; the broker rewrites it.
 DEPENDENCY_MISS="Offline dependency cache miss"
+def fetch_allowed(job):
+    """A check whose caller may run the locked download step (the local operator, enforced resources: the broker sets
+    dependency_fetch_allowed) runs it on a cache miss and continues; any other check stops with DEPENDENCY_MISS."""
+    return job.get("dependency_fetch_allowed")is True
 # Single named tests (focused checks) keep one thread: parallelism is meaningless
 # there. Evidence: identical pass/fail/ignored counts at 1 vs 4 threads.
 # Sized for the 6-core/12-thread host (2026-11-01) with a 10-CPU budget. On the
@@ -1924,7 +1928,7 @@ class Executor:
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
             self.record_check_result(job,binding,key,log)
             return log
-        log=self.dependencies(job,application,output,prepare=task=="dependencies",timeout=min(timeout,600))
+        log=self.dependencies(job,application,output,prepare=task=="dependencies"or fetch_allowed(job),timeout=min(timeout,600))
         if task=="dependencies":return log
         if task=="test"and not job.get("test_filter"):
             # A full check=test is release-grade evidence: it tests the way a release does (evidence_test).
@@ -2114,7 +2118,7 @@ class Executor:
         root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
         blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
         application=source/"v3";before=self.runner.execution_source_digest(source)
-        log=self.dependencies(job,application,output,prepare=False,timeout=600)
+        log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=600)
         log+=self.phase(job,"compile_test","engine",application,output,test_group_argv(group,compile_only=True),"engine:rust1.90:compile_test",3600)
         result={"group":group,"repeat":repeat,"run_timeout_seconds":run_timeout,"runs":[],"passed_runs":0,"failed_runs":0}
         job["test_group_result"]=result
@@ -2147,7 +2151,7 @@ class Executor:
         left=lambda:max(1,Executor.budget_left(job,timeout,start,waited))
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
         elif task=="crate":
-            log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
+            log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
             skipped=[];packages=crate_packages(application,paths,skipped)
             argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
@@ -2157,7 +2161,7 @@ class Executor:
                     +(" Not compiled (no owning package): "+", ".join(skipped)+"."if skipped else"")
                     +" Run check=test for behaviour and check=check before finishing.\n")
         else:
-            log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
+            log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
             # --tests mirrors the release's test compile; --all-targets also checks the plain binary with dev-only features on.
             argv=["cargo","clippy","--locked","--offline","--tests","--message-format=short"];phase="compile_test";recipe="engine:rust1.90:clippy"
         try:out=self.phase(job,phase,"engine",application,output,argv,recipe,left())
