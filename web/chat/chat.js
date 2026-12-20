@@ -256,6 +256,10 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.disconnectChat?.();
   host.querySelector('#chat-messages')?.disposeScroll?.();
   host.replaceChildren();
+  // Nothing of the chat shows until its look, header, transcript, composer and agent are loaded:
+  // an empty panel is better than the default composer flashing before the configured one.
+  host.dataset.chatConfiguring = 'yes';
+  host.style.visibility = 'hidden';
   host.innerHTML = await response.text();
   host.dataset.mounted = 'yes';
   host.dataset.profile = profile;
@@ -290,6 +294,11 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // The Chat options button shows this agent's avatar; one mounted later reads it from the host.
   host.chatAgentMeta = meta;
   for (const button of host.querySelectorAll('.composer-btn-chat-options')) button.showAgent?.(meta);
+  // Fully configured: reveal the chat (a newer mount of this host keeps its own gate).
+  if (host.dataset.chatMount === identity) {
+    delete host.dataset.chatConfiguring;
+    host.style.removeProperty('visibility');
+  }
   const attach = (chosen) => {
     // A mount replaced since (another agent, the configurator's preview) ignores its late attach,
     // such as the session request this mount started before it was replaced.

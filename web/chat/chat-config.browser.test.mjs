@@ -185,6 +185,30 @@ for (const [name, viewport, mountName] of [['desktop', { width: 1200, height: 80
   });
 }
 
+test('nothing of the chat shows until every part of it is configured', async () => {
+  await withPage({ width: 390, height: 844 }, async (page, requests, errors) => {
+    // The agent's identity answers late: the shell, header and composer are already in the page.
+    const early = await page.evaluate(async () => {
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      const transport = { connect: false, request: async () => { await held; return {}; }, createStream: () => ({ close() {} }), resolveAsset: async (url) => url, me: {} };
+      const host = document.querySelector('#chat-panel');
+      const mounted = window.mountChat(host, 'mobile', 'fixture-b', transport);
+      while (!host.querySelector('#composer .composer-surface')) await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const composer = host.querySelector('#composer');
+      const before = { visibility: getComputedStyle(composer).visibility, configuring: host.dataset.chatConfiguring || null };
+      release();
+      await mounted;
+      return { before, after: getComputedStyle(composer).visibility };
+    });
+    assert.equal(early.before.visibility, 'hidden', 'the composer is hidden while the chat is still configuring');
+    assert.equal(early.before.configuring, 'yes');
+    assert.equal(early.after, 'visible', 'the chat shows once configured');
+    assert.deepEqual(errors, [], JSON.stringify(requests.filter((entry) => entry.missing)));
+  });
+});
+
 test('an agent with no overlay gets the app\'s own bubble paint, never an error', async () => {
   await withPage({ width: 1200, height: 800 }, async (page, requests, errors) => {
     await mount(page, 'desktop', 'fixture-none');
