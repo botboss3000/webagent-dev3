@@ -521,7 +521,9 @@ class Scheduler:
         """Tell each blocking task once per claim set, including after a resolve, until that set changes."""
         for b in blockers:
             try:
-                scopes=", ".join(([x for x in wanted if x in b.get("scopes",[])]or wanted)[:6])or"its claims"
+                # Only the claims that make this task wait: advisory ones (paths, module:general) are shown nowhere as blocking.
+                held=b.get("scopes",[])
+                scopes=", ".join(([x for x in wanted if any(ownership.blocking_overlap(x,s)for s in held)]or wanted)[:6])or"its claims"
                 text=self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]
                 seen=False
                 for archived in (False,True):

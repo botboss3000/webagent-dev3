@@ -609,6 +609,97 @@ def merge_lines(base, task, live):
     return (task[0], result.stdout)
 
 
+CARGO_LOCK = "v3/Cargo.lock"
+
+
+def _lock_parts(text):
+    """(header, {(name, version, source): (fields, dependencies)}, trailer) of a Cargo.lock made only of
+    [[package]] blocks after its header; None for any other shape (another table, unreadable text)."""
+    try:
+        text = text.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    trailer = text[len(text.rstrip("\n")):]
+    header, *bodies = ("\n" + text.rstrip("\n")).split("\n[[package]]\n")
+    if "[[package]]" in header or any(line.startswith("[") for body in bodies for line in body.splitlines()):
+        return None
+    packages = {}
+    for body in bodies:
+        fields, dependencies, inside = [], None, False
+        for line in body.rstrip("\n").split("\n"):
+            if line == "dependencies = [":
+                inside, dependencies = True, []
+            elif inside and line == "]":
+                inside = False
+            elif inside:
+                dependencies.append(line.strip().rstrip(","))
+            else:
+                fields.append(line)
+        value = dict(m.groups() for m in (re.fullmatch(r'(\w+) = "(.*)"', f) for f in fields) if m)
+        if inside or "name" not in value or "version" not in value:
+            return None
+        key = (value["name"], value["version"], value.get("source", ""))
+        if key in packages:
+            return None
+        packages[key] = (tuple(fields), tuple(dependencies) if dependencies else None)
+    return header.removeprefix("\n"), packages, trailer
+
+
+def _version_key(version):
+    """Semver order as Cargo orders package ids (a pre-release before its release)."""
+    core, _, pre = version.partition("+")[0].partition("-")
+    return tuple(int(x) if x.isdigit() else 0 for x in core.split(".")), pre == "", pre
+
+
+def merge_cargo_lock(base, task, live):
+    """Three-way merge of Cargo.lock per [[package]] block, for two drafts that both added crates.
+
+    A package changed on one side takes that side's block; one changed on both sides merges only when its other
+    fields agree, its dependency list then taking both sides' additions and removals. A crate name whose versions
+    both sides changed differently, or a header changed on both, stays a conflict (None), as does any other shape.
+    Blocks keep Cargo's own text, sorted as Cargo sorts them (name, semver version, source). Every compile runs
+    --locked, so a merged lock Cargo would write differently for the merged manifests fails that compile."""
+    if base is None or task is None or live is None:
+        return None
+    parts = [_lock_parts(entry[1]) for entry in (base, task, live)]
+    if any(part is None for part in parts):
+        return None
+    (base_header, old, _), (task_header, ours, _), (live_header, theirs, trailer) = parts
+    if task_header != base_header and live_header != base_header and task_header != live_header:
+        return None
+    header = task_header if task_header != base_header else live_header
+    versions = lambda side, name: {k for k in side if k[0] == name}
+    for name in {k[0] for k in (*old, *ours, *theirs)}:
+        had, mine, other = versions(old, name), versions(ours, name), versions(theirs, name)
+        if mine != had and other != had and mine != other:
+            return None
+    merged = {}
+    for key in set(old) | set(ours) | set(theirs):
+        b, t, l = old.get(key), ours.get(key), theirs.get(key)
+        if t == b:
+            value = l
+        elif l == b or t == l:
+            value = t
+        elif None in (b, t, l):
+            return None
+        else:
+            fields = l[0] if t[0] == b[0] else t[0] if l[0] == b[0] else None
+            if fields is None:
+                return None
+            had, mine, other = (set(x[1] or ()) for x in (b, t, l))
+            value = (fields, tuple(sorted((other | (mine - had)) - (had - mine))) or None)
+        if value is not None:
+            merged[key] = value
+    bodies = []
+    for key in sorted(merged, key=lambda k: (k[0], _version_key(k[1]), k[2])):
+        fields, dependencies = merged[key]
+        lines = list(fields) + (["dependencies = ["] + [" " + d + "," for d in dependencies] + ["]"] if dependencies else [])
+        bodies.append("\n".join(lines))
+    # Cargo's layout: the header, a blank line, then the blocks separated by blank lines.
+    text = header + ("\n" if header else "") + "\n\n".join("[[package]]\n" + body for body in bodies) + trailer
+    return (task[0], text.encode("utf-8"))
+
+
 # List the source paths (without the v3/ prefix) a draft changes against its base.
 def changed_paths(base_blob, task_blob, validate):
     base, task = (_parsed_once(value, validate)[0] for value in (base_blob, task_blob))
@@ -675,7 +766,9 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
                 merged.pop(name, None)
                 continue
             # Both sides changed the file: keep both when their lines do not overlap.
-            joined = merge_lines(base.get(name), task.get(name), other) if merge else None
+            # Cargo.lock merges per package block: two added crates often touch neighbouring lines.
+            joined = ((merge_cargo_lock if name == CARGO_LOCK else merge_lines)(base.get(name), task.get(name), other)
+                      if merge else None)
             if joined is not None:
                 merged[name] = joined
                 continue

@@ -54,7 +54,9 @@ def mergeable_doc(path):
 ADVISORY_PREFIXES=("path:","module:advisory:","module:backend:","module:crate:","module:general","module:ui:","module:web:","module:asset:","module:ability:","module:engine-component:","module:service:","module:broker")
 
 # Root build and deploy files that shape every build: the only text paths that keep the exclusive module:workspace claim.
-WORKSPACE_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh"})
+# Cargo.toml and Cargo.lock left it 12-20 (two crate-adding tasks waited on each other): the manifest line-merges at
+# release and the lock merges per package (release.merge_cargo_lock), and every compile runs --locked against the result.
+WORKSPACE_FILES=frozenset({"build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh"})
 # Binary files outside the known asset folders cannot merge as text, so they stay exclusive too.
 BINARY_SUFFIXES=(".png",".jpg",".jpeg",".gif",".ico",".webp",".woff",".woff2",".ttf",".otf",".wasm",".zip",".tar",".gz",".db",".sqlite",".bin",".so",".pdf")
 

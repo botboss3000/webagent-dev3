@@ -2224,8 +2224,8 @@ checked patch leaves them, so a crate registered by the same patch reserves its
 own module scope at the first apply. When Cargo metadata is missing, invalid or
 cannot be reconstructed, the owner comes from the source layout instead
 (`crates/modules/<name>/`, component crates, `crates/<name>/`, `src/`), never from
-a global fence. Only the shared build files in `WORKSPACE_FILES` (`Cargo.toml`,
-`Cargo.lock`, `build.rs`, `Dockerfile`, ...) and binary files reserve `module:workspace`,
+a global fence. Only the shared build files in `WORKSPACE_FILES` (`build.rs`,
+`Dockerfile`, ...) and binary files reserve `module:workspace`,
 which conflicts only with other `module:workspace` claims; any other text path holds the
 advisory `module:asset:<path>` claim (see "Code claims are advisory"). Compiler attestations decide
 the release lane, not write claims. No path derives `module:engine` any more,
@@ -2288,7 +2288,7 @@ bytes `broker_install` already installed and health-tested and compiles nothing,
 running app builds and checks; only the deploy lock orders its publication, and its byte check,
 health check and commit stay.
 `module:workspace` is held only by the root build and deploy files in `WORKSPACE_FILES`
-(`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
+(`build.rs`, `Dockerfile`, `Dockerfile.dockerignore`,
 `compose.yaml`, `deploy.sh`) and binary files (`BINARY_SUFFIXES`) outside the folders with
 their own claims (`source_path` refuses `.git/`, `build-jobs/`, `v2_ref/` and runtime folders
 outright). Every other text path, including new files under
@@ -2298,10 +2298,18 @@ on each other. At release
 `release.candidate` merges every file both the draft and live source changed three-way on the
 task's stored base (`merge_lines`): non-overlapping edits land even when lines shifted; an
 overlapping edit raises `SourceConflict` with `base_lines` and the task keeps the rest of its
-draft. `Cargo.toml` and `Cargo.lock` keep their exclusive `module:workspace` claim but merge
-as text like any other file; nothing regenerates the lock, an overlapping edit raises
-`SourceConflict`, `new_cargo_crates` refuses unpinned crates at edit time, and the build's
-`--locked` compile refuses a broken lock. Live files (`live-files.json`) merge the same way, but their live side is the
+draft. `Cargo.toml` and `Cargo.lock` hold only advisory claims since 12-20 (`Cargo.toml` its
+package's owner, root `module:general`; `Cargo.lock` `module:asset:Cargo.lock`), so two tasks
+adding crates both apply (root-split-1/2 had waited on `module:workspace`). `Cargo.toml` merges
+as text like any other file. `Cargo.lock` merges per `[[package]]` block (`release.merge_cargo_lock`):
+a block changed on one side takes that side's text, one changed on both merges only when its other
+fields agree and then unions both sides' dependency additions and removals, and blocks are written
+in Cargo's own order. A crate name whose versions both sides changed differently, a header
+changed on both, or any other table raises `SourceConflict`. Nothing regenerates the lock: for
+additive changes the result is the lock Cargo writes for the merged manifests, and every compile
+runs `--locked`, which refuses (never rewrites) a lock that does not match.
+`new_cargo_crates` still refuses unpinned crates at edit time. Wait notes (`announce_wait`) name
+only the claims that block (`ownership.blocking_overlap`), never advisory ones. Live files (`live-files.json`) merge the same way, but their live side is the
 checkout's current bytes (`checkout=`, passed by admission, `_remerge_open_drafts` and
 `_rebase_after_ui`), since the release snapshot keeps stale bytes for files the app saves in
 place; a caller without `checkout` lets the task's bytes win. A merged draft whose base moved is built and tested as the merged candidate by the

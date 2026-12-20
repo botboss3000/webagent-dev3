@@ -10,6 +10,20 @@ from unittest.mock import patch
 import test_admin_build as fixtures
 import test_scheduler_broker as base
 
+
+class WaitNoteTests(unittest.TestCase):
+    def test_the_wait_note_names_only_the_claims_that_block(self):
+        """12-20 root-split-2: advisory claims (module:general, path:*) were listed as if they blocked."""
+        import types
+        posted=[]
+        board=types.SimpleNamespace(notes=lambda *a,**k:{"notes":[]},call=posted.append)
+        fake=types.SimpleNamespace(WAIT_NOTE=fixtures.host.scheduler_module.Scheduler.WAIT_NOTE,board=board,
+                                   session=lambda key:"S",author=lambda item:"a")
+        wanted=["module:general","module:workspace","path:Cargo.toml","path:build.rs"]
+        blocker={"label":"root-split-1","scopes":["module:general","module:workspace","path:Cargo.toml","path:build.rs"]}
+        fixtures.host.scheduler_module.Scheduler.announce_wait(fake,{"task_id":"root-split-2","key":"k"},[blocker],wanted)
+        self.assertIn("is queued behind this task for module:workspace.",posted[0]["text"])
+
 SHARED="".join(f"line {i}\n" for i in range(1,41))
 
 def edited(text,number,value):

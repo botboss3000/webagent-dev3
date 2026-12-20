@@ -242,9 +242,13 @@ class BrokerTestClassificationTests(unittest.TestCase):
     self.assertTrue(all(m.advisory(s)for s in scopes),(p,scopes))
  def test_shared_build_files_and_binaries_stay_exclusive(self):
   with tempfile.TemporaryDirectory()as root:
-   for p in ("Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh","tests/fixtures/image.png","assets/font.woff2"):
+   for p in ("build.rs","Dockerfile","Dockerfile.dockerignore","compose.yaml","deploy.sh","tests/fixtures/image.png","assets/font.woff2"):
     scopes=m.Components(root).scopes([p])
     self.assertIn("module:workspace",scopes,p)
+   # Cargo.toml and Cargo.lock merge at release (release.merge_cargo_lock for the lock): advisory since 12-20.
+   for p in ("Cargo.toml","Cargo.lock"):
+    scopes=m.Components(root).scopes([p])
+    self.assertTrue(all(m.advisory(s)for s in scopes),(p,scopes))
     self.assertTrue(m.blocking_overlap("module:workspace","module:workspace"))
 
 class UIPathTests(unittest.TestCase):
@@ -454,11 +458,18 @@ class CargoModuleReservationTests(unittest.TestCase):
         def acquire(name,path):
             v=db.begin(identity(name),name,name,'begin-'+name)
             return db.acquire(v['id'],name,v['revision'],v['epoch'],self.scopes(path),'claim-'+name)['acquired']
-        self.assertEqual(self.scopes('Cargo.lock'),['module:workspace','path:Cargo.lock'])
+        # 12-20: Cargo.toml and Cargo.lock merge at release (line merge; Cargo.lock per package), so they no longer
+        # take module:workspace and two crate-adding tasks both apply. The other shared build files still fence.
+        self.assertEqual(self.scopes('Cargo.lock'),['module:asset:Cargo.lock','path:Cargo.lock'])
+        self.assertNotIn('module:workspace',self.scopes('Cargo.toml'))
         self.assertTrue(acquire('lock','Cargo.lock'))
         self.assertTrue(acquire('models','crates/modules/models/src/private.rs'))
         self.assertTrue(acquire('general','src/app.rs'))
-        self.assertFalse(acquire('manifest','Cargo.toml'))
+        self.assertTrue(acquire('manifest','Cargo.toml'))
+        self.assertTrue(acquire('second-lock','Cargo.lock'))
+        self.assertEqual(self.scopes('build.rs'),['module:workspace','path:build.rs'])
+        self.assertTrue(acquire('build','build.rs'))
+        self.assertFalse(acquire('docker','Dockerfile'))
     def test_no_path_derives_the_legacy_global_scope(self):
         self.write('crates/modules/models/Cargo.toml','invalid toml = [')
         for path in ['Cargo.toml','Cargo.lock','build.rs','Dockerfile','crates/unknown/src/lib.rs','crates/modules/models/src/private.rs',
