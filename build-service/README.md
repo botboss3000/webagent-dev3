@@ -754,8 +754,11 @@ same ownership rule as `buildctl job` and never returns logs.
 ## Compiled-dependency snapshots
 
 Engine compiles start from a verified copy of third-party objects instead of an
-empty target. The first job for a key (locked downloads, manifests, compiler
-image, flags and compile recipes) builds `build-jobs/compiled-dependencies/<key>`
+empty target. The first job for a key (`snapshot_binding`: the third-party inputs
+in `third_party_binding` — Cargo.lock's crates.io entries, `.cargo/` configuration,
+toolchain, architecture and each registry package's resolved features from
+`dependency-metadata.json` — plus compiler image, flags and compile recipes;
+`compiled-dependencies-v3` since 12-20) builds `build-jobs/compiled-dependencies/<key>`
 from a stub workspace: exact manifests, every workspace target replaced by an
 empty file, the engine's test and live compiles, then `cargo clean` of
 every member and a check that no stub product survived. No task source is
@@ -765,6 +768,13 @@ freshness and all test, smoke and equivalence gates are unchanged. Any failure
 leaves an empty target and the job compiles cold (`dependency_snapshot` in the
 receipt records hit, prepared, skipped or unavailable). The three most recent
 keys are kept; the cache is rebuildable and safe to delete while no job runs.
+Workspace-member lock entries and member manifests are not in the key, so a
+member-only change (a moved file, a new crate: every root-split release) reuses
+the snapshot instead of rebuilding it (12-20: root-split-1 rebuilt it in 145 s).
+The snapshot holds third-party objects only; a feature change the metadata does
+not show can make a hit less warm, never wrong. The root `Cargo.toml` profile
+sections are outside `third_party_binding` on purpose: a profile change makes a hit
+less warm (the third-party units get new hashes) and Cargo fingerprints rebuild them.
 
 ## Live files
 
@@ -918,20 +928,27 @@ compatible earlier execution (same compiler recipe; source digest, phase evidenc
 and symlink checks as before; copy verified by hash; skipped when free disk would
 fall below `disk_min_free_bytes` plus the target's size). Identical Rust inputs may
 seed from a failed or completed execution as before. A Rust (or embedded input)
-change seeds only from a completed execution of the same release mode with
-identical manifests, lock and Cargo configuration (`dependency_binding`) and no
-deleted Rust input, so unit names stay stable and no orphaned dep-info reaches
-attestation; an identical-input candidate is preferred. Every source file
+change seeds only from a completed execution of the same release mode whose
+third-party inputs match (`third_party_binding`; identical manifests, lock and Cargo
+configuration with no deleted Rust input, the earlier rule, always qualify), so
+third-party unit names stay stable; an identical-input candidate is preferred.
+Since 12-20 moved or deleted Rust inputs and member-only manifest or lock changes
+(root-split releases) seed too: after the verified copy `drop_stale_units` removes,
+for each `deps/*.d` naming a local source this job's captured files lack, that
+dep-info, its `.fingerprint/<pkg>-<hash>` folder and `incremental/<crate>-*` state,
+so Cargo rebuilds those units and attestation never reads an orphaned dep-info.
+An orphaned rlib of a removed unit may remain in the copied target; it is harmless,
+since nothing selects it (no dep-info or fingerprint names it). Every source file
 byte-identical to that execution's source takes its mtime; changed and new files
 are made newer than every seeded object, so Cargo rebuilds only changed crates
 and their dependents (the root is cleaned and always rebuilds). Seeding supplies
 starting objects only: all compiles, tests and smokes run on the captured inputs.
 `cargo_cache_seed` in the job records the source job, decision, Rust inputs
-differing, target size and restored/newer file counts; on a miss it records
+differing, target size, restored/newer file counts and `stale_units_removed`; on a miss it records
 `decision: miss` with `no_compatible_execution` or `insufficient_disk`.
 `cargo_cache_rejections` lists (at most 65) content-free reasons for every
 candidate execution skipped, newest first: for example `compiler_recipe_differs`,
-`compile_test_suite_or_release_not_completed`, `locked_manifests_differ`,
+`compile_test_suite_or_release_not_completed`, `third_party_dependencies_differ`,
 `target_pruned`, `previous_execution_source_differs_from_candidate`. Recording
 only: it never changes which candidate seeds.
 

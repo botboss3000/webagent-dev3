@@ -115,7 +115,7 @@ def with_timings(argv,name):
     count=sum(line.startswith(commands)for line in argv[2].split("\n"))
     return ["sh","-c","\n".join(lines)],["timings/%s-%d.html"%(name,n)for n in range(1,count+1)]
 # Compiled-dependency snapshots: stub compiles mirror the engine profiles exactly.
-SNAPSHOT_RECIPE="compiled-dependencies-v2"
+SNAPSHOT_RECIPE="compiled-dependencies-v3"  # v3 (12-20): keyed by third_party_binding, not every manifest
 SNAPSHOT_COMPILES="set -e\ncargo test --workspace --locked --offline --no-run\ncargo build --workspace --locked --offline --bins\ncargo build --workspace --release --locked --offline --no-default-features --features webagent-v3/live-context"
 SNAPSHOT_KEEP=3
 SNAPSHOT_HEADROOM=16*1024**3
@@ -1222,9 +1222,29 @@ class Executor:
         if self.dependency_binding(source)!=binding:raise ValueError("Dependency inputs changed during offline verification")
         return log
 
-    def snapshot_binding(self,source):
-        """Key compiled third-party objects by locked inputs, compiler image, flags and every compile recipe."""
-        return {"dependencies":self.dependency_binding(source),"recipe":self.compiler_recipe(),"rustflags":RUSTFLAGS,
+    @staticmethod
+    def third_party_binding(source,metadata=None):
+        """What third-party units compile from: the crates.io entries of Cargo.lock, Cargo configuration, toolchain and
+        architecture, and with metadata each registry package's resolved features. Workspace-member lock entries and
+        member manifests are left out, so a member-only change (a moved file, a new crate) keeps every third-party
+        unit name and the compiled-dependency snapshot."""
+        full=Executor.dependency_binding(source)
+        locked=tomllib.loads((source/"Cargo.lock").read_text())
+        value={"schema_version":1,"toolchain":full["toolchain"],"architecture":full["architecture"],
+            "config":{name:sha for name,sha in full["inputs"].items()if name.startswith(".cargo/")},
+            "packages":sorted([p["name"],p["version"],p["source"],p.get("checksum"),sorted(p.get("dependencies",[]))]
+                for p in locked.get("package",[])if p.get("source")is not None)}
+        if metadata is not None:
+            if metadata.is_symlink()or not metadata.is_file()or metadata.stat().st_size>64*1024*1024:raise ValueError("Dependency metadata unavailable")
+            data=json.loads(metadata.read_bytes());registry={p["id"]:p for p in data.get("packages",[])if p.get("source")is not None}
+            value["features"]=sorted([registry[n["id"]]["name"],registry[n["id"]]["version"],sorted(n.get("features",[]))]
+                for n in (data.get("resolve")or{}).get("nodes",[])if n.get("id")in registry)
+        return value
+    def snapshot_binding(self,source,metadata=None):
+        """Key compiled third-party objects by their own inputs (third_party_binding), compiler image, flags and every
+        compile recipe. The snapshot holds third-party objects only and Cargo fingerprints still decide freshness, so a
+        member-only change reuses it; a feature drift the metadata misses makes a hit less warm, never wrong."""
+        return {"dependencies":self.third_party_binding(source,metadata),"recipe":self.compiler_recipe(),"rustflags":RUSTFLAGS,
             "version":SNAPSHOT_RECIPE,"compiles":[SNAPSHOT_COMPILES,self.live_recipe()]}
 
     @staticmethod
@@ -1291,8 +1311,9 @@ class Executor:
         if target.exists()or target.is_symlink():
             persist("skipped",reason="private_target_present");return ""
         try:
-            binding=self.snapshot_binding(source);key=hashlib.sha256(json.dumps(binding,sort_keys=True).encode()).hexdigest()
-            fetched=hashlib.sha256(json.dumps(binding["dependencies"],sort_keys=True).encode()).hexdigest()
+            binding=self.snapshot_binding(source,output/"dependency-metadata.json");key=hashlib.sha256(json.dumps(binding,sort_keys=True).encode()).hexdigest()
+            # Verified downloads stay keyed by the full dependency binding (dependencies()).
+            fetched=hashlib.sha256(json.dumps(self.dependency_binding(source),sort_keys=True).encode()).hexdigest()
             downloads=Path(self.config["state_root"])/"cargo-dependencies"/fetched/"cargo"
             root=Path(self.config["state_root"])/"compiled-dependencies"
             if root.is_symlink():raise ValueError("Snapshot directory symlink")
@@ -1320,7 +1341,7 @@ class Executor:
                         shutil.rmtree(stub);shutil.rmtree(work)
                         with (temporary/"receipt.json").open("x")as stream:
                             json.dump({"binding":binding,"inventory":inventory,"members":names},stream,sort_keys=True);stream.flush();os.fsync(stream.fileno())
-                        if self.snapshot_binding(source)!=binding:raise ValueError("Snapshot inputs changed during preparation")
+                        if self.snapshot_binding(source,output/"dependency-metadata.json")!=binding:raise ValueError("Snapshot inputs changed during preparation")
                         os.rename(temporary,destination)
                     finally:
                         if temporary.exists():shutil.rmtree(temporary,ignore_errors=True)
@@ -2104,7 +2125,7 @@ class Executor:
         every compile, test and smoke still runs on the captured inputs. Downloads come from dependencies()."""
         files=self.runner.execution_entries(blob);folder=Path(self.config["state_root"])/"execution"
         if folder.is_symlink():raise ValueError("Compiler cache directory replaced")
-        source=output.parent/"source";rust=self.rust_inputs(files);mode=job.get("release_mode","dev");binding=None;changed=None
+        source=output.parent/"source";rust=self.rust_inputs(files);mode=job.get("release_mode","dev");binding=None;third=None;changed=None
         # Every candidate skipped gets a content-free reason (recording only: it never changes the choice).
         rejections=[]
         def skip(reason):
@@ -2138,12 +2159,17 @@ class Executor:
             old_rust=self.rust_inputs(old)
             def ineligible():
                 """None when this candidate may seed with changed inputs; otherwise why not."""
-                nonlocal binding
+                nonlocal binding,third
                 if changed:return "newer_changed_input_candidate_kept"
                 if state["status"]!="completed":return "failed_job_needs_identical_inputs"
-                if not set(old_rust)<=set(rust):return "rust_input_deleted"
                 if binding is None:binding=self.dependency_binding(source/"v3")
-                return None if self.dependency_binding(previous/"source/v3")==binding else "locked_manifests_differ"
+                if set(old_rust)<=set(rust)and self.dependency_binding(previous/"source/v3")==binding:return None
+                # A member-only change (files moved or deleted, a crate added, its lock entries) keeps third-party unit
+                # names; drop_stale_units removes local units whose sources are gone after the copy.
+                try:
+                    if third is None:third=self.third_party_binding(source/"v3")
+                    return None if self.third_party_binding(previous/"source/v3")==third else "third_party_dependencies_differ"
+                except (OSError,ValueError,KeyError,TypeError):return "third_party_binding_unreadable"
             identical=old_rust==rust
             if not identical and (reason:=ineligible()):skip(reason);continue
             if self.runner.execution_source_digest(previous/"source")!=self.runner.execution_source_digest_blob(old_blob):
@@ -2179,13 +2205,35 @@ class Executor:
         shutil.copytree(target,output/"target",symlinks=True,ignore=None if keep else lambda folder,names:[n for n in names if n=="incremental"and Path(folder).parent==target])
         if before!=hashes(target)or before!=self.artifact_hashes(output/"target"):
             raise ValueError("Previous compiler cache changed during copy")
+        stale=0 if identical else self.drop_stale_units(output/"target",files)
         restored,newer=self.restore_mtimes(source,previous/"source",output/"target")
         job["cargo_cache_reuse"]=previous.name
         job["cargo_cache_seed"]={"job_id":previous.name,"decision":"identical_rust_inputs"if identical else"changed_rust_inputs",
             "rust_inputs_differing":sum(old_rust.get(name)!=sha for name,sha in rust.items()),"target_files":len(before),
             "target_bytes":size,"incremental_bytes":incremental,"incremental":"copied"if keep else"dropped_insufficient_disk",
-            "mtimes_restored":restored,"files_newer":newer}
+            "mtimes_restored":restored,"files_newer":newer,"stale_units_removed":stale}
         return True
+    def drop_stale_units(self,target,files):
+        """Remove the dep-info, fingerprint and incremental state of every unit whose dep-info names a local source this
+        job's captured files lack (a moved or deleted input). Cargo rebuilds a unit with no fingerprint, and attestation
+        (compiler_dependencies, core_dependencies) then reads only dep-info whose local sources exist. Returns the count."""
+        removed=0
+        for profile in ("debug","release","stable"):
+            folder=target/profile;deps=folder/"deps"
+            if deps.is_symlink():raise ValueError("Compiler cache symlink")
+            if not deps.is_dir():continue
+            for info in sorted(deps.glob("*.d")):
+                if info.is_symlink():raise ValueError("Compiler cache symlink")
+                names=set()
+                for line in info.read_text().replace(chr(92)+chr(10)," ").splitlines():
+                    if not line.lstrip().startswith("#")and ":"in line:names.update(shlex.split(line.split(":",1)[1]))
+                if all(name in files for name in {self.local_dependency(n)for n in names}-{None}):continue
+                crate,_,unit=info.stem.rpartition("-")
+                info.unlink();removed+=1
+                for stale in [*(folder/".fingerprint").glob("*-"+unit),*(folder/"incremental").glob(crate+"-*")]:
+                    if stale.is_symlink():raise ValueError("Compiler cache symlink")
+                    shutil.rmtree(stale)if stale.is_dir()else stale.unlink()
+        return removed
     def retain_engine(self,job,blob,dependencies,hashes,log=None):
         """Publish a content-addressed cache receipt only after tests, source and every output are verified."""
         files=self.runner.execution_entries(blob);inputs={}

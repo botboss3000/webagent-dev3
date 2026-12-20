@@ -186,7 +186,8 @@ class CacheTests(unittest.TestCase):
         self.assertEqual((self.job["cargo_cache_seed"]["decision"],self.job["cargo_cache_seed"]["rust_inputs_differing"]),("changed_rust_inputs",0))
         self.assertGreater((job/"source/v3/config/embedded.json").stat().st_mtime_ns,newest)
     def test_changed_rust_input_never_seeds_from_unsafe_candidates(self):
-        """Failed or other-mode executions, changed manifests and deleted inputs fall back to snapshots."""
+        """Failed or other-mode executions fall back to snapshots, as do changed manifests or deleted inputs whose
+        third-party lock entries cannot be compared (this fixture's lock is not TOML); see the split-release tests."""
         for changes,status,receipt in [({"v3/src/main.rs":"fn main(){1;}"},"failed",{}),({"v3/src/main.rs":"fn main(){1;}"},"completed",{"release_mode":"stable"}),
             ({"v3/src/main.rs":"fn main(){1;}","v3/Cargo.toml":"changed manifest"},"completed",{}),({"v3/src/main.rs":"fn main(){1;}","v3/crates/new/Cargo.toml":"[package]"},"completed",{})]:
             self.job={"job_id":str(uuid.uuid4())}
@@ -196,6 +197,35 @@ class CacheTests(unittest.TestCase):
         previous,blob,job,_,_=self.changed_seed({})
         self.extra.pop("v3/src/main.rs");(job/"source/v3/src/main.rs").unlink()
         self.assertFalse(self.worker.seed_cargo_cache(self.job,self.candidate({}),job/"output"))
+    def split_release(self,serde="1.0.0"):
+        """A completed execution, then a member-only split: src/moved.rs moves into a new crate and the lock gains
+        that member; serde's crates.io entry stays unless serde= changes it."""
+        lock='version = 4\n\n[[package]]\nname = "serde"\nversion = "%s"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "aa"\n'
+        self.extra={**self.extra,"v3/Cargo.lock":lock%"1.0.0","v3/src/moved.rs":"pub fn moved(){}"};self.blob=fixtures.context(extra=self.extra)
+        self.extra.pop("v3/src/moved.rs")
+        previous,blob,job,old,newest=self.changed_seed({"v3/Cargo.lock":lock%serde+'\n[[package]]\nname = "webagent-new"\nversion = "0.1.0"\n',
+            "v3/crates/new/Cargo.toml":'[package]\nname="webagent-new"\n',"v3/crates/new/src/lib.rs":"pub fn moved(){}"})
+        # A unit whose dep-info names the moved file, with its fingerprint and incremental state.
+        target=self.root/"execution"/previous/"output/target/debug"
+        (target/"deps/webagent_v3-00aa11bb.d").write_text("/output/target/debug/deps/webagent_v3-00aa11bb: /build/src/main.rs /build/src/moved.rs\n")
+        (target/".fingerprint/webagent-v3-00aa11bb").mkdir(parents=True);(target/".fingerprint/webagent-v3-00aa11bb/bin-webagent-v3").write_text("f")
+        (target/"incremental/webagent_v3-3x9q").mkdir(parents=True);(target/"incremental/webagent_v3-3x9q/s").write_text("i")
+        return previous,blob,job
+    def test_a_split_release_seeds_and_drops_units_of_moved_sources(self):
+        """12-20 root-split-1 compiled cold: moved inputs and member-only manifest changes now seed; units whose
+        sources are gone lose dep-info, fingerprint and incremental state, so attestation sees no orphan."""
+        previous,blob,job=self.split_release()
+        self.assertTrue(self.worker.seed_cargo_cache(self.job,blob,job/"output"))
+        seed=self.job["cargo_cache_seed"];target=job/"output/target/debug"
+        self.assertEqual((seed["job_id"],seed["decision"],seed["stale_units_removed"]),(previous,"changed_rust_inputs",1))
+        self.assertFalse((target/"deps/webagent_v3-00aa11bb.d").exists());self.assertFalse((target/".fingerprint/webagent-v3-00aa11bb").exists())
+        self.assertFalse((target/"incremental/webagent_v3-3x9q").exists())
+        self.assertTrue((target/"deps/fixture.d").exists());self.assertEqual((target/"deps/dependency.rlib").read_bytes(),b"compatible dependency objects")
+        self.assertNotIn("v3/src/moved.rs",{self.worker.local_dependency(n)for n in self.worker.compiler_dependencies(job/"output/target")})
+    def test_a_third_party_change_still_refuses_the_seed(self):
+        previous,blob,job=self.split_release(serde="1.0.1")
+        self.assertFalse(self.worker.seed_cargo_cache(self.job,blob,job/"output"))
+        self.assertIn({"job_id":previous,"reason":"third_party_dependencies_differ"},self.job["cargo_cache_rejections"])
     def test_identical_inputs_restore_mtimes_so_workspace_objects_stay_fresh(self):
         previous,blob,job,old,_=self.changed_seed({},status="failed")
         self.assertTrue(self.worker.seed_cargo_cache(self.job,blob,job/"output"))
@@ -1254,7 +1284,13 @@ class DependencySnapshotTests(unittest.TestCase):
         self.assertLessEqual(len(job["dependency_snapshot"]["detail"]),2000);self.assertIn("could not compile",log)
     def test_changed_lockfile_selects_a_new_snapshot_and_cancellation_propagates(self):
         self.run_job()
-        (self.source/"Cargo.lock").write_text("version = 4\n# changed\n")
+        # 12-20: a member-only lock change (a moved file, a new workspace crate) keeps the third-party key and hits.
+        (self.source/"Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "webagent-new"\nversion = "0.1.0"\n')
+        (self.source/"crates/new").mkdir(parents=True);(self.source/"crates/new/Cargo.toml").write_text('[package]\nname="webagent-new"\n')
+        job,output,_=self.run_job()
+        self.assertEqual(job["dependency_snapshot"]["decision"],"hit")
+        # A crates.io entry changed: a new snapshot key (here without verified downloads, so cold).
+        (self.source/"Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
         job,output,_=self.run_job()
         self.assertEqual(job["dependency_snapshot"]["decision"],"unavailable")
         self.assertIn("Verified downloads unavailable",job["dependency_snapshot"]["detail"])
