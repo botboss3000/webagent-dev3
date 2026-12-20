@@ -272,6 +272,46 @@ fn cut(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether a tool result is the user's own choice or the repeat guard doing its job, not
+/// friction: a call skipped because the user wrote first, a possible duplicate held, a call
+/// the user denied, or an approval left to expire.
+fn user_side(result: &Value) -> bool {
+    let kind = result["error_kind"].as_str().unwrap_or("");
+    match result["status"].as_str().unwrap_or("") {
+        "not_run" => true,
+        "held" => matches!(kind, "possible_duplicate" | "repeat_reason_required"),
+        "denied" => matches!(kind, "user_denied" | "approval_expired" | "repeat_declined"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod user_side_tests {
+    use super::user_side;
+    use serde_json::json;
+
+    #[test]
+    fn user_choices_and_held_repeats_are_not_friction() {
+        for (status, kind) in [
+            ("not_run", ""),
+            ("held", "possible_duplicate"),
+            ("held", "repeat_reason_required"),
+            ("denied", "user_denied"),
+            ("denied", "approval_expired"),
+            ("denied", "repeat_declined"),
+        ] {
+            assert!(user_side(&json!({"status":status,"error_kind":kind})), "{status} {kind}");
+        }
+        for result in [
+            json!({"status":"denied","output":"Execution mode is not permitted"}),
+            json!({"status":"error","error_kind":"outcome_unknown"}),
+            json!({"status":"held","error_kind":"other"}),
+        ] {
+            assert!(!user_side(&result), "{result}");
+        }
+    }
+}
+
 /// What a tool result said, for evidence: its error, message or output, cut short.
 fn said(result: &Value) -> String {
     let text = ["error", "message", "reason"]
@@ -307,6 +347,9 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
                 .is_some_and(|text| text.contains(GATE_REFUSAL))
         })
     {
+        return events;
+    }
+    if user_side(result) {
         return events;
     }
     let keyed = |key: String, events: &mut Vec<Value>| {

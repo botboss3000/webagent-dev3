@@ -71,6 +71,8 @@ pub async fn execute(
                     );
                 }
                 if refused_with(&reply, "ownership_conflict") {
+                    // Queued behind another task's claim, not timed out.
+                    reply["error_kind"] = json!("claim_queued");
                     reply["next"] = json!(
                         "Your task is now queued for these files behind the \
                         blockers named here. Call build_work wait with your broker_id and end \

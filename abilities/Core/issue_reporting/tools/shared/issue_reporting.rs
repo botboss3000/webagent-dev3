@@ -64,12 +64,33 @@ pub async fn execute(
             if let Some(reason) = issues::check_write(&request) {
                 return Ok(rejected(reason));
             }
-            let output = match store.submit(&request, call.sid, host.actor()).await? {
+            // Each action has its own store call; occurrence and comment name `entry`.
+            let entry = request.entry.unwrap_or_default();
+            let written = match request.action.trim() {
+                "occurrence" => {
+                    store
+                        .occurrence(
+                            entry,
+                            request.note.as_deref().unwrap_or(""),
+                            request.error_signature.as_deref().unwrap_or(""),
+                            call.sid,
+                            host.actor(),
+                        )
+                        .await?
+                }
+                "comment" => {
+                    store
+                        .comment(entry, request.body.as_deref().unwrap_or(""), host.actor())
+                        .await?
+                }
+                _ => store.submit(&request, call.sid, host.actor()).await?,
+            };
+            let output = match written {
                 Some(output) => output,
                 None => {
                     return Ok(rejected(format!(
                         "No entry is numbered {}; search the tracker before adding to one.",
-                        request.add_to.unwrap_or_default()
+                        request.add_to.unwrap_or(entry)
                     )))
                 }
             };

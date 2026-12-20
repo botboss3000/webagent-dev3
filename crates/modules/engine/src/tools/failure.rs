@@ -213,6 +213,35 @@ pub fn refused_result(failure: &Failure) -> Value {
     json!({"status":"error","error_kind":"refused_before_dispatch","code":failure.code,
         "output":"Refused before dispatch: this tool is not authorized or the request is invalid for this agent, mode or account. No effect occurred."})
 }
+/// Add the recorded failure's stage, code and step to tool result `result`, so an unknown
+/// outcome or failed read names where it failed instead of a bare kind.
+pub fn with_cause(mut result: Value, value: &Value) -> Value {
+    let Ok(failure) = serde_json::from_value::<Failure>(value.clone()) else {
+        return result;
+    };
+    let cause = failure.to_string();
+    result["cause"] = json!({"stage":failure.stage,"code":failure.code,"step":failure.step,
+        "delivery":failure.delivery});
+    if let Some(output) = result["output"].as_str() {
+        result["output"] = json!(format!("{output} Cause: {cause}."));
+    }
+    result
+}
+#[cfg(test)]
+mod with_cause_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_outcome_names_its_recorded_failure() {
+        let failure = json!(Failure::new(Stage::Execution, Code::InternalError, Delivery::PossiblySent));
+        let result = with_cause(json!({"status":"error","output":"Failed."}), &failure);
+        assert_eq!(result["cause"]["stage"], "execution");
+        assert_eq!(result["cause"]["code"], "internal_error");
+        assert!(result["output"].as_str().unwrap().contains("Execution/InternalError"));
+        let bare = with_cause(json!({"output":"Failed."}), &Value::Null);
+        assert!(bare["cause"].is_null());
+    }
+}
 pub fn interruption_reason(value: &Value) -> &'static str {
     if value.is_null() {
         return "transport_error";

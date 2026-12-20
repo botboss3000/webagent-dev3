@@ -337,6 +337,10 @@ pub(crate) async fn run(
         // Only a Codebase Admin call may read the checkout's source files.
         .env("V3_CHECKOUT_READ", if checkout { "1" } else { "0" })
         .env("V3_USAGE_FD", usage_fd.to_string())
+        // The checkout belongs to another user; without this git refuses it as dubious.
+        .env("GIT_CONFIG_COUNT", if checkout { "1" } else { "0" })
+        .env("GIT_CONFIG_KEY_0", "safe.directory")
+        .env("GIT_CONFIG_VALUE_0", "/code")
         .stdin(Stdio::null())
         .stdout(Stdio::from(writer.try_clone()?))
         .stderr(Stdio::from(writer));

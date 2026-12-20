@@ -2559,6 +2559,10 @@ impl<
             };
             let result = match tools::retry_guard::declined(&run["pending"]) {
                 Some(result) if run["pending"]["decision"] == "deny" => result,
+                // The user's own denial is a decision, not friction (improvement_reports).
+                _ if run["pending"]["decision"] == "deny" => {
+                    json!({"status":"denied","error_kind":"user_denied","output":message})
+                }
                 _ => json!({"status":"denied","output":message}),
             };
             Self::append_tool(&mut run, &result)?;
@@ -3181,6 +3185,8 @@ impl<
                     } else {
                         tools::retry_guard::outcome_unknown(&retry)
                     };
+                    let result =
+                        tools::failure::with_cause(result, &run["pending"]["failure"]);
                     let call_id = run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
                     tools::retry_guard::record(&mut run, &name, &args, &call_id, None, &retry);
                     Self::append_tool(&mut run, &result)?;
