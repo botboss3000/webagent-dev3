@@ -250,8 +250,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const identity = `${profile}|${mountAgent}`;
   if (host.dataset.chatMount === identity) return host;
   // First paint is this agent's look: its resolved files are revalidated before anything is drawn.
+  const partial = fetch(PARTIAL, { headers: { accept: 'text/html' } });
   await refreshMount(configAgent, profile);
-  const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
+  const response = await partial;
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
   host.disconnectChat?.();
   host.querySelector('#chat-messages')?.disposeScroll?.();
@@ -281,9 +282,12 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (typeof widths[key] === 'string' && CSS.supports('max-width', widths[key])) host.style.setProperty(name, widths[key]);
     else host.style.removeProperty(name);
   }
-  await mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent);
-  await mountMessages(host.querySelector('#chat-messages'), profile, configAgent);
-  await mountComposer(host.querySelector('#composer'), profile, configAgent);
+  // Header, transcript and composer fill separate hosts, so they load together.
+  await Promise.all([
+    mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent),
+    mountMessages(host.querySelector('#chat-messages'), profile, configAgent),
+    mountComposer(host.querySelector('#composer'), profile, configAgent),
+  ]);
   // The surface draws first; the session attaches when it answers: the linked or most recent
   // session, until the session shelf chooses another.
   const agentId = mountAgent || 'shared_default';

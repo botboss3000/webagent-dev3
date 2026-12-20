@@ -968,17 +968,26 @@ async function boot() {
     goTo(phoneViewUrl(!currentRoute().startsWith('/chat')));
   });
 
+  // Everything below the curtain loads at once: each step waiting for the last cost one network
+  // round trip apiece. The content header, ui-config and chat-shell config do not depend on the account.
+  const contentModule = import('../content/content.js');
+  const uiConfigLoad = fetch('/api/v3/auth/ui-config', { credentials: 'same-origin' })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+  const chatShellConfig = loadChatShellConfig();
+  const agentsLoad = signedOut ? null : loadAgents();
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
   if (signedOut) {
     // A signed-out visitor has only the onboarding agent until the first send creates the guest account.
     state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];
   } else {
-    state.agents = await loadAgents();
+    state.agents = await agentsLoad;
     await loadAgentSidebar(state.agents, agentColor);
   }
   // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
-  await mountChatColumn(await loadChatShellConfig());
+  // It mounts while the first page renders; the curtain lifts once both are drawn.
+  const chatColumn = chatShellConfig.then(mountChatColumn);
   if (!signedOut) {
     // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
     void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
@@ -1028,7 +1037,7 @@ async function boot() {
   });
 
   // The content shell renders its own header: sidebar button left, chat button right.
-  const { mountContentHeader } = await import('../content/content.js');
+  const { mountContentHeader } = await contentModule;
   mountContentHeader(document.getElementById('content'));
 
   // The refresh component is the shell's refresh action: the header button runs the
@@ -1040,13 +1049,12 @@ async function boot() {
     wireRefreshButton(refreshButton);
   }
   // The pull's start band comes from app-settings ui.pull_to_refresh.start_zone_px.
-  const uiConfig = await fetch('/api/v3/auth/ui-config', { credentials: 'same-origin' })
-    .then((response) => (response.ok ? response.json() : null))
-    .catch(() => null);
+  const uiConfig = await uiConfigLoad;
   const startZone = uiConfig?.app_ui?.pull_to_refresh?.start_zone_px;
   installPullToRefresh(Number.isFinite(startZone) ? { startZone } : {});
 
   await renderRoute();
+  await chatColumn;
   // The first page has drawn: lift the boot curtain (web/boot/boot.js).
   window.__boot?.reveal();
 }

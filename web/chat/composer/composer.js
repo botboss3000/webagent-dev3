@@ -277,11 +277,10 @@ async function mountControls(profile) {
   // them back when a layout leaves them out). Added last, so the configured order stays the
   // page order.
   for (const id of ['input', 'send']) if (!ids.includes(id)) ids.push(id);
+  // Load every control at once (each is its own module), then keep the configured order.
+  const elements = await Promise.all(ids.map((id) => control(id, profile?.controls?.[id] || {})));
   const mounted = new Map();
-  for (const id of ids) {
-    const element = await control(id, profile?.controls?.[id] || {});
-    if (element) mounted.set(id, element);
-  }
+  ids.forEach((id, index) => { if (elements[index]) mounted.set(id, elements[index]); });
   return mounted;
 }
 
