@@ -183,7 +183,9 @@ pub(super) fn component_with_notes(
                     || name.len() > 40
                     || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 {
-                    bail!("Invalid field name");
+                    bail!(
+                        "Invalid field name {name:?}: a field name is 1-40 ASCII letters, digits or _ (for example release_when); put the question in label"
+                    );
                 }
                 let field_type = field["type"].as_str().unwrap_or("text");
                 if !matches!(

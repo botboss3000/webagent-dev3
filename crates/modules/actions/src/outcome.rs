@@ -54,7 +54,7 @@ pub fn admit(run: &mut Value, prepared: &Value, args: &Value) -> Option<Value> {
     let action = &prepared["action"];
     match prepared["kind"].as_str() {
         Some("conflict") => Some(
-            json!({"status":"denied","output":"Action ID conflicts with its saved intent/arguments","action":summary(action)}),
+            json!({"status":"denied","output":"Action ID conflicts with its saved intent/arguments: this _action.id was already used for a call with different arguments. Nothing ran. Reuse an action ID only to retry the identical call; for changed arguments send a new _action.id (read action_ledger_read first if the earlier call may have taken effect).","action":summary(action)}),
         ),
         Some("duplicate") => {
             let mut value = if action["arguments_digest"] != digest(&crate::intent::strip(args))

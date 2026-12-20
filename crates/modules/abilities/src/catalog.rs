@@ -1321,7 +1321,11 @@ impl<H: Host> Catalog<H> {
                             && allow_tool(tool)
                     })
             })
-            .context("Bundled skills unavailable under current access")?;
+            .with_context(|| {
+                format!(
+                    "Bundled skills unavailable under current access: ability `{ability_id}` is unknown, off for this agent, or has no installed tool this agent may use. Pass an ability id from your instructions' ability guidance (for example codebase_admin); a tool's skill loads with load_skill by tool name"
+                )
+            })?;
         let mut assets = Vec::new();
         if Self::skill_mode(visibility, ability) != "off" {
             if let Some(text) = Self::core_skill(ability) {

@@ -206,5 +206,12 @@
     "operator": "allow",
     "member": "allow",
     "visitor": "allow"
+  },
+  "hints": {
+    "arguments": {
+      "section": "An object, never a string: {\"title\":\"...\"} starts a new section (title required, 3-120 characters); {\"id\":\"s2\"} changes an existing one. notes at most 1200 characters (decisions plus one Resume: line; rewrite, do not append). steps go beside section at the top level, not inside it.",
+      "steps": "Top-level list beside section. Each step's status is one of open, pending, in_progress, blocked, done, cancelled; blocked and cancelled need an outcome.",
+      "fold_focus": "At most 300 characters naming what the fold summary must keep."
+    }
   }
 }

@@ -11,7 +11,12 @@
 - Never deploys.
 - `"root": "sandbox"` works in this conversation's sandbox folder instead (scratch files, not app source): paths are relative to it and it takes path only (omit it for the sandbox root); source fields such as broker_id are refused there. The Sandbox ability's limits apply and the agent must be allowed `sandbox_file`. Without root, paths mean app source as above.
 
-file_list pages use offset from 0 and limit at most 100.
+file_list pages use offset from 0 and limit a whole number at most 100.
+
+`pattern` works on published source only: it is refused with `"root": "sandbox"` and with
+`broker_id` (list those folders by `path` and page them). It is a glob matched against the
+whole file name, so tool definitions are found with `*.tool.json`, not `tool.json`; `{a,b}`
+braces are refused, so call once per pattern.
 
 With `pattern` (for example `*composer*` or `*.test.mjs`), file_list returns the file
 paths under `path` that match, recursively, without reading them: use it to find

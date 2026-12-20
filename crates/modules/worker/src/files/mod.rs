@@ -795,7 +795,7 @@ pub(super) fn confine(
         return Err(rejected_kind(
             "denied_path",
             &format!(
-                "Path {} is outside the readable roots: this session's workspace {} and the source checkout {}",
+                "Path {} is outside the readable roots: this session's workspace {} and the source checkout {}. Broker task trees and build-jobs are not readable: read a task's draft with broker_id and a source-relative path, and another task's state with build_work status and task_id; installed broker releases are built from build-service/ in the source checkout",
                 target.display(),
                 base.display(),
                 roots.live_checkout.display()

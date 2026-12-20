@@ -59,24 +59,37 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
+/// Refuses a recall selector that breaks a rule, naming the rule and the call that works.
 fn validate(args: &Args) -> Result<()> {
-    if !(1..=20).contains(&args.limit_items)
-        || args.offset_items > 4096
-        || !(1..=4096).contains(&args.limit_chars)
-        || args.offset_chars > 2_000_000
-        || args.segment_id.as_deref().is_some_and(|id| !valid_id(id))
+    let problem = if !(1..=20).contains(&args.limit_items) || args.offset_items > 4096 {
+        Some("limit_items must be 1-20 and offset_items at most 4096")
+    } else if !(1..=4096).contains(&args.limit_chars) || args.offset_chars > 2_000_000 {
+        Some("limit_chars must be 1-4096 and offset_chars at most 2000000")
+    } else if args.segment_id.as_deref().is_some_and(|id| !valid_id(id))
         || args.tool_call_id.as_deref().is_some_and(|id| !valid_id(id))
-        || args
-            .query
-            .as_deref()
-            .is_some_and(|q| q.trim().is_empty() || q.chars().count() > 500)
-        || (args.query.is_some()
-            && (args.tool_call_id.is_some() || args.offset_items != 0 || args.offset_chars != 0))
-        || (args.segment_id.is_none() && args.tool_call_id.is_some() && args.offset_items != 0)
-        || (args.tool_call_id.is_none() && args.segment_id.is_none() && args.offset_chars != 0)
-        || (args.segment_id.is_some() && args.offset_chars != 0 && args.limit_items != 1)
     {
-        bail!("Invalid compacted segment selector");
+        Some("segment_id and tool_call_id are ids exactly as listed (letters, digits, - and _)")
+    } else if args
+        .query
+        .as_deref()
+        .is_some_and(|q| q.trim().is_empty() || q.chars().count() > 500)
+    {
+        Some("query must be 1-500 characters")
+    } else if args.query.is_some()
+        && (args.tool_call_id.is_some() || args.offset_items != 0 || args.offset_chars != 0)
+    {
+        Some("query takes no tool_call_id, offset_items or offset_chars; page a match with segment_id and offset_items set to its item_index")
+    } else if args.segment_id.is_none() && args.tool_call_id.is_some() && args.offset_items != 0 {
+        Some("tool_call_id pages by offset_chars, not offset_items")
+    } else if args.tool_call_id.is_none() && args.segment_id.is_none() && args.offset_chars != 0 {
+        Some("offset_chars needs a segment_id or tool_call_id")
+    } else if args.segment_id.is_some() && args.offset_chars != 0 && args.limit_items != 1 {
+        Some("offset_chars within a segment needs limit_items 1")
+    } else {
+        None
+    };
+    if let Some(problem) = problem {
+        bail!("Invalid compacted segment selector: {problem}");
     }
     Ok(())
 }
@@ -264,7 +277,9 @@ fn segment_page(record: &Value, entry: &Value, sid: &str, args: &Args) -> Result
         );
     }
     if serde_json::to_vec(&output)?.len() > MAX_OUTPUT_BYTES {
-        bail!("Compacted page exceeds 16 KiB; request fewer items");
+        bail!(
+            "Compacted page exceeds 16 KiB; request fewer items: limit_items 1, then page that item with offset_chars and limit_chars"
+        );
     }
     Ok(output)
 }
@@ -560,6 +575,43 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_selector_names_the_broken_rule() {
+        let base = || Args {
+            segment_id: None,
+            offset_items: 0,
+            limit_items: 1,
+            tool_call_id: None,
+            offset_chars: 0,
+            limit_chars: 4096,
+            query: None,
+        };
+        let refusal = |args: Args| validate(&args).unwrap_err().to_string();
+        assert!(validate(&base()).is_ok());
+        let query = refusal(Args {
+            query: Some("word".into()),
+            offset_items: 2,
+            ..base()
+        });
+        assert!(query.starts_with("Invalid compacted segment selector: query takes no"));
+        assert!(refusal(Args {
+            offset_chars: 10,
+            ..base()
+        })
+        .contains("offset_chars needs a segment_id or tool_call_id"));
+        assert!(refusal(Args {
+            segment_id: Some("segment-1".into()),
+            offset_chars: 10,
+            limit_items: 2,
+            ..base()
+        })
+        .contains("needs limit_items 1"));
+        assert!(refusal(Args {
+            limit_items: 21,
+            ..base()
+        })
+        .contains("limit_items must be 1-20"));
+    }
     #[test]
     fn list_and_page_are_bounded_and_preserve_provenance() {
         let source = vec![
