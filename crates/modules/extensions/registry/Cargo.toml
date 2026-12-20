@@ -1,0 +1,23 @@
+[package]
+name = "webagent-extensions-registry"
+version = "0.1.0"
+edition = "2021"
+
+# The optional package registry (paths, manifests, availability, tool schemas): plain file
+# and state reads, kept out of the root package so the native tool catalog can sit below it.
+[features]
+# Root tests: no reuse of availability or schema answers, as in the root's own test build.
+test-support = []
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tempfile = "3"
+webagent-abilities = { path = "../../abilities" }
+webagent-configuration = { path = "../../configuration" }
+webagent-extensions = { path = ".." }
+webagent-host-core = { path = "../../../host-core" }
+webagent-platform = { path = "../../../platform" }
+
+[lints]
+workspace = true

@@ -2802,6 +2802,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-extensions-registry"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "webagent-abilities",
+ "webagent-configuration",
+ "webagent-extensions",
+ "webagent-host-core",
+ "webagent-platform",
+]
+
+[[package]]
 name = "webagent-files"
 version = "0.1.0"
 dependencies = [
@@ -3295,6 +3309,7 @@ dependencies = [
  "webagent-diagnostics",
  "webagent-engine",
  "webagent-extensions",
+ "webagent-extensions-registry",
  "webagent-files",
  "webagent-files-host-storage",
  "webagent-gate",

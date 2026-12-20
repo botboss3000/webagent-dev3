@@ -61,6 +61,7 @@ webagent-administration = { path = "crates/modules/administration", optional = t
 webagent-administration-host = { path = "crates/modules/administration/host", optional = true }
 webagent-native-tools = { path = "crates/modules/abilities/native" }
 webagent-extensions = { path = "crates/modules/extensions" }
+webagent-extensions-registry = { path = "crates/modules/extensions/registry" }
 webagent-abilities-host = { path = "crates/modules/abilities/host/storage" }
 webagent-boundary = { path = "crates/boundary" }
 webagent-access = { path = "crates/modules/access" }
@@ -143,6 +144,7 @@ webagent-diagnostics = { path = "src/plugin_packages/diagnostics", features = ["
 webagent-engine = { path="crates/modules/engine", default-features=false, features=["test-support"] }
 webagent-models = { path = "crates/modules/models", features = ["test-support"] }
 webagent-host-core = { path = "crates/host-core", features = ["test-support"] }
+webagent-extensions-registry = { path = "crates/modules/extensions/registry", features = ["test-support"] }
 webagent-cloudflare-host = { path = "crates/modules/cloudflare/host", features = ["test-support"] }
 webagent-git-hosts-host = { path = "crates/modules/git_hosts/host", features = ["test-support"] }
 webagent-context-assets={path="crates/context-assets"}
