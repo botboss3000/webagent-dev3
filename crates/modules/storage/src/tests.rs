@@ -900,10 +900,11 @@ fn dictionary_budget_ships_at_64_mib_and_is_validated() {
 }
 
 #[test]
-/// MEMORY-BOUND M1b: the automatic release ships off; absence is off; a save refuses an
-/// out-of-range value, a non-boolean switch or an unknown key; at start an invalid value is an
-/// error the caller logs while the release stays off.
-fn auto_release_setting_ships_off_and_is_validated() {
+/// MEMORY-BOUND M1b: the automatic release ships on for development (300 s, 1 GiB; user
+/// decision 12-20); absence is off; a save refuses an out-of-range value, a non-boolean switch
+/// or an unknown key; at start an invalid value is an error the caller logs while the release
+/// stays off.
+fn auto_release_setting_ships_on_and_is_validated() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../config/storage/storage-settings.json"
@@ -912,7 +913,7 @@ fn auto_release_setting_ships_off_and_is_validated() {
     let shipped = settings::parse(&bytes).unwrap();
     assert_eq!(
         settings::auto_release(&shipped).unwrap(),
-        (false, 60, 268_435_456)
+        (true, 300, 1_073_741_824)
     );
     settings::validate(&shipped).unwrap();
     assert_eq!(
