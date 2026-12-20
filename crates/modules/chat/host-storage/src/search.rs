@@ -1,9 +1,12 @@
 //! Private title/chat-visible text search. No plaintext index or runtime input scan.
-use super::*;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::Row;
+use webagent_storage_host::StorageStore;
 const ROWS: usize = 128;
-const RECORD_BYTES: usize = 2 * 1024 * 1024;
-const PAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const RECORD_BYTES: usize = 2 * 1024 * 1024;
+pub const PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct InvalidSearch;
@@ -15,12 +18,14 @@ impl std::fmt::Display for InvalidSearch {
 impl std::error::Error for InvalidSearch {}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cursor {
+/// A sealed search continuation (opaque to callers).
+pub struct Cursor {
     version: u8,
     user: String,
     query: String,
     status: String,
-    expires: u64,
+    /// Public so root tests can expire a continuation.
+    pub expires: u64,
     last_key: String,
     upper_key: String,
     titles_done: bool,
@@ -34,7 +39,7 @@ fn invalid() -> anyhow::Error {
     InvalidSearch.into()
 }
 // Offsets refer to original Unicode characters, not byte offsets in lowercase text.
-fn snippet(text: &str, query: &str) -> Option<String> {
+pub fn snippet(text: &str, query: &str) -> Option<String> {
     let offset = text.to_lowercase().find(query)?;
     let mut bytes = 0;
     let mut position: usize = 0;
@@ -54,8 +59,29 @@ fn snippet(text: &str, query: &str) -> Option<String> {
             .collect(),
     )
 }
-impl Store {
-    pub async fn search_private_sessions(
+
+/// Private session title and chat-text search. Methods on the storage handle; import the trait to call them on `Store`.
+#[allow(async_fn_in_trait)] // Called on the concrete handle, whose futures stay `Send`.
+pub trait SessionSearch {
+    async fn search_private_sessions(
+        &self,
+        query: &str,
+        status: &str,
+        limit: usize,
+        continuation: Option<&str>,
+    ) -> Result<Value>;
+    async fn search_private_sessions_scoped(
+        &self,
+        query: &str,
+        status: &str,
+        limit: usize,
+        continuation: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<Value>;
+}
+
+impl SessionSearch for StorageStore {
+    async fn search_private_sessions(
         &self,
         query: &str,
         status: &str,
@@ -65,7 +91,7 @@ impl Store {
         self.search_private_sessions_scoped(query, status, limit, continuation, None)
             .await
     }
-    pub(crate) async fn search_private_sessions_scoped(
+    async fn search_private_sessions_scoped(
         &self,
         query: &str,
         status: &str,
@@ -102,7 +128,7 @@ impl Store {
                 || c.query != query
                 || c.status != status
                 || c.agent.as_deref() != agent
-                || c.expires <= crate::now()
+                || c.expires <= webagent_host_core::now()
                 || c.seq < 0
                 || c.seq > c.upper_seq
             {
@@ -115,7 +141,7 @@ impl Store {
                 user: self.current_user_id().to_owned(),
                 query: query.clone(),
                 status: status.to_owned(),
-                expires: crate::now() + 900,
+                expires: webagent_host_core::now() + 900,
                 last_key: "session:".into(),
                 upper_key: sqlx::query_scalar(
                     "SELECT COALESCE(MAX(key),'session:') FROM docs WHERE key GLOB 'session:*'",
@@ -219,216 +245,5 @@ impl Store {
         Ok(
             json!({"results":results,"continuation":next,"scan_complete":complete,"scanned_records":scanned,"scanned_bytes":bytes,"skipped_oversized":cursor.skipped-initial_skipped,"skipped_oversized_total":cursor.skipped,"incomplete_due_to_size":cursor.skipped>0,"bounds":{"records":ROWS,"record_bytes":RECORD_BYTES,"page_bytes":PAGE_BYTES},"order":"titles_by_session_id_then_messages_by_sequence","consistency":"initial_upper_bounds_current_content"}),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn private_search_bounds_continuation_and_encryption() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        store.put("session:a",&json!({"id":"a","title":"Needle α","checkpoint_input":[{"content":"internal-only"}]})).await.unwrap();
-        store
-            .put("session:b", &json!({"id":"b","title":"other"}))
-            .await
-            .unwrap();
-        let mut tx = store.pool.begin().await.unwrap();
-        store
-            .insert_chat(
-                &mut tx,
-                "a",
-                "r",
-                "assistant",
-                &json!("你好 NEEDLE <script>alert(1)</script>"),
-            )
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let first = store
-            .search_private_sessions("needle", "active", 1, None)
-            .await
-            .unwrap();
-        assert_eq!(first["results"][0]["kind"], "title");
-        let token = first["continuation"].as_str().unwrap();
-        assert!(!token.contains("needle"));
-        let next = store
-            .search_private_sessions("NEEDLE", "active", 50, Some(token))
-            .await
-            .unwrap();
-        assert_eq!(next["results"][0]["kind"], "message");
-        assert!(next["results"][0]["snippet"]
-            .as_str()
-            .unwrap()
-            .contains("<script>"));
-        assert_eq!(next["scan_complete"], true);
-        assert!(store
-            .search_private_sessions("different", "active", 50, Some(token))
-            .await
-            .is_err());
-        assert!(store
-            .search_private_sessions("needle", "archived", 50, Some(token))
-            .await
-            .is_err());
-        let mut tampered = token.to_owned();
-        // Always change the encrypted token, including when its first byte is ff.
-        let replacement = if &tampered[..2] == "ff" { "00" } else { "ff" };
-        tampered.replace_range(0..2, replacement);
-        assert!(store
-            .search_private_sessions("needle", "active", 50, Some(&tampered))
-            .await
-            .is_err());
-        sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchother','searchother',?)")
-            .bind(store.seal(&json!({"user_id":"searchother","username":"searchother"})).unwrap()).execute(&store.app_pool).await.unwrap();
-        let other = store.for_user("searchother").await.unwrap();
-        assert!(other
-            .search_private_sessions("needle", "active", 50, Some(token))
-            .await
-            .is_err());
-        assert!(other
-            .search_private_sessions("needle", "active", 50, None)
-            .await
-            .unwrap()["results"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        assert!(store
-            .search_private_sessions("internal-only", "active", 50, None)
-            .await
-            .unwrap()["results"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        for i in 0..140 {
-            store
-                .put(
-                    &format!("session:z{i:03}"),
-                    &json!({"id":format!("z{i:03}"),"title":"missing"}),
-                )
-                .await
-                .unwrap();
-        }
-        let page = store
-            .search_private_sessions("absent", "active", 50, None)
-            .await
-            .unwrap();
-        assert_eq!(page["scanned_records"], 128);
-        assert!(page["continuation"].is_string());
-        let end = store
-            .search_private_sessions("absent", "active", 50, page["continuation"].as_str())
-            .await
-            .unwrap();
-        assert_eq!(end["scan_complete"], true);
-        let reopened = Store::open(root.path()).await.unwrap();
-        assert_eq!(
-            reopened
-                .search_private_sessions("needle", "active", 50, Some(token))
-                .await
-                .unwrap()["results"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='session:a'")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
-        assert!(!String::from_utf8_lossy(&raw).contains("Needle"));
-    }
-    #[tokio::test]
-    async fn private_search_byte_budget_preserves_unscanned_matches() {
-        // Budgets count stored bytes; fix them by storing records uncompressed.
-        webagent_storage::compression::Compression::force(Default::default());
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        for i in 0..6 {
-            store.put(&format!("session:s{i}"), &json!({"id":format!("s{i}"),"title":"needle","checkpoint_input":"x".repeat(RECORD_BYTES-2048)})).await.unwrap();
-        }
-        let first = store
-            .search_private_sessions("needle", "active", 50, None)
-            .await
-            .unwrap();
-        assert_eq!(first["results"].as_array().unwrap().len(), 4);
-        assert!(first["scanned_bytes"].as_u64().unwrap() <= PAGE_BYTES as u64);
-        // Later keys above the initial upper bound are excluded by this search.
-        store
-            .put("session:z", &json!({"id":"z","title":"needle"}))
-            .await
-            .unwrap();
-        let next = store
-            .search_private_sessions("needle", "active", 50, first["continuation"].as_str())
-            .await
-            .unwrap();
-        assert_eq!(next["results"].as_array().unwrap().len(), 2);
-        assert_eq!(next["results"][0]["session_id"], "s4");
-        assert_eq!(next["scan_complete"], true);
-        assert_eq!(next["skipped_oversized_total"], 0);
-    }
-    #[tokio::test]
-    async fn private_search_archive_size_expiry_and_validation() {
-        webagent_storage::compression::Compression::force(Default::default());
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        store
-            .put(
-                "session:a",
-                &json!({"id":"a","title":"needle","status":"archived"}),
-            )
-            .await
-            .unwrap();
-        store
-            .put(
-                "session:b",
-                &json!({"id":"b","title":"needle","checkpoint_input":"x".repeat(RECORD_BYTES)}),
-            )
-            .await
-            .unwrap();
-        let result = store
-            .search_private_sessions("needle", "active", 50, None)
-            .await
-            .unwrap();
-        assert_eq!(result["skipped_oversized_total"], 1);
-        assert_eq!(result["incomplete_due_to_size"], true);
-        assert!(result["results"].as_array().unwrap().is_empty());
-        assert_eq!(
-            store
-                .search_private_sessions("needle", "archived", 50, None)
-                .await
-                .unwrap()["results"][0]["session_id"],
-            "a"
-        );
-        for (q, s, l) in [
-            ("", "active", 1),
-            ("needle", "all", 1),
-            ("needle", "active", 0),
-            ("needle", "active", 51),
-            ("bad\nquery", "active", 1),
-        ] {
-            assert!(store.search_private_sessions(q, s, l, None).await.is_err());
-        }
-        let page = store
-            .search_private_sessions("needle", "archived", 1, None)
-            .await
-            .unwrap();
-        let token = page["continuation"].as_str().unwrap();
-        let bytes: Vec<u8> = (0..token.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&token[i..i + 2], 16).unwrap())
-            .collect();
-        let mut c: Cursor = serde_json::from_value(store.unseal(&bytes).unwrap()).unwrap();
-        c.expires = 0;
-        let expired = store
-            .seal(&serde_json::to_value(c).unwrap())
-            .unwrap()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        assert!(store
-            .search_private_sessions("needle", "archived", 1, Some(&expired))
-            .await
-            .is_err());
-        assert!(snippet("İstanbul 你好", "i\u{307}stanbul").is_some());
     }
 }

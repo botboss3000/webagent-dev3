@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Approvals, saved approvals, tool policy gates, parallel batches and the critical tool guard.
 use super::*;
+use webagent_chat_host_storage::{ArtifactStore, TaskListStore};
 
 #[tokio::test]
 #[cfg(feature = "administrator")]

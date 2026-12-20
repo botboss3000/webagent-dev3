@@ -2,7 +2,10 @@
 //! each in the session owner's database. Only ids, kind, size and times are plain columns;
 //! the title and content are an encrypted, compressed user record. Rows are erased with
 //! their session and count toward the owner's storage like the rest of the database.
-use super::*;
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+use sqlx::Row;
+use webagent_storage_host::StorageStore;
 
 /// Encoded size limit of one artifact body.
 const MAX_ARTIFACT_BYTES: usize = 64 * 1024;
@@ -17,11 +20,41 @@ fn valid_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-impl Store {
+/// Session artifact records. Methods on the storage handle; import the trait to call them on `Store`.
+#[allow(async_fn_in_trait)] // Called on the concrete handle, whose futures stay `Send`.
+pub trait ArtifactStore {
     /// Save artifact `id` of `kind` with `body` for the executing tool call `pending_id` of run
     /// `rid`; a later save of the same id replaces it with the next revision. A retried call
     /// returns its first result through the call's receipt.
-    pub(crate) async fn session_artifact_write(
+    // The call contract predates this crate; its callers pass each field directly.
+    #[allow(clippy::too_many_arguments)]
+    async fn session_artifact_write(
+        &self,
+        sid: &str,
+        rid: &str,
+        pending_id: &str,
+        generation: &str,
+        kind: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value>;
+    /// Save artifact `id` of `kind` with `body` for a user's request `request_id` (the plan's
+    /// checklist after a task panel edit): no run is involved, so the caller has already
+    /// checked the user's access to the session. A retried request returns its first result.
+    async fn session_artifact_user_write(
+        &self,
+        sid: &str,
+        request_id: &str,
+        kind: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value>;
+    /// The artifacts of session `sid`, oldest first, each with its decoded title and content.
+    async fn session_artifacts(&self, sid: &str) -> Result<Vec<Value>>;
+}
+
+impl ArtifactStore for StorageStore {
+    async fn session_artifact_write(
         &self,
         sid: &str,
         rid: &str,
@@ -40,7 +73,7 @@ impl Store {
         }
         // The receipt shares the session's base namespace, so it is erased with the session.
         let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:artifact");
-        let fingerprint = crate::digest(&json!([kind, id, body]));
+        let fingerprint = webagent_configuration::digest(&json!([kind, id, body]));
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
@@ -75,7 +108,7 @@ impl Store {
                 return Err(anyhow!("This session already keeps 200 artifacts"));
             }
         }
-        let now = crate::now() as i64;
+        let now = webagent_host_core::now() as i64;
         let revision = prior.map_or(1, |(revision, _)| revision + 1);
         let created_at = prior.map_or(now, |(_, created)| created);
         sqlx::query("INSERT INTO session_artifacts(session_id,artifact_id,kind,revision,run_id,bytes,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id,artifact_id) DO UPDATE SET kind=excluded.kind,revision=excluded.revision,run_id=excluded.run_id,bytes=excluded.bytes,body=excluded.body,updated_at=excluded.updated_at")
@@ -98,11 +131,7 @@ impl Store {
         tx.commit().await?;
         Ok(output)
     }
-
-    /// Save artifact `id` of `kind` with `body` for a user's request `request_id` (the plan's
-    /// checklist after a task panel edit): no run is involved, so the caller has already
-    /// checked the user's access to the session. A retried request returns its first result.
-    pub(crate) async fn session_artifact_user_write(
+    async fn session_artifact_user_write(
         &self,
         sid: &str,
         request_id: &str,
@@ -118,7 +147,7 @@ impl Store {
             return Err(anyhow!("Session artifact exceeds 64 KiB"));
         }
         let receipt_key = format!("receipt:base:{sid}:user:{request_id}:artifact");
-        let fingerprint = crate::digest(&json!([kind, id, body]));
+        let fingerprint = webagent_configuration::digest(&json!([kind, id, body]));
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
@@ -146,7 +175,7 @@ impl Store {
             + 1;
         sqlx::query("UPDATE session_artifacts SET kind=?,revision=?,bytes=?,body=?,updated_at=? WHERE session_id=? AND artifact_id=?")
             .bind(kind).bind(revision).bind(sealed.len() as i64).bind(&sealed)
-            .bind(crate::now() as i64).bind(sid).bind(id)
+            .bind(webagent_host_core::now() as i64).bind(sid).bind(id)
             .execute(&mut *tx).await?;
         let output = json!({"id":id,"kind":kind,"revision":revision});
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
@@ -162,9 +191,7 @@ impl Store {
         tx.commit().await?;
         Ok(output)
     }
-
-    /// The artifacts of session `sid`, oldest first, each with its decoded title and content.
-    pub(crate) async fn session_artifacts(&self, sid: &str) -> Result<Vec<Value>> {
+    async fn session_artifacts(&self, sid: &str) -> Result<Vec<Value>> {
         let rows = sqlx::query(
             "SELECT artifact_id,kind,revision,run_id,body,created_at,updated_at FROM session_artifacts WHERE session_id=? ORDER BY created_at,artifact_id LIMIT 200",
         )

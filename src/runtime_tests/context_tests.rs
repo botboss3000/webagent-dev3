@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Context assembly, compaction, folds, mode guidance and lifetime-scoped memory.
 use super::*;
+use webagent_chat_host_storage::TaskListStore;
 
 /// Record `run`'s model as the chat's last call, just now: its cache is warm, so it writes
 /// its own summaries (D14).
@@ -1289,9 +1290,14 @@ async fn the_run_status_comes_from_one_run_status_call_after_publication() {
     let id = queued(&app, &sid).await;
     assert!(app.run(&id).await.unwrap()["run_status_selection_plan"].is_object());
     running(&app, &id, "first").await;
-    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
-        .await
-        .unwrap();
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     // The reply is published before the status call ends.
     assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
     let mut run = Value::Null;
@@ -1304,17 +1310,26 @@ async fn the_run_status_comes_from_one_run_status_call_after_publication() {
     }
     assert_eq!(run["closing"]["flag"], "complete", "{run}");
     assert_eq!(run["closing"]["notification"], "All done");
-    assert_eq!(count.load(Ordering::SeqCst), 3, "reply, invalid status, status");
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        3,
+        "reply, invalid status, status"
+    );
     let bodies = bodies.lock().unwrap();
     // The working model is never asked for status lines.
     assert!(!bodies[0].to_string().contains("Run status:"));
     // The status call carries only the request and the reply, with no tools.
     let status = bodies[1].to_string();
-    assert!(status.contains("hello") && status.contains("Final answer"), "{status}");
+    assert!(
+        status.contains("hello") && status.contains("Final answer"),
+        "{status}"
+    );
     assert!(bodies[1]["tools"]
         .as_array()
         .is_none_or(|tools| tools.is_empty()));
-    assert!(bodies[2].to_string().contains("previous answer was invalid"));
+    assert!(bodies[2]
+        .to_string()
+        .contains("previous answer was invalid"));
     let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
     let replies = chat
         .iter()
@@ -1383,9 +1398,14 @@ async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
     let sid = conversation(&app).await;
     let id = queued(&app, &sid).await;
     running(&app, &id, "first").await;
-    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
-        .await
-        .unwrap();
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let mut run = Value::Null;
     for _ in 0..100 {
         run = app.run(&id).await.unwrap();
@@ -1396,9 +1416,16 @@ async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
     }
     assert_eq!(run["closing"]["flag"], "unflagged", "{run}");
     assert_eq!(run["closing"]["fallback"], true, "{run}");
-    assert_eq!(run["closing"]["notification"], "Summary note not available", "{run}");
+    assert_eq!(
+        run["closing"]["notification"], "Summary note not available",
+        "{run}"
+    );
     assert!(run["closing_pending"].is_null(), "{run}");
-    assert_eq!(count.load(Ordering::SeqCst), 3, "reply, then two status attempts");
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        3,
+        "reply, then two status attempts"
+    );
     server.abort();
 }
 
@@ -1406,7 +1433,11 @@ async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
 async fn closing_mock(
     reply: &'static str,
     status: &'static str,
-) -> (String, Arc<std::sync::atomic::AtomicUsize>, tokio::task::JoinHandle<()>) {
+) -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
     use axum::{routing::post, Router};
     use std::sync::atomic::AtomicUsize;
     let closing = Arc::new(AtomicUsize::new(0));
@@ -1455,9 +1486,14 @@ async fn a_finished_run_takes_its_note_from_the_run_status_model() {
     let sid = conversation(&app).await;
     let id = queued(&app, &sid).await;
     running(&app, &id, "first").await;
-    execute_run(app.clone(), id.clone(), "first".into(), CancellationToken::new())
-        .await
-        .unwrap();
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let mut run = Value::Null;
     for _ in 0..100 {
         run = app.run(&id).await.unwrap();
@@ -1466,7 +1502,10 @@ async fn a_finished_run_takes_its_note_from_the_run_status_model() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(run["closing"]["notification"], "Summarised by model", "{run}");
+    assert_eq!(
+        run["closing"]["notification"], "Summarised by model",
+        "{run}"
+    );
     assert_eq!(run["closing"]["fallback"], false, "{run}");
     assert_eq!(closing.load(Ordering::SeqCst), 1, "{run}");
     server.abort();

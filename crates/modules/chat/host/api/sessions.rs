@@ -1,5 +1,6 @@
 //! Chat-owned session HTTP handlers: search, list, create, metadata, mode selection, read cursor and lifecycle.
 use super::*;
+use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionSearchArgs {
@@ -1332,11 +1333,19 @@ mod session_list_page_tests {
         // A sub-agent session under one of them is not listed.
         let child = crate::runtime_tests::conversation(&app).await;
         crate::runtime_tests::queued(&app, &child).await;
-        let mut doc = app.store.get(&key("session", &child)).await.unwrap().unwrap();
+        let mut doc = app
+            .store
+            .get(&key("session", &child))
+            .await
+            .unwrap()
+            .unwrap();
         doc["parent_session_id"] = json!(ids[1]);
         app.store.put(&key("session", &child), &doc).await.unwrap();
         let after = page(None, None, None).await.unwrap().0;
-        assert!(!ids_of(&after).contains(&child), "sub-agent sessions stay out of the list");
+        assert!(
+            !ids_of(&after).contains(&child),
+            "sub-agent sessions stay out of the list"
+        );
         assert_eq!(ids_of(&after), all);
         assert_eq!(
             page(Some(0), None, None).await.unwrap_err().0,

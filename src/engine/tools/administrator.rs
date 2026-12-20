@@ -11,6 +11,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use webagent_administration_host::{AdministrationHost, Pending, SessionAccess};
+use webagent_chat_host_storage::TaskListStore;
 use webagent_configuration::digest;
 
 /// Report a broker steward event in the background: errors are ignored and nothing waits.

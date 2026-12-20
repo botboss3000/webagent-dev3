@@ -2534,6 +2534,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-chat-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tracing",
+ "uuid",
+ "webagent-accounts-host",
+ "webagent-chat",
+ "webagent-configuration",
+ "webagent-host-core",
+ "webagent-storage-host",
+]
+
+[[package]]
 name = "webagent-cloudflare"
 version = "0.1.0"
 dependencies = [
@@ -3185,6 +3202,7 @@ dependencies = [
  "webagent-capability-context",
  "webagent-capability-contracts",
  "webagent-chat",
+ "webagent-chat-host-storage",
  "webagent-cloudflare",
  "webagent-cloudflare-host",
  "webagent-configuration",

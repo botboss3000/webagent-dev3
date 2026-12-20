@@ -2,6 +2,7 @@
 use super::*;
 use crate::shared_chat;
 use axum::Extension;
+use webagent_chat_host_storage::SharedChatStore;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

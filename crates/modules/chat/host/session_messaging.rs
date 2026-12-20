@@ -1,6 +1,7 @@
 //! Native Base cross-session delivery. Identity and delegation stay in the host.
 use crate::*;
 use anyhow::bail;
+use webagent_chat_host_storage::SharedChatStore;
 
 use webagent_chat::messaging::{
     authority_changed, checked_text, stable_id, AuthorityChanged, MessageArgs, StartArgs,

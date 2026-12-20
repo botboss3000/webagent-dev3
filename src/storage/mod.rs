@@ -1,12 +1,11 @@
 //! Durable storage for the three owners: application, agent, and user.
 //! A run revision and a time-limited lease stop stale processes from replacing
 //! newer progress. See docs/code-tour.md before following the SQL below.
+use webagent_chat_host_storage::{ArtifactStore, SharedChatStore, TaskListStore};
 #[cfg(test)]
 mod activity_tests;
 mod agent_encryption;
 mod agent_memberships;
-#[path = "../../crates/modules/chat/host/storage/artifacts.rs"]
-mod artifacts;
 mod background_tasks;
 #[cfg(test)]
 mod base_task_tests;
@@ -26,16 +25,17 @@ mod naming;
 mod own_skills_tests;
 #[cfg(test)]
 mod reasoning_cleanup_tests;
-#[path = "../../crates/modules/chat/host/storage/search.rs"]
-pub(crate) mod search;
+pub(crate) use webagent_chat_host_storage::search;
+#[cfg(test)]
+mod search_tests;
 #[path = "../../crates/modules/chat/host/storage/session.rs"]
 pub(crate) mod session;
 #[path = "../../crates/modules/chat/host/storage/session_messaging.rs"]
 mod session_messaging;
-#[path = "../../crates/modules/chat/host/storage/task_list.rs"]
-mod task_list;
 #[cfg(test)]
-pub(crate) use task_list::RECORD_MESSAGE_REQUESTS;
+mod task_list_tests;
+#[cfg(test)]
+pub(crate) use webagent_chat_host_storage::task_list::RECORD_MESSAGE_REQUESTS;
 pub(crate) use webagent_notifications as notifications;
 #[path = "../../crates/modules/actions/host/storage.rs"]
 mod actions;

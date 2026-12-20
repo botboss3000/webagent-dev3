@@ -11,6 +11,7 @@ use axum::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
+use webagent_chat_host_storage::SharedChatStore;
 
 async fn session_app(app: App, session_id: &str) -> Result<App, crate::ApiError> {
     session_app_lifecycle(app, session_id, false).await
@@ -1538,6 +1539,7 @@ mod shared_observer_mutation_tests {
     use sqlx::Row;
     use tower::ServiceExt;
     use webagent_accounts_host::AccountsStore;
+    use webagent_chat_host_storage::SharedChatStore;
     #[tokio::test]
     async fn silent_observer_cannot_mutate_owner_resources() {
         let (_root, app) = crate::runtime_tests::fixture().await;

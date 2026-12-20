@@ -13,6 +13,7 @@ use sha2::Digest;
 use std::sync::Arc;
 use webagent_access::widget_trial::{self, WidgetState, Widgets};
 use webagent_accounts_host::AccountsStore;
+use webagent_chat_host_storage::SharedChatStore;
 #[derive(Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Config {

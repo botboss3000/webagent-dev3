@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
+use webagent_chat_host_storage::SharedChatStore;
 /// Resolved conversation binding. It stays in the host because it implements the Engine `SessionBinding` port.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionAccess {

@@ -7,6 +7,7 @@ use super::{
     SystemTime, Uuid, Value, UNIX_EPOCH,
 };
 use webagent_accounts_host::AccountsStore;
+use webagent_chat_host_storage::SharedChatStore;
 pub(crate) async fn workflow_policy_get(State(app): State<App>) -> Api {
     let policy = current_workflow_policy(&app).await?;
     Ok(Json(json!({"policy":policy,"revision":policy.revision()?})))

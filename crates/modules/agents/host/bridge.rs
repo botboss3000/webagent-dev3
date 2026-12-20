@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use webagent_access::{Principal, Relationship};
 use webagent_accounts_host::AccountsStore;
+use webagent_chat_host_storage::SharedChatStore;
 
 pub(super) struct Bridge<'a> {
     pub app: &'a App,

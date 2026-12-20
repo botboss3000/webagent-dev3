@@ -3,6 +3,7 @@ use crate::{abilities, access_policy, tools, App, Store, DEFAULT_AGENT_MODEL};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use webagent_chat_host_storage::TaskListStore;
 #[derive(Clone)]
 pub(crate) struct NativePolicy {
     pub(crate) host: crate::EngineHostState,

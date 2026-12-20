@@ -1,5 +1,6 @@
 //! Atomic session creation and first-message admission for the authenticated caller.
 use super::*;
+use webagent_chat_host_storage::SharedChatStore;
 
 pub(crate) async fn send(
     State(mut app): State<App>,

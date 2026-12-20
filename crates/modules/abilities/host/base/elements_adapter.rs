@@ -6,6 +6,7 @@
 //! element is deleted only by someone who manages the agent.
 use crate::*;
 use axum::Extension;
+use webagent_chat_host_storage::ArtifactStore;
 use webagent_native_tools::sandbox::elements::{self, Config, Scope};
 
 fn caller(identity: &Value) -> std::result::Result<String, ApiError> {

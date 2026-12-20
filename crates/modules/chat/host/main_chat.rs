@@ -2,6 +2,7 @@
 //! untrusted evidence; neither approving a topic nor reviewing it grants effects.
 use crate::*;
 use axum::Extension;
+use webagent_chat_host_storage::SharedChatStore;
 
 pub(crate) use webagent_chat::main_chat::{
     action_intent, empty, review_id, scheduled_entry_current, Contribution, Settings,

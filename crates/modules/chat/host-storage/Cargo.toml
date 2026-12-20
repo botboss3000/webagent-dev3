@@ -1,0 +1,22 @@
+[package]
+name = "webagent-chat-host-storage"
+version = "0.1.0"
+edition = "2021"
+
+# Chat storage records as extension traits on the storage handle (webagent-storage-host).
+# Chat storage that still needs root-compiled code stays in ../host/storage/.
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+webagent-accounts-host = { path = "../../accounts/host" }
+webagent-chat = { path = ".." }
+webagent-configuration = { path = "../../configuration" }
+webagent-host-core = { path = "../../../host-core" }
+webagent-storage-host = { path = "../../storage/host" }
+
+[lints]
+workspace = true

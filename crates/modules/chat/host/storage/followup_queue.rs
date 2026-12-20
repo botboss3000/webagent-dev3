@@ -1,6 +1,7 @@
 //! Durable encrypted followups, serialized against publication in the user file.
 use super::{anyhow, json, Result, Store, Value};
 use sqlx::Row;
+use webagent_chat_host_storage::TaskListStore;
 impl Store {
     async fn legacy_followup_fence(
         &self,

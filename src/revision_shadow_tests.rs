@@ -3,6 +3,7 @@
 //! ("rebuild") on the next check with no disagreement. A missing revision reads as changed.
 use super::*;
 use crate::runtime_tests::{conversation, fixture};
+use webagent_chat_host_storage::SharedChatStore;
 use webagent_engine::runtime::revision_shadow::{self as shadow, Baseline, Observed, Outcome};
 
 const AGENT: &str = "shared_default";

@@ -4,6 +4,7 @@
 //! send in it (edits).
 use super::*;
 use webagent_chat::task_list::{self as rules, List};
+use webagent_chat_host_storage::{ArtifactStore, TaskListStore};
 
 fn invalid(error: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, error.to_string())
