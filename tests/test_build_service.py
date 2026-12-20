@@ -3006,6 +3006,35 @@ class InstalledUIPolicyPublicationTests(unittest.TestCase):
    broker.shutdown()
 
 
+class BrokerReleaseRebaseTests(unittest.TestCase):
+ """12-20 cf27852c: a broker release (installed host-only source) rebases onto a live release that moved meanwhile."""
+ def attempt(self,operation,installed):
+  h=fixtures.host
+  with tempfile.TemporaryDirectory()as temporary:
+   root=Path(temporary);broker=h.Broker(root/"jobs",fixtures.FakeRunner())
+   files={"v3/src/main.rs":"fn main(){}","v3/ui/panel.js":"old ui","v3/build-service/host.py":"old host"}
+   base=fixtures.context(extra=files)
+   proposal=fixtures.context(extra={**files,"v3/build-service/host.py":"new host"})
+   live=fixtures.context(extra={**files,"v3/ui/panel.js":"other release ui"})
+   job={"job_id":str(uuid.uuid4()),"operation":operation,"base_inputs_sha256":h.context_digest(base)[0],"inputs_sha256":h.context_digest(proposal)[0]}
+   folder=broker.state/job["job_id"];folder.mkdir();(folder/"base.tar").write_bytes(base);(folder/"task.tar").write_bytes(proposal)
+   seen=[]
+   def host_source_only(changed,blob,trusted):seen.append((sorted(changed),trusted));return installed
+   try:
+    with patch.object(broker,"host_source_only",side_effect=host_source_only):
+     result=broker._rebase_after_ui(job,proposal,live_blob=live)
+    return h.release.entries(result,h.context_digest),seen
+   finally:broker.shutdown()
+ def test_an_installed_broker_release_keeps_its_bytes_and_takes_the_other_release(self):
+  entries,seen=self.attempt("host_service_deploy",True)
+  self.assertEqual(entries["v3/build-service/host.py"][1],b"new host");self.assertEqual(entries["v3/ui/panel.js"][1],b"other release ui")
+  self.assertEqual(seen,[(["v3/build-service/host.py"],{"local_caller":True})])
+ def test_uninstalled_broker_bytes_or_other_operations_still_fail(self):
+  for operation,installed in (("host_service_deploy",False),("ui_deploy",True)):
+   with self.subTest(operation=operation,installed=installed),self.assertRaisesRegex(ValueError,"parallel UI release changed runtime inputs"):
+    self.attempt(operation,installed)
+
+
 class RuntimeDocumentationRebaseTests(unittest.TestCase):
  def attempt(self,live_extra,installed=None,built=None):
   h=fixtures.host

@@ -344,9 +344,19 @@ class RollbackTests(unittest.TestCase):
         self.assertEqual(self.due([passed, *paused])["stage"], "frontend_tests")
 
     def test_the_installing_tasks_own_release_decides(self):
-        own = lambda status: release_job("task-x", operation="host_service_deploy", status=status, phase="finished", at=self.INSTALL + 100)
+        def own(status, effects=True, **extra):
+            return {**release_job("task-x", operation="host_service_deploy", status=status, phase="finished", at=self.INSTALL + 100),
+                    **({"effects_started": True} if effects else {}), **extra}
         self.assertEqual(self.due([own("failed")])["kind"], "own_release")
         self.assertIn("cancelled", self.due([own("cancelled")])["why"])
+        # Its broker test gate failing judges the installed bytes even though nothing was published yet.
+        self.assertEqual(self.due([own("failed", effects=False, python_test_result={"status": "failed"})])["kind"], "own_release")
+        # 12-20 cf27852c: a release ended before any effect for another reason (a parallel release at admission, its
+        # owner's cancel) proves nothing about the install: it stays for a retry until the unreleased limit.
+        for status in ("failed", "cancelled"):
+            early = own(status, effects=False, python_test_result={"status": "passed"})
+            self.assertIsNone(self.due([early], now=self.INSTALL + SETTINGS["unreleased_limit_seconds"] - 1))
+            self.assertIn("no release", self.due([early], now=self.INSTALL + SETTINGS["unreleased_limit_seconds"])["why"])
         self.assertIsNone(self.due([own("queued")], now=self.INSTALL + 10 ** 6))
         self.assertIsNone(self.due([own("completed")], owner=("task-x", "closed")))
         self.assertIn("abandoned", self.due([], owner=("task-x", "abandoned"))["why"])
@@ -361,7 +371,7 @@ class RollbackTests(unittest.TestCase):
         """Review 12-20 #2: once B stacked on A, A's failure was never reverted, and after B's revert A was unwatched."""
         lineage = [{"release": "r1", "tree": "tx", "at": self.INSTALL, "previous": "r0"},
                    {"release": "r2", "tree": "ty", "at": self.INSTALL + 1, "previous": "r1"}]
-        own = release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL + 100)
+        own = {**release_job("task-x", operation="host_service_deploy", status="failed", at=self.INSTALL + 100), "effects_started": True}
         tasks = {"tx": ("task-x", "releasing"), "ty": ("task-y", "open")}
         due = lifecycle.rollback_due([own], lineage, "r2", self.INSTALL + 200, SETTINGS, tasks)
         # The running install (task-y's) goes first; task-x is named as the cause and both are advised.
@@ -430,7 +440,7 @@ class BrokerSideTests(unittest.TestCase):
         (install_root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "tx", "at": 1000.0}]))
         notes = []
         broker = types.SimpleNamespace(lock=threading.Lock(), state=root, work={"tx": {"task_id": "task-x", "status": "open"}},
-                                       jobs={"j": release_job("task-x", operation="host_service_deploy", status="failed", at=1100.0)},
+                                       jobs={"j": {**release_job("task-x", operation="host_service_deploy", status="failed", at=1100.0), "effects_started": True}},
                                        scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)),
                                        _lifecycle=lambda: lifecycle)
         broker._install_tasks = types.MethodType(self.host.Broker._install_tasks, broker)
@@ -452,6 +462,17 @@ class BrokerSideTests(unittest.TestCase):
         with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r0"}):
             self.host.Broker._install_watch(broker)
             self.assertFalse((root / lifecycle.ROLLBACK_REQUEST).exists())
+
+    def test_queued_behind_lists_only_what_starts_first(self):
+        """12-20 032cee7c: a broker install's release was shown queued behind older jobs it starts before."""
+        order = self.host.Broker._start_order
+        build = {"operation": "build_deploy", "task_id": "task-b", "created_at": 1.0}
+        release = {"operation": "host_service_deploy", "task_id": "task-x", "created_at": 2.0}
+        self.assertLess(order(release, {"task-x"}), order(build, {"task-x"}))
+        self.assertLess(order(build, set()), order(release, set()))
+        source = (ROOT / "build-service/host.py").read_text()
+        self.assertIn('self._start_order(other, first) < mine', source)
+        self.assertIn("key=lambda value: self._start_order(value, first)", source)
 
     def test_every_uncommitted_install_of_the_chain_goes_first_oldest_first(self):
         source = (ROOT / "build-service/host.py").read_text()

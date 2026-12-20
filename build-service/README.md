@@ -1343,9 +1343,14 @@ committed or is unknown). Each install carries the bytes of those below it, so a
 the running (newest) install; when an install further down is due, the installs above it are reverted
 one per request, each running one in turn, until it is gone (their tasks are told why and must
 install again). An install whose task committed is never reverted, and nothing below it either. Due when:
-- *own release*: an install's task's release after that install failed or was cancelled, the task
+- *own release*: an install's task's release after that install failed or was cancelled after
+  starting effects or with its broker test gate failed (`lifecycle.broken_release`), the task
   was abandoned, or nothing released it within `unreleased_limit_seconds` (a queued, running,
-  parked or decision-paused release counts as on its way); the oldest such install is named as the cause;
+  parked or decision-paused release counts as on its way); the oldest such install is named as the cause.
+  A release that ended before any effect for another reason (admission, a parallel release, its
+  owner's cancel) judges nothing about the installed bytes: the task reopens and releases again,
+  and only the limit reverts an install no release followed (12-20: release cf27852c lost
+  admission to a parallel UI release and reverted a healthy install);
 - *cross task*: the newest install is uncommitted and, within `rollback_window_seconds` after it, releases of at least
   `rollback_min_tasks` different tasks failed in the same stage (a failed phase other than
   admission and waiting, or twice-failed UI tests paused for a decision, counted as
@@ -1377,7 +1382,11 @@ a harness limit killed the local install command after 30 min while the server f
 reruns and reads where the install stands: waiting for approval, queued and why (`waiting_for`),
 installing, installed but not released, or refused and why (`error`). When the install goes live,
 the installing task gets a board note: finish now; its release goes first, and a failed or missing
-release reverts it.
+release reverts it. Its release also rebases onto live releases that landed meanwhile: its own paths are
+installed host-only source (`host_source_only`), so the admission rebase takes the other releases instead
+of failing with "parallel UI release changed runtime inputs". A queued job's `queued_behind` lists only
+running jobs and queued ones that start before it in `_start_next`'s order (`Broker._start_order`), so this
+release is no longer shown behind older queued work it passes.
 
 **Releases paused on a decision.** A release paused for a decision before any deployment effect
 (UI tests failed twice, or a source synchronization) holds its queue place and broker installs for

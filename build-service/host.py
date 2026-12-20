@@ -6364,6 +6364,13 @@ class Broker:
             return tuple(owner[0] for _,owner in chain if owner[0])
         except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return ()
 
+    @staticmethod
+    def _start_order(value, first):
+        """_start_next's queue order (also what a queued job is shown waiting behind): the release of a task whose
+        broker install is live and uncommitted (first, from _install_owner), then hot UI operations, then age."""
+        return (not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
+                value.get("operation") not in HOT_OPERATIONS, value["created_at"])
+
     def _install_watch_loop(self):
         while not self.stopping:
             try:self._install_watch()
@@ -6415,9 +6422,7 @@ class Broker:
         # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
         chain=self._install_owner()
         first=set(chain)
-        pending = sorted(self.jobs.values(), key=lambda value: (
-            not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
-            value.get("operation") not in HOT_OPERATIONS, value["created_at"]))
+        pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
         # An install commits after the installs below it in the chain: while a lower one's release is queued or running, wait.
         releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
@@ -11796,11 +11801,15 @@ class Broker:
                     items = {item.get("task_id"): item for item in self.work.values()}
                     def session(task_id):
                         return task_session(items.get(task_id))
+                    # Queued jobs count as ahead only in _start_next's own order: a broker install's release passes
+                    # older queued work, so it was shown "behind" jobs it would start before (12-20 032cee7c).
+                    first = set(self._install_owner())
+                    mine = self._start_order(job, first)
                     value["queued_behind"] = [{"job_id": other["job_id"], "task_id": other.get("task_id"), "session": session(other.get("task_id")),
                                                "status": other.get("status"), "phase": other.get("phase")}
                                               for other in sorted(self.jobs.values(), key=lambda j: j.get("created_at") or 0)
                                               if other is not job and other.get("status") in {"queued", "running"}
-                                              and (other.get("status") == "running" or (other.get("created_at") or 0) < (job.get("created_at") or 0))][:8]
+                                              and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.
                     value["queued_behind"] += [{"job_id": other["job_id"], "task_id": other.get("task_id"), "session": session(other.get("task_id")),
                                                 "status": "uncertain", "phase": other.get("phase")}
@@ -11973,7 +11982,10 @@ class Broker:
             job["rust_tests"] = {"status": "passed",
                 "summary": "Runtime inputs tested before UI asset rebase; UI assets validated separately"}
         elif not all(hot_source_path(path)or release.is_live(path,patterns)or generic_package_path(path,blob)or generic_package_path(path,merged)for path in changed):
-            raise ValueError("parallel UI release changed runtime inputs")
+            # A broker release publishes only bytes broker_install already installed (host_source_only); other
+            # releases moving live meanwhile change nothing it runs, so it rebases instead of failing (12-20 cf27852c).
+            if not(job.get("operation")=="host_service_deploy"and self.host_source_only(changed,merged,{"local_caller":True})):
+                raise ValueError("parallel UI release changed runtime inputs")
         digest = context_digest(merged)[0]
         release_root = folder / ("release-rebased-" + digest[:16])
         if release_root.exists():

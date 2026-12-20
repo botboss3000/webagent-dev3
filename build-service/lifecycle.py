@@ -586,14 +586,19 @@ def install_chain(lineage,running,tasks):
   index=(next((i for i in range(index-1,-1,-1) if entries[i].get("release")==previous),None) if previous
          else index-1 if index>0 else None)
  return chain[::-1]
+def broken_release(job):
+ """A failed or cancelled release that judged the installed bytes: it started effects, or its broker test gate
+ failed. One that ended before any effect for another reason (admission, a parallel release, its owner's cancel)
+ proves nothing about the install: the task may release again within unreleased_limit_seconds."""
+ return job.get("status") in ("failed","cancelled") and (bool(job.get("effects_started")) or (job.get("python_test_result") or {}).get("status")=="failed")
 def own_release_due(entry,owner,releases,now,settings):
- """Why one uncommitted install must go: its task's release after it failed or was cancelled, its task was abandoned
+ """Why one uncommitted install must go: its task's release after it broke it (broken_release), its task was abandoned
  (its bytes are dead), or nothing released it within unreleased_limit_seconds; else None."""
  at=float(entry.get("at") or 0)
  own=sorted((j for j in releases if j.get("task_id")==owner[0] and float(j.get("created_at") or 0)>=at),key=lambda j:float(j.get("created_at") or 0))
  last=own[-1] if own else None
  if owner[1]=="abandoned":return "its task was abandoned, so nothing will commit its bytes"
- if last and last.get("status") in ("failed","cancelled"):return "its own release "+str(last.get("job_id"))[:8]+" "+last["status"]
+ if last and broken_release(last):return "its own release "+str(last.get("job_id"))[:8]+" "+last["status"]
  if not any(j.get("status") in ("queued","running","completed","parked","needs_decision") for j in own) and now-at>=settings["unreleased_limit_seconds"]:
   return "no release of its task within %d min of the install"%(settings["unreleased_limit_seconds"]//60)
  return None
