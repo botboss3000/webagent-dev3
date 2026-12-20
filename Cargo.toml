@@ -66,6 +66,7 @@ webagent-diagnostics = { path = "src/plugin_packages/diagnostics" }
 webagent-engine = { path = "crates/modules/engine", default-features = false }
 webagent-manager = { path = "crates/modules/manager" }
 webagent-chat = { path = "crates/modules/chat" }
+webagent-app-state = { path = "crates/app-state" }
 webagent-chat-host-storage = { path = "crates/modules/chat/host-storage" }
 webagent-models = { path = "crates/modules/models" }
 webagent-usage = { path = "crates/modules/usage" }

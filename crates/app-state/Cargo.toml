@@ -1,0 +1,15 @@
+[package]
+name = "webagent-app-state"
+version = "0.1.0"
+edition = "2021"
+
+# The application state handlers share, moved out of the root package piece by piece so
+# handler crates can depend on it instead of on the root (root split release 3). Today:
+# the resolved conversation binding `SessionAccess`.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+webagent-chat = { path = "../modules/chat" }
+webagent-engine = { path = "../modules/engine", default-features = false }
+
+[lints]
+workspace = true

@@ -1,30 +1,14 @@
 //! Shared conversation access keeps actor and storage-owner identities separate.
 use crate::{key, store::Store, App};
 use anyhow::{anyhow, bail, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
 use webagent_chat_host_storage::SharedChatStore;
-/// Resolved conversation binding. It stays in the host because it implements the Engine `SessionBinding` port.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionAccess {
-    pub actor_id: String,
-    pub owner_id: String,
-    pub session_id: String,
-    pub agent_id: String,
-    pub kind: AccessKind,
-}
-impl SessionAccess {
-    pub fn can_write(&self) -> bool {
-        self.kind != AccessKind::Observer
-    }
-    pub fn is_owner(&self) -> bool {
-        self.kind == AccessKind::Owner
-    }
-}
+/// Resolved conversation binding (with its Engine `SessionBinding` impl) in the app-state crate.
+pub use webagent_app_state::SessionAccess;
 pub fn actor(app: &App) -> &str {
     app.chat_actor
         .as_deref()
@@ -311,14 +295,6 @@ mod guard_tests {
     }
 }
 
-impl webagent_engine::runtime::ports::SessionBinding for SessionAccess {
-    fn can_write(&self) -> bool {
-        SessionAccess::can_write(self)
-    }
-    fn session_id(&self) -> &str {
-        &self.session_id
-    }
-}
 #[derive(Clone)]
 pub(crate) struct EngineChat;
 impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {

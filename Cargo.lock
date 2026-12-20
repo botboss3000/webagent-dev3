@@ -2402,6 +2402,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-app-state"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "webagent-chat",
+ "webagent-engine",
+]
+
+[[package]]
 name = "webagent-assets-contracts"
 version = "0.1.0"
 dependencies = [
@@ -3193,6 +3202,7 @@ dependencies = [
  "webagent-administration-host",
  "webagent-agent-management",
  "webagent-agents",
+ "webagent-app-state",
  "webagent-assets-contracts",
  "webagent-background-contracts",
  "webagent-background-dispatch",
