@@ -132,6 +132,14 @@ the live checkout or containers by hand. All commands below run **on the server*
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
+   A check's lease (its host authorization) has two windows. Queued, a local or bridge caller's
+   check stays valid for `QUEUED_CHECK_SECONDS` (4 h; no app session renews it), an app session's
+   for as long as the session renews its lease. At start the broker still refuses it when it was
+   revoked, its task changed ownership or its draft changed, then narrows the lease to the run
+   window: `timeout_seconds` + 120 s (900 + 120 s for `ui_test`); a test group keeps the lease that
+   covers every repetition. Before 12-20 the run window counted from queueing, so a check that
+   waited longer than that behind releases was cancelled unrun with `host job authorization
+   expired; no automatic replay` (job 9ac5b654).
    `python_test` runs `unittest -v` with `PYTHONUNBUFFERED=1`, so each test's name reaches the
    log as it starts. Issue #195 (four full `tests/test_admin_build.py` checks stopping at 600 s
    with `no test reported yet`): the wording came from the message matching only Rust lines.
@@ -162,8 +170,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    below; when docker cannot confirm the removal the check is marked interrupted instead, so it never runs twice.
    Queued checks keep starting while drained; only release work waits. Queued jobs do not hold it, and a queued job that never started stays queued across
    the restart (one with a cancel request is cancelled). A queued check's call lives only in
-   memory, so after the restart `_start_next` rebuilds it from the task's draft with a fresh lease
-   and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end
+   memory, so after the restart `_start_next` rebuilds it from the task's draft, keeping its queue
+   lease (at least a fresh run window) and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end
    notice) when it was revoked by a permission change, its task is no longer open, or the draft
    changed since it was queued. Past `scheduler.install_drain_seconds`
    (default 600, 1–86400) it keeps waiting and logs `broker_install_waiting` once; its result's

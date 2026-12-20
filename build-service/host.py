@@ -646,6 +646,9 @@ REJECTION_KINDS=(
 # A session's live app lease keeps its owned tasks from lapsing for at most this long after
 # the task's last recorded action (a user away for hours still frees the claims for takeover).
 SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
+# How long a check queued by a local or bridge caller stays valid while it waits: no app session
+# renews its lease. Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
+QUEUED_CHECK_SECONDS = 4 * 3600
 
 
 def rejection_kind(error, text):
@@ -6318,7 +6321,8 @@ class Broker:
         task = job["check_task"]
         timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
         job["revoked"] = False
-        job["lease_until"] = time.time() + (900 if task == "ui_test" else timeout) + 120
+        # Keeps the queue lease it was given (QUEUED_CHECK_SECONDS for local callers); the run window starts at start.
+        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (900 if task == "ui_test" else timeout) + 120)
         event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
@@ -9291,7 +9295,7 @@ class Broker:
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
                 "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
-                "inputs_sha256":before,"lease_until":time.time()+(900 if task=="ui_test"else timeout)+120,"access_fingerprint":trusted["access_fingerprint"],
+                "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True or trusted.get("bridge_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
@@ -9408,6 +9412,9 @@ class Broker:
             job.update(status="running",phase="checking_source",started_at=time.time());self._save(job)
         try:
             self._lease(job)
+            # The queue wait had its own lease; the run window starts now. It only narrows the lease, and a
+            # test group keeps the one that covers every repetition.
+            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(900 if task=="ui_test"else timeout)+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]!=before:
                 raise ValueError("Task changed before check execution")

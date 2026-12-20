@@ -1701,6 +1701,30 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         item["status"]="closed";closed=dict(first)
         self.assertFalse(self.broker._restore_queued_check(closed))
         self.assertIn("no longer open",closed["reason"]);self.assertNotIn(first["job_id"],self.broker.check_runs)
+    def test_a_check_queued_past_its_run_window_still_runs_and_a_revoked_one_is_refused(self):
+        # 12-20: check 9ac5b654 waited 16 min in the queue and was cancelled unrun ("authorization
+        # expired"): its lease was its run window (timeout + 120 s), counted from queueing.
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            job=self.broker.jobs[self.call("build_work",args)["job_id"]]
+            self.assertGreater(job["lease_until"],time.time()+fixtures.host.QUEUED_CHECK_SECONDS-60)
+            # 15 minutes pass in the queue: far beyond the 30 s timeout + 120 s.
+            job["created_at"]-=900;job["lease_until"]-=900
+            with patch.object(self.runner.executor,"check",return_value="compiler passed")as check:
+                receipt=self.broker._execute_check(*self.broker.check_runs[job["job_id"]])
+            self.assertEqual(receipt["status"],"completed");check.assert_called_once()
+            # The run window starts at the start: the lease narrowed to timeout + 120 s from then.
+            self.assertLessEqual(job["lease_until"],time.time()+30+120)
+            revoked=self.broker.jobs[self.call("build_work",{**args,"request_id":"revoked-check-request"})["job_id"]]
+            revoked.update(revoked=True,revoke_reason="revoked: build permission changed")
+            with patch.object(self.runner.executor,"check",return_value="must not run")as check:
+                receipt=self.broker._execute_check(*self.broker.check_runs[revoked["job_id"]])
+            check.assert_not_called()
+            self.assertEqual(revoked["status"],"cancelled");self.assertIn("build permission changed",revoked["reason"])
+            # An app session's check keeps the short lease its session renews; only local and bridge callers queue for hours.
+            self.trusted.pop("local_caller");self.trusted["lease_until"]=time.time()+30
+            app=self.broker.jobs[self.call("build_work",{**args,"request_id":"app-check-request"})["job_id"]]
+            self.assertLessEqual(app["lease_until"],time.time()+30+120)
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):
