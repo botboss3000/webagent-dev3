@@ -19,6 +19,11 @@
 //! Each exclusive hold is counted by its call site (counts and microseconds only, no content),
 //! so the routes that still hold admissions back can be named. The holds and waits open now
 //! are listed by [`open_holds`], so a stalled loop's watchdog can name who has the gate.
+//!
+//! Run steps queue in a line of their own ([`Gate::lock_step`]): only the first step in that
+//! line waits for the gate itself, so a scheduler visit or claim ([`Gate::lock`]) waits for at
+//! most the current hold and one step hold, never for every queued step. The exclusion is the
+//! same for both: one holder at a time.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -37,6 +42,9 @@ pub const STRIPES: usize = 64;
 pub struct Gate {
     lock: RwLock<()>,
     stripes: [Mutex<()>; STRIPES],
+    /// The run steps' own line: held by the one step waiting for `lock`, from the start of its
+    /// wait until the gate is granted ([`Gate::lock_step`]).
+    step_turn: Mutex<()>,
     /// Exclusive holds asked of this gate, counted when asked.
     exclusive: AtomicU64,
     /// Admissions now waiting for their account stripes.
@@ -48,6 +56,7 @@ impl Default for Gate {
         Self {
             lock: RwLock::new(()),
             stripes: std::array::from_fn(|_| Mutex::new(())),
+            step_turn: Mutex::new(()),
             exclusive: AtomicU64::new(0),
             waiting: AtomicUsize::new(0),
         }
@@ -88,21 +97,49 @@ impl Gate {
         async move {
             // Listed as waiting until the hold is taken, and as held until it is dropped.
             let open = Open::new(site, asked);
-            let guard = self.lock.write().await;
-            let since = Instant::now();
-            open.taken(since);
-            record(site, |counts| {
-                let waited = micros(since - asked);
-                counts.count += 1;
-                counts.wait_us += waited;
-                counts.max_wait_us = counts.max_wait_us.max(waited);
-            });
-            Exclusive {
-                _guard: guard,
-                site,
-                since,
-                _open: open,
-            }
+            self.write(site, asked, open).await
+        }
+    }
+
+    /// [`Gate::lock`] for a run step: the same exclusive hold, taken after waiting in the run
+    /// steps' own line, so at most one step at a time waits for the gate itself. The line is
+    /// held only until the gate is granted (or the wait is dropped). The wait is counted from
+    /// the call, line included, as for [`Gate::lock`].
+    #[track_caller]
+    pub fn lock_step(&self) -> impl Future<Output = Exclusive<'_>> + Send + '_ {
+        let site = Location::caller();
+        self.exclusive.fetch_add(1, Relaxed);
+        let asked = Instant::now();
+        async move {
+            let open = Open::new(site, asked);
+            let turn = self.step_turn.lock().await;
+            let exclusive = self.write(site, asked, open).await;
+            drop(turn);
+            exclusive
+        }
+    }
+
+    /// Wait for the write lock; count the wait from `asked` for `site`.
+    async fn write(
+        &self,
+        site: &'static Location<'static>,
+        asked: Instant,
+        open: Open,
+    ) -> Exclusive<'_> {
+        let guard = self.lock.write().await;
+        let since = Instant::now();
+        open.taken(since);
+        record(site, |counts| {
+            let waited = micros(since - asked);
+            counts.count += 1;
+            counts.wait_us += waited;
+            counts.max_wait_us = counts.max_wait_us.max(waited);
+        });
+        Exclusive {
+            _guard: guard,
+            site,
+            since,
+            _open: open,
         }
     }
 
@@ -325,7 +362,7 @@ mod tests {
         };
         tokio::time::sleep(SHORT).await;
         drop(held);
-        let line = waiter.await.unwrap();
+        let line = waiter.await.expect("the task finishes");
         let (_, _, counts) = sites()
             .into_iter()
             .find(|(file, at, _)| file.ends_with("gate/src/lib.rs") && *at == line)
@@ -409,7 +446,7 @@ mod tests {
             .into_iter()
             .find(|&(file, at, _)| file == file!() && at == line)
             .map(|(_, _, counts)| counts)
-            .unwrap();
+            .expect("a matching account name");
         assert!(counts.count >= 1);
     }
 
@@ -420,19 +457,188 @@ mod tests {
         let other = names
             .clone()
             .find(|name| stripe(name) != stripe(&first))
-            .unwrap();
+            .expect("a matching account name");
         let shared = names
             .into_iter()
             .find(|name| stripe(name) == stripe(&first))
-            .unwrap();
+            .expect("a matching account name");
         (first, other, shared)
+    }
+
+    /// Pushes `name` to `order` once it holds the gate (as a step or not), then lets it go.
+    fn queue(
+        gate: &std::sync::Arc<Gate>,
+        order: &std::sync::Arc<StdMutex<Vec<String>>>,
+        name: String,
+        step: bool,
+    ) -> tokio::task::JoinHandle<()> {
+        let (gate, order) = (gate.clone(), order.clone());
+        tokio::spawn(async move {
+            let held = if step {
+                gate.lock_step().await
+            } else {
+                gate.lock().await
+            };
+            order.lock().expect("the order list").push(name);
+            tokio::task::yield_now().await;
+            drop(held);
+        })
+    }
+
+    /// The priority lane: with many steps queued, a scheduler hold asked after them is granted
+    /// after the current hold and at most one queued step, not after all of them.
+    #[tokio::test]
+    async fn gate_step_lane_lets_a_scheduler_hold_pass_all_but_one_step() {
+        let gate = std::sync::Arc::new(Gate::new());
+        let order = std::sync::Arc::new(StdMutex::new(Vec::new()));
+        let held = gate.lock_step().await;
+        let mut tasks: Vec<_> = (0..6)
+            .map(|n| queue(&gate, &order, format!("step-{n}"), true))
+            .collect();
+        tokio::time::sleep(SHORT).await;
+        tasks.push(queue(&gate, &order, "scheduler".to_owned(), false));
+        tokio::time::sleep(SHORT).await;
+        drop(held);
+        for task in tasks {
+            task.await.expect("the task finishes");
+        }
+        let order = order.lock().expect("the order list").clone();
+        let position = order
+            .iter()
+            .position(|name| name == "scheduler")
+            .expect("the scheduler held the gate");
+        assert!(position <= 1, "{order:?}");
+        // The steps keep their own arrival order.
+        let steps: Vec<_> = order.iter().filter(|name| *name != "scheduler").collect();
+        let expected: Vec<_> = (0..6).map(|n| format!("step-{n}")).collect();
+        assert_eq!(steps, expected.iter().collect::<Vec<_>>());
+    }
+
+    /// Neither side starves: steps progress while a scheduler asks for the gate in a loop, and
+    /// a scheduler's holds progress while steps ask in a loop.
+    #[tokio::test]
+    async fn gate_step_lane_starves_neither_side() {
+        use std::sync::atomic::AtomicBool;
+        const LIMIT: Duration = Duration::from_secs(5);
+        let gate = std::sync::Arc::new(Gate::new());
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let repeat = |step: bool| {
+            let (gate, stop) = (gate.clone(), stop.clone());
+            tokio::spawn(async move {
+                let mut holds = 0_u64;
+                while !stop.load(Relaxed) {
+                    let held = if step {
+                        gate.lock_step().await
+                    } else {
+                        gate.lock().await
+                    };
+                    holds += 1;
+                    tokio::task::yield_now().await;
+                    drop(held);
+                }
+                holds
+            })
+        };
+        // A scheduler asking without pause; steps must still get through.
+        let scheduler = repeat(false);
+        let steps: Vec<_> = (0..4)
+            .map(|_| {
+                let gate = gate.clone();
+                tokio::spawn(async move {
+                    for _ in 0..20 {
+                        let held = gate.lock_step().await;
+                        tokio::task::yield_now().await;
+                        drop(held);
+                    }
+                })
+            })
+            .collect();
+        for step in steps {
+            tokio::time::timeout(LIMIT, step)
+                .await
+                .expect("the steps finish in time")
+                .expect("the task finishes");
+        }
+        stop.store(true, Relaxed);
+        assert!(scheduler.await.expect("the task finishes") > 0);
+        // Steps asking without pause; the scheduler's holds must still get through, and the
+        // steps keep going between them.
+        stop.store(false, Relaxed);
+        let stepping: Vec<_> = (0..4).map(|_| repeat(true)).collect();
+        tokio::time::sleep(SHORT).await;
+        let held = tokio::time::timeout(LIMIT, async {
+            for _ in 0..20 {
+                let held = gate.lock().await;
+                tokio::task::yield_now().await;
+                drop(held);
+            }
+        })
+        .await;
+        stop.store(true, Relaxed);
+        let mut steps = 0;
+        for step in stepping {
+            steps += step.await.expect("the task finishes");
+        }
+        assert!(held.is_ok(), "the scheduler starved");
+        assert!(steps >= 20, "the steps stalled: {steps}");
+    }
+
+    /// A step's wait dropped in its own line or at the gate leaves the line free, and its wait
+    /// leaves the open list.
+    #[tokio::test]
+    async fn gate_step_wait_dropped_leaves_the_line_free() {
+        let gate = Gate::new();
+        let held = gate.lock().await;
+        // The first step takes the line and waits for the gate; the second waits in the line.
+        let mut at_gate = Box::pin(gate.lock_step());
+        assert!(tokio::time::timeout(SHORT, &mut at_gate).await.is_err());
+        let mut in_line = Box::pin(gate.lock_step());
+        assert!(tokio::time::timeout(SHORT, &mut in_line).await.is_err());
+        assert!(gate.step_turn.try_lock().is_err());
+        drop(in_line);
+        drop(at_gate);
+        assert!(gate.step_turn.try_lock().is_ok(), "the line was left held");
+        drop(held);
+        drop(gate.lock_step().await);
+        assert!(gate.step_turn.try_lock().is_ok());
+    }
+
+    /// A step's counted wait starts when it is asked, so time spent in the steps' own line
+    /// counts as waiting (the figures stay comparable with [`Gate::lock`]).
+    #[tokio::test]
+    async fn gate_step_wait_in_the_line_is_counted() {
+        let gate = std::sync::Arc::new(Gate::new());
+        let held = gate.lock_step().await;
+        let first = {
+            let gate = gate.clone();
+            tokio::spawn(async move { drop(gate.lock_step().await) })
+        };
+        tokio::time::sleep(SHORT).await;
+        let second = {
+            let gate = gate.clone();
+            tokio::spawn(async move {
+                let line = line!() + 1;
+                drop(gate.lock_step().await);
+                line
+            })
+        };
+        tokio::time::sleep(SHORT).await;
+        drop(held);
+        first.await.expect("the task finishes");
+        let line = second.await.expect("the task finishes");
+        let (_, _, counts) = sites()
+            .into_iter()
+            .find(|(file, at, _)| file.ends_with("gate/src/lib.rs") && *at == line)
+            .expect("the waiting step is recorded");
+        assert_eq!(counts.count, 1);
+        assert!(counts.max_wait_us >= 10_000, "{counts:?}");
     }
 
     #[test]
     fn stripes_are_taken_low_first_and_once() {
         let (first, other, shared) = accounts();
         let (low, high) = order(&first, &other);
-        assert!(low < high.unwrap());
+        assert!(low < high.expect("two stripes"));
         assert_eq!(order(&other, &first), (low, high));
         assert_eq!(order(&first, &first), (stripe(&first), None));
         assert_eq!(order(&first, &shared), (stripe(&first), None));

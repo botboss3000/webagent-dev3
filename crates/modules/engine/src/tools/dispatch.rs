@@ -383,7 +383,7 @@ impl<
                 );
             }
             if A::supported(&name) && pending["action_id"].is_null() {
-                let _guard = app.handles.gate.lock().await;
+                let _guard = app.handles.gate.lock_step().await;
                 run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
                 let batch_index = run["batch"]
                     .as_array()
@@ -518,7 +518,7 @@ impl<
     ) -> Result<bool> {
         let app = self;
         let agent_id = app.session_agent_id(sid).await?;
-        let _guard = app.handles.gate.lock().await;
+        let _guard = app.handles.gate.lock_step().await;
         if !app.abilities.native_snapshot_current()? {
             return Ok(false);
         }

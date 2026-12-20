@@ -1134,7 +1134,7 @@ impl<
                             {
                                 tracing::warn!(run_id=%id,"Run interrupted: {}",error);
                                 let _settle_guard =
-                                    crate::send_future(cloned.handles.gate.lock()).await;
+                                    crate::send_future(cloned.handles.gate.lock_step()).await;
                                 if let Ok(mut failed) = crate::send_future(cloned.run(&id)).await {
                                     if note_interrupt(&mut failed, &error.to_string()) {
                                         if let Err(error) =

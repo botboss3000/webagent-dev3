@@ -2928,7 +2928,7 @@ impl<
             None => {
                 // A user message is waiting: answer it now and let the call finish in the
                 // background. Its result reaches the model at a later step.
-                let _guard = app.handles.gate.lock().await;
+                let _guard = app.handles.gate.lock_step().await;
                 let current = app.run(&id).await?;
                 if current["generation"] != *generation
                     || current["pending"]["id"] != pending_id
@@ -2961,7 +2961,7 @@ impl<
             Some(Err(error)) => Err(tools::failure::task_error(Some(&error), tool_started)),
             None => Err(tools::failure::task_error(None, tool_started)),
         };
-        let _guard = app.handles.gate.lock().await;
+        let _guard = app.handles.gate.lock_step().await;
         let mut run = app
             .run_reusing(&id, super::HeldRun::after_save(run, executing_counter))
             .await?;
@@ -3185,8 +3185,7 @@ impl<
                     } else {
                         tools::retry_guard::outcome_unknown(&retry)
                     };
-                    let result =
-                        tools::failure::with_cause(result, &run["pending"]["failure"]);
+                    let result = tools::failure::with_cause(result, &run["pending"]["failure"]);
                     let call_id = run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
                     tools::retry_guard::record(&mut run, &name, &args, &call_id, None, &retry);
                     Self::append_tool(&mut run, &result)?;
@@ -3254,8 +3253,10 @@ impl<
         // run's counter, read afresh there, still equals that save's.
         let mut held_run: Option<super::HeldRun> = None;
         loop {
-            let _guard = app.handles.gate.lock().await;
+            let _guard = app.handles.gate.lock_step().await;
+            let mut hold = super::step_counters::Hold::start();
             let mut run = app.run_reusing(&id, held_run.take()).await?;
+            hold.mark(super::step_counters::Part::RunRead);
             if run["generation"] != generation || status(&run) != "running" {
                 return Ok(());
             }
@@ -3418,6 +3419,7 @@ impl<
                 .to_owned();
             // LOOP-CPU step counters: one more step preparation (counters only).
             super::step_counters::note(super::step_counters::Event::Preparation);
+            hold.mark(super::step_counters::Part::Checks);
             // This step's access inputs, read once for context preparation (stream B4).
             let call_context = app
                 .call_context(
@@ -3452,6 +3454,7 @@ impl<
                 run["ability_catalog_version"] = json!(app.abilities.version());
                 app.save(&mut run).await?;
             }
+            hold.mark(super::step_counters::Part::Policy);
             if run["phase"] == "model" {
                 let optimization_before = digest(&json!([
                     run["optimization_checked"],
@@ -3622,6 +3625,7 @@ impl<
                     app.save(&mut run).await?;
                     return Ok(());
                 }
+                hold.mark(super::step_counters::Part::Preparation);
                 // Input hydrated before model steps had unique keys can hold results whose
                 // calls were never saved; context projection rejects them.
                 if let Some(input) = run["input"].as_array_mut() {
@@ -3770,6 +3774,7 @@ impl<
                     &run["loaded_skills"],
                     &presence,
                 );
+                hold.mark(super::step_counters::Part::Tools);
                 // A release elsewhere can change skills mid-read; retry before pausing the run.
                 let mut guidance_read = Err(anyhow::anyhow!("Skill guidance unavailable"));
                 for attempt in 0..3 {
@@ -3798,6 +3803,7 @@ impl<
                         return Ok(());
                     }
                 }
+                hold.mark(super::step_counters::Part::SkillRead);
                 // ABILITY-PAGE SKILLS: the instructions keep each prompt-mode skill's text as
                 // frozen at the session's first call or last major reorder, so the cache holds;
                 // at a turn's start a skill loaded or changed since joins the history instead.
@@ -4013,6 +4019,7 @@ impl<
                     // A final reply reuses these settings for its status.
                     run["closing_settings"] = serde_json::to_value(&closing)?;
                 }
+                hold.mark(super::step_counters::Part::Guidance);
                 // COMPACTION CONFIG: reread the app file at each call boundary, then the agent's
                 // agent-wide settings (the Model page's card) and the running model's row there:
                 // its trigger, ceiling, output allowance, cache timeout and summarizer (D4, D5).
@@ -4303,6 +4310,7 @@ impl<
                     call: call_number,
                     abilities: inclusion.clone(),
                 })?;
+                hold.mark(super::step_counters::Part::Settings);
                 // LONG-RUN S4: placement only reads the history, so it borrows the projected
                 // history dedup just built (always present: dedup's error ends the step) instead
                 // of copying it. Only without one is the run's own history copied, since
@@ -4561,6 +4569,7 @@ impl<
                         }
                     }
                 }
+                hold.mark(super::step_counters::Part::Projection);
                 let assembly_request = context_input::Request {
                     history: retention_input
                         .as_deref()
@@ -4653,6 +4662,7 @@ impl<
                         return Ok(());
                     }
                 };
+                hold.mark(super::step_counters::Part::Assembly);
                 // CACHE-LOST FOLD (D15): before this model's first call after its cache was lost,
                 // Compaction folds everything before the verbatim tail. It never counts as the
                 // run's one emergency fold (D17). With too little to fold, the history stays and
@@ -4697,6 +4707,7 @@ impl<
                     if let Some(mut finished) = background_compaction::running(&sid) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
+                        hold.stop();
                         drop(_guard);
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
@@ -4867,10 +4878,11 @@ impl<
                                 "fork":false,"cache_lost":cache_lost,"blocked":true}),
                         );
                         app.save(&mut run).await?;
+                        hold.stop();
                         drop(_guard);
                         let outcome =
                             Self::block_fold(&app, &fold, &models, &running, &cancel).await;
-                        let _guard = app.handles.gate.lock().await;
+                        let _guard = app.handles.gate.lock_step().await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] != generation || status(&run) != "running" {
                             return Ok(());
@@ -5067,11 +5079,12 @@ impl<
                             return Ok(());
                         }
                     };
+                    hold.stop();
                     drop(_guard);
                     let tokens = match app.tokens_for(&selection, &compaction_run).await {
                         Ok(value) => value,
                         Err(error) => {
-                            let _guard = app.handles.gate.lock().await;
+                            let _guard = app.handles.gate.lock_step().await;
                             let mut run = app.run(&id).await?;
                             if run["generation"] == generation && status(&run) == "running" {
                                 compaction_result(
@@ -5093,7 +5106,7 @@ impl<
                     let drain =
                         tokio::spawn(async move { while receiver.recv().await.is_some() {} });
                     // Preserve the same shutoff/dispatch ordering as normal model calls.
-                    let dispatch_guard = app.handles.gate.lock().await;
+                    let dispatch_guard = app.handles.gate.lock_step().await;
                     let mut current = app.run(&id).await?;
                     if current["generation"] != generation
                         || status(&current) != "running"
@@ -5224,7 +5237,7 @@ impl<
                     };
                     drop(completion);
                     let _ = drain.await;
-                    let _guard = app.handles.gate.lock().await;
+                    let _guard = app.handles.gate.lock_step().await;
                     let mut run = app.run(&id).await?;
                     if run["generation"] != generation || status(&run) != "running" {
                         return Ok(());
@@ -5300,6 +5313,7 @@ impl<
                     }
                     return Ok(());
                 }
+                hold.mark(super::step_counters::Part::Compaction);
                 let context_assembly::Prepared::Ready(envelope) = assembled else {
                     unreachable!("compaction path continues before model dispatch")
                 };
@@ -5581,6 +5595,7 @@ impl<
                     if let Some(mut finished) = background_compaction::running(&sid) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
+                        hold.stop();
                         drop(_guard);
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
@@ -5603,6 +5618,7 @@ impl<
                         run["usage_resumed"] = json!({"waited":true});
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
+                        hold.stop();
                         drop(_guard);
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
@@ -5627,6 +5643,7 @@ impl<
                     if let Some(mut finished) = background_compaction::running(&sid) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
+                        hold.stop();
                         drop(_guard);
                         loop {
                             let waiting = tokio::select! {
@@ -5775,6 +5792,7 @@ impl<
                         waited,
                     );
                 }
+                hold.mark(super::step_counters::Part::Record);
                 let prepared_provider = match crate::provider::CallDraft::new(
                     &selection,
                     projected_input,
@@ -5819,11 +5837,12 @@ impl<
                         return Ok(());
                     }
                 };
+                hold.mark(super::step_counters::Part::ProviderRequest);
                 drop(_guard);
                 let tokens = match app.tokens_for(&selection, &run).await {
                     Ok(v) => v,
                     Err(error) => {
-                        let _guard = app.handles.gate.lock().await;
+                        let _guard = app.handles.gate.lock_step().await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] == generation && status(&run) == "running" {
                             app.trusted_model_failure(&mut run, &error, None)?;
@@ -5851,7 +5870,7 @@ impl<
                 });
 
                 // First poll initiates local dispatch while holding the same gate as shutoff.
-                let dispatch_guard = app.handles.gate.lock().await;
+                let dispatch_guard = app.handles.gate.lock_step().await;
                 let mut current = app.run(&id).await?;
                 if current["generation"] != generation
                     || status(&current) != "running"
@@ -6057,7 +6076,7 @@ impl<
                 };
                 drop(completion);
                 let written = collector.await.unwrap_or_default();
-                let _guard = app.handles.gate.lock().await;
+                let _guard = app.handles.gate.lock_step().await;
                 let mut run = app.run(&id).await?;
                 if run["generation"] != generation || status(&run) != "running" {
                     if response.is_err() && cancel.is_cancelled() && run["stopped_by"] == "user" {
@@ -6514,6 +6533,7 @@ impl<
                     }
                 }
             } else {
+                hold.stop();
                 match Self::execute_tool_step(
                     &app,
                     run,

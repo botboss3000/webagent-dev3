@@ -282,7 +282,7 @@ impl<
         mut tokens: std::collections::HashMap<tokio::task::Id, CancellationToken>,
         futures: BatchCalls,
     ) -> Result<()> {
-        let _guard = app.handles.gate.lock().await;
+        let _guard = app.handles.gate.lock_step().await;
         let mut current = app.run(id).await?;
         if current["generation"] != generation || current["status"] != "running" {
             return Ok(());
@@ -778,7 +778,7 @@ impl<
                             .unwrap_or_else(std::time::Instant::now);
                         let failure = tools::failure::task_error(Some(&error), started);
                         if let Some((idx, _, pending_id, _)) = identities.remove(&error.id()) {
-                            let _guard = app.handles.gate.lock().await;
+                            let _guard = app.handles.gate.lock_step().await;
                             let mut current = app.run(id).await?;
                             if current["generation"] == generation
                                 && current["batch"][idx]["pending"]["id"] == pending_id
@@ -790,7 +790,7 @@ impl<
                         return Err(failure);
                     }
                 };
-                let _result_guard = app.handles.gate.lock().await;
+                let _result_guard = app.handles.gate.lock_step().await;
                 let mut current = app.run(id).await?;
                 if current["generation"] != generation
                     || current["batch"][idx]["pending"]["id"] != pending_id
@@ -875,7 +875,7 @@ impl<
             if detach && !identities.is_empty() {
                 Self::detach_batch(app, id, generation, identities, tokens, futures).await?;
             }
-            let _approval_guard = app.handles.gate.lock().await;
+            let _approval_guard = app.handles.gate.lock_step().await;
             let mut current = app.run(id).await?;
             if current["generation"] != generation
                 || current["status"] != "running"

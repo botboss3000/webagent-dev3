@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output
+summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines and step hold counters, standard-error output
 ---
 
 # Logging
@@ -189,6 +189,45 @@ that moment (`webagent_gate::open_holds`), as `held <file>:<line> <seconds>s` fo
 `waiting <file>:<line> <seconds>s` for each code site queued behind it, joined by ` | ` (`none`
 when nobody holds or waits). The holder's line is the call site that took the gate, so a stall
 names the code that kept it. Call sites only, no content.
+
+## The loop gate: run steps wait in their own line
+
+Released with broker task gate-step-turn.
+
+Each loop process has one process-wide gate (`webagent_gate::Gate`, one holder at a time). Two
+kinds of caller take it:
+
+- **Run work** takes it with `lock_step`: the run step's holds in `runtime/run.rs`, tool calls
+  and batches (`tools/dispatch.rs`, `runtime/batch.rs`, `runtime/background.rs`), the media lane
+  (`runtime/lane.rs`), the resume of a cut-off call (`runtime/resume.rs`) and the interrupt note
+  after a run task ends with an error (`runtime/scheduler.rs`).
+- **The scheduler pass and recovery** take it with `lock`: the pass's shutoff and pause read,
+  each account visit, each claim, the restore sweep and every recovery site
+  (`runtime/scheduler.rs`, `runtime/recovery.rs`). Everything outside the engine (API routes,
+  chat host, manager) also uses `lock`.
+
+Run steps first wait in a line of their own, first come first served, and only the first step
+in that line waits for the gate itself; it leaves the line as soon as the gate is granted. So a
+scheduler visit or claim waits for the current hold and at most one step's hold, however many
+steps are queued, and steps still go one at a time in arrival order. Neither side can starve:
+each scheduler hold lets the waiting step go next. What every holder does and checks under the
+gate is the same as before; only the order in which waiters are granted changed.
+
+`gate_sites` counts a step's wait from the moment it asked, time in the steps' line included, so
+its figures stay comparable with releases before this one.
+
+### Step hold counters
+
+The `steps` snapshot in the loop counters row (shown by the Capacity answer under
+`storage_in_force.loops[i].counters.steps`) carries `hold`: for the gate hold at the top of each
+run step (`execute_run_inner`), how often each part of the step's preparation ended and the
+microseconds it took, plus `holds`, the holds timed. The parts, in the order a model step passes
+them: `run_read`, `checks`, `policy` (both phases), then for model steps `preparation`, `tools`,
+`skill_read`, `guidance`, `settings`, `projection`, `assembly`, `compaction`, `record` and
+`provider_request`. A hold that ends early (a compaction wait, or a tool step, which hands the
+gate on to the tool's own admission) stops counting there, so the parts sum to at most the
+`gate_sites` hold of that call site; the rest is the tool steps' admission and the early ends.
+Counters only: plain atomics, read by no decision.
 
 ## Standard error, outside the level settings
 

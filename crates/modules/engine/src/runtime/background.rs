@@ -289,7 +289,7 @@ impl<
         if !tool_execution::background_capable(name) {
             return Err(anyhow!("Background tool unavailable"));
         }
-        let _guard = app.handles.gate.lock().await;
+        let _guard = app.handles.gate.lock_step().await;
         let run = app.run(rid).await?;
         if run["generation"] != generation || run["session_id"] != sid || status(&run) != "running"
         {
