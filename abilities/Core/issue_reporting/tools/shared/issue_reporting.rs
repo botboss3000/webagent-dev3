@@ -111,7 +111,7 @@ pub async fn execute(
                     Ok(json!({"status":"success","output":store.calibration().await?}))
                 }
                 _ => match store.get(request.entry.unwrap_or_default()).await? {
-                    Some(output) => Ok(json!({"status":"success","output":output})),
+                    Some(output) => Ok(json!({"status":"success","output":newest_occurrences(output)})),
                     None => Ok(rejected(format!(
                         "No entry is numbered {}.",
                         request.entry.unwrap_or_default()
@@ -135,8 +135,35 @@ pub async fn execute(
     }
 }
 
+/// Occurrences an `issue_read get` result lists; `causes` still groups every one.
+const SHOWN_OCCURRENCES: usize = 10;
+
+/// Keep only an entry's newest occurrences, saying how many there are in all.
+fn newest_occurrences(mut output: serde_json::Value) -> serde_json::Value {
+    if let Some(list) = output["occurrences"].as_array_mut() {
+        let total = list.len();
+        if total > SHOWN_OCCURRENCES {
+            list.drain(..total - SHOWN_OCCURRENCES);
+            output["occurrences_total"] = json!(total);
+            output["occurrences_note"] = json!(format!("Newest {SHOWN_OCCURRENCES} of {total} occurrences shown; causes groups all of them with counts and an example. The Issues admin page lists every occurrence."));
+        }
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn get_lists_only_the_newest_occurrences() {
+        let many: Vec<_> = (1..=25).map(|i| serde_json::json!({"occurrence": i})).collect();
+        let out = super::newest_occurrences(serde_json::json!({"occurrences": many, "causes": []}));
+        assert_eq!(out["occurrences"].as_array().unwrap().len(), 10);
+        assert_eq!(out["occurrences"][0]["occurrence"], 16);
+        assert_eq!(out["occurrences_total"], 25);
+        let few = super::newest_occurrences(serde_json::json!({"occurrences": [{"occurrence": 1}]}));
+        assert!(few.get("occurrences_total").is_none());
+    }
+
     #[test]
     fn schemas_match_owned_tools() {
         let names: Vec<_> = crate::schemas(super::TOOLS)

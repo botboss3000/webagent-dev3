@@ -52,7 +52,7 @@ pub const REQUESTS: [&str; 23] = [
     "ability.settings",
 ];
 
-const ARGUMENTS: [&str; 15] = [
+const ARGUMENTS: [&str; 16] = [
     "agent_id",
     "ability_id",
     "tool",
@@ -68,9 +68,15 @@ const ARGUMENTS: [&str; 15] = [
     "patch",
     "prompt",
     "expires_ms",
+    "path",
 ];
 
 const MAX_PROMPT: usize = 16_000;
+/// Largest read result returned whole; bigger ones come back as a summary.
+const RESULT_BUDGET: usize = 7_000;
+const LONG_TEXT: usize = 200;
+const LONG_LIST: usize = 20;
+const MAX_PATH: usize = 512;
 const MAX_WATCH_MS: u64 = 30 * 86_400 * 1000;
 
 /// The app, as one plugin call sees it.
@@ -104,13 +110,13 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
         "list_my_agents" => host.request("agents.list", json!({}), json!({})).await,
         "get_agent" => {
             let params = json!({"agent_id": args.id("agent_id")?});
-            host.request("agents.identity.read", params, json!({}))
-                .await
+            let result = host.request("agents.identity.read", params, json!({})).await?;
+            bounded(result, args.path()?)
         }
         "list_agent_tools" => {
             let params = json!({"agent_id": args.id("agent_id")?});
-            host.request("agents.abilities.read", params, json!({}))
-                .await
+            let result = host.request("agents.abilities.read", params, json!({})).await?;
+            bounded(result, args.path()?)
         }
         "create_agent" => {
             body.insert("client_request_id".into(), json!(call.request_id));
@@ -140,7 +146,7 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 .await
         }
         "manage_agent_skills" => skills(host, &args).await,
-        "manage_agent_chat_config" => chat_config(host, &args).await,
+        "manage_agent_chat_config" => bounded(chat_config(host, &args).await?, args.path()?),
         "manage_widget_triggers" => {
             let params = json!({"agent_id": args.id("agent_id")?});
             match args.text("action") {
@@ -263,6 +269,102 @@ async fn watch<H: Host + Sync>(
         .await
 }
 
+/// Keep a large read result small: `path` (a JSON pointer such as `/abilities/2`) picks one
+/// part, and a result still over the budget comes back as a summary whose shortened text,
+/// lists and objects each name the path that fetches them whole.
+fn bounded(value: Value, path: Option<&str>) -> Result<Value, String> {
+    let base = path.unwrap_or("");
+    let value = match path {
+        Some(pointer) => value.pointer(pointer).cloned().ok_or_else(|| {
+            format!("No result part at path {pointer}; call without path to see the summary")
+        })?,
+        None => value,
+    };
+    let full_bytes = value.to_string().len();
+    if full_bytes <= RESULT_BUDGET {
+        return Ok(value);
+    }
+    let summary = (1..=4)
+        .rev()
+        .map(|depth| shorten(&value, base, depth))
+        .find(|summary| summary.to_string().len() <= RESULT_BUDGET)
+        .unwrap_or_else(|| shorten(&value, base, 0));
+    Ok(json!({
+        "summary": summary,
+        "full_bytes": full_bytes,
+        "detail": "Result over the size budget: long text, lists and nested objects are shortened, each marker naming its path. Call again with the same arguments plus path set to one of those paths to read that part whole.",
+    }))
+}
+
+/// Shorten one value for a summary; `depth` is how many object or list levels stay open.
+fn shorten(value: &Value, pointer: &str, depth: usize) -> Value {
+    match value {
+        Value::String(text) if text.len() > LONG_TEXT => {
+            let mut cut = 120;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            json!(format!("{}… [{} bytes; path {pointer}]", &text[..cut], text.len()))
+        }
+        Value::Array(items) if depth == 0 => {
+            json!(format!("[list of {} items; path {pointer}]", items.len()))
+        }
+        Value::Object(map) if depth == 0 => {
+            let keys: Vec<&str> = map.keys().take(8).map(String::as_str).collect();
+            json!(format!("[object with {} keys ({}); path {pointer}]", map.len(), keys.join(", ")))
+        }
+        Value::Array(items) => {
+            let mut shown: Vec<Value> = items
+                .iter()
+                .take(LONG_LIST)
+                .enumerate()
+                .map(|(index, item)| shorten(item, &format!("{pointer}/{index}"), depth - 1))
+                .collect();
+            if items.len() > LONG_LIST {
+                shown.push(json!(format!(
+                    "[{} more items; path {pointer}/{LONG_LIST} and on]",
+                    items.len() - LONG_LIST
+                )));
+            }
+            Value::Array(shown)
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    (key.clone(), shorten(item, &format!("{pointer}/{escaped}"), depth - 1))
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+
+    #[test]
+    fn large_results_become_summaries_with_paths_that_fetch_each_part() {
+        let tools: Vec<Value> = (0..60)
+            .map(|i| json!({"name": format!("tool{i}"), "guidance": "g".repeat(900)}))
+            .collect();
+        let full = json!({"revision": 3, "abilities": [{"id": "a", "tools": tools}]});
+        assert!(full.to_string().len() > 50_000);
+        let small = json!({"revision": 1});
+        assert_eq!(bounded(small.clone(), None).unwrap(), small);
+
+        let summary = bounded(full.clone(), None).unwrap();
+        assert!(summary.to_string().len() <= RESULT_BUDGET + 1_000);
+        assert_eq!(summary["summary"]["revision"], 3);
+        assert!(summary.to_string().contains("path /abilities/0/tools"));
+
+        let part = bounded(full.clone(), Some("/abilities/0/tools/5")).unwrap();
+        assert_eq!(part, full["abilities"][0]["tools"][5]);
+        assert!(bounded(full, Some("/missing")).is_err());
+    }
+}
+
 /// A tool's arguments; unknown names are refused like the schemas do.
 struct Arguments<'a>(&'a Map<String, Value>);
 
@@ -281,6 +383,15 @@ impl<'a> Arguments<'a> {
 
     fn text(&self, name: &str) -> Option<&'a str> {
         self.value(name).and_then(Value::as_str)
+    }
+
+    /// The optional `path`: a JSON pointer into the result.
+    fn path(&self) -> Result<Option<&'a str>, String> {
+        match self.text("path") {
+            None => Ok(None),
+            Some(path) if path.starts_with('/') && path.len() <= MAX_PATH => Ok(Some(path)),
+            Some(_) => Err("path must be a JSON pointer starting with / (at most 512 bytes)".into()),
+        }
     }
 
     fn integer(&self, name: &str) -> Option<i64> {
