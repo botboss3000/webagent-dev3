@@ -401,6 +401,12 @@ class SidekickDeclined(ValueError):
     """The sidekick is busy or switched off; the job tests here without counting a failure."""
 
 
+class PrecheckInconclusive(RuntimeError):
+    """An ahead-of-time merged check that ended without evidence against any change (README "Merged releases")."""
+
+COMPILE_FAILURE_MARKERS=("error[E","could not compile")
+
+
 class Executor:
     """Fixed phase recipes; model arguments never become host commands or mount paths."""
     def __init__(self,runner,resources,config):
@@ -2058,6 +2064,45 @@ class Executor:
         if not any(counts):raise ValueError("Suite executed no tests")
         job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
         return logs+suite
+    def merge_precheck(self,job,blob,extract,settings,state):
+        """Ahead-of-time check of the next merged source (README "Merged releases", setting merge_precheck): on the
+        sidekick only, while a build holds this server's slot. The caller has already claimed the sidekick (settings,
+        state from sidekick_claim) and this releases it. Dependency step here (as any check), then on the
+        sidekick compile_test, the whole suite at the release thread count, the core-features check and the
+        live-profile compile check (sidekick_test_half's integrity checks apply). Passing executables enter the
+        test-pass ledger. Returns the log on a pass. Raises PrecheckInconclusive when nothing was proven against the source (a false alarm, a disconnect, anything without
+        compiler or test-failure evidence), and the failure itself only for a compile error with compiler markers or a
+        test failure that also failed when re-run alone here."""
+        job["artifact_component"]="engine-check";result="cancelled"
+        try:
+            root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
+            blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
+            application=source/"v3"
+            log=self.dependencies(job,application,output,prepare=False,timeout=600)
+            try:
+                log+=self.sidekick_test_half(job,blob,application,output,settings,state)
+                core_log,core_error=state.get("core")or("",PrecheckInconclusive("core-features check did not finish"))
+                if core_error is not None:raise core_error
+                log+=core_log
+                record=job["sidekick"];remote={"settings":settings,"image":record["image"],"cargo_key":record["cargo_key"]}
+                log+=self.phase(job,"compile_test","engine",application,output,check_argv("check","live"),
+                                "engine:rust1.90:check:live-context-v1",sidekick=remote)
+            except (PermissionError,SidekickDeclined,PrecheckInconclusive):raise
+            except Exception as error:
+                step="suite"if state.get("selection")else"compile"
+                final=self.sidekick_note(job,settings,error,state,step,failed_step=step)
+                if final:
+                    # A test failure counts only when the failing tests also fail re-run alone here.
+                    if self.sidekick_recheck(job,application,output,state):raise PrecheckInconclusive("failing tests passed when re-run alone")from error
+                    result="fallback";raise
+                if any(marker in str(error)for marker in COMPILE_FAILURE_MARKERS):result="fallback";raise
+                raise PrecheckInconclusive("ended without failure evidence: "+self.sidekick_reason(error)[:300])from error
+            self.record_test_passes(job,state["selection"])
+            self.sidekick_outcome(settings);result="passed"
+            return log
+        finally:
+            self.sidekick_release(settings,job,result)
+
     def test_group(self,job,blob,extract):
         """Run one listed opt-in test group repeat times on captured source; deploys and promotes nothing.
 

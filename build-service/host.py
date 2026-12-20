@@ -4764,6 +4764,11 @@ class Broker:
                     self._save(latest)
         if recover:
             for job in self.jobs.values():
+                if job.get("check_task") == "merge_precheck" and job["status"] in ("queued", "running"):
+                    job.update(status="cancelled", phase="finished", finished_at=time.time(),
+                               reason="broker restarted; an ahead-of-time check is never replayed")
+                    self._save(job)
+                    continue
                 if job.get("merge_members") and job["status"] in ("queued", "running") and not job.get("effects_started"):
                     # A merged build never replays: its members rebuild from their own drafts (_merge_sweep).
                     job.update(status="interrupted", finished_at=time.time(),
@@ -6300,7 +6305,8 @@ class Broker:
         job = self.jobs.get(item.get("job_id")) or {}
         if job.get("status") != "queued":
             return []
-        ahead = [other for other in self.jobs.values() if other is not job and (other.get("status") == "running" or (
+        ahead = [other for other in self.jobs.values() if other is not job and other.get("check_task") != "merge_precheck"
+                 and (other.get("status") == "running" or (
             other.get("status") == "queued" and (other.get("created_at") or 0) < (job.get("created_at") or 0)))]
         ahead += self._unresolved_releases(job["job_id"])
         store, overlap = self.scheduler.store, scheduler_module.ownership.scope_overlap
@@ -6518,8 +6524,13 @@ class Broker:
 
     def _start_next(self):
         self.scheduler.housekeeping()
+        self._precheck_ensure_watch()
         with self.lock:
             self._merge_sweep()
+            try:
+                self._precheck_apply()
+            except Exception as error:  # noqa: BLE001 - an optional check never stops the queue
+                broker_log("merge precheck apply failed: " + type(error).__name__)
         if (getattr(self,"_install_watcher",None) is None or not self._install_watcher.is_alive()) and CONFIG.get("install_root") \
                 and (Path(CONFIG["install_root"])/"install-lineage.json").is_file():
             self._install_watcher=threading.Thread(target=self._install_watch_loop,name="install-watch",daemon=True);self._install_watcher.start()
@@ -6989,8 +7000,10 @@ class Broker:
         """Why a queued job is waiting and which jobs are ahead of it."""
         def order(value):
             return (value.get("operation") not in HOT_OPERATIONS, value.get("created_at") or 0, value.get("job_id") or "")
+        # An ahead-of-time merge check holds nothing and never runs ahead of a queued job.
         pending = sorted((value for value in self.jobs.values()
                           if value.get("status") in {"queued", "running", "needs_decision"}
+                          and value.get("check_task") != "merge_precheck"
                           and (value is job or not self._decision_parked(value))), key=order)
         position = next((index + 1 for index, value in enumerate(pending) if value is job), 1)
         ahead = []
@@ -7270,16 +7283,20 @@ class Broker:
         for member_id in job.get("batch_members", []):
             self._lease(self.jobs[member_id])
 
-    def _merge_policy(self):
-        """(on, max_members), read at each decision from the installed settings file, so switching
-        scheduler.merge_queued_releases needs no install. An unreadable file reads as off."""
+    def _merge_settings(self):
+        """The scheduler settings, read at each decision from the installed settings file, so switching
+        scheduler.merge_queued_releases or merge_precheck needs no install. None when the file is unreadable."""
         try:
-            scheduler = (_config_module.load()["scheduler"] if os.environ.get("WEBAGENT_BUILD_CONFIG")
-                         else CONFIG.get("scheduler", {}))
+            return (_config_module.load()["scheduler"] if os.environ.get("WEBAGENT_BUILD_CONFIG")
+                    else CONFIG.get("scheduler", {}))
         except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
             broker_log("merge settings unreadable, merging off: " + type(error).__name__)
-            return False, 1
-        return scheduler_module.merge_policy(scheduler)
+            return None
+
+    def _merge_policy(self):
+        """(on, max_members) from the live settings; an unreadable file reads as off."""
+        settings = self._merge_settings()
+        return (False, 1) if settings is None else scheduler_module.merge_policy(settings)
 
     def _merge_session(self, job):
         """The owning chat a release counts against for the per-session limit of one merged build."""
@@ -7296,58 +7313,14 @@ class Broker:
             return None
         try:
             checkout = self._checkout_live()
-            active = [self.jobs[key] for key in self.active_jobs]
-            prepared = {head["job_id"]: (list(head_changed), head.get("synchronization"))}
-
-            def admit(job):
-                # The same per-job checks the job's own admission makes: queue order, drain, lease and authority.
-                try:
-                    # A release with its own UI waivers builds alone: a merged build's UI tests honour none.
-                    return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
-                            and not self.task_ui_waivers(job)
-                            and self.scheduler.queue_eligible(job, active, set(reserved))
-                            and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
-                                                          {"task_id": job.get("task_id")})
-                            and self._lease(job) is None)
-                except (ValueError, PermissionError):
-                    return False
-
-            def paths_of(job):
-                if job["job_id"] not in prepared:
-                    try:
-                        folder = self.state / job["job_id"]
-                        base = (folder / "base.tar").read_bytes()
-                        candidate, changed = release.candidate(base, (folder / "task.tar").read_bytes(), live, context_digest,
-                                                               allow_empty=True, checkout=checkout)
-                        candidate, changed = self._docs_index_candidate(candidate, changed)
-                        report = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH], base=base)
-                    except Exception:  # noqa: BLE001 - a draft that does not fit now is admitted alone at its own turn
-                        return None
-                    # Joining never pauses a release: one that needs a decision gets it at its own turn.
-                    prepared[job["job_id"]] = (changed, report) if not report["affected"] else ([], None)
-                return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
-
-            queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
-            members = scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit)
+            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved)
             if len(members) < 2:
                 return None
-            # The re-merge a release makes anyway: each member's draft in queue order onto live source.
-            merged, union, base_entries = live, set(), release.entries(live, context_digest)
-            for member in members:
-                folder = self.state / member["job_id"]
-                own_base = (folder / "base.tar").read_bytes()
-                merged, paths = release.candidate(own_base, (folder / "task.tar").read_bytes(), merged, context_digest,
-                                                  allow_empty=True, checkout=checkout)
-                union.update(paths)
-                # The group's base holds, for each member's own paths, the bytes that member started from, so
-                # promotion's live-file checks compare each path with its own task's base as a single release does.
-                own = release.entries(own_base, context_digest)
-                for path in paths:
-                    if path in own:
-                        base_entries[path] = own[path]
-                    else:
-                        base_entries.pop(path, None)
-            merged, union = self._docs_index_candidate(merged, sorted(union))
+            # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
+            members, precheck = self._precheck_choose(members, live)
+            if len(members) < 2:
+                return None
+            merged, union, base_entries = self._merge_candidate(members, live, checkout)
             digest, _ = context_digest(merged)
             identity = str(uuid.uuid4())
             folder = self.state / identity
@@ -7360,6 +7333,68 @@ class Broker:
         except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
             broker_log("merge not formed: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
             return None
+        return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
+
+    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None):
+        """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
+        reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only."""
+        checkout = self._checkout_live()
+        active = [self.jobs[key] for key in self.active_jobs] if reserved is not None else []
+        prepared = {} if head_changed is None else {head["job_id"]: (list(head_changed), head.get("synchronization"))}
+        def admit(job):
+            # The same per-job checks the job's own admission makes: queue order, drain, lease and authority.
+            try:
+                # A release with its own UI waivers builds alone: a merged build's UI tests honour none.
+                return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
+                        and not self.task_ui_waivers(job)
+                        and (reserved is None or self.scheduler.queue_eligible(job, active, set(reserved)))
+                        and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
+                                                      {"task_id": job.get("task_id")})
+                        and self._lease(job) is None)
+            except (ValueError, PermissionError):
+                return False
+
+        def paths_of(job):
+            if job["job_id"] not in prepared:
+                try:
+                    folder = self.state / job["job_id"]
+                    base = (folder / "base.tar").read_bytes()
+                    candidate, changed = release.candidate(base, (folder / "task.tar").read_bytes(), live, context_digest,
+                                                           allow_empty=True, checkout=checkout)
+                    candidate, changed = self._docs_index_candidate(candidate, changed)
+                    report = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH], base=base)
+                except Exception:  # noqa: BLE001 - a draft that does not fit now is admitted alone at its own turn
+                    return None
+                # Joining never pauses a release: one that needs a decision gets it at its own turn.
+                prepared[job["job_id"]] = (changed, report) if not report["affected"] else ([], None)
+            return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
+
+        queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
+        return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit), prepared
+
+    def _merge_candidate(self, members, live, checkout):
+        """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
+        onto live source; base_entries hold, for each member's own paths, the bytes that member started from."""
+        merged, union, base_entries = live, set(), release.entries(live, context_digest)
+        for member in members:
+            folder = self.state / member["job_id"]
+            own_base = (folder / "base.tar").read_bytes()
+            merged, paths = release.candidate(own_base, (folder / "task.tar").read_bytes(), merged, context_digest,
+                                              allow_empty=True, checkout=checkout)
+            union.update(paths)
+            # The group's base holds, for each member's own paths, the bytes that member started from, so
+            # promotion's live-file checks compare each path with its own task's base as a single release does.
+            own = release.entries(own_base, context_digest)
+            for path in paths:
+                if path in own:
+                    base_entries[path] = own[path]
+                else:
+                    base_entries.pop(path, None)
+        merged, union = self._docs_index_candidate(merged, sorted(union))
+        return merged, union, base_entries
+
+    def _merge_record(self, head, members, prepared, identity, folder, merged, union, digest, live, precheck=None):
+        """Save the group record and move its members to their quiet wait; returns (group, candidate)."""
         caps = {key: max(values) for key in ("compiler_memory_cap", "package_memory_cap")
                 if (values := [m[key] for m in members if type(m.get(key)) is int])}
         group = {"job_id": identity, "request_key": "merge-group-" + identity, "operation": "build_deploy", "isolated": True,
@@ -7371,7 +7406,8 @@ class Broker:
                  "lease_until": min(m.get("lease_until", 0) for m in members), "access_fingerprint": "0" * 64, "revoked": False,
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
-                 "publication_policy_version": head.get("publication_policy_version", 0), **caps}
+                 "publication_policy_version": head.get("publication_policy_version", 0), **caps,
+                 **({"merge_precheck": precheck} if precheck else {})}
         for member in members:
             changed, report = prepared[member["job_id"]]
             member.update(status="running", phase="batched_waiting", changed_paths=list(changed),
@@ -7385,6 +7421,297 @@ class Broker:
         self._save(group)
         broker_log("merged build " + identity[:8] + " of %d releases" % len(members))
         return group, merged
+
+    # Ahead-of-time check of the next merged source (README "Merged releases", design-merge-precheck): while a
+    # build holds the slot, the set that would start next is checked on the sidekick only, on top of the running
+    # build's own candidate (the source that is live once it lands). Verdicts live in memory, keyed by that base and
+    # the exact set; one applies only when live source equals its base. Stale or inconclusive verdicts never apply.
+    PRECHECK_SECONDS = 30
+    PRECHECK_VERDICTS = 32
+
+    def _precheck_key(self, base_digest, members):
+        return hashlib.sha256(canonical([base_digest, [[m["job_id"], m.get("inputs_sha256") or ""] for m in members]])).hexdigest()
+
+    def _precheck_verdict(self, live, members):
+        return (self.__dict__.get("_precheck_verdicts") or {}).get(self._precheck_key(context_digest(live)[0], members))
+
+    def _precheck_choose(self, members, live):
+        """(members, precheck job id): the set itself when its check passed on this live source; after an
+        unattributed failure ("split") the first half that passed, so it starts alone and the rest wait; otherwise
+        the set as without a check."""
+        if not self.__dict__.get("_precheck_verdicts"):
+            return list(members), None
+        digest, sub = context_digest(live)[0], list(members)
+        while True:
+            verdict = (self._precheck_verdicts.get(self._precheck_key(digest, sub)) or {})
+            if verdict.get("status") == "passed":
+                return sub, verdict.get("job_id")
+            if verdict.get("status") != "split" or len(sub) < 2:
+                return list(members), None
+            sub = scheduler_module.merge_split(sub)[0]
+
+    def _precheck_apply(self):
+        """Apply a pinned failure found on a predicted base only once that base is live (the build it was checked on
+        top of landed); drop verdicts whose base can no longer become live. Caller holds self.lock."""
+        verdicts = self.__dict__.get("_precheck_verdicts") or {}
+        if not any(v.get("pending") for v in verdicts.values()):
+            return
+        digest = context_digest(self._current_release_blob())[0]
+        for key, verdict in list(verdicts.items()):
+            if not verdict.get("pending"):
+                continue
+            if verdict["base"] == digest:
+                verdict["pending"] = False
+                member = self.jobs.get(verdict["pinned"]) or {}
+                if member.get("status") == "queued" and (member.get("inputs_sha256") or "") == verdict["inputs"]:
+                    self._merge_fail_member(member, verdict["reason"], verdict["fields"], verdict["excerpt"],
+                                            merge_precheck={"job_id": verdict["job_id"], "base_job": verdict["base_job"]})
+            elif (self.jobs.get(verdict["base_job"]) or {}).get("status") not in ("queued", "running"):
+                verdicts.pop(key)  # its base build failed, or live moved past it: it never applies
+
+    def _precheck_cancel(self, reason):
+        running = self.__dict__.get("_precheck_running")
+        if running and not running["event"].is_set():
+            if running.get("job") is not None:
+                running["job"]["precheck_cancel_reason"] = reason
+            running["event"].set()
+
+    def _precheck_watch(self):
+        # Waits on its own Event, never time.sleep: nothing patched on this module's clock reaches this thread.
+        pause = threading.Event()
+        while not self.stopping:
+            try:
+                self._precheck_tick()
+            except Exception as error:  # noqa: BLE001 - an optional check never stops the broker
+                broker_log("merge precheck tick failed: " + type(error).__name__ + ": " + str(error)[:200])
+            for _ in range(self.PRECHECK_SECONDS):
+                if self.stopping or not self.__dict__.get("_precheck_watching"):
+                    return
+                pause.wait(1)
+
+    def _precheck_ensure_watch(self):
+        """Start the ahead-of-time check's watcher only while scheduler.merge_precheck is on (read live, at most every
+        PRECHECK_SECONDS from _start_next); it stops itself once the setting is off. No thread exists while it is off."""
+        if self.stopping:
+            return
+        thread = self.__dict__.get("_precheck_thread")
+        if thread is not None and thread.is_alive():
+            return
+        now = time.monotonic()
+        if now - self.__dict__.get("_precheck_checked_at", -self.PRECHECK_SECONDS) < self.PRECHECK_SECONDS:
+            return
+        self._precheck_checked_at = now
+        settings = self._merge_settings() or {}
+        if settings.get("merge_precheck") is not True or not scheduler_module.merge_policy(settings)[0]:
+            self._precheck_watching = False
+            return
+        self._precheck_watching = True
+        self._precheck_thread = threading.Thread(target=self._precheck_watch, name="merge-precheck-watch", daemon=True)
+        self._precheck_thread.start()
+
+    def _precheck_tick(self):
+        """Start (or replace) the ahead-of-time check of the set that would start next. Returns its key, or None.
+        Under the broker lock only cheap reads: the set is recomputed outside it, and only when the running build
+        or the queued releases changed. Nothing is recorded and nothing runs here until the sidekick is claimed."""
+        settings = self._merge_settings() or {}
+        on, size = scheduler_module.merge_policy(settings)
+        executor = getattr(self.runner, "executor", None)
+        with self.lock:
+            if (not on or settings.get("merge_precheck") is not True or self.stopping or executor is None
+                    or self.scheduler.mode != "enforce"):
+                self._precheck_cancel("merge_precheck is off")
+                if not on or settings.get("merge_precheck") is not True:
+                    self._precheck_watching = False
+                return None
+            build = next((self.jobs[key] for key in self.active_jobs
+                          if (self.jobs.get(key) or {}).get("operation") == "build_deploy"), None)
+            if build is None:
+                return None  # the slot is free: the next start decides exactly as without this check
+            # The running build claims the sidekick for its own test half first; until it has (or will never), wait.
+            claim = (build.get("sidekick") or {}).get("decision")
+            if claim == "started" or (claim is None and executor.sidekick(build) is not None):
+                return None
+            first = set(self._install_owner())
+            pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
+            head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
+                         and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
+            if head is None or not scheduler_module.merge_eligible(head):
+                return None
+            # A new verdict (a split sends the next check to the older half) also changes what to check.
+            signature = (build["job_id"], build.get("inputs_sha256"), size, len(self.__dict__.get("_precheck_verdicts") or {}),
+                         self.__dict__.get("_precheck_version", 0),
+                         tuple((job["job_id"], job.get("inputs_sha256"), job.get("status")) for job in pending
+                               if job.get("operation") == "build_deploy" and job.get("status") == "queued"))
+            cached = self.__dict__.get("_precheck_cache")
+            target = cached[1] if cached and cached[0] == signature else None
+        if target is None:
+            if self.task_ui_waivers(head):
+                return None
+            base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
+            base_digest = context_digest(base)[0]
+            members, _ = self._merge_selection(head, pending, base, size)
+            if not members:
+                return None
+            # After an unattributed failure ("split"), the older half is checked next.
+            verdicts = self.__dict__.get("_precheck_verdicts") or {}
+            while len(members) > 1 and (verdicts.get(self._precheck_key(base_digest, members)) or {}).get("status") == "split":
+                members = scheduler_module.merge_split(members)[0]
+            target = ([m["job_id"] for m in members], self._precheck_key(base_digest, members), base_digest, build["job_id"])
+            with self.lock:
+                self._precheck_cache = (signature, target)
+        member_ids, key, base_digest, build_id = target
+        with self.lock:
+            if key in (self.__dict__.get("_precheck_verdicts") or {}):
+                return None
+            running = self.__dict__.get("_precheck_running")
+            if running and running["key"] == key and not running["event"].is_set():
+                return None
+            self._precheck_cancel("the set that would start next changed")
+            event = threading.Event()
+            self._precheck_running = {"key": key, "job": None, "event": event}
+        threading.Thread(target=self._precheck_run, args=(member_ids, key, base_digest, build_id, event),
+                         name="merge-precheck", daemon=True).start()
+        return key
+
+    def _precheck_run(self, member_ids, key, base_digest, build_id, event):
+        """Claim the sidekick first; only then record the check and do any work here (dependency step)."""
+        identity = str(uuid.uuid4())
+        executor = self.runner.executor
+        job = {"job_id": identity}
+        settings, state, claimed, outcome, error, merged = None, {}, False, "cancelled", None, None
+        try:
+            settings = executor.sidekick(job)
+            if not settings:
+                raise executor_module.SidekickDeclined("sidekick off or not configured")
+            executor.sidekick_claim(job, settings, state)
+            claimed = True
+            with self.lock:
+                running = self.__dict__.get("_precheck_running")
+                build = self.jobs.get(build_id) or {}
+                if (event.is_set() or not running or running["event"] is not event
+                        or build.get("status") != "running" or build_id not in self.active_jobs):
+                    raise PermissionError("the set or the running build changed while the sidekick was claimed")
+                members = [self.jobs[member_id] for member_id in member_ids]
+                now = time.time()
+                job.update({"request_key": "merge-precheck-" + identity, "operation": "check",
+                            "check_task": "merge_precheck", "status": "running", "phase": "merge_precheck",
+                            "created_at": now, "started_at": now, "user_id": scheduler_module.MERGE_GROUP_OWNER,
+                            "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None, "isolated": False,
+                            "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64,
+                            "revoked": False,
+                            "summary": "Ahead-of-time check of the next build (%d release%s) on top of build %s"
+                                       % (len(members), "s" * (len(members) > 1), build_id[:8]),
+                            "merge_precheck": {"key": key, "members": member_ids, "base_sha256": base_digest,
+                                               "base_job": build_id}})
+                self.jobs[identity] = job
+                self.requests[job["request_key"]] = identity
+                self.job_cancellations[identity] = event
+                running["job"] = job
+                self._save(job)
+            base = (self.state / build_id / "candidate.tar").read_bytes()
+            merged, _, _ = self._merge_candidate(members, base, self._checkout_live())
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job, self.runner.job_context.event = job, event
+            claimed = False  # the executor releases the sidekick from here on
+            job["log"] = scrub(executor.merge_precheck(job, merged, lambda path, blob: release.extract(path, blob, context_digest),
+                                                       settings, state), self.runner.secrets)[-MAX_LOG:]
+            outcome = "passed"
+        except PermissionError as caught:
+            outcome, error = "cancelled", caught
+        except executor_module.SidekickDeclined as caught:
+            outcome, error = "skipped", caught
+        except executor_module.PrecheckInconclusive as caught:
+            outcome, error = "inconclusive", caught
+        except Exception as caught:  # noqa: BLE001 - judged below on its own evidence
+            outcome, error = "failed", caught
+        finally:
+            if claimed:
+                executor.sidekick_release(settings, job, "cancelled")
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job = self.runner.job_context.event = None
+        with self.lock:
+            running = self.__dict__.get("_precheck_running")
+            if running and running["event"] is event:
+                self._precheck_running = None
+            if "status" not in job:
+                return  # never recorded: the sidekick could not take it, or the set moved first
+            self._precheck_finish(job, member_ids, key, outcome, error, merged, base_digest, build_id)
+
+    def _precheck_finish(self, job, member_ids, key, outcome, error, merged, base_digest, build_id):
+        """Store the verdict for its base and set. A pinned failure waits (pending) until that base is live and is
+        applied then (_precheck_apply); it is dropped if the base build fails. Caller holds self.lock."""
+        self.job_cancellations.pop(job["job_id"], None)
+        live_digest = context_digest(self._current_release_blob())[0]
+        build = self.jobs.get(build_id) or {}
+        members = [self.jobs.get(member_id) for member_id in member_ids]
+        base_live = live_digest == base_digest or (build.get("status") == "running" and build.get("inputs_sha256") == base_digest)
+        current = (base_live and not self.stopping and all(m is not None and m.get("status") == "queued" for m in members)
+                   and self._precheck_key(base_digest, members) == key)
+        reason = scrub(str(error or ""), self.runner.secrets)[:2000]
+        verdict, pinned, fields = None, None, {}
+        if outcome == "failed":
+            fields = {k: (scrub(v, self.runner.secrets) if isinstance(v, str) else v) for k, v in failure_fields(error).items()}
+            kind = fields.get("failure_kind")
+            if kind in ("compile", "test"):
+                try:
+                    crates = scheduler_module.merge_crates(release.entries(merged, context_digest))
+                    text = str(error) + "\n" + (getattr(error, "log", None) or "")
+                    step = (job.get("sidekick") or {}).get("failed_step") if kind == "test" else None
+                    failed = scheduler_module.merge_failed_packages(text, step, crates)
+                    own = {m["job_id"]: [p for p in m.get("changed_paths") or self._merge_own_paths(m) if p != docs_index.INDEX_PATH]
+                           for m in members if m is not None}
+                    pinned = member_ids[0] if len(member_ids) == 1 else scheduler_module.merge_attribute(failed, own, crates)
+                    excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates), self.runner.secrets)
+                except Exception as attribution:  # noqa: BLE001 - an unattributed failure is split instead
+                    broker_log("merge precheck attribution failed: " + type(attribution).__name__ + ": " + str(attribution)[:200])
+                    pinned = None
+                verdict = {"status": "failed"} if pinned else {"status": "split"}
+            else:
+                outcome, verdict = "inconclusive", {"status": "inconclusive"}
+        elif outcome == "passed":
+            verdict = {"status": "passed"}
+        elif outcome == "inconclusive":
+            verdict = {"status": "inconclusive"}
+        if verdict is not None and current:
+            verdicts = self.__dict__.setdefault("_precheck_verdicts", {})
+            verdict.update(job_id=job["job_id"], base=base_digest, base_job=build_id)
+            if pinned:
+                size = len(member_ids)
+                on_top = "on top of build %s" % build_id[:8]
+                verdict.update(pending=True, pinned=pinned, inputs=self.jobs[pinned].get("inputs_sha256") or "",
+                               fields=fields, excerpt=excerpt,
+                               reason=(("Failed the ahead-of-time check of the next merged build of %d releases (%s, before "
+                                        "it started); the %s failure is in this change's own crates: " % (size, on_top, fields["failure_kind"]))
+                                       if size > 1 else "Failed the ahead-of-time check (%s, before it started; %s): "
+                                       % (on_top, fields["failure_kind"])) + (fields.get("failure_line") or fields["failure_kind"]))
+            verdicts[key] = verdict
+            self._precheck_version = self.__dict__.get("_precheck_version", 0) + 1
+            while len(verdicts) > self.PRECHECK_VERDICTS:
+                verdicts.pop(next(iter(verdicts)))
+            self._precheck_apply()
+        status = ("completed" if outcome in ("passed", "inconclusive") else "failed" if outcome == "failed" else "cancelled")
+        job.update(status=status, phase="finished", finished_at=time.time(),
+                   reason=("passed" if outcome == "passed" else outcome + (": " + reason if reason else ""))
+                   + ("" if current or outcome in ("cancelled", "skipped") else "; stale (the base or the set changed), not applied"),
+                   **({"precheck_verdict": {k: verdict[k] for k in ("status", "pinned", "pending") if k in verdict},
+                       "precheck_pinned": pinned} if verdict else {}), **fields)
+        self._save(job)
+
+    def _merge_fail_member(self, member, reason, fields, excerpt, **extra):
+        """One member's own failure, from a merged build or its ahead-of-time check: only its own reason, failing tests
+        and share of the output. A plain failed release for its task: reopen, fix and finish again as usual."""
+        kind = fields.get("failure_kind")
+        member.update(status="failed", reason=reason, failure_kind=kind, failure_line=fields.get("failure_line") or "",
+                      failing_tests=list(fields.get("failing_tests") or []) if kind == "test" else [],
+                      log=excerpt, finished_at=time.time(), **extra)
+        self._save(member)
+
+    def _merge_own_paths(self, member):
+        """A queued release's own changed paths against its own base (its record may not list them yet)."""
+        folder = self.state / member["job_id"]
+        _, changed = release.candidate((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes(),
+                                       (folder / "base.tar").read_bytes(), context_digest, allow_empty=True)
+        return changed
 
     def _merge_waiting(self, group):
         """The members still waiting in this merged build, in queue order."""
@@ -7482,12 +7809,11 @@ class Broker:
         if pinned is not None:
             member = self.jobs[pinned]
             excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates), self.runner.secrets)
-            member.update(status="failed", reason=("Failed in a merged build of %d releases; the %s failure is in %s, which "
-                          "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)),
-                          group.get("failure_line") or kind), failure_kind=kind,
-                          failing_tests=list(group.get("failing_tests") or []) if kind == "test" else [],
-                          failure_line=group.get("failure_line") or "", log=excerpt, finished_at=now)
-            self._save(member)
+            self._merge_fail_member(member, ("Failed in a merged build of %d releases; the %s failure is in %s, which "
+                                    "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)),
+                                    group.get("failure_line") or kind),
+                                    {"failure_kind": kind, "failure_line": group.get("failure_line") or "",
+                                     "failing_tests": group.get("failing_tests") or []}, excerpt)
             for other in rest:
                 if other is not member:
                     self._merge_requeue(other, identity + ":rest", nxt, alone)
@@ -12747,6 +13073,7 @@ class Broker:
                                                "status": other.get("status"), "phase": other.get("phase")}
                                               for other in sorted(self.jobs.values(), key=lambda j: j.get("created_at") or 0)
                                               if other is not job and other.get("status") in {"queued", "running"}
+                                              and other.get("check_task") != "merge_precheck"
                                               and not (scheduler_module.merge_member(job) and scheduler_module.merge_member(other))
                                               and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.
@@ -13140,6 +13467,9 @@ class Broker:
                 job["status"] = "running"
                 job["started_at"] = time.time()
                 self._save(job)
+                if job["operation"] == "build_deploy":
+                    # A start never waits for an ahead-of-time check; the build gets the sidekick back.
+                    self._precheck_cancel("a build started")
             if job.get("audit_resume"):
                 blob, proceed = self._rebase_resumed(job, blob)
                 if not proceed:

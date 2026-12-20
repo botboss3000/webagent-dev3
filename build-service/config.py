@@ -37,7 +37,7 @@ def uncertain_policy(policy):
  if type(first)is not int or not 1<=first<=1440 or type(repeat)is not int or not 5<=repeat<=1440:raise ValueError("Invalid uncertain alert minutes")
  return {"mode":mode,"alert_seconds":first*60,"repeat_seconds":repeat*60}
 # Read live at each decision (host.py Broker._merge_policy, Broker._uncertain_policy), so a live edit never needs a broker restart.
-LIVE_KEYS={"merge_queued_releases","merge_max_members"}|UNCERTAIN_KEYS
+LIVE_KEYS={"merge_queued_releases","merge_max_members","merge_precheck"}|UNCERTAIN_KEYS
 # Processor weight, optional processor cap, memory and task limit of each app container, and the
 # build jobs' processor weight (docs/capacity.md). Config: build-service/scheduler-defaults.json ->
 # container_capacity; the installed build-service.json may override any key of any role.
@@ -132,7 +132,7 @@ def validate(value):
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members"}-RESOURCE_KEYS-TUNING_KEYS-UNCERTAIN_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict)or set(policy)-{"mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck"}-RESOURCE_KEYS-TUNING_KEYS-UNCERTAIN_KEYS:raise ValueError("Invalid scheduler policy")
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -227,6 +227,7 @@ def validate(value):
  policy["steward"]=steward
  # Merged releases (build-service/README.md "Merged releases"): off unless exactly true; 1 member turns merging off too.
  if type(policy.get("merge_queued_releases",False))is not bool:raise ValueError("Invalid scheduler policy: merge_queued_releases")
+ if type(policy.get("merge_precheck",False))is not bool:raise ValueError("Invalid scheduler policy: merge_precheck")
  if type(policy.get("merge_max_members",4))is not int or not 1<=policy.get("merge_max_members",4)<=6:raise ValueError("Invalid scheduler policy: merge_max_members")
  # Broker install trial and automatic rollback (build-service/README.md "Install trial, stacking and automatic rollback").
  # Validated only: readers merge the reviewed defaults (lifecycle.install_safety), so the frozen live file stays as it was.

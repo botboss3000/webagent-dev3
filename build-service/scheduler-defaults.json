@@ -61,6 +61,7 @@
   "authorship_gate": "report",
   "merge_queued_releases": false,
   "merge_max_members": 4,
+  "merge_precheck": false,
   "session_reconcile": "own",
   "uncertain_auto_resolve": "observe",
   "uncertain_alert_minutes": 5,

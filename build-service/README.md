@@ -2579,6 +2579,20 @@ after effects it is refused. Broker restart: a group that had not started effect
 is reconciled like any release. Rebuilds seed from the latest completed build as before
 (warm-target reuse is separate work).
 
+Ahead-of-time check (`scheduler.merge_precheck`, default `false`, read live; only while merging is on):
+while a Rust build holds the slot, a broker thread (`_precheck_watch`, every 30 s) takes the set that would start
+next (the same selection as a merged build, on current live source, also a release that would build alone) and
+checks its merged source on the sidekick only (`Executor.merge_precheck`: dependency step here, then
+`compile_test`, the whole suite, the core-features and live-profile compile checks there). It is a broker-owned
+`check` job (`check_task: merge_precheck`, no task, no scopes, never the Rust build token). Its verdict is bound to
+live source plus the exact set and kept in memory: a pass is recorded on the group that starts with that set
+(`merge_precheck`) and its executables enter the test-pass ledger; a compile error or a test failure confirmed by
+the re-run alone is attributed as in a merged build, and the one member it is pinned on fails at once, still
+queued, with only its own output; an unattributed failure checks the older half next, and a passing half starts
+alone while the rest wait. Anything else (sidekick off or busy, a disconnect, a false alarm) is inconclusive and
+changes nobody. A start never waits for it: a build that starts cancels the running check, and so do a changed
+set and a broker restart. Design: control project `work/broker-monitoring/design-merge-precheck.md`.
+
 ### Re-merge after each release
 
 After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the
