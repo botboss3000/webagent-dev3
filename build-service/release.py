@@ -1001,6 +1001,35 @@ def stamp_web_assets(files):
     return files
 
 
+def unstamp_web_tree(web):
+    """Undo the module import stamps (_stamp_imports) in a copied web/ tree. UI fixtures load
+    modules by plain paths, so stamped imports there would load a second copy of each."""
+    web = Path(web)
+    found = _WEB_VERSION.search((web / "shell/version.js").read_bytes()) if (web / "shell/version.js").is_file() else None
+    if not found:
+        return
+    version = re.escape(re.search(rb"'([^']*)'", found.group(0)).group(1))
+    stamp = re.compile(rb"(\.js)\?v=" + version + rb"(['\"`])")
+    for path in web.rglob("*.js"):
+        if path.is_symlink() or not path.is_file() or path.relative_to(web).parts[0] == "vendor":
+            continue
+        data = path.read_bytes()
+        plain = stamp.sub(rb"\1\2", data)
+        if plain != data:
+            _write_copy(path, plain)
+    # Back to the source placeholder, so run-time stamped imports (stampedModule) stay plain too.
+    version_file = web / "shell/version.js"
+    _write_copy(version_file, _WEB_VERSION.sub(rb"\1dev\2", version_file.read_bytes(), count=1))
+
+
+def _write_copy(path, data):
+    """Rewrite a file of a copied tree; the copy keeps the release's read-only modes."""
+    mode = path.stat().st_mode
+    path.chmod(mode | 0o200)
+    path.write_bytes(data)
+    path.chmod(mode)
+
+
 def stage_assets(root, job_id, blob, validate):
     """Freeze the tested source, including served UI and workspace templates, with the
     web/ cache stamps set from content hashes (stamp_web_assets)."""

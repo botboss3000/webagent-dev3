@@ -3233,6 +3233,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 for tree in ("v3/ui","v3/web","ui"):
                     if (root/tree).is_symlink():raise ValueError("UI tree symlink")
                     if (root/tree).is_dir():shutil.copytree(root/tree,mount/tree,symlinks=True)
+                # Fixtures import modules by plain path; the release's import stamps would
+                # load a second copy of each (release.unstamp_web_tree).
+                release.unstamp_web_tree(mount/"v3/web")
                 (mount/".ui-trace.cjs").write_text(UI_TRACER)
                 for path in [mount,*mount.rglob("*")]:
                     if path.is_dir()and not path.is_symlink():path.chmod(0o755)

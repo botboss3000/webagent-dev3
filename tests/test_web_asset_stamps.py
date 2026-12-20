@@ -1,6 +1,7 @@
 import hashlib
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,21 @@ class WebAssetStampTests(unittest.TestCase):
                          b"import(`./p/${n}.js?v=" + version + b"`);\nimport '/web/b.js?v=" + version + b"';")
         self.assertEqual(stamped["v3/web/vendor/v.js"], files["v3/web/vendor/v.js"])
         self.assertEqual(stamped["v3/web/b.js"], files["v3/web/b.js"])
+
+
+    def test_ui_fixture_copy_loses_the_import_stamps(self):
+        files = self.files()
+        files["v3/web/c/c.js"] = (0o644, b"import { x } from '../b.js';\nimport(`./p/${n}.js`);")
+        stamped = release.stamp_web_assets(files)
+        with tempfile.TemporaryDirectory() as folder:
+            for name, (_, data) in stamped.items():
+                path = Path(folder) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                path.chmod(0o444)
+            release.unstamp_web_tree(Path(folder) / "v3/web")
+            self.assertEqual((Path(folder) / "v3/web/c/c.js").read_bytes(), files["v3/web/c/c.js"][1])
+            self.assertEqual((Path(folder) / "v3/web/shell/version.js").read_bytes(), files["v3/web/shell/version.js"][1])
 
 
 if __name__ == "__main__":
