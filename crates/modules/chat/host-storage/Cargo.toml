@@ -6,6 +6,7 @@ edition = "2021"
 # Chat storage records as extension traits on the storage handle (webagent-storage-host).
 # Chat storage that still needs root-compiled code stays in ../host/storage/.
 [dependencies]
+webagent-boundary = { path = "../../../boundary" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

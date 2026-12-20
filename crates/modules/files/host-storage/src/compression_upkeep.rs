@@ -93,79 +93,99 @@ async fn repack_rows(
 }
 
 /// Compression dictionary upkeep on the storage handle; import the trait to call it on `Store`.
-#[allow(async_fn_in_trait)] // Called on the concrete handle, whose futures stay `Send`.
 pub trait CompressionUpkeep {
     /// Train or retrain the account's dictionary when due; true when one was installed.
-    async fn train_dictionary_when_due(&self, now: i64) -> Result<bool>;
+    fn train_dictionary_when_due<'a>(
+        &'a self,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a;
     /// Repack idle sessions' rows; returns the rows rewritten.
-    async fn repack_idle_sessions(&self, idle_days: u32, now: i64) -> Result<u64>;
+    fn repack_idle_sessions<'a>(
+        &'a self,
+        idle_days: u32,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send + 'a;
     /// Train and repack when due; called with the history trim.
-    async fn compression_upkeep(&self, idle_days: u32, now: i64) -> Result<u64>;
+    fn compression_upkeep<'a>(
+        &'a self,
+        idle_days: u32,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send + 'a;
 }
 
 impl CompressionUpkeep for StorageStore {
-    async fn train_dictionary_when_due(&self, now: i64) -> Result<bool> {
-        // The live policy turns compression on; without it nothing is packed.
-        if !webagent_storage::compression::Compression::current().on() {
-            return Ok(false);
-        }
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT (SELECT COUNT(*) FROM interactions)+(SELECT COUNT(*) FROM chat)",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        let due = match dictionary::marker(&self.root, &self.user_id) {
-            None => rows >= FIRST_TRAINING_ROWS,
-            Some(marker) => {
-                let trained = marker["rows"].as_i64().unwrap_or(0);
-                rows >= trained.saturating_mul(4) && rows - trained >= 2 * FIRST_TRAINING_ROWS
+    fn train_dictionary_when_due<'a>(
+        &'a self,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+        webagent_boundary::future(async move {
+            // The live policy turns compression on; without it nothing is packed.
+            if !webagent_storage::compression::Compression::current().on() {
+                return Ok(false);
             }
-        };
-        if !due {
-            return Ok(false);
-        }
-        let mut samples = Vec::new();
-        for (sql, share) in [
-            ("SELECT item FROM interactions ORDER BY seq DESC LIMIT ?", 3),
-            ("SELECT content FROM chat ORDER BY seq DESC LIMIT ?", 1),
-        ] {
-            let blobs: Vec<Vec<u8>> = sqlx::query_scalar(sql)
-                .bind(SAMPLE_ROWS * share / 4)
-                .fetch_all(&self.pool)
-                .await?;
-            for blob in blobs {
-                if let Ok(value) = self.unseal(&blob) {
-                    let mut bytes = serde_json::to_vec(&value)?;
-                    bytes.truncate(SAMPLE_BYTES);
-                    samples.push(bytes);
+            let rows: i64 = sqlx::query_scalar(
+                "SELECT (SELECT COUNT(*) FROM interactions)+(SELECT COUNT(*) FROM chat)",
+            )
+            .fetch_one(&self.pool)
+            .await?;
+            let due = match dictionary::marker(&self.root, &self.user_id) {
+                None => rows >= FIRST_TRAINING_ROWS,
+                Some(marker) => {
+                    let trained = marker["rows"].as_i64().unwrap_or(0);
+                    rows >= trained.saturating_mul(4) && rows - trained >= 2 * FIRST_TRAINING_ROWS
+                }
+            };
+            if !due {
+                return Ok(false);
+            }
+            let mut samples = Vec::new();
+            for (sql, share) in [
+                ("SELECT item FROM interactions ORDER BY seq DESC LIMIT ?", 3),
+                ("SELECT content FROM chat ORDER BY seq DESC LIMIT ?", 1),
+            ] {
+                let blobs: Vec<Vec<u8>> = sqlx::query_scalar(sql)
+                    .bind(SAMPLE_ROWS * share / 4)
+                    .fetch_all(&self.pool)
+                    .await?;
+                for blob in blobs {
+                    if let Ok(value) = self.unseal(&blob) {
+                        let mut bytes = serde_json::to_vec(&value)?;
+                        bytes.truncate(SAMPLE_BYTES);
+                        samples.push(bytes);
+                    }
                 }
             }
-        }
-        let raw = tokio::task::spawn_blocking(move || {
-            dictionary::train(&samples, dictionary::DICTIONARY_BYTES)
+            let raw = tokio::task::spawn_blocking(move || {
+                dictionary::train(&samples, dictionary::DICTIONARY_BYTES)
+            })
+            .await??;
+            let aad = dictionary::aad(&self.user_id);
+            dictionary::install(
+                &self.root,
+                &self.user_id,
+                raw,
+                rows as u64,
+                now as u64,
+                |bytes| self.codec.seal_bytes(&aad, bytes),
+            )?;
+            Ok(true)
         })
-        .await??;
-        let aad = dictionary::aad(&self.user_id);
-        dictionary::install(
-            &self.root,
-            &self.user_id,
-            raw,
-            rows as u64,
-            now as u64,
-            |bytes| self.codec.seal_bytes(&aad, bytes),
-        )?;
-        Ok(true)
     }
-    async fn repack_idle_sessions(&self, idle_days: u32, now: i64) -> Result<u64> {
-        let settings = webagent_storage::compression::Compression::current();
-        if !settings.on() || self.plaintext_records()? {
-            return Ok(0);
-        }
-        let current = dictionary::current(&self.root, &self.user_id, dictionary_open(self))
-            .map(|id| dictionary::hex(&id))
-            .unwrap_or_default();
-        let idle_before = now - i64::from(idle_days) * DAY_SECONDS;
-        let sessions = sqlx::query(
+    fn repack_idle_sessions<'a>(
+        &'a self,
+        idle_days: u32,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let settings = webagent_storage::compression::Compression::current();
+            if !settings.on() || self.plaintext_records()? {
+                return Ok(0);
+            }
+            let current = dictionary::current(&self.root, &self.user_id, dictionary_open(self))
+                .map(|id| dictionary::hex(&id))
+                .unwrap_or_default();
+            let idle_before = now - i64::from(idle_days) * DAY_SECONDS;
+            let sessions = sqlx::query(
             "SELECT i.session_id AS sid,MAX(i.seq) AS last FROM interactions i
              LEFT JOIN compress_marks m ON m.session_id=i.session_id
              GROUP BY i.session_id
@@ -175,19 +195,19 @@ impl CompressionUpkeep for StorageStore {
         .bind(&current)
         .fetch_all(&self.pool)
         .await?;
-        let (mut read, mut rewritten) = (0usize, 0u64);
-        for row in sessions {
-            if read >= PASS_ROWS {
-                break;
-            }
-            let sid: String = row.get("sid");
-            let last: i64 = row.get("last");
-            for (table, column) in TABLES {
-                let (rows, changed) = repack_rows(self, &sid, table, column, &settings).await?;
-                read += rows;
-                rewritten += changed;
-            }
-            sqlx::query(
+            let (mut read, mut rewritten) = (0usize, 0u64);
+            for row in sessions {
+                if read >= PASS_ROWS {
+                    break;
+                }
+                let sid: String = row.get("sid");
+                let last: i64 = row.get("last");
+                for (table, column) in TABLES {
+                    let (rows, changed) = repack_rows(self, &sid, table, column, &settings).await?;
+                    read += rows;
+                    rewritten += changed;
+                }
+                sqlx::query(
                 "INSERT INTO compress_marks(session_id,dictionary,through) VALUES(?,?,?)
                  ON CONFLICT(session_id) DO UPDATE SET dictionary=excluded.dictionary,through=excluded.through",
             )
@@ -196,11 +216,18 @@ impl CompressionUpkeep for StorageStore {
             .bind(last)
             .execute(&self.pool)
             .await?;
-        }
-        Ok(rewritten)
+            }
+            Ok(rewritten)
+        })
     }
-    async fn compression_upkeep(&self, idle_days: u32, now: i64) -> Result<u64> {
-        self.train_dictionary_when_due(now).await?;
-        self.repack_idle_sessions(idle_days, now).await
+    fn compression_upkeep<'a>(
+        &'a self,
+        idle_days: u32,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send + 'a {
+        webagent_boundary::future(async move {
+            self.train_dictionary_when_due(now).await?;
+            self.repack_idle_sessions(idle_days, now).await
+        })
     }
 }

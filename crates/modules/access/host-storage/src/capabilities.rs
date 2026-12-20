@@ -4,54 +4,65 @@ use webagent_access::capabilities::{CapabilityLevel, CapabilityLevels};
 use webagent_storage_host::StorageStore;
 
 /// Capability levels on the storage handle; import the trait to call them on `Store`.
-#[allow(async_fn_in_trait)] // Called on the concrete handle, whose futures stay `Send`.
 pub trait CapabilityStore {
-    async fn capability_levels(&self, agent: &str) -> Result<CapabilityLevels>;
-    async fn save_capability_level(
-        &self,
-        agent: &str,
+    fn capability_levels<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl std::future::Future<Output = Result<CapabilityLevels>> + Send + 'a;
+    fn save_capability_level<'a>(
+        &'a self,
+        agent: &'a str,
         level: CapabilityLevel,
         expected: u64,
-    ) -> Result<CapabilityLevels>;
-    async fn assign_capability_level(
-        &self,
-        actor: &str,
-        user: &str,
-        agent: &str,
-        level: &str,
+    ) -> impl std::future::Future<Output = Result<CapabilityLevels>> + Send + 'a;
+    fn assign_capability_level<'a>(
+        &'a self,
+        actor: &'a str,
+        user: &'a str,
+        agent: &'a str,
+        level: &'a str,
         expected: u64,
-    ) -> Result<Value>;
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
 }
 
 impl CapabilityStore for StorageStore {
-    async fn capability_levels(&self, agent: &str) -> Result<CapabilityLevels> {
-        let view = self.for_agent(agent).await?;
-        view.access_repository().capability_levels(agent).await
+    fn capability_levels<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl std::future::Future<Output = Result<CapabilityLevels>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let view = self.for_agent(agent).await?;
+            view.access_repository().capability_levels(agent).await
+        })
     }
-    async fn save_capability_level(
-        &self,
-        agent: &str,
+    fn save_capability_level<'a>(
+        &'a self,
+        agent: &'a str,
         level: CapabilityLevel,
         expected: u64,
-    ) -> Result<CapabilityLevels> {
-        level.validate()?;
-        let view = self.for_agent(agent).await?;
-        view.access_repository()
-            .save_capability_level(agent, level, expected)
-            .await
+    ) -> impl std::future::Future<Output = Result<CapabilityLevels>> + Send + 'a {
+        webagent_boundary::future(async move {
+            level.validate()?;
+            let view = self.for_agent(agent).await?;
+            view.access_repository()
+                .save_capability_level(agent, level, expected)
+                .await
+        })
     }
-    async fn assign_capability_level(
-        &self,
-        actor: &str,
-        user: &str,
-        agent: &str,
-        level: &str,
+    fn assign_capability_level<'a>(
+        &'a self,
+        actor: &'a str,
+        user: &'a str,
+        agent: &'a str,
+        level: &'a str,
         expected: u64,
-    ) -> Result<Value> {
-        webagent_access::capabilities::validate_level_id(level)?;
-        let view = self.for_agent(agent).await?;
-        view.access_repository()
-            .assign_capability_level(actor, user, agent, level, expected)
-            .await
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+        webagent_boundary::future(async move {
+            webagent_access::capabilities::validate_level_id(level)?;
+            let view = self.for_agent(agent).await?;
+            view.access_repository()
+                .assign_capability_level(actor, user, agent, level, expected)
+                .await
+        })
     }
 }

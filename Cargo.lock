@@ -2297,6 +2297,7 @@ dependencies = [
  "sqlx",
  "webagent-access",
  "webagent-accounts-host",
+ "webagent-boundary",
  "webagent-storage-host",
 ]
 
@@ -2359,6 +2360,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "webagent-actions",
+ "webagent-boundary",
  "webagent-chat",
  "webagent-chat-host-storage",
  "webagent-host-core",
@@ -2587,6 +2589,7 @@ dependencies = [
  "tracing",
  "uuid",
  "webagent-accounts-host",
+ "webagent-boundary",
  "webagent-chat",
  "webagent-configuration",
  "webagent-host-core",
@@ -2824,6 +2827,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+ "webagent-boundary",
  "webagent-storage",
  "webagent-storage-host",
 ]
@@ -3080,6 +3084,7 @@ dependencies = [
  "anyhow",
  "serde_json",
  "sqlx",
+ "webagent-boundary",
  "webagent-host-core",
  "webagent-storage-host",
 ]

@@ -186,7 +186,6 @@ async fn task_list_commit(
 }
 
 /// Session task lists, their revisions and the task gate. Methods on the storage handle; import the trait to call them on `Store`.
-#[allow(async_fn_in_trait)] // Called on the concrete handle, whose futures stay `Send`.
 pub trait TaskListStore {
     /// [`Store::record_task_request`] for a user message as it is stored (see
     /// [`RECORD_MESSAGE_REQUESTS`]).
@@ -207,7 +206,10 @@ pub trait TaskListStore {
         text: &str,
     ) -> Result<()>;
     /// Session `sid`'s counted user requests.
-    async fn task_requests(&self, sid: &str) -> Result<webagent_chat::task_list::Requests>;
+    fn task_requests<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<webagent_chat::task_list::Requests>> + Send + 'a;
     /// The task gate for tool call `pending_id` of run `rid` (see
     /// [`webagent_chat::task_list::gate`]). `batch_writes` are the arguments of the
     /// `task_list_write` calls made in the same model step: the gate judges the list as
@@ -215,48 +217,52 @@ pub trait TaskListStore {
     /// can file its work and make its change in parallel. Filing commits a revision
     /// attributed to the gate, which the agent receives with its next model call; a retried
     /// call returns its first answer through its receipt.
-    async fn task_list_gate(
-        &self,
-        sid: &str,
-        rid: &str,
-        pending_id: &str,
-        generation: &str,
-        batch_writes: &[Value],
+    fn task_list_gate<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        pending_id: &'a str,
+        generation: &'a str,
+        batch_writes: &'a [Value],
         every_tool: bool,
-    ) -> Result<TaskGate>;
+    ) -> impl std::future::Future<Output = Result<TaskGate>> + Send + 'a;
     /// Session `sid`'s task list document at `revision` (the current one when `None`), read
     /// for run `rid` of that session; `None` before the first write or for an unknown revision.
-    async fn task_list(&self, sid: &str, rid: &str, revision: Option<u64>)
-        -> Result<Option<Value>>;
+    fn task_list<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        revision: Option<u64>,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a;
     /// Save `list` (already at the next revision) as session `sid`'s task list for the
     /// executing tool call `pending_id` of run `rid`, with `changes` naming what the write did.
     /// Fails unless the stored revision is `expected_revision`; `receipt` separates writes of
     /// different tools under one call.
     #[allow(clippy::too_many_arguments)]
-    async fn task_list_write(
-        &self,
-        sid: &str,
-        rid: &str,
-        pending_id: &str,
-        generation: &str,
-        receipt: &str,
+    fn task_list_write<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        pending_id: &'a str,
+        generation: &'a str,
+        receipt: &'a str,
         expected_revision: u64,
-        list: &Value,
-        changes: &Value,
-        marks: &Value,
-    ) -> Result<Value>;
+        list: &'a Value,
+        changes: &'a Value,
+        marks: &'a Value,
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
     /// Save `list` (already at the next revision) as session `sid`'s task list for the user's
     /// edit `request_id`, which the agent receives with its next model call. Fails unless the
     /// stored revision is `expected_revision`; a retried request returns its first result.
-    async fn task_list_user_write(
-        &self,
-        sid: &str,
-        request_id: &str,
+    fn task_list_user_write<'a>(
+        &'a self,
+        sid: &'a str,
+        request_id: &'a str,
         expected_revision: u64,
-        list: &Value,
-        changes: &Value,
-        marks: &Value,
-    ) -> Result<Value>;
+        list: &'a Value,
+        changes: &'a Value,
+        marks: &'a Value,
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
     // doc: message-policy#task-list
     /// Fork and Undo, inside their transaction: session `to` gets the task list session `from`
     /// had at chat seq `seq` (a revision made before the at_seq stamp counts by its time, at or
@@ -273,36 +279,50 @@ pub trait TaskListStore {
         _: (Value, &str),
     ) -> Result<()>;
     /// Session `sid`'s current task list document, or `None` before the first write.
-    async fn task_list_current(&self, sid: &str) -> Result<Option<Value>>;
+    fn task_list_current<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a;
     /// Session `sid`'s task list revisions, newest first: each one's number, time, writer
     /// (`"user"` or the agent's run) and changes.
-    async fn task_list_history(&self, sid: &str) -> Result<Vec<Value>>;
+    fn task_list_history<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a;
     /// Task list context for one model call in session `sid` at history
     /// `basis`: the snapshot definition `(id, body)`, frozen until `basis` changes at a rewind
     /// or block merge (later changes reach the history as tool results), and the line for
     /// the step's guidance message: the current one-line task state. The list is the
     /// session's, so every participant's runs get it.
-    async fn task_list_context(
-        &self,
-        sid: &str,
-        basis: &str,
-    ) -> Result<(Vec<(String, String)>, Vec<String>, Vec<(u64, String)>)>;
+    fn task_list_context<'a>(
+        &'a self,
+        sid: &'a str,
+        basis: &'a str,
+    ) -> impl std::future::Future<
+        Output = Result<(Vec<(String, String)>, Vec<String>, Vec<(u64, String)>)>,
+    > + Send
+           + 'a;
     /// Settle session `sid`'s list when a turn of run `rid` ends (see
     /// [`webagent_chat::task_list::settle`]): unfiled requests are set aside and, given the
     /// final `reply`, finished open sections close with it as summary. This revision does
     /// not reach the agent; nothing is written when nothing changes.
-    async fn task_list_settle(&self, sid: &str, rid: &str, reply: Option<&str>) -> Result<()>;
+    fn task_list_settle<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        reply: Option<&'a str>,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
     /// What a final reply would leave undone in session `sid`'s list (see
     /// [`webagent_chat::task_list::left_at_turn_end`]; `worked` counts open sections with no
     /// steps): `None` when nothing is left, else turn-end nudge `n` of `of` and the run status
     /// line for work left after the last nudge.
-    async fn task_list_left(
-        &self,
-        sid: &str,
+    fn task_list_left<'a>(
+        &'a self,
+        sid: &'a str,
         worked: bool,
         n: u64,
         of: u64,
-    ) -> Result<Option<(String, String)>>;
+    ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a;
 }
 
 impl TaskListStore for StorageStore {
@@ -337,277 +357,297 @@ impl TaskListStore for StorageStore {
             .await?;
         Ok(())
     }
-    async fn task_requests(&self, sid: &str) -> Result<webagent_chat::task_list::Requests> {
-        let mut tx = self.pool.begin().await?;
-        let requests = requests_in(self, &mut tx, sid).await?;
-        tx.commit().await?;
-        Ok(requests)
+    fn task_requests<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<webagent_chat::task_list::Requests>> + Send + 'a
+    {
+        webagent_boundary::future(async move {
+            let mut tx = self.pool.begin().await?;
+            let requests = requests_in(self, &mut tx, sid).await?;
+            tx.commit().await?;
+            Ok(requests)
+        })
     }
-    async fn task_list_gate(
-        &self,
-        sid: &str,
-        rid: &str,
-        pending_id: &str,
-        generation: &str,
-        batch_writes: &[Value],
+    fn task_list_gate<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        pending_id: &'a str,
+        generation: &'a str,
+        batch_writes: &'a [Value],
         every_tool: bool,
-    ) -> Result<TaskGate> {
-        let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:gate_tasks");
-        let _guard = self.context_gate.write().await;
-        // Read-then-write: take the write lock first, so a concurrent writer makes this wait
-        // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&receipt_key)
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            let receipt = self.unseal(&raw)?;
-            tx.commit().await?;
-            return Ok(TaskGate::Filed(receipt["revision"].as_u64().unwrap_or(0)));
-        }
-        let (_, list) = list_in(self, &mut tx, sid).await?;
-        let requests = requests_in(self, &mut tx, sid).await?;
-        let mut judged = list.clone();
-        for arguments in batch_writes {
-            let mut write = arguments.clone();
-            if let Some(fields) = write.as_object_mut() {
-                for key in ["expected_revision", "fold_earlier", "fold_focus"] {
-                    fields.remove(key);
+    ) -> impl std::future::Future<Output = Result<TaskGate>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:gate_tasks");
+            let _guard = self.context_gate.write().await;
+            // Read-then-write: take the write lock first, so a concurrent writer makes this wait
+            // (busy_timeout) instead of failing with 'database is locked'.
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(raw) =
+                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                    .bind(&receipt_key)
+                    .fetch_optional(&mut *tx)
+                    .await?
+            {
+                let receipt = self.unseal(&raw)?;
+                tx.commit().await?;
+                return Ok(TaskGate::Filed(receipt["revision"].as_u64().unwrap_or(0)));
+            }
+            let (_, list) = list_in(self, &mut tx, sid).await?;
+            let requests = requests_in(self, &mut tx, sid).await?;
+            let mut judged = list.clone();
+            for arguments in batch_writes {
+                let mut write = arguments.clone();
+                if let Some(fields) = write.as_object_mut() {
+                    for key in ["expected_revision", "fold_earlier", "fold_focus"] {
+                        fields.remove(key);
+                    }
+                }
+                let applied = serde_json::from_value::<webagent_chat::task_list::Write>(write)
+                    .ok()
+                    .and_then(|write| {
+                        webagent_chat::task_list::apply(&judged, write, webagent_host_core::now())
+                            .ok()
+                    })
+                    .filter(|(next, _)| {
+                        webagent_chat::task_list::unknown_requests(&judged, next, &requests)
+                            .is_empty()
+                    });
+                if let Some((next, _)) = applied {
+                    judged = next;
                 }
             }
-            let applied = serde_json::from_value::<webagent_chat::task_list::Write>(write)
-                .ok()
-                .and_then(|write| {
-                    webagent_chat::task_list::apply(&judged, write, webagent_host_core::now()).ok()
+            // The filing is judged on the list as this step's unrun writes leave it, but saved on
+            // the stored list. When the filing does not fit the stored list, it is judged on that
+            // list alone. Filing is bookkeeping: a filing the rules still refuse is skipped and the
+            // call runs.
+            let filing =
+                |judged: &webagent_chat::task_list::List| match webagent_chat::task_list::gate(
+                    judged, &requests, every_tool,
+                ) {
+                    webagent_chat::task_list::Gate::Pass => None,
+                    webagent_chat::task_list::Gate::File(write) => Some(write),
+                };
+            let now = webagent_host_core::now();
+            let filed = filing(&judged);
+            // A filing into a section this step's own write is about to open waits for it: the
+            // next covered call files the request there once the section exists (session
+            // b380d1b6), rather than on an older section of the stored list.
+            if filed
+                .as_ref()
+                .and_then(|write| write.section.id.as_deref())
+                .is_some_and(|id| webagent_chat::task_list::section(&list, id).is_none())
+            {
+                tx.commit().await?;
+                return Ok(TaskGate::Pass);
+            }
+            let applied = filed.map(|write| {
+                webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
+                    match filing(&list) {
+                        Some(write) => webagent_chat::task_list::apply(&list, write, now),
+                        None => Err(first),
+                    }
                 })
-                .filter(|(next, _)| {
-                    webagent_chat::task_list::unknown_requests(&judged, next, &requests).is_empty()
-                });
-            if let Some((next, _)) = applied {
-                judged = next;
-            }
-        }
-        // The filing is judged on the list as this step's unrun writes leave it, but saved on
-        // the stored list. When the filing does not fit the stored list, it is judged on that
-        // list alone. Filing is bookkeeping: a filing the rules still refuse is skipped and the
-        // call runs.
-        let filing = |judged: &webagent_chat::task_list::List| match webagent_chat::task_list::gate(
-            judged, &requests, every_tool,
-        ) {
-            webagent_chat::task_list::Gate::Pass => None,
-            webagent_chat::task_list::Gate::File(write) => Some(write),
-        };
-        let now = webagent_host_core::now();
-        let filed = filing(&judged);
-        // A filing into a section this step's own write is about to open waits for it: the
-        // next covered call files the request there once the section exists (session
-        // b380d1b6), rather than on an older section of the stored list.
-        if filed
-            .as_ref()
-            .and_then(|write| write.section.id.as_deref())
-            .is_some_and(|id| webagent_chat::task_list::section(&list, id).is_none())
-        {
-            tx.commit().await?;
-            return Ok(TaskGate::Pass);
-        }
-        let applied = filed.map(|write| {
-            webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
-                match filing(&list) {
-                    Some(write) => webagent_chat::task_list::apply(&list, write, now),
-                    None => Err(first),
+            });
+            let (next, changes) = match applied {
+                None => {
+                    tx.commit().await?;
+                    return Ok(TaskGate::Pass);
                 }
-            })
-        });
-        let (next, changes) = match applied {
-            None => {
-                tx.commit().await?;
-                return Ok(TaskGate::Pass);
-            }
-            Some(Ok(applied)) => applied,
-            Some(Err(error)) => {
-                tracing::warn!(session = sid, run = rid, %error, "task gate filing skipped");
-                tx.commit().await?;
-                return Ok(TaskGate::Pass);
-            }
-        };
-        self.base_run_fence(&mut tx, sid, rid, None, Some(generation))
+                Some(Ok(applied)) => applied,
+                Some(Err(error)) => {
+                    tracing::warn!(session = sid, run = rid, %error, "task gate filing skipped");
+                    tx.commit().await?;
+                    return Ok(TaskGate::Pass);
+                }
+            };
+            self.base_run_fence(&mut tx, sid, rid, None, Some(generation))
+                .await?;
+            let marks = webagent_chat::task_list::marks(&list, &next);
+            let output = task_list_commit(
+                self,
+                &mut tx,
+                sid,
+                list.revision,
+                json!({"gate":rid}),
+                &serde_json::to_value(&next)?,
+                &json!(changes),
+                &marks,
+            )
             .await?;
-        let marks = webagent_chat::task_list::marks(&list, &next);
-        let output = task_list_commit(
-            self,
-            &mut tx,
-            sid,
-            list.revision,
-            json!({"gate":rid}),
-            &serde_json::to_value(&next)?,
-            &json!(changes),
-            &marks,
-        )
-        .await?;
-        let revision = output["revision"].as_u64().unwrap_or(0);
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(&receipt_key)
-            .bind(self.encode_user_record(&json!({"revision":revision}))?)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(TaskGate::Filed(revision))
+            let revision = output["revision"].as_u64().unwrap_or(0);
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                .bind(&receipt_key)
+                .bind(self.encode_user_record(&json!({"revision":revision}))?)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(TaskGate::Filed(revision))
+        })
     }
-    async fn task_list(
-        &self,
-        sid: &str,
-        rid: &str,
+    fn task_list<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
         revision: Option<u64>,
-    ) -> Result<Option<Value>> {
-        let key = list_key(sid)?;
-        let key = match revision {
-            Some(revision) => format!("{key}:r{revision:010}"),
-            None => key,
-        };
-        let mut tx = self.pool.begin().await?;
-        self.base_run_fence(&mut tx, sid, rid, None, None).await?;
-        let raw = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let document = raw.map(|raw| self.unseal(&raw)).transpose()?;
-        tx.commit().await?;
-        Ok(document)
-    }
-    async fn task_list_write(
-        &self,
-        sid: &str,
-        rid: &str,
-        pending_id: &str,
-        generation: &str,
-        receipt: &str,
-        expected_revision: u64,
-        list: &Value,
-        changes: &Value,
-        marks: &Value,
-    ) -> Result<Value> {
-        list_key(sid)?;
-        if generation.is_empty()
-            || generation.len() > 128
-            || rid.is_empty()
-            || rid.len() > 128
-            || !rid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || pending_id.is_empty()
-            || pending_id.len() > 128
-            || !pending_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            || !matches!(receipt, "tasks" | "plan_tasks" | "docs")
-        {
-            return Err(anyhow!("Invalid task list write"));
-        }
-        let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:{receipt}");
-        let fingerprint =
-            webagent_configuration::digest(&json!([expected_revision, list, changes, marks]));
-        let _guard = self.context_gate.write().await;
-        // Read-then-write: take the write lock first, so a concurrent writer makes this wait
-        // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&receipt_key)
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            let receipt = self.unseal(&raw)?;
-            if receipt["fingerprint"] != fingerprint {
-                return Err(anyhow!("Task list call ID reused with different input"));
-            }
-            let output = receipt["output"].clone();
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let key = list_key(sid)?;
+            let key = match revision {
+                Some(revision) => format!("{key}:r{revision:010}"),
+                None => key,
+            };
+            let mut tx = self.pool.begin().await?;
+            self.base_run_fence(&mut tx, sid, rid, None, None).await?;
+            let raw = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await?;
+            let document = raw.map(|raw| self.unseal(&raw)).transpose()?;
             tx.commit().await?;
-            return Ok(output);
-        }
-        self.base_run_fence(&mut tx, sid, rid, Some(pending_id), Some(generation))
-            .await?;
-        let output = task_list_commit(
-            self,
-            &mut tx,
-            sid,
-            expected_revision,
-            json!({"run":rid}),
-            list,
-            changes,
-            marks,
-        )
-        .await?;
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(&receipt_key)
-            .bind(self.encode_user_record(&json!({"fingerprint":fingerprint,"output":output}))?)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(output)
+            Ok(document)
+        })
     }
-    async fn task_list_user_write(
-        &self,
-        sid: &str,
-        request_id: &str,
+    fn task_list_write<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        pending_id: &'a str,
+        generation: &'a str,
+        receipt: &'a str,
         expected_revision: u64,
-        list: &Value,
-        changes: &Value,
-        marks: &Value,
-    ) -> Result<Value> {
-        list_key(sid)?;
-        if request_id.is_empty()
-            || request_id.len() > 64
-            || !request_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err(anyhow!("Invalid task list request"));
-        }
-        let receipt_key = format!("receipt:base:{sid}:user:{request_id}:tasks");
-        let fingerprint =
-            webagent_configuration::digest(&json!([expected_revision, list, changes, marks]));
-        let _guard = self.context_gate.write().await;
-        // Read-then-write: take the write lock first, so a concurrent writer makes this wait
-        // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&receipt_key)
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            let receipt = self.unseal(&raw)?;
-            if receipt["fingerprint"] != fingerprint {
-                return Err(anyhow!("Task list request ID reused with different input"));
+        list: &'a Value,
+        changes: &'a Value,
+        marks: &'a Value,
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+        webagent_boundary::future(async move {
+            list_key(sid)?;
+            if generation.is_empty()
+                || generation.len() > 128
+                || rid.is_empty()
+                || rid.len() > 128
+                || !rid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                || pending_id.is_empty()
+                || pending_id.len() > 128
+                || !pending_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !matches!(receipt, "tasks" | "plan_tasks" | "docs")
+            {
+                return Err(anyhow!("Invalid task list write"));
             }
-            let output = receipt["output"].clone();
-            tx.commit().await?;
-            return Ok(output);
-        }
-        let session = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(format!("session:{sid}"))
-            .fetch_optional(&mut *tx)
-            .await?
-            .map(|raw| self.unseal(&raw))
-            .transpose()?;
-        if session.is_none_or(|session| session["id"] != sid) {
-            return Err(anyhow!("Session unavailable"));
-        }
-        let output = task_list_commit(
-            self,
-            &mut tx,
-            sid,
-            expected_revision,
-            json!("user"),
-            list,
-            changes,
-            marks,
-        )
-        .await?;
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(&receipt_key)
-            .bind(self.encode_user_record(&json!({"fingerprint":fingerprint,"output":output}))?)
-            .execute(&mut *tx)
+            let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:{receipt}");
+            let fingerprint =
+                webagent_configuration::digest(&json!([expected_revision, list, changes, marks]));
+            let _guard = self.context_gate.write().await;
+            // Read-then-write: take the write lock first, so a concurrent writer makes this wait
+            // (busy_timeout) instead of failing with 'database is locked'.
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(raw) =
+                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                    .bind(&receipt_key)
+                    .fetch_optional(&mut *tx)
+                    .await?
+            {
+                let receipt = self.unseal(&raw)?;
+                if receipt["fingerprint"] != fingerprint {
+                    return Err(anyhow!("Task list call ID reused with different input"));
+                }
+                let output = receipt["output"].clone();
+                tx.commit().await?;
+                return Ok(output);
+            }
+            self.base_run_fence(&mut tx, sid, rid, Some(pending_id), Some(generation))
+                .await?;
+            let output = task_list_commit(
+                self,
+                &mut tx,
+                sid,
+                expected_revision,
+                json!({"run":rid}),
+                list,
+                changes,
+                marks,
+            )
             .await?;
-        tx.commit().await?;
-        Ok(output)
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                .bind(&receipt_key)
+                .bind(self.encode_user_record(&json!({"fingerprint":fingerprint,"output":output}))?)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(output)
+        })
+    }
+    fn task_list_user_write<'a>(
+        &'a self,
+        sid: &'a str,
+        request_id: &'a str,
+        expected_revision: u64,
+        list: &'a Value,
+        changes: &'a Value,
+        marks: &'a Value,
+    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
+        webagent_boundary::future(async move {
+            list_key(sid)?;
+            if request_id.is_empty()
+                || request_id.len() > 64
+                || !request_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err(anyhow!("Invalid task list request"));
+            }
+            let receipt_key = format!("receipt:base:{sid}:user:{request_id}:tasks");
+            let fingerprint =
+                webagent_configuration::digest(&json!([expected_revision, list, changes, marks]));
+            let _guard = self.context_gate.write().await;
+            // Read-then-write: take the write lock first, so a concurrent writer makes this wait
+            // (busy_timeout) instead of failing with 'database is locked'.
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(raw) =
+                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                    .bind(&receipt_key)
+                    .fetch_optional(&mut *tx)
+                    .await?
+            {
+                let receipt = self.unseal(&raw)?;
+                if receipt["fingerprint"] != fingerprint {
+                    return Err(anyhow!("Task list request ID reused with different input"));
+                }
+                let output = receipt["output"].clone();
+                tx.commit().await?;
+                return Ok(output);
+            }
+            let session = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                .bind(format!("session:{sid}"))
+                .fetch_optional(&mut *tx)
+                .await?
+                .map(|raw| self.unseal(&raw))
+                .transpose()?;
+            if session.is_none_or(|session| session["id"] != sid) {
+                return Err(anyhow!("Session unavailable"));
+            }
+            let output = task_list_commit(
+                self,
+                &mut tx,
+                sid,
+                expected_revision,
+                json!("user"),
+                list,
+                changes,
+                marks,
+            )
+            .await?;
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                .bind(&receipt_key)
+                .bind(self.encode_user_record(&json!({"fingerprint":fingerprint,"output":output}))?)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(output)
+        })
     }
     async fn task_list_rewind(
         &self,
@@ -686,139 +726,168 @@ impl TaskListStore for StorageStore {
         .await?;
         Ok(())
     }
-    async fn task_list_current(&self, sid: &str) -> Result<Option<Value>> {
-        Ok(self
-            .get(&list_key(sid)?)
-            .await?
-            .filter(|document| document["session_id"] == sid))
+    fn task_list_current<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            Ok(self
+                .get(&list_key(sid)?)
+                .await?
+                .filter(|document| document["session_id"] == sid))
+        })
     }
-    async fn task_list_history(&self, sid: &str) -> Result<Vec<Value>> {
-        let key = list_key(sid)?;
-        let rows =
-            sqlx::query("SELECT value FROM docs WHERE key>? AND key<? ORDER BY key DESC LIMIT ?")
-                .bind(format!("{key}:r"))
-                .bind(format!("{key}:s"))
-                .bind(HISTORY_LIMIT)
-                .fetch_all(&self.pool)
-                .await?;
-        let mut history = Vec::with_capacity(rows.len());
-        for row in rows {
-            let document = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
-            if document["session_id"] != sid {
-                continue;
-            }
-            history.push(json!({"revision":document["revision"],
+    fn task_list_history<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let key = list_key(sid)?;
+            let rows = sqlx::query(
+                "SELECT value FROM docs WHERE key>? AND key<? ORDER BY key DESC LIMIT ?",
+            )
+            .bind(format!("{key}:r"))
+            .bind(format!("{key}:s"))
+            .bind(HISTORY_LIMIT)
+            .fetch_all(&self.pool)
+            .await?;
+            let mut history = Vec::with_capacity(rows.len());
+            for row in rows {
+                let document = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+                if document["session_id"] != sid {
+                    continue;
+                }
+                history.push(json!({"revision":document["revision"],
                 "updated_at":document["updated_at"],
                 "by":if document["updated_by"] == "user" {"user"} else {"agent"},
                 "changes":document["changes"]}));
-        }
-        Ok(history)
+            }
+            Ok(history)
+        })
     }
-    async fn task_list_context(
-        &self,
-        sid: &str,
-        basis: &str,
-    ) -> Result<(Vec<(String, String)>, Vec<String>, Vec<(u64, String)>)> {
-        let key = list_key(sid)?;
-        let document = self.task_list_current(sid).await?.unwrap_or(Value::Null);
-        let list: webagent_chat::task_list::List = if document.is_null() {
-            webagent_chat::task_list::List::default()
-        } else {
-            serde_json::from_value(document["list"].clone())?
-        };
-        let texts = webagent_chat::task_list::texts();
-        let view_key = format!("{key}:view");
-        let saved = self.get(&view_key).await?;
-        let mut view = match saved.clone() {
-            Some(view) if view["session_id"] == sid && view["history_basis"] == basis => view,
-            _ => json!({"session_id":sid,"history_basis":basis,"revision":list.revision,
+    fn task_list_context<'a>(
+        &'a self,
+        sid: &'a str,
+        basis: &'a str,
+    ) -> impl std::future::Future<
+        Output = Result<(Vec<(String, String)>, Vec<String>, Vec<(u64, String)>)>,
+    > + Send
+           + 'a {
+        webagent_boundary::future(async move {
+            let key = list_key(sid)?;
+            let document = self.task_list_current(sid).await?.unwrap_or(Value::Null);
+            let list: webagent_chat::task_list::List = if document.is_null() {
+                webagent_chat::task_list::List::default()
+            } else {
+                serde_json::from_value(document["list"].clone())?
+            };
+            let texts = webagent_chat::task_list::texts();
+            let view_key = format!("{key}:view");
+            let saved = self.get(&view_key).await?;
+            let mut view = match saved.clone() {
+                Some(view) if view["session_id"] == sid && view["history_basis"] == basis => view,
+                _ => json!({"session_id":sid,"history_basis":basis,"revision":list.revision,
                 "delivered":list.revision,
                 "snapshot":webagent_chat::task_list::render_snapshot(&list, &texts)}),
-        };
-        // The user's changes after the snapshot reach the history once each, in order.
-        let delivered = view["delivered"].as_u64().unwrap_or(0);
-        let mut updates = Vec::new();
-        for change in document["user_changes"].as_array().into_iter().flatten() {
-            let revision = change["revision"].as_u64().unwrap_or(0);
-            if revision <= delivered {
-                continue;
-            }
-            let lines = change["changes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join("\n");
-            let heading_key = if change["by"] == "gate" {
-                "gate_change_heading"
-            } else {
-                "user_change_heading"
             };
-            let heading = texts[heading_key].as_str().unwrap_or("");
-            updates.push((
-                revision,
-                format!(
-                    "{}\n{lines}",
-                    heading.replace("{revision}", &revision.to_string())
-                ),
-            ));
-            view["delivered"] = json!(revision);
-        }
-        if saved.as_ref() != Some(&view) {
-            self.put(&view_key, &view).await?;
-        }
-        let id = format!("session-tasks-{}", view["revision"].as_u64().unwrap_or(0));
-        let snapshot = view["snapshot"].as_str().unwrap_or("").to_owned();
-        let lines = webagent_chat::task_list::step_line(&list, &texts);
-        Ok((vec![(id, snapshot)], lines.into_iter().collect(), updates))
+            // The user's changes after the snapshot reach the history once each, in order.
+            let delivered = view["delivered"].as_u64().unwrap_or(0);
+            let mut updates = Vec::new();
+            for change in document["user_changes"].as_array().into_iter().flatten() {
+                let revision = change["revision"].as_u64().unwrap_or(0);
+                if revision <= delivered {
+                    continue;
+                }
+                let lines = change["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let heading_key = if change["by"] == "gate" {
+                    "gate_change_heading"
+                } else {
+                    "user_change_heading"
+                };
+                let heading = texts[heading_key].as_str().unwrap_or("");
+                updates.push((
+                    revision,
+                    format!(
+                        "{}\n{lines}",
+                        heading.replace("{revision}", &revision.to_string())
+                    ),
+                ));
+                view["delivered"] = json!(revision);
+            }
+            if saved.as_ref() != Some(&view) {
+                self.put(&view_key, &view).await?;
+            }
+            let id = format!("session-tasks-{}", view["revision"].as_u64().unwrap_or(0));
+            let snapshot = view["snapshot"].as_str().unwrap_or("").to_owned();
+            let lines = webagent_chat::task_list::step_line(&list, &texts);
+            Ok((vec![(id, snapshot)], lines.into_iter().collect(), updates))
+        })
     }
-    async fn task_list_settle(&self, sid: &str, rid: &str, reply: Option<&str>) -> Result<()> {
-        let _guard = self.context_gate.write().await;
-        // Read-then-write: take the write lock first, so a concurrent writer makes this wait
-        // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let (_, list) = list_in(self, &mut tx, sid).await?;
-        let requests = requests_in(self, &mut tx, sid).await?;
-        let Some((next, changes)) =
-            webagent_chat::task_list::settle(&list, &requests, reply, webagent_host_core::now())?
-        else {
+    fn task_list_settle<'a>(
+        &'a self,
+        sid: &'a str,
+        rid: &'a str,
+        reply: Option<&'a str>,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let _guard = self.context_gate.write().await;
+            // Read-then-write: take the write lock first, so a concurrent writer makes this wait
+            // (busy_timeout) instead of failing with 'database is locked'.
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let (_, list) = list_in(self, &mut tx, sid).await?;
+            let requests = requests_in(self, &mut tx, sid).await?;
+            let Some((next, changes)) = webagent_chat::task_list::settle(
+                &list,
+                &requests,
+                reply,
+                webagent_host_core::now(),
+            )?
+            else {
+                tx.commit().await?;
+                return Ok(());
+            };
+            let marks = webagent_chat::task_list::marks(&list, &next);
+            task_list_commit(
+                self,
+                &mut tx,
+                sid,
+                list.revision,
+                json!({"turn_end":rid}),
+                &serde_json::to_value(&next)?,
+                &json!(changes),
+                &marks,
+            )
+            .await?;
             tx.commit().await?;
-            return Ok(());
-        };
-        let marks = webagent_chat::task_list::marks(&list, &next);
-        task_list_commit(
-            self,
-            &mut tx,
-            sid,
-            list.revision,
-            json!({"turn_end":rid}),
-            &serde_json::to_value(&next)?,
-            &json!(changes),
-            &marks,
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(())
+            Ok(())
+        })
     }
-    async fn task_list_left(
-        &self,
-        sid: &str,
+    fn task_list_left<'a>(
+        &'a self,
+        sid: &'a str,
         worked: bool,
         n: u64,
         of: u64,
-    ) -> Result<Option<(String, String)>> {
-        let mut tx = self.pool.begin().await?;
-        let (_, list) = list_in(self, &mut tx, sid).await?;
-        tx.commit().await?;
-        let texts = webagent_chat::task_list::texts();
-        Ok(
-            webagent_chat::task_list::left_at_turn_end(&list, worked).map(|left| {
-                (
-                    webagent_chat::task_list::nudge_text(&texts, &left, n, of),
-                    webagent_chat::task_list::left_after_nudges_text(&texts, &left, of),
-                )
-            }),
-        )
+    ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let mut tx = self.pool.begin().await?;
+            let (_, list) = list_in(self, &mut tx, sid).await?;
+            tx.commit().await?;
+            let texts = webagent_chat::task_list::texts();
+            Ok(
+                webagent_chat::task_list::left_at_turn_end(&list, worked).map(|left| {
+                    (
+                        webagent_chat::task_list::nudge_text(&texts, &left, n, of),
+                        webagent_chat::task_list::left_after_nudges_text(&texts, &left, of),
+                    )
+                }),
+            )
+        })
     }
 }
