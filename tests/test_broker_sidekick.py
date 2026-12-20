@@ -259,7 +259,7 @@ class HalfTests(unittest.TestCase):
         self.w.retain_test_manifest=lambda output,artifacts:manifest
         self.w.linked_reference=lambda job,app,output,state:state.update(linked="l",proof={"ok":1})or""
         self.w.test_selection=lambda job,blob,app,output,manifest,run_all=False:{"argv":["suite"],"run":[],"skipped":[]}
-        self.w.early_suite_argv=lambda output,rows:["suite"]
+        self.w.early_suite_argv=lambda output,rows,job=None:["suite"]
         self.suite_error=None;self.code="old";self.core_error=None
         def phase(job,phase,*args,sidekick=None,**kw):
             core=executor.CORE_CHECK_RECIPE in args
@@ -313,7 +313,7 @@ class HalfTests(unittest.TestCase):
     def test_a_disconnect_keeps_the_steps_already_passed(self):
         script="set -e\ncargo test --workspace --locked --offline --doc -- --test-threads=8\nexport X=1\ncd /build && /output/artifacts/tests/a-0123456789abcdef --test-threads=8\ncd /build/crates/b && /output/artifacts/tests/b-0123456789abcdef --test-threads=8"
         self.w.test_selection=lambda *a,**k:{"argv":["sh","-c",script],"run":[],"skipped":[]}
-        self.w.early_suite_argv=lambda output,rows:["sh","-c",script]
+        self.w.early_suite_argv=lambda output,rows,job=None:["sh","-c",script]
         error=RuntimeError("fixed command failed: doc ok\n"+executor.SUITE_MARK+"doctests\ntest result: ok. 3 passed; 0 failed\n"+executor.SUITE_MARK+"tests/a-0123456789abcdef\nb half output");error.exit_code=255
         self.suite_error=error;state={}
         with self.assertRaises(RuntimeError):self.run_half(state=state)

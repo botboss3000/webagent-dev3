@@ -3040,6 +3040,22 @@ class InstalledUIPolicyPublicationTests(unittest.TestCase):
    broker.shutdown()
 
 
+class RetryFailedFirstSourceTests(unittest.TestCase):
+ def test_the_previous_failed_release_of_the_task_supplies_the_first_tests(self):
+  """R1 (12-20): names come from the task's newest earlier release, only when that release failed."""
+  import threading,types
+  def job(i,status,**extra):return {"job_id":"j%d"%i,"task_id":"t","operation":"build_deploy","status":status,"created_at":float(i),**extra}
+  old=job(1,"failed",failing_tests=["m::tests::x","v3/web/a.test.mjs"],ui_test_failure={"files":["v3/ui/b.test.mjs"]})
+  new=job(3,"running")
+  broker=types.SimpleNamespace(lock=threading.Lock(),jobs={"j1":old,"j3":new},_save=lambda j:None)
+  fixtures.host.Broker._retry_failed_first(broker,new)
+  self.assertEqual(new["retry_failed_first"],{"from_job":"j1","rust":["m::tests::x"],"ui":["v3/ui/b.test.mjs","v3/web/a.test.mjs"]})
+  # A later release of the task completed: the failure is resolved, nothing runs first.
+  later=job(5,"running");broker.jobs.update(j2=job(2,"completed"),j5=later)
+  fixtures.host.Broker._retry_failed_first(broker,later)
+  self.assertNotIn("retry_failed_first",later)
+
+
 class StepFaultRetryTests(unittest.TestCase):
  """12-20 (user approved 11:15): a broker or machine fault in a step after compile and tests repeats that step."""
  def broker(self):

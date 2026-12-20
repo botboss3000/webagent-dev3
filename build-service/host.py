@@ -6488,6 +6488,30 @@ class Broker:
         return (not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
                 value.get("operation") not in HOT_OPERATIONS, value["created_at"])
 
+    def _retry_failed_first(self, job):
+        """A retry of a failed release (R1, user approved 12-20): copy the tests the task's previous release failed
+        into job["retry_failed_first"], so they run first and a still-broken retry fails within seconds; the full
+        suite and the page tests still run in full afterwards. Only when that previous release failed."""
+        if "retry_failed_first" in job or not job.get("task_id") or job.get("operation") not in RELEASE_OPERATIONS:
+            return
+        earlier = [j for j in self.jobs.values() if j is not job and j.get("task_id") == job["task_id"]
+                   and j.get("operation") in RELEASE_OPERATIONS and (j.get("created_at") or 0) < (job.get("created_at") or 0)]
+        last = max(earlier, key=lambda j: j.get("created_at") or 0, default=None)
+        if last is None or last.get("status") != "failed":
+            return
+        names = [n for n in last.get("failing_tests") or [] if isinstance(n, str)]
+        pages = list((last.get("ui_test_failure") or {}).get("files") or [])
+        for entry in reversed(last.get("ui_verification_history") or []):
+            if not pages and (entry.get("result") or {}).get("status") == "failed":
+                pages = list(entry["result"].get("tests") or [])
+        pages = [p for p in dict.fromkeys(pages + [n for n in names if re.fullmatch(r"v3/(?:ui|web)/\S+\.test\.[cm]?js", n)])
+                 if isinstance(p, str) and re.fullmatch(r"v3/(?:ui|web)/\S+\.test\.[cm]?js", p)][:20]
+        rust = [n for n in names if re.fullmatch(r"[A-Za-z0-9_:]{1,200}", n)][:20]
+        if rust or pages:
+            with self.lock:
+                job["retry_failed_first"] = {"from_job": last["job_id"], "rust": rust, "ui": pages}
+                self._save(job)
+
     def _repeat_step(self, job, step, work):
         """Run one release step with no deployment effect, repeating it (STEP_FAULT_ATTEMPTS in all, a pause
         between) when it fails on a broker or machine fault (STEP_FAULTS). A fault that persists fails the
@@ -13543,6 +13567,7 @@ class Broker:
                     return
             if not job.get("audit_resume"):
                 self._audit_start_job(job)
+            self._retry_failed_first(job)
             if job["operation"]=="host_service_deploy":
                 # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
                 authority={"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}

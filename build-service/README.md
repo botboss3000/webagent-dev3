@@ -217,6 +217,13 @@ the live checkout or containers by hand. All commands below run **on the server*
    cannot merge it) and that task's heartbeat is idle for `lifecycle.HOLDER_IDLE_SECONDS` (1800 s), the refusal names it: `build_work take_over` that task and
    finish it, which commits its install, then install again. A job waiting in line for resource admission
    keeps the lease time it had on entry (`resources.enter`), so only revocation or a stop cancels it there.
+   A retry of a failed release (R1, 12-20) runs the tests that failed last time first: at start the broker
+   copies the task's previous release's `failing_tests` (Rust test paths) and failed page-test files
+   (`ui_test_failure`, else `ui_verification_history`) into `retry_failed_first`, only when that previous release
+   failed. The suite script (`suite_script`, identical in the early sidekick suite and the final one) runs each
+   named Rust test alone in the test program that lists it before anything else and stops at the first failure,
+   so a still-broken retry fails within seconds of the test compile; page tests run the named fixture files
+   first, through today's failure path. The full suite and every page test then run exactly as before.
    A release step after compile and tests and before any deployment effect is repeated when it fails on a
    broker or machine fault (`_repeat_step`, `STEP_FAULTS`: resource helper errors, a vanished container, a
    lost BuildKit session or connection), `STEP_FAULT_ATTEMPTS` (3) times in all with `STEP_FAULT_PAUSE_SECONDS`

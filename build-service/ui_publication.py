@@ -291,7 +291,11 @@ class UIPublication:
         override=job.get("ui_test_override")or{}
         # An acceptance covers only the exact candidate and failing files it was granted for.
         accepted=sorted(override["files"])if override.get("inputs_sha256")==job["inputs_sha256"]and override.get("files")and set(override["files"])<=set(tests)else[]
+        # A retry of a failed release runs the page tests that failed last time first (R1): a still-broken retry
+        # fails within seconds and takes today's failure path; the full selection then runs as before.
+        first=[t for t in (job.get("retry_failed_first")or{}).get("ui")or[]if t in tests and t not in accepted]
         try:
+            if first:run(job["job_id"],destination,{**evidence,"tests":first})
             result=run(job["job_id"],destination,{**evidence,"tests":[t for t in tests if t not in accepted]})
         except RuntimeError as error:
             files=failing_fixtures(str(error),tests)

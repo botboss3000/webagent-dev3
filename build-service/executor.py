@@ -72,6 +72,11 @@ TEST_STACK_BYTES=32*1024*1024
 # test threads must stay a pinned recipe value so test_proof stays deterministic.
 # How a check that found no verified offline downloads begins its error; the broker rewrites it.
 DEPENDENCY_MISS="Offline dependency cache miss"
+def retry_first_tests(job):
+    """The Rust tests the previous failed release of this task failed (job["retry_failed_first"], set by the broker),
+    as cargo test paths, bounded: a retry runs them first (suite_script)."""
+    names=(job.get("retry_failed_first")or{}).get("rust")or[]
+    return [name for name in names if isinstance(name,str)and re.fullmatch(r"[A-Za-z0-9_:]{1,200}",name)][:20]
 def fetch_allowed(job):
     """A check whose caller may run the locked download step (the local operator, enforced resources: the broker sets
     dependency_fetch_allowed) runs it on a cache miss and continues; any other check stops with DEPENDENCY_MISS."""
@@ -1101,7 +1106,7 @@ class Executor:
         # The suite starts on the sidekick at once; the executables copy here meanwhile. Its result counts only
         # if the staged hashes equal the manifest built here and its script equals the one that manifest gives.
         staged=self.sidekick_json(settings,"stage",jid,stdin=json.dumps([[row["source"],row["file"]]for row in rows]).encode(),timeout=300)
-        early={"argv":self.early_suite_argv(output,rows)}
+        early={"argv":self.early_suite_argv(output,rows,job)}
         argv,steps=self.sidekick_suite_argv(early,self.tuning("suite_side_threads",SUITE_SIDE_THREADS),self.shadow_on(job))
         # Step order for a re-run (failed_step_command) is the script's own, which the markers follow.
         state["script"]=early["argv"][2].split("\n")if early["argv"][:2]==["sh","-c"]else[]
@@ -2774,18 +2779,31 @@ class Executor:
             entry={"file":row["file"],"directory":directory,"key":key}
             (skipped if not run_all and (ledger/(key+".json")).is_file()else run).append(entry)
         job["test_selection"]={"run":len(run),"skipped":len(skipped),"runtime_inputs_sha256":runtime}
-        return {"argv":self.suite_script(run,skipped,threads),"skipped":skipped,"run":run}
+        return {"argv":self.suite_script(run,skipped,threads,retry_first_tests(job)),"skipped":skipped,"run":run}
     @staticmethod
-    def suite_script(run,skipped,threads):
-        script=["set -e","cargo test --workspace --locked --offline --doc -- "+threads,
-                'export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"']
+    def suite_script(run,skipped,threads,first=()):
+        """The suite: doctests, then each test executable. first (a retry of a failed release, retry_first_tests):
+        before anything else, run those tests alone in the executable that lists them, so a retry still broken
+        fails within seconds; the full suite then runs exactly as without them."""
+        export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
+        script=["set -e","cargo test --workspace --locked --offline --doc -- "+threads,export]
+        if first and run:
+            entries=" ".join(shlex.quote(entry["directory"]+"|"+entry["file"])for entry in run)
+            script=["set -e",export,
+                "retry_first() { for e in "+entries+"; do d=${e%%|*}; f=${e#*|}; "
+                "if /output/artifacts/$f --list 2>/dev/null | grep -Fxq \"$1: test\"; then "
+                "(cd \"$d\" && /output/artifacts/$f --exact \"$1\" --test-threads=1) || "
+                "{ echo \"Retry: $1 still fails (it failed in the previous release of this task)\"; exit 101; }; return 0; fi; done; "
+                "echo \"Retry: $1 is no longer a test; skipped\"; }",
+                *("retry_first "+shlex.quote(name)for name in first),
+                "cargo test --workspace --locked --offline --doc -- "+threads]
         # Lane steps last: in lanes their markers print last (sidekick_suite_argv).
         for entry in sorted(run,key=lambda entry:Executor.lane_step(entry["file"])):
             script.append("cd "+shlex.quote(entry["directory"])+" && /output/artifacts/"+entry["file"]+" "+threads)
         for entry in skipped:
             script.append("echo "+shlex.quote("skipped "+entry["file"].removeprefix("tests/")+": identical executable and inputs already passed"))
         return ["sh","-c","\n".join(script)]
-    def early_suite_argv(self,output,rows):
+    def early_suite_argv(self,output,rows,job=None):
         """The suite script test_selection(run_all=True) will give once the manifest exists, built from the test
         compile's own list so the sidekick can start before the executables reach this server."""
         threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
@@ -2799,7 +2817,7 @@ class Executor:
             directory=directories.get(row.get("package_id"),"")
             if not directory.startswith("/build")or ".."in directory.split("/")or not re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",row["file"]):return full
             run.append({"file":row["file"],"directory":directory})
-        return self.suite_script(run,[],threads)
+        return self.suite_script(run,[],threads,retry_first_tests(job or{}))
     @staticmethod
     def sidekick_test_rows(metadata):
         """The test executables (profile.test) of the test compile, as manifest rows: file, package and target path."""

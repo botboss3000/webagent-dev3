@@ -1207,6 +1207,20 @@ class CheckDependencyFetchTests(unittest.TestCase):
         host=(Path(module.__file__).with_name("host.py")).read_text()
         self.assertIn('"dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled)',host)
 
+class RetryFailedFirstTests(unittest.TestCase):
+    def test_the_suite_runs_last_failed_tests_first_and_then_unchanged(self):
+        """R1 (12-20): a retry of a failed release runs the tests that failed last time first, then the full suite."""
+        run=[{"file":"tests/a-0123456789abcdef","directory":"/build/crates/a"}]
+        plain=module.Executor.suite_script(run,[],"--test-threads=8")
+        first=module.Executor.suite_script(run,[],"--test-threads=8",["m::tests::x"])
+        self.assertEqual(plain,module.Executor.suite_script(run,[],"--test-threads=8",[]))
+        lines=first[2].split("\n")
+        self.assertTrue(lines[2].startswith("retry_first() "));self.assertEqual(lines[3],"retry_first m::tests::x")
+        # Everything after the first block is the unchanged suite; no first-block line counts as a suite step.
+        self.assertEqual([l for l in lines if module.Executor.suite_step(l)],[l for l in plain[2].split("\n")if module.Executor.suite_step(l)])
+        self.assertEqual(module.retry_first_tests({"retry_failed_first":{"rust":["m::x","v3/ui/a.test.mjs","bad name;rm"]}}),["m::x"])
+        self.assertEqual(module.retry_first_tests({}),[])
+
 class ExecutionObservationProbeTests(unittest.TestCase):
     def test_probe_is_fixed_source_free_and_has_no_application_mount(self):
         from unittest.mock import Mock

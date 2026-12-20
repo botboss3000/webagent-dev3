@@ -57,6 +57,18 @@ class RerunAndPauseTests(unittest.TestCase):
         self.assertIsNone(publication.failing_fixtures(str(failure("v3/ui/other.test.mjs")), [A, B]))
         self.assertIsNone(publication.failing_fixtures("fixed command failed: timeout", [A, B]))
 
+    def test_a_retry_runs_last_failed_page_tests_first_then_all(self):
+        """R1 (12-20): a retry of a failed release runs the page tests that failed last time first, then the full set."""
+        ui, broker, job, _ = unit([{"status": "passed"}, {"status": "passed"}])
+        job["retry_failed_first"] = {"from_job": "old", "rust": [], "ui": [B, "v3/ui/gone.test.mjs"]}
+        result = ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
+        self.assertEqual(broker.runner.calls, [[B], [A, B]]);self.assertEqual(result["status"], "passed")
+        # Still broken: the first run fails and today's path (rerun the failing file once, then decide) follows.
+        ui, broker, job, _ = unit([failure(B), failure(B)])
+        job["retry_failed_first"] = {"from_job": "old", "rust": [], "ui": [B]}
+        self.assertIsNone(ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev"))
+        self.assertEqual(broker.runner.calls, [[B], [B]]);self.assertEqual(job["status"], "needs_decision")
+
     def test_rerun_passes_only_failing_files_and_continues(self):
         ui, broker, job, _ = unit([failure(A), {"status": "passed"}])
         result = ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
