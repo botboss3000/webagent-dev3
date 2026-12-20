@@ -1516,6 +1516,8 @@ def fetch(session=None, forks=(), pairing=None, routes=None):
     while True:
         try:
             if attached:
+                # Rebuilt each poll: detected models arrive after the first poll and refresh every 5 minutes.
+                request["routes"] = [route_report(r) for r in attached]
                 request["limits"] = limits_of([r["id"] for r in attached])
             response = post("/api/v3/harness-bridge/next", request, timeout=POLL_TIMEOUT, pairing=pairing)
             stop_calls(response.get("cancelled") or [])
