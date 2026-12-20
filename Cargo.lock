@@ -3020,6 +3020,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-storage-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "webagent-access",
+ "webagent-accounts-host",
+ "webagent-configuration",
+ "webagent-context-contracts",
+ "webagent-engine",
+ "webagent-host-core",
+ "webagent-native-tools",
+ "webagent-storage",
+ "webagent-usage",
+ "webagent-webapp",
+]
+
+[[package]]
 name = "webagent-system"
 version = "0.1.0"
 dependencies = [
@@ -3153,6 +3176,7 @@ dependencies = [
  "webagent-provider-contracts",
  "webagent-provider-projection",
  "webagent-storage",
+ "webagent-storage-host",
  "webagent-system",
  "webagent-system-host",
  "webagent-usage",

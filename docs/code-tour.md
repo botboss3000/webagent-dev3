@@ -127,6 +127,12 @@ and [handler](../plugins/gates/publication_size_guard_v1/handler.py).
 [access/](../src/access/mod.rs), and [storage/](../src/storage/mod.rs) group the
 other Rust code. The Rust binary still uses some root module aliases so
 existing storage and API contracts stay stable through this source move.
+Storage-owned record methods that need only the storage core (activity journal reads,
+the administrator review log, own skills, Base task records, reasoning cleanup, page
+preferences and one-time account and mode migrations) live in their own crate,
+[storage/host](../crates/modules/storage/host/src/lib.rs), so a root change does not
+recompile them; the root `Store` reaches them through `StorageStore`. Their tests that
+open the whole app stay beside it in `src/storage/*_tests.rs`.
 
 ## Follow one message
 

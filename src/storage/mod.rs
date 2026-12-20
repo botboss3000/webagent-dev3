@@ -1,28 +1,31 @@
 //! Durable storage for the three owners: application, agent, and user.
 //! A run revision and a time-limited lease stop stale processes from replacing
 //! newer progress. See docs/code-tour.md before following the SQL below.
-mod account_levels;
-mod activity;
+#[cfg(test)]
+mod activity_tests;
 mod agent_encryption;
 mod agent_memberships;
-mod agent_pages;
-mod app_pages;
 #[path = "../../crates/modules/chat/host/storage/artifacts.rs"]
 mod artifacts;
 mod background_tasks;
-pub(crate) mod base_task;
+#[cfg(test)]
+mod base_task_tests;
 #[path = "../../crates/modules/chat/host/storage/conversation_history.rs"]
 pub(crate) mod conversation_history;
 #[path = "../../crates/modules/chat/host/storage/conversation_privacy.rs"]
 mod conversation_privacy;
-mod execution_metadata;
+#[cfg(test)]
+mod execution_metadata_tests;
 #[path = "../../crates/modules/chat/host/storage/followup_queue.rs"]
 mod followup_queue;
-mod mode_names;
+#[cfg(test)]
+mod mode_names_tests;
 #[path = "../../crates/modules/chat/host/storage/naming.rs"]
 mod naming;
-pub(crate) mod own_skills;
-mod reasoning_cleanup;
+#[cfg(test)]
+mod own_skills_tests;
+#[cfg(test)]
+mod reasoning_cleanup_tests;
 #[path = "../../crates/modules/chat/host/storage/search.rs"]
 pub(crate) mod search;
 #[path = "../../crates/modules/chat/host/storage/session.rs"]
@@ -53,7 +56,8 @@ mod requester_quota;
 #[cfg(test)]
 pub(crate) use requester_quota::FAIL_RETAKE;
 pub(crate) use requester_quota::{limit_refusal, AGENT_USERS_FULL, OWNER_RUNS_FULL};
-mod review;
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod run_save_long_history_tests;
 #[cfg(test)]
@@ -78,6 +82,7 @@ use tokio::sync::RwLock;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_host_core::StoreCore;
 use webagent_storage::recovery::recovery_item_digest;
+pub use webagent_storage_host::StorageStore;
 
 #[cfg(test)]
 use webagent_storage::{codec::load_or_create_key, recovery::recovery_digest};
@@ -115,23 +120,24 @@ fn near_duplicate(kept: &Value, reply: &Value, threshold: f64) -> bool {
         && kept.intersection(&reply).count() as f64 >= threshold * union as f64
 }
 
-/// The root storage handle. Its resources and primitives are the shared
-/// [`StoreCore`], reached through `Deref`; module host crates extend `StoreCore`.
+/// The root storage handle. Its storage-owned record methods are [`StorageStore`]'s
+/// (`webagent-storage-host`) and its resources and primitives the shared [`StoreCore`], both
+/// reached through `Deref`; module host crates extend `StoreCore`.
 #[derive(Clone)]
 pub struct Store {
-    core: StoreCore,
+    storage: StorageStore,
 }
 
 impl std::ops::Deref for Store {
-    type Target = StoreCore;
-    fn deref(&self) -> &StoreCore {
-        &self.core
+    type Target = StorageStore;
+    fn deref(&self) -> &StorageStore {
+        &self.storage
     }
 }
 
 impl std::ops::DerefMut for Store {
-    fn deref_mut(&mut self) -> &mut StoreCore {
-        &mut self.core
+    fn deref_mut(&mut self) -> &mut StorageStore {
+        &mut self.storage
     }
 }
 
@@ -206,7 +212,7 @@ impl Store {
         .await?;
         let mut agent_states = HashMap::new();
         agent_states.insert("shared_default".to_owned(), shared_agent_pool.clone());
-        let review_pool = review::open_review_pool(root).await?;
+        let review_pool = webagent_storage_host::review::open_review_pool(root).await?;
         let app_pool = open_pool(&root.join("db/app.db"), true, false).await?;
         // The Model Catalog's own database: catalog, platform roster, model keys and the
         // catalog's bridge link, sealed with its own data key and counted by the same
@@ -226,25 +232,27 @@ impl Store {
         .execute(&app_pool)
         .await?;
         let mut store = Self {
-            core: StoreCore {
-                app_pool,
-                models_pool,
-                models_cipher,
-                user_models: Arc::default(),
-                pool: admin_state.pool.clone(),
-                agent_pool: shared_agent_pool,
-                review_pool,
-                root: root.to_owned(),
-                user_id: "admin".to_owned(),
-                agent_id: "shared_default".to_owned(),
-                user_states: Arc::new(RwLock::new(user_states)),
-                agent_states: Arc::new(RwLock::new(agent_states)),
-                codec,
-                agent_cipher: None,
-                agent_keys: AgentKeys::default(),
-                context_cache: admin_state.context_cache,
-                context_gate: admin_state.context_gate,
-                plane_use: None,
+            storage: StorageStore {
+                core: StoreCore {
+                    app_pool,
+                    models_pool,
+                    models_cipher,
+                    user_models: Arc::default(),
+                    pool: admin_state.pool.clone(),
+                    agent_pool: shared_agent_pool,
+                    review_pool,
+                    root: root.to_owned(),
+                    user_id: "admin".to_owned(),
+                    agent_id: "shared_default".to_owned(),
+                    user_states: Arc::new(RwLock::new(user_states)),
+                    agent_states: Arc::new(RwLock::new(agent_states)),
+                    codec,
+                    agent_cipher: None,
+                    agent_keys: AgentKeys::default(),
+                    context_cache: admin_state.context_cache,
+                    context_gate: admin_state.context_gate,
+                    plane_use: None,
+                },
             },
         };
         sqlx::raw_sql(
@@ -436,25 +444,27 @@ impl Store {
         // The administrator's plane is never evicted, so its handles need no idle signal.
         let plane_use = (user_id != "admin").then(|| state.handle_use());
         let handle = Self {
-            core: StoreCore {
-                app_pool: self.app_pool.clone(),
-                models_pool: self.models_pool.clone(),
-                models_cipher: self.models_cipher.clone(),
-                user_models: self.user_models.clone(),
-                pool: state.pool,
-                agent_pool: self.agent_pool.clone(),
-                review_pool: self.review_pool.clone(),
-                root: self.root.clone(),
-                user_id: user_id.to_owned(),
-                agent_id: self.agent_id.clone(),
-                user_states: self.user_states.clone(),
-                agent_states: self.agent_states.clone(),
-                codec: self.codec.clone(),
-                agent_cipher: self.agent_cipher.clone(),
-                agent_keys: self.agent_keys.clone(),
-                context_cache: state.context_cache,
-                context_gate: state.context_gate,
-                plane_use,
+            storage: StorageStore {
+                core: StoreCore {
+                    app_pool: self.app_pool.clone(),
+                    models_pool: self.models_pool.clone(),
+                    models_cipher: self.models_cipher.clone(),
+                    user_models: self.user_models.clone(),
+                    pool: state.pool,
+                    agent_pool: self.agent_pool.clone(),
+                    review_pool: self.review_pool.clone(),
+                    root: self.root.clone(),
+                    user_id: user_id.to_owned(),
+                    agent_id: self.agent_id.clone(),
+                    user_states: self.user_states.clone(),
+                    agent_states: self.agent_states.clone(),
+                    codec: self.codec.clone(),
+                    agent_cipher: self.agent_cipher.clone(),
+                    agent_keys: self.agent_keys.clone(),
+                    context_cache: state.context_cache,
+                    context_gate: state.context_gate,
+                    plane_use,
+                },
             },
         };
         // Marker-guarded migrations never revert; scans call for_user for every account each tick.
@@ -517,25 +527,27 @@ impl Store {
             }
         };
         let mut view = Self {
-            core: StoreCore {
-                app_pool: self.app_pool.clone(),
-                models_pool: self.models_pool.clone(),
-                models_cipher: self.models_cipher.clone(),
-                user_models: self.user_models.clone(),
-                pool: self.pool.clone(),
-                agent_pool: pool,
-                review_pool: self.review_pool.clone(),
-                root: self.root.clone(),
-                user_id: self.user_id.clone(),
-                agent_id: agent_id.to_owned(),
-                user_states: self.user_states.clone(),
-                agent_states: self.agent_states.clone(),
-                codec: self.codec.clone(),
-                agent_cipher: None,
-                agent_keys: self.agent_keys.clone(),
-                context_cache: self.context_cache.clone(),
-                context_gate: self.context_gate.clone(),
-                plane_use: self.plane_use.clone(),
+            storage: StorageStore {
+                core: StoreCore {
+                    app_pool: self.app_pool.clone(),
+                    models_pool: self.models_pool.clone(),
+                    models_cipher: self.models_cipher.clone(),
+                    user_models: self.user_models.clone(),
+                    pool: self.pool.clone(),
+                    agent_pool: pool,
+                    review_pool: self.review_pool.clone(),
+                    root: self.root.clone(),
+                    user_id: self.user_id.clone(),
+                    agent_id: agent_id.to_owned(),
+                    user_states: self.user_states.clone(),
+                    agent_states: self.agent_states.clone(),
+                    codec: self.codec.clone(),
+                    agent_cipher: None,
+                    agent_keys: self.agent_keys.clone(),
+                    context_cache: self.context_cache.clone(),
+                    context_gate: self.context_gate.clone(),
+                    plane_use: self.plane_use.clone(),
+                },
             },
         };
         view.initialize_agent_encryption().await?;

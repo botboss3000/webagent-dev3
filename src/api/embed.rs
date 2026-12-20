@@ -3451,8 +3451,11 @@ mod shared_scope_tests {
                 .collect::<Vec<_>>()
                 .join("/")
         };
+        // One router for every call: building it costs about 30 ms and the test makes about 500
+        // calls. Clones share the same routes and state, as separate builds from `app` would.
+        let routes = router(app.clone());
         let call = |method: &str, path: &str| {
-            let app = app.clone();
+            let routes = routes.clone();
             let request = Request::builder()
                 .method(method)
                 .uri(path)
@@ -3460,7 +3463,7 @@ mod shared_scope_tests {
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from("{}"))
                 .unwrap();
-            async move { router(app).oneshot(request).await.unwrap() }
+            async move { routes.oneshot(request).await.unwrap() }
         };
         let route_refused = |response: axum::response::Response| async move {
             if response.status() != StatusCode::FORBIDDEN {

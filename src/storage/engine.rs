@@ -38,7 +38,7 @@ impl Records for Store {
             .invalidate(&self.context_cache_key(sid));
     }
     fn reasoning_hashes(&self, source: &[Value]) -> Result<Vec<String>> {
-        reasoning_cleanup::hashes(source)
+        webagent_storage_host::reasoning_cleanup::hashes(source)
     }
     fn decode_document<'a>(
         &'a self,
@@ -141,7 +141,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::attach_execution_metadata(self, tx, sid, rid, call_id, value)
+        StorageStore::attach_execution_metadata(self, tx, sid, rid, call_id, value)
     }
     fn insert_working_message<'a, 'c>(
         &'a self,
@@ -492,14 +492,14 @@ impl ToolJournal for Store {
         rid: &'a str,
         call_id: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
-        Store::tool_result(self, sid, rid, call_id)
+        StorageStore::tool_result(self, sid, rid, call_id)
     }
     fn tool_result_origin<'a>(
         &'a self,
         sid: &'a str,
         call_id: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<(String, Value)>>> + Send + 'a {
-        Store::tool_result_origin(self, sid, call_id)
+        StorageStore::tool_result_origin(self, sid, call_id)
     }
     fn tool_call_record<'a>(
         &'a self,
@@ -507,7 +507,7 @@ impl ToolJournal for Store {
         rid: &'a str,
         call_id: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
-        Store::tool_call_record(self, sid, rid, call_id)
+        StorageStore::tool_call_record(self, sid, rid, call_id)
     }
 }
 
@@ -532,7 +532,7 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
     }
     fn cleanup_one_reasoning(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         async move {
-            if Store::cleanup_one_reasoning(self).await? {
+            if StorageStore::cleanup_one_reasoning(self).await? {
                 return Ok(true);
             }
             // The same background worker trims tool calls the conversation has moved past.

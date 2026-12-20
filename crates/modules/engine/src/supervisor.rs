@@ -21,6 +21,9 @@ const MAX_PAUSE: Duration = Duration::from_secs(30);
 /// the same moment (two processes doing so at once can meet "database is locked"); a loop's
 /// start-up takes about 2 s (measured on development).
 const START_GAP: Duration = Duration::from_secs(3);
+/// Unit tests wait a hundredth of each restart pause so they need not sit through 1 + 2 + 4 + 8 s;
+/// the pauses themselves ([`Exits::exited`]) and the running program are unchanged.
+const PAUSE_DIVISOR: u32 = if cfg!(test) { 100 } else { 1 };
 
 /// What to do after a child exited on its own.
 #[derive(Debug, PartialEq, Eq)]
@@ -128,7 +131,7 @@ pub async fn supervise(loops: u32, program: &Path) -> Result<()> {
                         tracing::warn!(index, %status, seconds = pause.as_secs(), "Loop exited; restarting");
                         let events = events.clone();
                         tokio::spawn(async move {
-                            tokio::time::sleep(pause).await;
+                            tokio::time::sleep(pause / PAUSE_DIVISOR).await;
                             let _ = events.send(Event::Restart(index));
                         });
                     }
@@ -232,7 +235,7 @@ mod tests {
         let started = Instant::now();
         let result = supervise(1, Path::new("/bin/false")).await;
         assert!(result.is_err_and(|e| e.to_string().contains("5 times")));
-        // Pauses of 1 + 2 + 4 + 8 s between the five starts.
-        assert!(started.elapsed() >= Duration::from_secs(15));
+        // Pauses of 1 + 2 + 4 + 8 s between the five starts (a hundredth of that in tests).
+        assert!(started.elapsed() >= Duration::from_secs(15) / PAUSE_DIVISOR);
     }
 }

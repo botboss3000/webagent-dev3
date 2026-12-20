@@ -1,0 +1,31 @@
+[package]
+name = "webagent-storage-host"
+version = "0.1.0"
+edition = "2021"
+
+# Storage-owned record methods of the root storage handle, over the shared host core:
+# activity journal reads, the administrator review log, own skills, Base task records,
+# reasoning cleanup, page preferences and one-time account/mode migrations. Methods that
+# reach chat, access or engine host code stay on the root `Store` (src/storage/).
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["fs"] }
+tracing = "0.1"
+webagent-access = { path = "../../access" }
+webagent-accounts-host = { path = "../../accounts/host" }
+webagent-configuration = { path = "../../configuration" }
+webagent-context-contracts = { path = "../../../context-contracts" }
+# Features come from the root package (linked or live context), as for its own dependency.
+webagent-engine = { path = "../../engine", default-features = false }
+webagent-host-core = { path = "../../../host-core" }
+webagent-native-tools = { path = "../../abilities/native" }
+webagent-storage = { path = ".." }
+webagent-usage = { path = "../../usage" }
+webagent-webapp = { path = "../../webapp" }
+
+[lints]
+workspace = true

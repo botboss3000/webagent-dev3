@@ -1,5 +1,5 @@
 //! Self-edit writes are scoped to the runner's current agent and commit with retry receipts.
-use super::Store;
+use crate::StorageStore;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,10 +12,10 @@ fn valid_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
-fn key(store: &Store) -> String {
+fn key(store: &StorageStore) -> String {
     format!("agent:{}:own_skills", store.current_agent_id())
 }
-fn receipt_key(store: &Store, pending: &str) -> Result<String> {
+fn receipt_key(store: &StorageStore, pending: &str) -> Result<String> {
     if pending.is_empty()
         || pending.len() > 128
         || !pending
@@ -33,7 +33,7 @@ fn request_hash(command: &Value) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(command)?)))
 }
 async fn previous(
-    store: &Store,
+    store: &StorageStore,
     tx: &mut Transaction<'_, Sqlite>,
     receipt_key: &str,
     hash: &str,
@@ -50,7 +50,7 @@ async fn previous(
     Ok(Some(value["result"].clone()))
 }
 async fn record(
-    store: &Store,
+    store: &StorageStore,
     tx: &mut Transaction<'_, Sqlite>,
     receipt_key: &str,
     hash: &str,
@@ -113,7 +113,7 @@ fn validate(skills: &[Value]) -> Result<()> {
     }
     Ok(())
 }
-impl Store {
+impl StorageStore {
     pub async fn list_own_skills(&self) -> Result<Value> {
         let (revision, skills) = parse(self.get(&key(self)).await?)?;
         Ok(json!({"revision":revision,"skills":skills}))
@@ -122,13 +122,11 @@ impl Store {
         if !valid_name(name) {
             bail!("Invalid own-skill name");
         }
-        Ok(self.list_own_skills().await?["skills"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["name"] == name)
-            .cloned())
+        let (_, skills) = parse(self.get(&key(self)).await?)?;
+        Ok(skills.into_iter().find(|s| s["name"] == name))
     }
+    // The call contract predates this crate; its callers pass each field directly.
+    #[allow(clippy::too_many_arguments)]
     pub async fn mutate_own_skill(
         &self,
         name: &str,
@@ -178,7 +176,11 @@ impl Store {
         )?;
         let index = skills.iter().position(|s| s["name"] == name);
         let actual = index
-            .map(|i| skills[i]["revision"].as_i64().unwrap())
+            .map(|i| {
+                skills[i]["revision"]
+                    .as_i64()
+                    .expect("parse validated every own skill's revision")
+            })
             .unwrap_or(0);
         if actual != expected_revision {
             bail!("Own-skill revision mismatch");
@@ -229,7 +231,7 @@ impl Store {
 }
 // The lock and revision are inspected under the same SQLite writer reservation
 // as the edit, so an administrator can lock a slot without a self-edit race.
-impl Store {
+impl StorageStore {
     pub async fn self_edit_prompt_slot(
         &self,
         name: &str,
@@ -362,140 +364,5 @@ impl Store {
         record(self, &mut tx, &receipt, &hash, &result).await?;
         tx.commit().await?;
         Ok(result)
-    }
-}
-#[cfg(test)]
-mod tests {
-
-    #[tokio::test]
-    async fn self_edits_obey_lock_revision_and_retry_receipt() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let store = &app.store;
-        let first = store
-            .self_edit_prompt_slot("self_notes", "hello", "replace", 0, "call_one", "run_scope")
-            .await
-            .unwrap();
-        assert_eq!(first["output"]["revision"], 1);
-        assert_eq!(
-            store
-                .self_edit_prompt_slot("self_notes", "hello", "replace", 0, "call_one", "run_scope")
-                .await
-                .unwrap(),
-            first
-        );
-        assert!(store
-            .self_edit_prompt_slot(
-                "self_notes",
-                "different",
-                "replace",
-                0,
-                "call_one",
-                "run_scope"
-            )
-            .await
-            .is_err());
-        assert!(store
-            .self_edit_prompt_slot("self_notes", "stale", "replace", 0, "call_two", "run_scope")
-            .await
-            .is_err());
-        let locked = store
-            .upsert_prompt_slot("self_notes", "admin lock", None, Some(true), None, 1)
-            .await
-            .unwrap();
-        assert_eq!(locked["revision"], 2);
-        assert!(store
-            .self_edit_prompt_slot(
-                "self_notes",
-                "overwrite",
-                "replace",
-                2,
-                "call_three",
-                "run_scope"
-            )
-            .await
-            .is_err());
-        assert_eq!(
-            store.get_prompt_slot("self_notes").await.unwrap().unwrap()["content"],
-            "admin lock"
-        );
-    }
-    #[tokio::test]
-    async fn own_skills_are_revisioned_and_remove_only_exact_agent_skill() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let store = &app.store;
-        let first = store
-            .mutate_own_skill(
-                "test_steps",
-                Some("when testing"),
-                Some("Do the thing"),
-                Some("selectable"),
-                0,
-                false,
-                "skill_one",
-                "run_scope",
-            )
-            .await
-            .unwrap();
-        assert_eq!(first["output"]["skill"]["revision"], 1);
-        assert_eq!(
-            store
-                .mutate_own_skill(
-                    "test_steps",
-                    Some("when testing"),
-                    Some("Do the thing"),
-                    Some("selectable"),
-                    0,
-                    false,
-                    "skill_one",
-                    "run_scope"
-                )
-                .await
-                .unwrap(),
-            first
-        );
-        assert!(store
-            .mutate_own_skill(
-                "test_steps",
-                None,
-                Some("stale"),
-                None,
-                0,
-                false,
-                "skill_two",
-                "run_scope"
-            )
-            .await
-            .is_err());
-        assert_eq!(
-            store.load_own_skill("test_steps").await.unwrap().unwrap()["instructions"],
-            "Do the thing"
-        );
-        assert!(store
-            .mutate_own_skill(
-                "test_steps",
-                None,
-                None,
-                None,
-                1,
-                true,
-                "skill_one",
-                "different_run"
-            )
-            .await
-            .is_err());
-        store
-            .mutate_own_skill(
-                "test_steps",
-                None,
-                None,
-                None,
-                1,
-                true,
-                "skill_three",
-                "run_scope",
-            )
-            .await
-            .unwrap();
-        assert!(store.load_own_skill("test_steps").await.unwrap().is_none());
     }
 }

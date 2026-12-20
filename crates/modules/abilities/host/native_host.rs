@@ -21,10 +21,10 @@ impl NativeHost for Host<'_> {
         &self.0.store
     }
     fn agent_store<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<StoreCore>> {
-        Box::pin(async move { Ok((*self.0.store.for_agent(agent).await?).clone()) })
+        Box::pin(async move { Ok(self.0.store.for_agent(agent).await?.core.clone()) })
     }
     fn user_store<'a>(&'a self, user: &'a str) -> Pending<'a, Result<StoreCore>> {
-        Box::pin(async move { Ok((*self.0.store.for_user(user).await?).clone()) })
+        Box::pin(async move { Ok(self.0.store.for_user(user).await?.core.clone()) })
     }
     fn gate(&self) -> &webagent_gate::Gate {
         &self.0.gate
@@ -693,6 +693,6 @@ impl NativeHost for Host<'_> {
 /// `app` reading through agent or user store `store`'s planes, as a scoped view of it would.
 fn on(app: &App, store: &StoreCore) -> App {
     let mut scoped = app.clone();
-    *scoped.store = store.clone();
+    scoped.store.core = store.clone();
     scoped
 }

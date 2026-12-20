@@ -117,6 +117,23 @@ touches. Never widen reservations for cleanup.
   parameters, named fields rather than tuples.
 - Not adopted: `#[non_exhaustive]` on workspace-internal enums.
 
+## Crate layout: a thin top level, small crates
+
+The top-level package `webagent-v3` (`src/`) was one 50k-line unit recompiled
+optimized on every Rust change: about 316 s, on under 4 of 12 threads. Crates
+side by side compile in parallel and rebuild only when their own inputs change;
+one large crate, or a chain of crates, does not.
+
+- `src/` only wires modules together: startup, router assembly and feature
+  selection. Never add behaviour there; put it in the owning crate. When a change
+  touches root code that has an owning area, move it out in the same task when the
+  move is small, or ask when it is large.
+- Keep crates small and independent: aim under about 10k non-test lines per
+  crate. Split a crate that grows past that along areas that do not depend on
+  each other.
+- Depend on the narrowest crate that has what you need (a contracts crate over
+  an implementation crate), so a change rebuilds as little as possible.
+
 ## Toolchain and language lessons
 
 - Pinned Rust 1.90 and `Cargo.lock`; Cargo with `--locked`. Broker recipe:
