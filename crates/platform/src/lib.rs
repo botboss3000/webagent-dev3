@@ -216,7 +216,10 @@ pub mod process {
                 }
             }
         }
-        Some(limit.rlim_cur as u64)
+        // `rlim_t` is 32 bits on 32-bit targets, so the cast is needed there.
+        #[allow(clippy::unnecessary_cast)]
+        let soft = limit.rlim_cur as u64;
+        Some(soft)
     }
 
     #[cfg(not(unix))]
@@ -241,6 +244,106 @@ pub mod process {
     #[cfg(not(unix))]
     pub fn request_stop(_pid: u32) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// Keep this process's memory (decrypted messages, keys, tokens) out of crash dumps.
+    /// Sets the core-file limit to 0, soft and hard, so neither this process nor anything it
+    /// starts can raise it again; with `non_dumpable` (Linux) also marks the process
+    /// non-dumpable, which stops the kernel from dumping it at all, even to a piped
+    /// `core_pattern` handler that ignores the core limit, and stops other processes of the
+    /// same user from attaching to it or reading its memory through `/proc`. Non-dumpable
+    /// makes `/proc/self/*` owned by root: the process can still read its own `status`,
+    /// `fd`, `maps` and `smaps`, but no longer `io` or write `oom_score_adj`; a child keeps
+    /// the flag until it runs `exec`. Call it as the first statement of `main`.
+    #[cfg(unix)]
+    pub fn keep_memory_out_of_dumps(non_dumpable: bool) -> std::io::Result<()> {
+        let none = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: setrlimit only reads the struct passed to it.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            // SAFETY: prctl with constant integer options; it changes only this process's flag.
+            if non_dumpable && unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = non_dumpable;
+        Ok(())
+    }
+
+    /// No core files outside Unix; Windows error reporting is configured by the system.
+    #[cfg(not(unix))]
+    pub fn keep_memory_out_of_dumps(_non_dumpable: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        #![allow(clippy::unwrap_used)]
+        use super::keep_memory_out_of_dumps;
+        use std::process::Command;
+
+        /// Set in the child test process that applies the setting to itself.
+        const PROBE: &str = "WEBAGENT_PLATFORM_DUMP_PROBE";
+
+        fn core_limit() -> (libc::rlim_t, libc::rlim_t) {
+            let mut limit = libc::rlimit {
+                rlim_cur: 1,
+                rlim_max: 1,
+            };
+            // SAFETY: getrlimit only writes the struct passed to it.
+            let read = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
+            assert_eq!(read, 0);
+            (limit.rlim_cur, limit.rlim_max)
+        }
+
+        /// The limits are applied in a separate process (this test binary run again with
+        /// only this test), so the test harness and the other tests keep theirs. The child
+        /// checks the core limit, the dumpable flag, that the reads the app makes of its own
+        /// `/proc` still work, and that a process it starts inherits the core limit, hard
+        /// limit included, so it cannot raise it again.
+        #[test]
+        fn a_started_process_has_no_core_file_and_is_not_dumpable() {
+            if std::env::var_os(PROBE).is_some() {
+                keep_memory_out_of_dumps(true).unwrap();
+                assert_eq!(core_limit(), (0, 0));
+                // SAFETY: PR_GET_DUMPABLE only returns the flag.
+                let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+                assert_eq!(dumpable, 0);
+                let status = std::fs::read_to_string("/proc/self/status").unwrap();
+                assert!(status.contains("Threads:") && status.contains("RssAnon:"));
+                assert!(std::fs::read_dir("/proc/self/fd").unwrap().count() > 0);
+                let started = Command::new("/bin/sh")
+                    .args(["-c", "ulimit -c; ulimit -H -c"])
+                    .output()
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&started.stdout), "0\n0\n");
+                return;
+            }
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "process::tests::a_started_process_has_no_core_file_and_is_not_dumpable",
+                    "--test-threads=1",
+                ])
+                .env(PROBE, "1")
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "probe failed: {}{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            // The probe really ran (a filter that matched nothing would also succeed).
+            assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        }
     }
 }
 
@@ -345,8 +448,11 @@ pub mod watch;
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     #[cfg(unix)]
     #[test]
+    // `rlim_t` is 32 bits on 32-bit targets, so the cast is needed there.
+    #[allow(clippy::unnecessary_cast)]
     fn open_file_limit_is_raised_to_the_hard_limit() {
         let raised = super::process::raise_open_file_limit().expect("limit readable");
         let mut limit = libc::rlimit {
@@ -354,10 +460,8 @@ mod tests {
             rlim_max: 0,
         };
         // SAFETY: getrlimit only writes the struct passed to it.
-        assert_eq!(
-            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
-            0
-        );
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
+        assert_eq!(read, 0);
         assert_eq!(raised, limit.rlim_cur as u64);
         assert_eq!(limit.rlim_cur, limit.rlim_max);
     }

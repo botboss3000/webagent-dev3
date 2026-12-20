@@ -274,6 +274,17 @@ fn sandbox_exec() -> i32 {
 // Choose one role for this process. The API serves requests; the loop owns
 // recovery and execution; health only checks a recent loop heartbeat.
 fn main() -> Result<()> {
+    // MEMORY-SECRECY: before anything reads a key or a message, keep this process's memory out
+    // of crash dumps: no core file for any role or anything it starts. The roles started
+    // without a mode argument (API, loop, the loop supervisor and its loops, health, desktop)
+    // are also made non-dumpable. The worker, browser and service modes keep the dumpable
+    // flag: they start commands that set their own `/proc/self/oom_score_adj` before `exec`,
+    // which a non-dumpable parent's child may not (see `keep_memory_out_of_dumps`).
+    let serves_requests = std::env::args().nth(1).is_none();
+    if let Err(error) = webagent_platform::process::keep_memory_out_of_dumps(serves_requests) {
+        // Refuse to start rather than run with secrets that a crash could write to disk.
+        return Err(anyhow!("crash-dump protection unavailable: {error}"));
+    }
     if std::env::args().nth(1).as_deref() == Some(SANDBOX_EXEC) {
         std::process::exit(sandbox_exec());
     }
