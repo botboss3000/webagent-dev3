@@ -1,26 +1,27 @@
 ---
-status: wip
-summary: Allocator values in force per process on the Capacity page, with a restart marker (in progress, broker task capacity-allocator-settings, 2026-12-20)
+status: done
+summary: Allocator values in force per process on the Capacity page, with a restart marker (released 2026-12-20, commit 2fe6895, broker job 6f761481)
 ---
 
-# Capacity: allocator values in force (in progress, broker task capacity-allocator-settings, 2026-12-20)
+# Capacity: allocator values in force (released 2026-12-20)
 
-In progress: the memory report of each process now carries the allocator setting it applied
-at its start, `memory.file` holds the file's current values and each process has a
-`restart_pending` flag (`docs/capacity.md`). The text below is the original parked entry.
+Released 12-20 as commit `2fe6895` (broker job `6f761481-8c39-4591-a3b6-e296e502ca97`, task
+`capacity-allocator-settings`). It was parked earlier that day: the Capacity answer showed what
+each process's allocator holds, but not the settings the process runs with, so a changed
+`config/storage/storage-settings.json` could not be told apart from what a process applied at
+its start.
 
-`storage_in_force` in the administrator's capacity answer (`src/api/system/capacity.rs`, filled
-from `webagent_storage::pool::in_force()` and the loops' own records) shows the storage values each
-process runs with. The allocator values a process applied at its start (`process.allocator`:
-`arena_max`, `trim_threshold_bytes`, and the `auto_release` switch and numbers) are not in it:
-the `memory` part of the answer shows only what the allocator holds (in use, free) and the
-automatic release counters. Since the shipped file sets `trim_threshold_bytes` to 32 MiB, whether
-a running process really has it applied (they are read at start, so a process can differ from the
-file until the next release) can only be told from the file, not from the answer.
+Now each process (the API and every loop) records the allocator values it applied when it
+started (`webagent_system::memory`; glibc's own value is 0, also when the file was invalid or
+glibc refused a value) and reports them with its memory figures. The answer's `memory.file`
+holds what the file says now, and each process's `restart_pending` says whether that differs in
+a way that would change what the process does. The Capacity page's Memory section shows an
+"allocator settings" row per process and a "takes effect at next restart" row only when the
+flag is true. Read-only, behind the existing administrator check, no new route. How it reads:
+`docs/capacity.md`.
 
-- **Report the applied allocator setting beside each process's other in-force values.**
-  - Benefit: the page and an operator can see which values each process runs with, and a
-    difference from the file after a settings change is visible, as it already is for the pool
-    values.
-  - Risk that stopped it: low; it is a read-only field on the capacity answer, but it needs the
-    storage module to record the applied values at start (the allocator code applies them from `main` and keeps no copy for the answer) and a Capacity page row.
+Checked on the development app after release: the API and both loops show "memory pools glibc
+default · trim at 32 MiB" and the automatic release, and no marker (the file equals what they
+run with), at phone width and on desktop. The marker itself is covered by unit tests
+(`restart_pending` in `crates/modules/system/src/memory.rs`, the page rows in
+`web/admin/pages/capacity/capacity.test.mjs`), not yet seen live.
