@@ -981,6 +981,9 @@ def progress_note(job):
                 "needs_decision":"Waiting for a decision"}.get(status,status.title())
     if job.get("progress_note"):return job["progress_note"]
     phase=job.get("phase")or""
+    if scheduler_module.merge_quiet(job):
+        return("Building in a merged build of %d releases"%job["merge"].get("size",0)if phase=="batched_waiting"
+               else"Rebuilding after another change in its merged build failed")
     for prefix in ("compile","build"):
         if phase.startswith(prefix):return"Building..."
     if phase.startswith("test")or"test"in phase:return"Testing..."
@@ -4554,7 +4557,7 @@ def idle_seconds(job, now):
     """Seconds since a running job last showed activity: command output, progress or heartbeat, a phase
     change, or a host step ending. Between commands this keeps counting, so a runner that never issues
     its next command reads as stalled; declared waits and running host steps read 0."""
-    if job.get("status") != "running":
+    if job.get("status") != "running" or scheduler_module.merge_quiet(job):
         return 0
     if any((job.get(key) or {}).get("state") == "waiting" for key in ("resource_waiting", "publication_wait", "review_wait")):
         return 0
@@ -4731,6 +4734,12 @@ class Broker:
                     self._save(latest)
         if recover:
             for job in self.jobs.values():
+                if job.get("merge_members") and job["status"] in ("queued", "running") and not job.get("effects_started"):
+                    # A merged build never replays: its members rebuild from their own drafts (_merge_sweep).
+                    job.update(status="interrupted", finished_at=time.time(),
+                               reason="broker restarted before the merged build changed anything; its members rebuild")
+                    self._save(job)
+                    continue
                 # A queued job that never started did nothing, so it stays queued across a restart
                 # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
                 if job["status"] == "queued" and not job.get("cancel_request") and scheduler_module.never_started(job):
@@ -4746,6 +4755,9 @@ class Broker:
                     job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again")
                     self._save(job)
                     continue
+                if (job["status"] == "running" and job.get("phase") == "batched_waiting"
+                        and scheduler_module.merge_member(job) and (job.get("merge") or {}).get("group") in self.jobs):
+                    continue  # waits in a merged build: settled from the group's own outcome (_merge_sweep)
                 if job["status"] in ("queued", "running") and not (
                         job.get("isolated") and job["status"] == "queued"):
                     # A restart never repeats a build or external mutation.
@@ -6450,6 +6462,8 @@ class Broker:
 
     def _start_next(self):
         self.scheduler.housekeeping()
+        with self.lock:
+            self._merge_sweep()
         if (getattr(self,"_install_watcher",None) is None or not self._install_watcher.is_alive()) and CONFIG.get("install_root") \
                 and (Path(CONFIG["install_root"])/"install-lineage.json").is_file():
             self._install_watcher=threading.Thread(target=self._install_watch_loop,name="install-watch",daemon=True);self._install_watcher.start()
@@ -6542,6 +6556,17 @@ class Broker:
                                 reason=scrub(str(error), self.runner.secrets),
                                 finished_at=time.time())
                             self._save(follower)
+                if controlled and not resuming and scheduler_module.merge_eligible(job):
+                    # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
+                    group = self._merge_form(job, pending, live, changed, reserved)
+                    if group is not None:
+                        del base, task, live
+                        self.active_jobs.add(group[0]["job_id"])
+                        self.active = next(iter(self.active_jobs))
+                        self.pool.submit(self._run, *group)
+                        if len(self.active_jobs) >= CONFIG["scheduler"]["max_phases"]:
+                            return
+                        continue
                 candidate, changed = self._docs_index_candidate(candidate, changed)
                 digest, _ = context_digest(candidate)
                 release_root = folder / "release"
@@ -6786,6 +6811,11 @@ class Broker:
             raise PermissionError("build cancellation denied")
         parent = self.jobs.get(job.get("batch_parent"), job)
         affected = [parent["job_id"], *parent.get("batch_members", [])]
+        group = (self.jobs.get((job.get("merge") or {}).get("group"))
+                 if job["status"] == "running" and job.get("phase") == "batched_waiting" else None)
+        if group is not None and group.get("effects_started"):
+            raise ValueError("Cancel refused: the merged build this release is in has started deployment; "
+                             "it ends like any release past that point")
         expected = args["expected_job_ids"]
         if not isinstance(expected, list) or not 1 <= len(expected) <= 8 or any(not isinstance(value, str) for value in expected):
             raise ValueError("bounded expected job IDs required")
@@ -6810,6 +6840,9 @@ class Broker:
                 self._save(member)
             if active:
                 self.job_cancellations.setdefault(parent["job_id"], threading.Event()).set()
+                if group is not None and group["status"] in ("queued", "running"):
+                    # Stops the merged build before any effect; the others rebuild without this release.
+                    self.job_cancellations.setdefault(group["job_id"], threading.Event()).set()
             else:
                 self._mirror_batch(parent)
                 self._start_next()
@@ -6947,7 +6980,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -7175,11 +7208,316 @@ class Broker:
             raise PermissionError("host job authorization expired; no automatic replay")
 
     def _batch_lease(self, job):
+        if job.get("merge_members"):
+            return self._merge_lease(job)
         self._lease(job)
         for member_id in job.get("batch_members", []):
             self._lease(self.jobs[member_id])
 
+    def _merge_policy(self):
+        """(on, max_members), read at each decision from the installed settings file, so switching
+        scheduler.merge_queued_releases needs no install. An unreadable file reads as off."""
+        try:
+            scheduler = (_config_module.load()["scheduler"] if os.environ.get("WEBAGENT_BUILD_CONFIG")
+                         else CONFIG.get("scheduler", {}))
+        except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
+            broker_log("merge settings unreadable, merging off: " + type(error).__name__)
+            return False, 1
+        return scheduler_module.merge_policy(scheduler)
+
+    def _merge_session(self, job):
+        """The owning chat a release counts against for the per-session limit of one merged build."""
+        item = self.work.get(job.get("ownership_id")) or {}
+        return (item.get("provenance") or {}).get("session_id") or task_session(item) or job.get("workspace")
+
+    def _merge_form(self, head, pending, live, head_changed, reserved):
+        """Form a merged build headed by head from releases queued right now (README "Merged releases").
+
+        Returns (group, candidate) with the group record saved and its members waiting quietly, or None so the
+        head builds alone exactly as before. Nothing is changed on any job until the group is fully prepared."""
+        on, size = self._merge_policy()
+        if not on or self.task_ui_waivers(head):
+            return None
+        try:
+            checkout = self._checkout_live()
+            active = [self.jobs[key] for key in self.active_jobs]
+            prepared = {head["job_id"]: (list(head_changed), head.get("synchronization"))}
+
+            def admit(job):
+                # The same per-job checks the job's own admission makes: queue order, drain, lease and authority.
+                try:
+                    # A release with its own UI waivers builds alone: a merged build's UI tests honour none.
+                    return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
+                            and not self.task_ui_waivers(job)
+                            and self.scheduler.queue_eligible(job, active, set(reserved))
+                            and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
+                                                          {"task_id": job.get("task_id")})
+                            and self._lease(job) is None)
+                except (ValueError, PermissionError):
+                    return False
+
+            def paths_of(job):
+                if job["job_id"] not in prepared:
+                    try:
+                        folder = self.state / job["job_id"]
+                        base = (folder / "base.tar").read_bytes()
+                        candidate, changed = release.candidate(base, (folder / "task.tar").read_bytes(), live, context_digest,
+                                                               allow_empty=True, checkout=checkout)
+                        candidate, changed = self._docs_index_candidate(candidate, changed)
+                        report = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH], base=base)
+                    except Exception:  # noqa: BLE001 - a draft that does not fit now is admitted alone at its own turn
+                        return None
+                    # Joining never pauses a release: one that needs a decision gets it at its own turn.
+                    prepared[job["job_id"]] = (changed, report) if not report["affected"] else ([], None)
+                return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
+
+            queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
+            members = scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit)
+            if len(members) < 2:
+                return None
+            # The re-merge a release makes anyway: each member's draft in queue order onto live source.
+            merged, union, base_entries = live, set(), release.entries(live, context_digest)
+            for member in members:
+                folder = self.state / member["job_id"]
+                own_base = (folder / "base.tar").read_bytes()
+                merged, paths = release.candidate(own_base, (folder / "task.tar").read_bytes(), merged, context_digest,
+                                                  allow_empty=True, checkout=checkout)
+                union.update(paths)
+                # The group's base holds, for each member's own paths, the bytes that member started from, so
+                # promotion's live-file checks compare each path with its own task's base as a single release does.
+                own = release.entries(own_base, context_digest)
+                for path in paths:
+                    if path in own:
+                        base_entries[path] = own[path]
+                    else:
+                        base_entries.pop(path, None)
+            merged, union = self._docs_index_candidate(merged, sorted(union))
+            digest, _ = context_digest(merged)
+            identity = str(uuid.uuid4())
+            folder = self.state / identity
+            folder.mkdir(mode=0o700)
+            (folder / "base.tar").write_bytes(release.archive(base_entries, context_digest))
+            (folder / "task.tar").write_bytes(merged)
+            (folder / "candidate.tar").write_bytes(merged)
+            (folder / "admitted_base.tar").write_bytes(live)
+            release.extract(folder / "release", merged, context_digest)
+        except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
+            broker_log("merge not formed: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
+            return None
+        caps = {key: max(values) for key in ("compiler_memory_cap", "package_memory_cap")
+                if (values := [m[key] for m in members if type(m.get(key)) is int])}
+        group = {"job_id": identity, "request_key": "merge-group-" + identity, "operation": "build_deploy", "isolated": True,
+                 "status": "queued", "phase": "admitted", "created_at": time.time(),
+                 "user_id": scheduler_module.MERGE_GROUP_OWNER, "workspace": scheduler_module.MERGE_GROUP_OWNER,
+                 "task_id": None, "tool_name": "build_work", "summary": "Merged build of %d releases" % len(members),
+                 "merge_members": [m["job_id"] for m in members], "merge_cohort": scheduler_module.merge_cohort(head),
+                 "merge_round": max((m.get("merge") or {}).get("round", 0) for m in members),
+                 "lease_until": min(m.get("lease_until", 0) for m in members), "access_fingerprint": "0" * 64, "revoked": False,
+                 "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
+                 "release_root": str(folder / "release"), "images": {}, "log": "",
+                 "publication_policy_version": head.get("publication_policy_version", 0), **caps}
+        for member in members:
+            changed, report = prepared[member["job_id"]]
+            member.update(status="running", phase="batched_waiting", changed_paths=list(changed),
+                          merge=dict(member.get("merge") or {}, group=identity, size=len(members)))
+            if report is not None:
+                member["synchronization"] = report
+            member.pop("waiting_reason", None)
+            self._save(member)
+        self.jobs[identity] = group
+        self.requests[group["request_key"]] = identity
+        self._save(group)
+        broker_log("merged build " + identity[:8] + " of %d releases" % len(members))
+        return group, merged
+
+    def _merge_waiting(self, group):
+        """The members still waiting in this merged build, in queue order."""
+        return [self.jobs[key] for key in group.get("merge_members", ()) if key in self.jobs
+                and (self.jobs[key].get("merge") or {}).get("group") == group["job_id"]
+                and ((self.jobs[key].get("status"), self.jobs[key].get("phase")) == ("running", "batched_waiting")
+                     or self.jobs[key].get("status") == "uncertain")]
+
+    def _merge_lease(self, group):
+        """A merged build runs only while every member's own lease and task authority hold; the group's own
+        lease follows the shortest member lease."""
+        if group.get("revoked"):
+            raise PermissionError("%s; no automatic replay" % group.get("revoke_reason", "merged build stopped"))
+        lost = []
+        for key in group["merge_members"]:
+            member = self.jobs.get(key)
+            if member is None or (member.get("merge") or {}).get("group") != group["job_id"]:
+                lost.append(key)
+                continue
+            try:
+                self._lease(member)
+            except (PermissionError, ValueError):
+                lost.append(key)
+        if lost:
+            raise scheduler_module.MergeMemberLost(lost)
+        group["lease_until"] = min(self.jobs[key]["lease_until"] for key in group["merge_members"])
+
+    def _merge_sync(self, group, blob):
+        """Each member's own synchronization check before the first effect. A member that now needs its own
+        decision pauses on its own record; the build stops before any effect and the rest rebuild without it."""
+        live = self._current_release_blob()
+        paused = [key for key in group["merge_members"]
+                  if not self._sync_job(self.jobs[key], live, blob, self.jobs[key].get("changed_paths", ()))]
+        if paused:
+            raise scheduler_module.MergeRegroup(paused, "a member of the merged build paused for its own synchronization decision")
+
+    def _merge_requeue(self, member, cohort, round_, alone=False):
+        """Back to its own queue place, quietly: no notice until its own completion or its own failure."""
+        # The settled group no longer names it: only cohort, round and alone travel to its next build.
+        state = {key: value for key, value in member["merge"].items() if key not in ("group", "size")}
+        state.update(cohort=cohort, round=round_)
+        if alone:
+            state["alone"] = True
+        member.update(status="queued", phase="rebuilding_after_merge", merge=state)
+        self._save(member)
+
+    def _merge_failed(self, group, error):
+        """A merged build that stopped before any deployment effect: settle each member on its own evidence.
+
+        A member that left by its own action ends on its own; a failure pinned on one member fails only that member,
+        with only its own share of the output; everyone else returns to the queue silently to rebuild together
+        (pinned), in halves (not pinned) or as a retry (not a compile or test failure). After MERGE_MAX_ROUNDS the
+        rest build alone. Caller holds self.lock."""
+        waiting = [m for m in self._merge_waiting(group) if m["status"] == "running"]
+        if not waiting:
+            return
+        now, identity, size = time.time(), group["job_id"], len(group["merge_members"])
+        cohort, round_ = group.get("merge_cohort"), group.get("merge_round", 0)
+        if group.get("cancel_request"):
+            for member in waiting:
+                member.update(status="cancelled", reason="the merged build this change was in was stopped by an administrator; "
+                              "nothing went live", finished_at=now)
+                self._save(member)
+            return
+        rest = []
+        for member in waiting:
+            try:
+                self._lease(member)
+                rest.append(member)
+            except (PermissionError, ValueError) as lost:
+                member.update(status="cancelled", reason=scrub(str(lost), self.runner.secrets)
+                              + "; it left a merged build before any deployment effect", finished_at=now)
+                self._save(member)
+        if (len(rest) < len(waiting) or isinstance(error, (PermissionError, scheduler_module.MergeRegroup))
+                or self.stopping):
+            # Nothing against the others: they rebuild together, without the members that left.
+            for member in rest:
+                self._merge_requeue(member, cohort, round_)
+            return
+        kind = group.get("failure_kind")
+        pinned, failed, crates = None, set(), {}
+        text = str(error) + "\n" + (getattr(error, "log", None) or "")
+        if kind in ("compile", "test"):
+            try:
+                crates = scheduler_module.merge_crates(release.entries((self.state / identity / "candidate.tar").read_bytes(), context_digest))
+                step = (group.get("sidekick") or {}).get("failed_step") or (group.get("test_rerun") or {}).get("failed_step")
+                failed = scheduler_module.merge_failed_packages(text, step if kind == "test" else None, crates)
+                own = {m["job_id"]: [p for p in m.get("changed_paths", ()) if p != docs_index.INDEX_PATH] for m in rest}
+                pinned = scheduler_module.merge_attribute(failed, own, crates)
+            except Exception as attribution:  # noqa: BLE001 - an unattributed failure is bisected instead
+                broker_log("merge attribution failed: " + type(attribution).__name__)
+                pinned = None
+        nxt = round_ + 1
+        alone = nxt >= scheduler_module.MERGE_MAX_ROUNDS
+        if pinned is not None:
+            member = self.jobs[pinned]
+            excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates), self.runner.secrets)
+            member.update(status="failed", reason=("Failed in a merged build of %d releases; the %s failure is in %s, which "
+                          "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)),
+                          group.get("failure_line") or kind), failure_kind=kind,
+                          failing_tests=list(group.get("failing_tests") or []) if kind == "test" else [],
+                          failure_line=group.get("failure_line") or "", log=excerpt, finished_at=now)
+            self._save(member)
+            for other in rest:
+                if other is not member:
+                    self._merge_requeue(other, identity + ":rest", nxt, alone)
+        elif kind in ("compile", "test"):
+            first, second = scheduler_module.merge_split([m["job_id"] for m in rest])
+            for half, tag in ((first, ":a"), (second, ":b")):
+                for key in half:
+                    self._merge_requeue(self.jobs[key], identity + tag, nxt, alone or len(half) == 1)
+        else:
+            # Packaging, candidate checks or input drift rarely belong to one change: retry the same members.
+            for member in rest:
+                self._merge_requeue(member, identity + ":retry", nxt, alone)
+
+    def _merge_settle(self, group):
+        """Give each member still waiting in a finished merged build its own outcome; returns the members to close
+        (commit and release claims) in queue order. Caller holds self.lock."""
+        status, now = group["status"], time.time()
+        if status in ("queued", "running"):
+            return []
+        waiting, closing = self._merge_waiting(group), []
+        if not group.get("effects_started"):
+            # Stopped before any effect (a broker restart): they rebuild together from their stored drafts.
+            for member in waiting:
+                self._merge_requeue(member, group.get("merge_cohort"), group.get("merge_round", 0))
+            return []
+        size = len(group["merge_members"])
+        if status == "completed":
+            candidate = (self.state / group["job_id"] / "candidate.tar").read_bytes()
+            for member in waiting:
+                try:
+                    (self.state / member["job_id"] / "candidate.tar").write_bytes(candidate)
+                except OSError as error:
+                    # It stays waiting in the group, so the next _merge_sweep settles and closes it.
+                    broker_log("merged member " + member["job_id"][:8] + " not settled yet: " + type(error).__name__)
+                    continue
+                member.update(status="completed", phase="finished", reason="built and released in a merged build of %d "
+                              "releases; this change's own paths are promoted and committed on their own" % size,
+                              inputs_sha256=group["inputs_sha256"], base_inputs_sha256=group["base_inputs_sha256"],
+                              images=dict(group.get("images") or {}), rollback=dict(group.get("rollback") or {}),
+                              rust_tests=dict(group.get("rust_tests") or {"status": "passed"}),
+                              synchronization=group.get("synchronization"), effects_started=True,
+                              started_at=group.get("started_at"), finished_at=now)
+                self._save(member)
+                closing.append(member)
+            return closing
+        # One release outcome after effects began (restored, failed or uncertain): every member shares it, as a
+        # single release would. Only a reason naming no other member's paths is passed on.
+        others = {p.removeprefix("v3/") for m in waiting for p in m.get("changed_paths", ())}
+        reason = scrub(str(group.get("reason") or ""), self.runner.secrets)
+        for member in waiting:
+            if member["status"] == status:
+                continue
+            own = {p.removeprefix("v3/") for p in member.get("changed_paths", ())}
+            told = reason if not any(path in reason for path in others - own) else "see the merged build"
+            member.update(status=status, reason="the merged build of %d releases this change was in ended %s after "
+                          "deployment began (%s); %s" % (size, status, told[:300],
+                          "an administrator reconciles the merged build once" if status == "uncertain"
+                          else "nothing of it stays live"), finished_at=now)
+            self._save(member)
+        return []
+
+    def _merge_close(self, members):
+        """Per-member closeout in queue order: each commits only its own paths and releases its own claims."""
+        for member in members:
+            if self._closes_itself(member):
+                self._rebuild_closeout(member)
+
+    def _merge_sweep(self):
+        """Settle members of merged builds that ended outside _run (broker restart, reconciliation)."""
+        closing = []
+        for group in list(self.jobs.values()):
+            if group.get("merge_members") and not group.get("merge_settled") and group["status"] not in ("queued", "running"):
+                # Never stops the queue: a group that cannot settle now is logged and tried again next time.
+                try:
+                    closing += self._merge_settle(group)
+                    if not self._merge_waiting(group):
+                        group["merge_settled"] = True
+                        self._save(group)
+                except Exception as error:  # noqa: BLE001 - retried at the next start decision
+                    broker_log("merged build " + group["job_id"][:8] + " member settle deferred: " + type(error).__name__)
+        if closing:
+            threading.Thread(target=self._merge_close, args=(closing,), name="merge-close", daemon=True).start()
+
     def _mirror_batch(self, job):
+        if job.get("merge_members"):
+            return  # members of a merged build get their own outcomes (_merge_failed, _merge_settle), never the log
         for member_id in job.get("batch_members", []):
             member = self.jobs[member_id]
             for key in ("status", "phase", "reason", "started_at", "finished_at",
@@ -7932,6 +8270,9 @@ class Broker:
         job = self.jobs.get(args.get("job_id")) if isinstance(args.get("job_id"), str) else None
         if not job:
             raise ValueError("Unknown broker job" + self._hold_hint())
+        if scheduler_module.merge_member(job) and job.get("status") == "uncertain":
+            raise ValueError("This release ended uncertain inside merged build %s: reconcile that merged build once "
+                             "(build_work action=reconcile job_id=%s); its members follow it" % ((job["merge"].get("group"),) * 2))
         if not self._owned(job, trusted, workspace):
             raise PermissionError("job is outside this caller namespace")
         # Another session's release only with this call's approved host lease; its task is told who and why.
@@ -9234,7 +9575,7 @@ class Broker:
         """Only the protected operator may adopt allowlisted CPU/memory policy."""
         if not trusted.get("local_caller")or set(args)!={"action","expected_policy_sha256","policy_sha256"}:raise PermissionError("Protected operator resource reload required")
         fresh=_config_module.load()
-        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.RESOURCE_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.RESOURCE_KEYS}:raise ValueError("Other installation changes require maintenance")
+        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.RESOURCE_KEYS|_config_module.LIVE_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.RESOURCE_KEYS|_config_module.LIVE_KEYS}:raise ValueError("Other installation changes require maintenance")
         if args["policy_sha256"]!=_config_module.resource_policy_digest(fresh["scheduler"]):raise ValueError("Protected resource policy changed")
         proof=self.runner.resource_request({"operation":"memory_policy"})
         if proof["sha256"]!=_config_module.memory_policy_digest(fresh["scheduler"])or proof["values"]!=_config_module.memory_policy(fresh["scheduler"]):raise ValueError("Broker/helper memory policy mismatch")
@@ -9246,7 +9587,7 @@ class Broker:
         """Adopt only protected memory fields after the root helper confirms the same policy."""
         if not trusted.get("local_caller")or set(args)!={"action","expected_policy_sha256","policy_sha256"}:raise PermissionError("Protected operator memory reload required")
         fresh=_config_module.load()
-        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.MEMORY_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.MEMORY_KEYS}:raise ValueError("Other installation changes require maintenance")
+        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.MEMORY_KEYS|_config_module.LIVE_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.MEMORY_KEYS|_config_module.LIVE_KEYS}:raise ValueError("Other installation changes require maintenance")
         expected=_config_module.memory_policy_digest(fresh["scheduler"])
         if args["policy_sha256"]!=expected:raise ValueError("Protected memory policy changed")
         proof=self.runner.resource_request({"operation":"memory_policy"})
@@ -10423,6 +10764,8 @@ class Broker:
                         summary = "Fast release · " + (summary or job["job_id"])
                     elif job.get("batch_parent") or job.get("batch_members"):
                         summary = "Shared build · " + (summary or job["job_id"])
+                    elif scheduler_module.merge_member(job) and job["merge"].get("size", 0) > 1:
+                        summary = "Merged with %d others · " % (job["merge"]["size"] - 1) + (summary or job["job_id"])
                     view["summary"] = summary
                     view["origin"] = scheduler_module.operator_origin(job["user_id"], summary)
                     # The owning session's name and ID from the task's provenance, for the card's session link.
@@ -11834,7 +12177,16 @@ class Broker:
                 else:
                     if len(cache) > 256:
                         cache.clear()
-                    value = job_progress(job, self._stage_baselines[1], time.time())
+                    group = self.jobs.get((job.get("merge") or {}).get("group"))
+                    if scheduler_module.merge_quiet(job) and job["status"] == "running" and group is not None:
+                        # The merged build's shared stage timings only: no failed tests, background or log.
+                        value = {key: item for key, item in job_progress(group, self._stage_baselines[1], time.time()).items()
+                                 if key not in ("failed_tests", "background")}
+                        value.update(job_id=job["job_id"], status=job["status"], idle_seconds=0)
+                    else:
+                        value = job_progress(job, self._stage_baselines[1], time.time())
+                    if scheduler_module.merge_quiet(job):
+                        value["merge_quiet"] = True
                     cache[job["job_id"]] = (time.monotonic(), copy.deepcopy(value))
                 value["progress_note"] = progress_note(job)
                 if job.get("status") == "queued":
@@ -11851,6 +12203,7 @@ class Broker:
                                                "status": other.get("status"), "phase": other.get("phase")}
                                               for other in sorted(self.jobs.values(), key=lambda j: j.get("created_at") or 0)
                                               if other is not job and other.get("status") in {"queued", "running"}
+                                              and not (scheduler_module.merge_member(job) and scheduler_module.merge_member(other))
                                               and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.
                     # The exact reconcile action rides along, so a waiting session can pass it on (or act, if it owns it).
@@ -11950,7 +12303,9 @@ class Broker:
 
     def _record_restart_cause(self, job):
         """Best effort: tell the app which deploy and session restart it (read at recovery)."""
-        task = next((item for item in self.work.values() if item.get("task_id") == job.get("task_id")), {})
+        # A merged build has no task (task_id None): it names no session rather than an unrelated one.
+        task = next((item for item in self.work.values()
+                     if job.get("task_id") is not None and item.get("task_id") == job.get("task_id")), {})
         summary = task.get("summary") or ""
         found = re.search(r"session=([^;\]]{1,80})", summary)
         cause = {"job_id": job["job_id"], "session": found.group(1).strip() if found else None}
@@ -11986,7 +12341,9 @@ class Broker:
         merged = live
         changed = set()
         checkout = self._checkout_live()
-        for part in (job, *(self.jobs[key] for key in job.get("batch_members", []))):
+        parts = ([self.jobs[key] for key in job["merge_members"]] if job.get("merge_members")
+                 else (job, *(self.jobs[key] for key in job.get("batch_members", []))))
+        for part in parts:
             part_dir = self.state / part["job_id"]
             merged, paths = release.candidate(
                 (part_dir / "base.tar").read_bytes(),
@@ -12262,7 +12619,7 @@ class Broker:
                 return
             # A release resumed after parking keeps the images it built before it parked.
             if job["operation"] in ("build", "build_deploy") and not job.get("audit_resume"):
-                if job.get("isolated") and job["operation"]=="build_deploy" and not job.get("packaging_resume"):
+                if job.get("isolated") and job["operation"]=="build_deploy" and not job.get("packaging_resume") and not job.get("merge_members"):
                     previous=sorted((prior for prior in self.jobs.values()
                         if prior["job_id"]!=job["job_id"] and prior.get("task_id")==job.get("task_id")
                         and prior.get("status")=="failed" and not prior.get("effects_started")
@@ -12329,7 +12686,9 @@ class Broker:
                 if not job.get("prepared_publication"):
                     if job.get("isolated") and job["operation"] == "build_deploy":
                         blob = self._rebase_after_ui(job, blob, tested_runtime=True)
-                    if job.get("isolated") and not self._sync_job(job, self._current_release_blob(), blob, job.get("changed_paths", ())):return
+                    if job.get("merge_members"):
+                        self._merge_sync(job, blob)
+                    elif job.get("isolated") and not self._sync_job(job, self._current_release_blob(), blob, job.get("changed_paths", ())):return
                     self._phase(job, "indexing_source")
                     self.runner.stage_assets(blob, job["job_id"])
                     self.runner.validate_ui(job["job_id"], job.get("changed_paths", ()), baseline=job["operation"]=="plugin_deploy")
@@ -12414,7 +12773,7 @@ class Broker:
                     # The API cannot renew while it replaces itself. A bounded
                     # commit lease covers container health and keeps revocation live.
                     job["lease_until"] = max(job["lease_until"], time.time() + 180 + LOOP_DRAIN_STOP_SECONDS)
-                    for member_id in job.get("batch_members", []):
+                    for member_id in [*job.get("batch_members", []), *job.get("merge_members", [])]:
                         member = self.jobs[member_id]
                         member["lease_until"] = max(member["lease_until"], job["lease_until"])
                         self._save(member)
@@ -12487,7 +12846,19 @@ class Broker:
                     self._audit_advance(job["audit_id"])
                 except Exception as error:
                     broker_log("audit deploy record failed: " + type(error).__name__)
-            if self._closes_itself(job):
+            if job.get("merge_members"):
+                # Members' outcomes and closeouts never change the group's own outcome: a failure here is logged
+                # and left for _merge_sweep (merge_settled stays false), never turned into an uncertain release.
+                try:
+                    with self.lock:
+                        closing = self._merge_settle(job)
+                        job["merge_settled"] = not self._merge_waiting(job)
+                        self._save(job)
+                    self._merge_close(closing)
+                except Exception as error:  # noqa: BLE001 - the deployed group stays as it ended
+                    broker_log("merged build " + job["job_id"][:8] + " member settle deferred: " + type(error).__name__
+                               + ": " + scrub(str(error), self.runner.secrets)[:200])
+            elif self._closes_itself(job):
                 self._rebuild_closeout(job)
         except Exception as error:
             # A replacement that failed before any new consumer was healthy restores its
@@ -12518,8 +12889,17 @@ class Broker:
                     job["rust_tests"] = {"status": "unconfirmed",
                         "summary": "Image build stopped before Rust test success was confirmed"}
                 self._save(job)
+                if job.get("merge_members") and not job.get("effects_started"):
+                    self._merge_failed(job, error)
+                    job["merge_settled"] = True
+                    self._save(job)
             if restore:
                 self._auto_restore(job)
+            if job.get("merge_members") and job.get("effects_started") and job["status"] not in ("queued", "running"):
+                with self.lock:
+                    self._merge_settle(job)
+                    job["merge_settled"] = not self._merge_waiting(job)
+                    self._save(job)
         finally:
             self._join_early(job, early)
             (self.state / "execution" / job["job_id"] / "rollback-early.tar").unlink(missing_ok=True)
@@ -12752,6 +13132,10 @@ class Broker:
                 # Startup keeps a queued isolated release that has not started; revoking it
                 # here would make it fail on its first lease check after the restart.
                 if job["status"] == "queued" and job.get("isolated") and not job.get("effects_started"):
+                    continue
+                # A release waiting in a merged build has no effect of its own: the stopping group sends it back to
+                # the queue (_merge_failed), so it keeps its authority across the restart.
+                if job["status"] == "running" and job.get("phase") == "batched_waiting" and scheduler_module.merge_member(job):
                     continue
                 # A queued check that never started is rebuilt after the restart (_restore_queued_check).
                 if job["status"] == "queued" and job.get("operation") == "check" and scheduler_module.never_started(job):

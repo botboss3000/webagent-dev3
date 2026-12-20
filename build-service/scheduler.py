@@ -59,6 +59,157 @@ def unstarted_interruption(job):
     it started at all). It counts as failed without effects: its task may reopen or end. Its receipt
     stays as written."""
     return job.get("status")=="interrupted"and job.get("operation")!="deploy"and not job.get("effects_started")
+# Merged releases (build-service/README.md "Merged releases"). When the build slot frees, the oldest queued Rust
+# release heads a group and other already-checked queued releases with disjoint paths join it: one compile, one
+# test run, one deploy for the merged source; each member keeps its own job, commit, receipt and rollback point.
+# Settings scheduler.merge_queued_releases (default false) and merge_max_members (1-6, default 4) are read at each
+# decision. A member record names only its group, never another member, and carries only its own paths and outcome.
+MERGE_QUIET_PHASES=frozenset({"batched_waiting","rebuilding_after_merge"})
+MERGE_MAX_ROUNDS=3
+MERGE_PER_SESSION=2
+MERGE_GROUP_OWNER="broker-merge"
+# A release carrying any of these builds alone: its own audit, retry, rebuild or decision path stays as it is.
+MERGE_BLOCKERS=("audit_id","audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
+    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked")
+class MergeMemberLost(PermissionError):
+    """Members of a merged build whose own lease or task authority no longer holds (cancelled, revoked, expired)."""
+    def __init__(self,job_ids):
+        super().__init__("a merged release member lost its authority");self.job_ids=list(job_ids)
+class MergeRegroup(Exception):
+    """A merged build stops before any effect because members left it (a pause for their own decision)."""
+    def __init__(self,job_ids,reason):
+        super().__init__(reason);self.job_ids=list(job_ids)
+def merge_policy(scheduler):
+    """(on, max_members) from scheduler settings; anything not exactly valid reads as off."""
+    if not isinstance(scheduler,dict):return False,1
+    size=scheduler.get("merge_max_members",4)
+    if type(size)is not int or not 1<=size<=6:return False,1
+    return scheduler.get("merge_queued_releases")is True and size>1,size
+def merge_member(job):
+    return isinstance(job.get("merge"),dict)
+def merge_quiet(job):
+    """A merge member waiting in or for a merged build: no notice, no late or stalled check-in."""
+    return merge_member(job)and job.get("phase")in MERGE_QUIET_PHASES and job.get("status")in("queued","running")
+def merge_cohort(job):
+    return(job.get("merge")or{}).get("cohort")
+def merge_eligible(job):
+    """Whether a queued release may join a merged build, judged on its own record."""
+    return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
+        and(job.get("check_evidence")or{}).get("status")=="passed"
+        and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS))
+def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True):
+    """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
+    session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
+    paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for."""
+    head_paths=paths_of(head)
+    if not head_paths:return[head]
+    members=[head];used=set(head_paths);sessions={session_of(head):1}
+    for job in queued:
+        if len(members)>=size:break
+        if job is head or not merge_eligible(job)or merge_cohort(job)!=merge_cohort(head):continue
+        session=session_of(job)
+        if sessions.get(session,0)>=MERGE_PER_SESSION or not admit(job):continue
+        paths=paths_of(job)
+        if not paths or used.intersection(paths):continue
+        members.append(job);used.update(paths);sessions[session]=sessions.get(session,0)+1
+    return members
+def merge_crates(entries):
+    """The workspace crates of a release candidate ({archive path: (mode, bytes)}): {package: {"dir", "deps" (local
+    dependency packages), "targets" (lib, bin and integration-test names, as test executables are named)}}."""
+    import tomllib
+    manifests={}
+    for name,value in entries.items():
+        if name.startswith("v3/")and name.endswith("/Cargo.toml")and"/target/"not in name:
+            try:manifests[name]=tomllib.loads(value[1].decode())
+            except(UnicodeDecodeError,tomllib.TOMLDecodeError):continue
+    shared={}
+    for key,value in((manifests.get("v3/Cargo.toml")or{}).get("workspace")or{}).get("dependencies",{}).items():
+        if isinstance(value,dict)and"path"in value:shared[key]=value.get("package",key)
+    crates={}
+    for name,data in manifests.items():
+        package=data.get("package")
+        if not isinstance(package,dict)or not isinstance(package.get("name"),str):continue
+        folder=name[:-len("/Cargo.toml")];sections=[data]+[v for v in(data.get("target")or{}).values()if isinstance(v,dict)]
+        deps=set()
+        for section in sections:
+            for kind in("dependencies","dev-dependencies","build-dependencies"):
+                for key,value in(section.get(kind)or{}).items():
+                    if isinstance(value,dict)and"path"in value:deps.add(value.get("package",key))
+                    elif isinstance(value,dict)and value.get("workspace")is True and key in shared:deps.add(shared[key])
+        targets={(data.get("lib")or{}).get("name")or package["name"].replace("-","_")}
+        targets.update(t.get("name")for kind in("bin","test")for t in data.get(kind)or[]if isinstance(t,dict)and t.get("name"))
+        targets.update(path[len(folder)+len("/tests/"):-3]for path in entries
+                       if path.startswith(folder+"/tests/")and path.endswith(".rs")and path.count("/")==folder.count("/")+2)
+        crates[package["name"]]={"dir":folder,"deps":deps,"targets":{t.replace("-","_")for t in targets if t}}
+    return crates
+def merge_package_of(path,crates):
+    """The workspace crate a changed path compiles into (its deepest crate folder), or None for non-Rust files."""
+    if not(path.endswith(".rs")or path.rsplit("/",1)[-1]in("Cargo.toml","build.rs")):return None
+    found=[name for name,crate in crates.items()if path.startswith(crate["dir"]+"/")]
+    return max(found,key=lambda name:len(crates[name]["dir"]),default=None)
+def merge_failed_packages(text,failed_step,crates):
+    """Workspace crates a merged build's failure names: `could not compile` lines, the source file of each compiler
+    error, and the crate of the failing test executable (failed_step: tests/<target>-<hash>)."""
+    found=set();text=text or"";error=False
+    for line in text.splitlines():
+        stripped=line.strip()
+        named=re.search(r"could not compile `([A-Za-z0-9_.-]+)`",stripped)
+        if named:
+            if named[1]in crates:found.add(named[1])
+            continue
+        if re.match(r"(error|warning)(\[[A-Z]+[0-9]+\])?: ",stripped):error=stripped.startswith("error")
+        at=re.match(r"--> (\S+?):\d+:\d+",stripped)
+        if at and error:
+            path=at[1].removeprefix("/build/")
+            package=None if path.startswith("/")else merge_package_of("v3/"+path,crates)
+            if package:found.add(package)
+            error=False
+    stem=re.fullmatch(r"tests/([a-z0-9_]+)-[a-f0-9]{16}",failed_step or"")
+    if stem:
+        owners=[name for name,crate in crates.items()if stem[1]in crate["targets"]]
+        if len(owners)==1:found.add(owners[0])
+    return found
+def merge_attribute(failed,own_paths,crates):
+    """The one member a failure is pinned on, else None. failed: failing crates; own_paths: {job_id: own changed paths}.
+    A member whose changed crates failed is pinned; if none changed them, the member whose changed crates they
+    depend on is pinned. Either rule pins only when exactly one member qualifies."""
+    if not failed:return None
+    changed={jid:{p for p in(merge_package_of(path,crates)for path in paths)if p}for jid,paths in own_paths.items()}
+    direct=[jid for jid,packages in changed.items()if packages&failed]
+    if direct:return direct[0]if len(direct)==1 else None
+    closure=set();stack=list(failed)
+    while stack:
+        for dep in crates.get(stack.pop(),{}).get("deps",()):
+            if dep not in closure:closure.add(dep);stack.append(dep)
+    through=[jid for jid,packages in changed.items()if packages&closure]
+    return through[0]if len(through)==1 else None
+def merge_excerpt(text,kind,failed,crates,limit=8000):
+    """A pinned member's own share of a merged build's failure output: the compiler errors in its failing crates, or
+    the failing test executable's failure section. Never other crates' diagnostics or other members' paths."""
+    lines=(text or"").splitlines();kept=[]
+    if kind=="test":
+        start=next((i for i,line in enumerate(lines)if line.strip()=="failures:"),None)
+        if start is not None:
+            end=next((i for i in range(start,len(lines))if lines[i].startswith("test result: FAILED")),len(lines)-1)
+            kept=lines[start:end+1]
+    else:
+        block=[]
+        def close():
+            at=next((re.match(r"\s*--> (\S+?):\d+:\d+",line)for line in block if re.match(r"\s*--> ",line)),None)
+            path=at[1].removeprefix("/build/")if at else""
+            if block and at and not path.startswith("/")and merge_package_of("v3/"+path,crates)in failed:kept.extend(block)
+        for line in lines:
+            stripped=line.strip()
+            if re.match(r"(error|warning)(\[[A-Z]+[0-9]+\])?: ",stripped)or not stripped:
+                close();block=[]
+                if stripped.startswith("error")and"could not compile"not in stripped and"aborting due to"not in stripped:block=[line]
+            elif block:block.append(line)
+        close()
+    return"\n".join(kept)[-limit:]
+def merge_split(job_ids):
+    """Bisect order: the first half (older releases) builds first, the second half on top of it."""
+    half=(len(job_ids)+1)//2
+    return list(job_ids[:half]),list(job_ids[half:])
 def sibling(name):
     """Load the exact paired installed implementation, never a model-selected path."""
     spec=importlib.util.spec_from_file_location("build_scheduler_"+name,Path(__file__).with_name(name+".py"))
@@ -1027,6 +1178,12 @@ class Scheduler:
         # A broker-only release publishes host bytes broker_install already installed and tested: it compiles
         # nothing, so it takes no build slot, token or module scope; the deploy lock still orders its publication.
         if job.get("operation")=="host_service_deploy":return set()
+        if job.get("merge_members"):
+            # A merged build holds every member's module scopes and the one Rust build token.
+            scopes={"execution:rust-build"}
+            for member in(self.broker.jobs.get(key)for key in job["merge_members"]):
+                if member and member.get("ownership_id"):scopes|=self.job_scopes(member)
+            return scopes
         if job.get("ownership_id"):
             value=self.store.get(job["ownership_id"])
             return {s for s in value["scopes"]if s.startswith("module:")}|({"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
@@ -1048,6 +1205,7 @@ class Scheduler:
             def writes(value):
                 # A check writes no source, so it never waits on another job's path claims.
                 if value.get("operation")=="check":return []
+                if value.get("merge_members"):return[p for key in value["merge_members"]if key in self.broker.jobs for p in writes(self.broker.jobs[key])]
                 return [s[5:]for s in self.store.get(value["ownership_id"])["scopes"]if s.startswith("path:")]if value.get("ownership_id")else []
             paths=writes(job)
             if any(ownership.overlap(a,b)for other in active for a in paths for b in writes(other)):return False

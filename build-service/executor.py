@@ -683,6 +683,8 @@ class Executor:
         record is the sidekick record, or job["test_rerun"] for a suite that failed on this server."""
         record=job["sidekick"]if record is None else record;tests=record.get("failing_tests")or[]
         command=Executor.failed_step_command(state.get("script")or[],state.get("done")or[])
+        # The failing test executable names its crate: a merged build pins the failure on the member that changed it.
+        if command is not None:record["failed_step"]=command.rsplit("/output/artifacts/",1)[1]
         if not tests or len(tests)>=10 or command is None:record["recheck"]="not_possible";return False
         threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
         script=['export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',

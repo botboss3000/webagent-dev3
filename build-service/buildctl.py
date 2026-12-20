@@ -567,6 +567,11 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                    "queue_notice_next": (saved or {}).get("queue_notice_next", 600)}
         if saved is None or saved.get("job_id") != job_id:
             saved = current;save(current);show(progress)
+        merge_wait = bool(progress.get("merge_quiet"))
+        if merge_wait and (status, finished, queue) != (saved["status"], saved["finished"], saved["queue"]):
+            # A release waiting in or for a merged build (README "Merged releases") is silent until its own outcome:
+            # its wait and the rebuild after another member failed are no stage, queue or stall change.
+            saved = dict(current, stalled=[]);save(saved)
         changed = (status != saved["status"] or set(finished) - set(saved["finished"])
                    or (status == "queued" and queue != saved["queue"]))
         if changed:
@@ -589,6 +594,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                 print(board_line(entry, task_id))
                 current["notes_seen"].append(entry["id"] if "id" in entry else "cycle:" + entry.get("job_id", ""))
             saved = current;save(current);show(progress);return DECISION_EXIT
+        if merge_wait:
+            pause(POLL_SECONDS);continue
         for stage in progress.get("running_stages", []):
             name, seconds = stage["stage"], stage.get("seconds") or 0
             if stage["stage"] == progress.get("stage") and (progress.get("idle_seconds") or 0) > STALL_SECONDS and name not in stalled:

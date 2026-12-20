@@ -2400,6 +2400,64 @@ releases first, then oldest first). A queued job that cannot start reserves its 
 (`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
 `wait_cycles` is a diagnostic only; nothing breaks cycles.
 
+### Merged releases
+
+Settings: `scheduler.merge_queued_releases` (default `false`) and `scheduler.merge_max_members`
+(1-6, default 4; 1 turns merging off). The broker reads both from the installed
+`build-service.json` at each start decision (`Broker._merge_policy`), so editing that file
+switches merging on or off without an install; an unreadable file reads as off. With the switch
+off nothing below happens and every release builds as before. Only enforce mode merges.
+
+Forming a group (`_merge_form`, called from `_start_next` when the build slot frees): the oldest
+startable queued `build_deploy` heads it and releases queued at that moment join in queue order
+(`scheduler.merge_select`); nothing waits to collect more and a later job never joins a running
+group. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
+--if-checked`), no audit, retry, rebuild, resume or acknowledged-drift field
+(`MERGE_BLOCKERS`), changed paths disjoint from every other member's (`docs/index.md` aside), no
+synchronization decision due, the same publication policy, at most two per owning session, and
+pass its own queue, drain, lease and task-authority checks. Fewer than two members: the head
+builds alone. The merged source is each member's draft applied in queue order onto live source
+(`release.candidate`); the group gets its own broker-owned job record (`merge_members`, owner
+`broker-merge`, no task) with a synthesized draft whose base holds, for each member's paths, that
+member's own base, so promotion's live-file checks compare each path with its own task's base.
+
+Running: one compile, one test run, one deploy for the merged source. The group holds every
+member's module scopes and the Rust build token (`Scheduler.job_scopes`). Every member's own lease
+and task authority are checked at each phase (`_merge_lease`), and each member's own
+synchronization before the first effect (`_merge_sync`). Members wait as `status: running,
+phase: batched_waiting` with a `merge` record (`group`, `size`, later `cohort`, `round`,
+`alone`) and nothing else from the group: never its log, phase history, paths or findings
+(`_mirror_batch` does nothing for a group). Their progress shows the group's shared stage
+timings only; `buildctl monitor` and progress treat `batched_waiting` and
+`rebuilding_after_merge` as quiet (no stage, queue, late or stall wake).
+
+Success (`_merge_settle`): every member becomes `completed` with the group's images, rollback
+point (the release before the group) and merged `candidate.tar`, but only its own
+`changed_paths`; then each member is closed in queue order (`_rebuild_closeout`: its own commit
+of its own paths and its own claim release).
+
+Failure before any deployment effect (`_merge_failed`): a member that cancelled or lost its own
+lease or authority ends on its own and the rest rebuild together; a member paused for its own
+synchronization decision keeps that pause. A compile or test failure is attributed by crate
+(`merge_failed_packages`: `could not compile` lines, the source file of each compiler error,
+the failing test executable recorded as `failed_step` by the executor's recheck) to the member
+whose changed paths are in that crate, else to the member whose changed crates it depends on,
+only when exactly one member qualifies (`merge_attribute`). The pinned member fails with its own
+reason, failing tests and only its own share of the output (`merge_excerpt`); the others return
+to `queued, rebuilding_after_merge` with a shared cohort and build together next, silently. Not
+pinned: the members split into halves in queue order (bisect); the older half builds first and
+the other on top of it. Other failures (packaging, checks, input drift) retry the same members
+once more. After `MERGE_MAX_ROUNDS` (3) merged attempts the remaining members build alone. A
+resubmitted fix joins the queue like any release. Failure after effects began: every member
+shares the release outcome; an uncertain group holds the queue once and members refuse their
+own reconcile (reconcile the group; members follow it).
+
+Cancel: a member's cancel before effects stops the group and the others rebuild without it;
+after effects it is refused. Broker restart: a group that had not started effects is marked
+`interrupted` and its members return to the queue from their own stored drafts; one that had
+is reconciled like any release. Rebuilds seed from the latest completed build as before
+(warm-target reuse is separate work).
+
 ### Re-merge after each release
 
 After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the
