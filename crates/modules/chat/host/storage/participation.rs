@@ -569,9 +569,6 @@ impl Store {
     /// the first pass for an account in this process reads every session once and marks the
     /// ones whose queue predates markers.
     async fn queued_sessions(&self) -> Result<Vec<String>> {
-        static SCANNED: std::sync::Mutex<
-            Option<std::collections::HashSet<(std::path::PathBuf, String)>>,
-        > = std::sync::Mutex::new(None);
         let account = (self.root.clone(), self.user_id.clone());
         let scanned = SCANNED
             .lock()
@@ -605,8 +602,39 @@ impl Store {
         .await?)
     }
 
-    pub(crate) async fn drain_message_queues(&self) -> Result<()> {
-        for sid in self.queued_sessions().await? {
+    /// Whether the scheduler's follow-up tick or message-queue drain may have work in this
+    /// account, from key presence only (no decrypt): a queued-message marker, a follow-up
+    /// ledger or a staged background notice. An account whose sessions this process has not
+    /// yet scanned for queues older than markers counts as having work, so that scan still
+    /// runs. Ledgers are kept after their entries finish, so an account that ever had one
+    /// stays visited.
+    pub(crate) async fn dispatch_work_pending(&self) -> Result<bool> {
+        let scanned = SCANNED
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Default::default)
+            .contains(&(self.root.clone(), self.user_id.clone()));
+        if !scanned {
+            return Ok(true);
+        }
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM docs WHERE (key>? AND key<?) OR (key>=? AND key<?) OR (key>=? AND key<?))",
+        )
+        .bind(QUEUED)
+        .bind(QUEUED_END)
+        .bind(webagent_chat::followup::LEDGER_PREFIX)
+        .bind(webagent_chat::followup::LEDGER_END)
+        .bind(crate::session_messaging::NOTICE_PREFIX)
+        .bind(crate::session_messaging::NOTICE_END)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Returns whether any session had queued messages (work the pass found).
+    pub(crate) async fn drain_message_queues(&self) -> Result<bool> {
+        let sessions = self.queued_sessions().await?;
+        let found = !sessions.is_empty();
+        for sid in sessions {
             let sid = sid.as_str();
             let mut tx = self.pool.begin().await?;
             sqlx::query("UPDATE docs SET key=key WHERE key=?")
@@ -694,7 +722,7 @@ impl Store {
                 .unwrap()
                 .invalidate(&self.context_cache_key(sid));
         }
-        Ok(())
+        Ok(found)
     }
 
     async fn unmark_queue(
@@ -709,6 +737,11 @@ impl Store {
         Ok(())
     }
 }
+
+/// Accounts (data root, user) whose sessions this process has scanned once for queues that
+/// predate [`QUEUED`] markers.
+static SCANNED: std::sync::Mutex<Option<std::collections::HashSet<(std::path::PathBuf, String)>>> =
+    std::sync::Mutex::new(None);
 
 /// Marker key prefix for a session with queued messages; the value is empty.
 const QUEUED: &str = "message_queued:";
@@ -1091,5 +1124,42 @@ mod tests {
             .participation_allows_run(&json!({"session_id":"s","participation_generation":0}))
             .await
             .unwrap());
+    }
+}
+
+#[cfg(test)]
+mod dispatch_work_tests {
+    use super::*;
+
+    /// P1: the scheduler's plain read counts each record its follow-up tick and message-queue
+    /// drain act on (a queued-message marker, a follow-up ledger, a staged background notice),
+    /// and an account whose sessions this process has not yet scanned for queues older than
+    /// markers; with none of them, and for a delivered notice's receipt, it finds nothing.
+    #[tokio::test]
+    async fn queued_messages_followup_ledgers_and_notices_are_dispatch_work() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("root", "long-hash-placeholder", "generation")
+            .await
+            .unwrap();
+        assert!(store.dispatch_work_pending().await.unwrap());
+        store.drain_message_queues().await.unwrap();
+        assert!(!store.dispatch_work_pending().await.unwrap());
+        for key in [
+            "message_queued:s",
+            "followup_queue:s",
+            "background_notice:s:tool:t",
+        ] {
+            store.put(key, &json!({})).await.unwrap();
+            assert!(store.dispatch_work_pending().await.unwrap(), "{key}");
+            store.delete(key).await.unwrap();
+            assert!(!store.dispatch_work_pending().await.unwrap(), "{key}");
+        }
+        store
+            .put("receipt:background_notice:tool:t", &json!({}))
+            .await
+            .unwrap();
+        assert!(!store.dispatch_work_pending().await.unwrap());
     }
 }

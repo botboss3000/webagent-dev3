@@ -270,6 +270,28 @@
       "bounds": "proposed"
     },
     {
+      "id": "loop.scheduler.idle_full_visit_seconds",
+      "description": "Seconds after which an account the scheduler found with nothing to do still gets a full visit, as a fallback that also reports any kind of work the quick check missed; 0 turns the fallback off.",
+      "type": "integer",
+      "pointer": "/scheduler/idle_full_visit_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give idle accounts a full scheduler visit every 2 minutes",
+        "turn off the idle account fallback visit"
+      ],
+      "areas": [
+        "server",
+        "performance",
+        "runs"
+      ],
+      "unit": "seconds",
+      "min": 0,
+      "max": 3600,
+      "bounds": "validator"
+    },
+    {
       "id": "loop.scheduler.slot_reconcile_seconds",
       "description": "Seconds between the server's periodic recount of run slots, which gives back the places of finished runs and counts runs left without one.",
       "type": "integer",

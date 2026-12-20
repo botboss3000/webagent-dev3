@@ -45,6 +45,27 @@ impl<
     // Only an undispatched tool is requeued; the claimed run checks live Deny again.
     /// Returns when the wait expires (`u64::MAX`: never) for a run that was waiting, so the
     /// pass can store the account's earliest expiry; `None` for a run that was not waiting.
+    /// P1: whether the account opened as `user_app` has anything for this pass's own-work
+    /// steps, from a fresh plain read made on every pass (nothing is kept): a queued, paused,
+    /// parked or approval-waiting run, an unacknowledged loop command, a queued message, a
+    /// follow-up ledger or staged notice, or an approval expiry this process has not yet
+    /// stored as cleared. A failed read counts as work, so the account is visited as before.
+    async fn account_has_work(user_app: &Self) -> bool {
+        let account = crate::ports::Records::current_user_id(user_app.store.records());
+        let settled = expiry_settled(&APPROVAL_EXPIRIES, account);
+        if !settled {
+            return true;
+        }
+        let read = match crate::send_future(user_app.store.scheduler_has_work()).await {
+            Ok(false) => crate::send_future(user_app.store.dispatch_work_pending()).await,
+            other => other,
+        };
+        if let Err(error) = &read {
+            tracing::debug!(%error, "Dispatch work read failed; the account is visited");
+        }
+        visit_account(settled, &read)
+    }
+
     pub async fn requeue_auto_approval(app: &Self, id: &str) -> Result<Option<u64>> {
         if app.active.lock().await.contains_key(id) {
             return Ok(None);
@@ -424,6 +445,10 @@ impl<
             // C7: each account's own work as the last full pass left it (see `OwnWork`).
             let mut own_work: std::collections::HashMap<String, OwnWork<Self>> =
                 std::collections::HashMap::new();
+            // P1 fallback: when each account's last full visit in this process was (only the
+            // time; see `fallback_due`).
+            let mut full_visits: std::collections::HashMap<String, std::time::Instant> =
+                std::collections::HashMap::new();
             loop {
                 if app.stop.is_cancelled() {
                     break;
@@ -557,6 +582,13 @@ impl<
                         own_work.clear();
                     }
                     own_work.retain(|user, _| users.contains(user));
+                    full_visits.retain(|user, _| users.contains(user));
+                    let idle_full_visit = Duration::from_secs(
+                        crate::send_future(app.runtime.read())
+                            .await
+                            .scheduler
+                            .idle_full_visit_seconds,
+                    );
                     for user in users {
                         let mark = app.store.contents_mark(&user);
                         if let Some(known) = own_work.get(&user).filter(|known| known.fresh(mark)) {
@@ -584,10 +616,54 @@ impl<
                         };
                         // Taken after opening and before reading: a write meanwhile moves it.
                         let mark = app.store.contents_mark(&user);
-                        let mut queued_here = Vec::new();
-                        let mut complete = true;
                         // DISPATCH-TIMING: each awaited step warns while it waits too long.
                         let mut pass = super::dispatch_timing::Pass::start();
+                        // P1: an account with nothing for the steps below is not gated and
+                        // offers no candidates; it is remembered as a complete pass that found
+                        // nothing queued, exactly as the full visit would have left it.
+                        progress.at(Stage::RunScan);
+                        let has_work = crate::send_future(super::dispatch_timing::watch(
+                            "dispatch_work",
+                            &user,
+                            Self::account_has_work(&user_app),
+                        ))
+                        .await;
+                        pass.mark("dispatch_work");
+                        // With the cross-check on (tests), an account found idle is still
+                        // walked in full and the walk's findings are compared below.
+                        let cross_check = DISPATCH_CROSS_CHECK.load(Ordering::Relaxed);
+                        // An idle account whose last full visit is older than
+                        // `scheduler.idle_full_visit_seconds` is visited in full anyway, and
+                        // what that visit finds is compared with the read below.
+                        let fallback = !has_work
+                            && fallback_due(
+                                &mut full_visits,
+                                &user,
+                                idle_full_visit,
+                                std::time::Instant::now(),
+                            );
+                        let checked_idle = !has_work && (cross_check || fallback);
+                        if !has_work && !checked_idle {
+                            pass.finish(&user);
+                            if mark.is_some() {
+                                own_work.insert(
+                                    user,
+                                    OwnWork {
+                                        mark,
+                                        at: std::time::Instant::now(),
+                                        queued: Vec::new(),
+                                        refused: std::collections::HashMap::new(),
+                                    },
+                                );
+                            }
+                            continue;
+                        }
+                        full_visits.insert(user.clone(), std::time::Instant::now());
+                        if fallback {
+                            FALLBACK_VISITS.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let mut queued_here = Vec::new();
+                        let mut complete = true;
                         progress.at(Stage::DispatchGate);
                         let _account_gate = crate::send_future(super::dispatch_timing::watch(
                             "account_gate",
@@ -597,38 +673,52 @@ impl<
                         .await;
                         pass.mark("account_gate");
                         progress.at(Stage::Commands);
-                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
+                        let acknowledged = match crate::send_future(super::dispatch_timing::watch(
                             "acknowledge_loop_commands",
                             &user,
                             user_app.store.acknowledge_loop_commands(),
                         ))
                         .await
                         {
-                            tracing::error!("Loop command validation failed: {error}");
-                            continue;
-                        }
+                            Ok(acknowledged) => acknowledged,
+                            Err(error) => {
+                                tracing::error!("Loop command validation failed: {error}");
+                                continue;
+                            }
+                        };
                         pass.mark("acknowledge_loop_commands");
-                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
-                            "followup_tick",
-                            &user,
-                            user_app.native.followup_tick(user_app.native_view()),
-                        ))
+                        let followups_found = match crate::send_future(
+                            super::dispatch_timing::watch(
+                                "followup_tick",
+                                &user,
+                                user_app.native.followup_tick(user_app.native_view()),
+                            ),
+                        )
                         .await
                         {
-                            complete = false;
-                            tracing::warn!("Followup queue reconciliation deferred: {error}");
-                        }
+                            Ok(found) => found,
+                            Err(error) => {
+                                complete = false;
+                                tracing::warn!("Followup queue reconciliation deferred: {error}");
+                                true
+                            }
+                        };
                         pass.mark("followup_tick");
-                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
-                            "drain_message_queues",
-                            &user,
-                            user_app.store.drain_message_queues(),
-                        ))
-                        .await
-                        {
-                            complete = false;
-                            tracing::warn!("Message queue drain deferred: {error}");
-                        }
+                        let messages_found =
+                            match crate::send_future(super::dispatch_timing::watch(
+                                "drain_message_queues",
+                                &user,
+                                user_app.store.drain_message_queues(),
+                            ))
+                            .await
+                            {
+                                Ok(found) => found,
+                                Err(error) => {
+                                    complete = false;
+                                    tracing::warn!("Message queue drain deferred: {error}");
+                                    true
+                                }
+                            };
                         pass.mark("drain_message_queues");
                         progress.at(Stage::RunScan);
                         // The plain run index (no window, no decrypt) names the runs to act on.
@@ -640,6 +730,24 @@ impl<
                         .await;
                         pass.mark("scheduler_runs");
                         pass.finish(&user);
+                        if checked_idle || cross_check {
+                            let found = found_kinds(
+                                acknowledged > 0,
+                                followups_found,
+                                messages_found,
+                                runs.as_ref().map_or(true, |r| !r.is_empty()),
+                            );
+                            if fallback && !found.is_empty() {
+                                note_fallback_miss(&user, &found);
+                            }
+                            if cross_check {
+                                note_cross_check(
+                                    user_app.store.records(),
+                                    has_work,
+                                    !found.is_empty(),
+                                );
+                            }
+                        }
                         complete &= runs.is_ok();
                         if let Ok(runs) = runs {
                             // The account's earliest approval expiry, stored after the pass
@@ -1168,6 +1276,124 @@ impl<V> OwnWork<V> {
 static APPROVAL_EXPIRIES: std::sync::LazyLock<crate::due::Written> =
     std::sync::LazyLock::new(Default::default);
 
+/// P1 cross-check, for tests: while on, an account the plain read found idle is still walked
+/// in full, and every walk is recorded in [`DISPATCH_CROSS_CHECKS`] with the read's verdict and
+/// whether the walk found work: a loop command acknowledged, a staged notice or a ledger that
+/// is not idle (follow-up tick), a session with queued messages (drain), or a run to act on; a
+/// failed step counts as found. A walk that found work after an idle verdict is a mismatch.
+/// Off in production (one atomic load per visited account).
+pub static DISPATCH_CROSS_CHECK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// Each cross-checked walk: the account database file, the read's verdict (work) and whether
+/// the walk found work.
+pub static DISPATCH_CROSS_CHECKS: std::sync::Mutex<Vec<(std::path::PathBuf, bool, bool)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn note_cross_check<V: ScopedStorage>(records: &V, read_work: bool, found_work: bool) {
+    let file = ScopedStorage::user_pool(records)
+        .connect_options()
+        .get_filename()
+        .to_path_buf();
+    if found_work && !read_work {
+        tracing::warn!(
+            ?file,
+            "Dispatch cross-check: a full walk found work the plain read missed"
+        );
+    }
+    if let Ok(mut checks) = DISPATCH_CROSS_CHECKS.lock() {
+        checks.push((file, read_work, found_work));
+    }
+}
+
+/// P1 fallback: whether an account the read found idle is due a full visit. Only the time of
+/// each account's last full visit is kept. An account seen for the first time is given a
+/// last visit spread over the interval by a hash of its id, so accounts that appear together
+/// (for example at loop start) do not all fall due in the same pass. 0 = never.
+fn fallback_due(
+    last: &mut std::collections::HashMap<String, std::time::Instant>,
+    user: &str,
+    interval: Duration,
+    now: std::time::Instant,
+) -> bool {
+    if interval.is_zero() {
+        return false;
+    }
+    if let Some(at) = last.get(user) {
+        return now.saturating_duration_since(*at) >= interval;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    user.hash(&mut hasher);
+    let span = u64::try_from(interval.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let offset = Duration::from_millis(hasher.finish() % span);
+    last.insert(user.to_owned(), now.checked_sub(offset).unwrap_or(now));
+    false
+}
+
+/// Kinds of own work a full visit can find, in the order counters report them.
+const WORK_KINDS: [&str; 4] = ["loop_commands", "followups", "messages", "runs"];
+/// Fallback full visits of accounts the read found idle, in this process.
+static FALLBACK_VISITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Fallback visits that found work the read said was absent, by kind ([`WORK_KINDS`]).
+static FALLBACK_MISSES: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// The kinds a full visit found ([`WORK_KINDS`] names); a failed step counts as found.
+fn found_kinds(commands: bool, followups: bool, messages: bool, runs: bool) -> Vec<&'static str> {
+    [commands, followups, messages, runs]
+        .into_iter()
+        .zip(WORK_KINDS)
+        .filter_map(|(found, kind)| found.then_some(kind))
+        .collect()
+}
+
+/// A fallback visit found work the plain read missed, or that was written between the read and
+/// the walk (a false alarm): one warning naming the kinds, counted.
+fn note_fallback_miss(user: &str, kinds: &[&'static str]) {
+    tracing::warn!(
+        account = user,
+        ?kinds,
+        "Dispatch fallback visit found work the plain read missed or that arrived since"
+    );
+    for kind in kinds {
+        if let Some(index) = WORK_KINDS.iter().position(|known| known == kind) {
+            FALLBACK_MISSES[index].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// This process's P1 counters for the loop counters row: fallback full visits of idle
+/// accounts, and those that found work the read missed, by kind.
+pub fn dispatch_work_snapshot() -> Value {
+    let misses: serde_json::Map<String, Value> = WORK_KINDS
+        .iter()
+        .zip(&FALLBACK_MISSES)
+        .map(|(kind, count)| ((*kind).to_owned(), json!(count.load(Ordering::Relaxed))))
+        .collect();
+    json!({
+        "fallback_visits": FALLBACK_VISITS.load(Ordering::Relaxed),
+        "fallback_misses": misses,
+    })
+}
+
+/// P1: whether this process last stored `account`'s approval expiry as none. Otherwise the
+/// pass still has an expiry to store or clear, which is work for the account.
+fn expiry_settled(expiries: &crate::due::Written, account: &str) -> bool {
+    expiries.is_current(account, crate::due::APPROVAL, None)
+}
+
+/// P1's decision: the account is visited (gated, its own-work steps run) unless its approval
+/// expiry is settled and the plain read succeeded and found nothing. A failed read is work.
+fn visit_account(expiry_settled: bool, read: &Result<bool>) -> bool {
+    !expiry_settled || !matches!(read, Ok(false))
+}
+
 /// Failed executions of one turn before the run pauses instead of being recovered again.
 const MAX_INTERRUPTS: u64 = 3;
 /// Shown on a new run the account's full storage keeps waiting.
@@ -1317,5 +1543,126 @@ mod interrupt_tests {
         let mut cancelled = json!({"status":"cancelled","turns":5});
         assert!(!note_interrupt(&mut cancelled, "boom"));
         assert!(cancelled.get("error").is_none());
+    }
+}
+
+#[cfg(test)]
+mod dispatch_work_tests {
+    use super::{expiry_settled, visit_account};
+    use std::time::{Duration, Instant};
+
+    /// P1 fallback: an idle account is first given a spread last visit, falls due once the
+    /// interval has passed since its last full visit and not before, and 0 turns it off.
+    #[test]
+    fn an_idle_account_falls_due_once_the_interval_passes_and_never_at_zero() {
+        let mut last = std::collections::HashMap::new();
+        let start = Instant::now() + Duration::from_secs(10_000);
+        let interval = Duration::from_secs(60);
+        assert!(!super::fallback_due(&mut last, "a", interval, start));
+        let spread = start.duration_since(last["a"]);
+        assert!(spread < interval);
+        let due_at = start + (interval - spread);
+        assert!(!super::fallback_due(
+            &mut last,
+            "a",
+            interval,
+            due_at - Duration::from_millis(1)
+        ));
+        assert!(super::fallback_due(&mut last, "a", interval, due_at));
+        // A full visit restarts the interval.
+        last.insert("a".to_owned(), due_at);
+        assert!(!super::fallback_due(
+            &mut last,
+            "a",
+            interval,
+            due_at + Duration::from_secs(59)
+        ));
+        assert!(super::fallback_due(
+            &mut last,
+            "a",
+            interval,
+            due_at + Duration::from_secs(60)
+        ));
+        let mut off = std::collections::HashMap::new();
+        for later in [0, 60, 3_600] {
+            assert!(!super::fallback_due(
+                &mut off,
+                "a",
+                Duration::ZERO,
+                start + Duration::from_secs(later)
+            ));
+        }
+        assert!(off.is_empty());
+    }
+
+    /// P1 fallback: different accounts first seen together get different spread offsets.
+    #[test]
+    fn first_fallback_visits_are_spread_over_the_interval() {
+        let mut last = std::collections::HashMap::new();
+        let now = Instant::now() + Duration::from_secs(10_000);
+        for n in 0..50 {
+            super::fallback_due(&mut last, &format!("user{n}"), Duration::from_secs(60), now);
+        }
+        let offsets: std::collections::HashSet<_> = last.values().collect();
+        assert!(offsets.len() > 40, "{}", offsets.len());
+    }
+
+    /// P1 fallback: a miss is counted by kind and shows in the loop counters snapshot.
+    #[test]
+    fn a_fallback_miss_is_counted_by_kind() {
+        let before = super::dispatch_work_snapshot();
+        let kinds = super::found_kinds(false, true, false, true);
+        assert_eq!(kinds, ["followups", "runs"]);
+        super::note_fallback_miss("a", &kinds);
+        let after = super::dispatch_work_snapshot();
+        for (kind, added) in [
+            ("loop_commands", 0),
+            ("followups", 1),
+            ("messages", 0),
+            ("runs", 1),
+        ] {
+            let count = |v: &serde_json::Value| v["fallback_misses"][kind].as_u64().unwrap();
+            assert!(count(&after) >= count(&before) + added, "{kind}");
+        }
+        assert!(super::found_kinds(false, false, false, false).is_empty());
+    }
+
+    /// P1: a read that found work, or failed, keeps the account visited; only a successful
+    /// read that found nothing, with the approval expiry settled, skips it.
+    #[test]
+    fn only_a_clean_empty_read_with_a_settled_expiry_skips_the_account() {
+        assert!(!visit_account(true, &Ok(false)));
+        assert!(visit_account(true, &Ok(true)));
+        assert!(visit_account(
+            true,
+            &Err(anyhow::anyhow!("database is locked"))
+        ));
+        assert!(visit_account(false, &Ok(false)));
+    }
+
+    /// P1: an approval expiry this process has not stored as none (after a restart, or while a
+    /// stored expiry is still set) is work, so the pass stores or clears it; once cleared it
+    /// no longer is.
+    #[tokio::test]
+    async fn an_expiry_not_yet_cleared_is_work_until_the_pass_clears_it() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::due::schema(&pool).await.unwrap();
+        let written = crate::due::Written::default();
+        assert!(!expiry_settled(&written, "u1"));
+        written
+            .set(&pool, "u1", crate::due::APPROVAL, Some(5))
+            .await
+            .unwrap();
+        assert!(!expiry_settled(&written, "u1"));
+        written
+            .set(&pool, "u1", crate::due::APPROVAL, None)
+            .await
+            .unwrap();
+        assert!(expiry_settled(&written, "u1"));
+        assert!(!expiry_settled(&written, "u2"));
     }
 }

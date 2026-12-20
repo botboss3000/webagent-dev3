@@ -62,8 +62,10 @@ These live settings are read again on every scheduler pass, so a change applies 
 restart. They only log, and never change what the loop does.
 
 - **`diagnostics.dispatch_wait_warn_ms`** (default 10,000; 0 = off; at most 60,000). For each
-  account, the scheduler awaits five dispatch steps in turn: `account_gate`,
-  `acknowledge_loop_commands`, `followup_tick`, `drain_message_queues` and `scheduler_runs`.
+  account, the scheduler awaits up to six dispatch steps in turn: `dispatch_work`,
+  `account_gate`, `acknowledge_loop_commands`, `followup_tick`, `drain_message_queues` and
+  `scheduler_runs`. (`dispatch_work` is In progress (broker task p1-dispatch-skip); until that
+  release the first step is `account_gate`.)
   Each time a step has waited another threshold, the loop logs `Loop dispatch step still waiting`
   with the step, the account and the time waited so far (target
   `webagent_engine::runtime::dispatch_timing`, level warn). The step keeps waiting. The
@@ -77,6 +79,69 @@ restart. They only log, and never change what the loop does.
 The per-pass timing line (`Loop dispatch pass`, with `total_ms` and `steps`) is controlled only
 by its target's level in `config/system/logging.json`. When that target is below info, no clock
 is read.
+
+### Accounts with no dispatch work skip the loop gate
+
+In progress (broker task p1-dispatch-skip); not yet released.
+
+After an account is opened and before the loop's process-wide gate is taken, the scheduler
+makes one fresh read of plain columns and key names, on every pass (`dispatch_work`; nothing
+from it is kept between passes, and it decides nothing about access, permissions or tools).
+The account has work when any of these holds:
+
+- a run is queued, paused (component restore), waiting for approval or parked (`run_index`);
+- a loop command is unacknowledged (`loop_commands`);
+- a session has queued messages (a `message_queued:` marker), or this process has not yet
+  scanned the account's sessions for queues older than markers;
+- a follow-up ledger (`followup_queue:`) or a staged background notice (`background_notice:`)
+  exists. Ledgers are kept after their entries finish, so an account that ever had one is
+  always visited;
+- this process has not stored the account's approval expiry as none (after a restart, or while
+  an expiry is set).
+
+A failed read counts as work. An account with none of these is not gated, runs none of the steps
+and offers no candidates; its `Loop dispatch pass` line lists only `dispatch_work`. Claims, their
+order (paid tier first, then in turn over requesters) and every claim check are unchanged.
+
+The run statuses in this read and in the walk's run read come from one list
+(`scheduler_statuses!` in the engine repository), and the key prefixes are the writers' own
+constants (`message_queued:`, `webagent_chat::followup::LEDGER_PREFIX`,
+`session_messaging::NOTICE_PREFIX`), so the read and the walk cannot drift apart.
+
+Two kinds are counted conservatively:
+
+- **Any follow-up ledger keeps its account visited on every pass.** Ledgers are kept after
+  their entries finish, and whether one is idle (and any review deadline) is stored only inside
+  its encrypted value, which this read does not open.
+- **The approval expiry is process-local.** Whether the expiry is settled comes from what this
+  loop process last stored, so after a restart every account is visited once before it can be
+  skipped. Approval-waiting runs themselves are work on every pass by status.
+
+**Fallback full visit** (`scheduler.idle_full_visit_seconds` in `config/engine/loop-runtime.json`,
+default 60, 0 = never, at most 3,600, read live on every pass). An account the read finds idle
+is still visited in full, under the gate, once its last full visit in this loop process is that
+old. Only the time of each account's last full visit is kept; every full visit refreshes it
+(also one made because the read found work), and accounts no longer in the pass's account list
+are dropped from it. An account first seen by the
+process gets a last visit spread over the interval by a hash of its id, so accounts that appear
+together do not all fall due in the same pass. If such a visit finds work the read said was
+absent (a loop command acknowledged, a staged notice or a follow-up ledger that is not idle, a
+queued message, or a run to act on), the loop logs one warning, `Dispatch fallback visit found
+work the plain read missed or that arrived since`, naming the kinds, and counts it in the loop
+counters row under `dispatch_work` (`fallback_visits`, and `fallback_misses` by kind:
+`loop_commands`, `followups`, `messages`, `runs`). A miss can be a false alarm: work written
+between the read and the walk is counted too, so a low count is expected and is not by itself a
+defect; a kind that keeps counting is. The counters are per process and start at zero when it
+starts.
+
+Planned follow-up: one plain `dispatch_work` table in each account database, written by every
+writer of account work in the same transaction as the work (with a due time for time-based
+work), would replace these separate checks with a single read.
+
+For tests, `DISPATCH_CROSS_CHECK` (off in production) walks every account in full even when the
+read finds it idle, and records whether the walk found work (a loop command, a staged notice, a
+follow-up ledger that is not idle, a queued message, or a run to act on); a walk that finds work
+after an idle verdict is a mismatch.
 
 ## Held database transactions
 

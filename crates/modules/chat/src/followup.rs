@@ -137,6 +137,10 @@ pub fn legacy_message_meta_doc(
     }
     Ok((format!("message_meta:{id}"), meta))
 }
+/// Key prefix of a session's follow-up ledger (`followup_queue:<session id>`).
+pub const LEDGER_PREFIX: &str = "followup_queue:";
+/// The first key after every [`LEDGER_PREFIX`] key (`;` follows `:`).
+pub const LEDGER_END: &str = "followup_queue;";
 
 pub async fn queue_read_tx<C: RecordCodec>(
     codec: &C,
@@ -144,7 +148,7 @@ pub async fn queue_read_tx<C: RecordCodec>(
     s: &str,
 ) -> Result<Value> {
     let r: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-        .bind(format!("followup_queue:{s}"))
+        .bind(format!("{LEDGER_PREFIX}{s}"))
         .fetch_optional(&mut **t)
         .await?;
     let mut q = r
@@ -198,7 +202,7 @@ pub async fn queue_write_tx<C: RecordCodec>(
     sqlx::query(
         "INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     )
-    .bind(format!("followup_queue:{s}"))
+    .bind(format!("{LEDGER_PREFIX}{s}"))
     .bind(codec.seal(q)?)
     .execute(&mut **t)
     .await?;

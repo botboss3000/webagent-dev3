@@ -524,8 +524,11 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
         Store::shared_model_context(self, sid)
     }
-    fn drain_message_queues(&self) -> impl std::future::Future<Output = Result<()>> + Send {
+    fn drain_message_queues(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         Store::drain_message_queues(self)
+    }
+    fn dispatch_work_pending(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
+        Store::dispatch_work_pending(self)
     }
     fn cleanup_one_reasoning(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         async move {

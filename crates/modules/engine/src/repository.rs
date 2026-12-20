@@ -184,6 +184,14 @@ mod session_flag_tests {
         }
     }
 }
+/// The `run_index` statuses the scheduler's pass acts on, as one SQL list: both
+/// [`Repository::scheduler_runs`] and [`Repository::scheduler_has_work`] use it, so the read
+/// that decides whether an account is visited and the walk that visits it cannot drift apart.
+macro_rules! scheduler_statuses {
+    () => {
+        "('queued','waiting_approval','parked','paused')"
+    };
+}
 
 pub struct Repository<'a, R, H, Q, N, U> {
     pub(crate) root: &'a std::path::Path,
@@ -491,7 +499,7 @@ impl<
     /// expiry or auto approval it checks (both reported as `waiting_approval`), and `paused`
     /// runs it offers to component restore. `(id, status)` pairs.
     pub async fn scheduler_runs(&self) -> Result<Vec<(String, String)>> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT id,status FROM run_index WHERE status NOT IN ('completed','cancelled','failed') AND status IN ('queued','waiting_approval','parked','paused') ORDER BY COALESCE(enqueue_seq,rowid)")
+        let rows: Vec<(String, String)> = sqlx::query_as(concat!("SELECT id,status FROM run_index WHERE status NOT IN ('completed','cancelled','failed') AND status IN ", scheduler_statuses!(), " ORDER BY COALESCE(enqueue_seq,rowid)"))
             .fetch_all(self.pool)
             .await?;
         Ok(rows
@@ -505,6 +513,20 @@ impl<
                 (id, status)
             })
             .collect())
+    }
+
+    /// Whether the scheduler has anything to do in this account now, from plain columns only
+    /// (no decrypt): a run in [`Self::scheduler_runs`] (queued, waiting for approval, parked or
+    /// paused) or an unacknowledged loop command. Read on every pass; it only decides whether
+    /// the pass takes the loop gate for this account, never what is done.
+    pub async fn scheduler_has_work(&self) -> Result<bool> {
+        Ok(sqlx::query_scalar(concat!(
+            "SELECT EXISTS(SELECT 1 FROM run_index WHERE status IN ",
+            scheduler_statuses!(),
+            ") OR EXISTS(SELECT 1 FROM loop_commands WHERE acknowledged_at IS NULL)"
+        ))
+        .fetch_one(self.pool)
+        .await?)
     }
 
     /// What message admission needs, counted without decrypting: how many rows

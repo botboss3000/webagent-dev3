@@ -1151,6 +1151,179 @@ async fn a_waiting_run_starts_as_soon_as_a_slot_frees() {
     app.stop.cancel();
     task.await.unwrap();
 }
+/// P1: an account the loop found with nothing to do is passed over without its gate; work
+/// written to it afterwards (a message's queued run and its loop command) is handled on a
+/// following pass: the run starts and the command is acknowledged.
+#[tokio::test]
+async fn an_account_passed_over_as_idle_handles_new_work_on_a_later_pass() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let task = tokio::spawn(scheduler(app.clone()));
+    // Passes over the idle account (the first one also scans its sessions for old queues).
+    for _ in 0..3 {
+        crate::wake::notify(&app).await;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let id = queued(&app, &sid).await;
+    crate::wake::notify(&app).await;
+    let sent = std::time::Instant::now();
+    loop {
+        let unacknowledged: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM loop_commands WHERE acknowledged_at IS NULL")
+                .fetch_one(&app.store.pool)
+                .await
+                .unwrap();
+        if status(&app.run(&id).await.unwrap()) != "queued" && unacknowledged == 0 {
+            break;
+        }
+        assert!(
+            sent.elapsed() < Duration::from_secs(15),
+            "new work on an account passed over as idle was not handled"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    app.stop.cancel();
+    task.await.unwrap();
+}
+/// P1: a run left `running` by a loop that is gone (its owner is not a live loop member) is
+/// taken back by the loop's recovery, which lists and opens accounts itself before the walk
+/// (`recover_with`), so the gate skip cannot leave it waiting: the run is taken back and started
+/// again by this loop.
+#[tokio::test]
+async fn a_run_orphaned_by_a_gone_loop_is_recovered_while_idle_accounts_are_skipped() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "orphan-generation").await;
+    let task = tokio::spawn(scheduler(app.clone()));
+    let started = std::time::Instant::now();
+    while app.run(&id).await.unwrap()["generation"] == json!("orphan-generation") {
+        assert!(
+            started.elapsed() < Duration::from_secs(90),
+            "the orphaned run was not taken back"
+        );
+        crate::wake::notify(&app).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.stop.cancel();
+    task.await.unwrap();
+}
+
+/// P1 cross-check: an account kept in the scan's busy list by a naming job (work for another
+/// service, nothing for the scheduler's own-work steps) is found idle by the plain read, and
+/// the full walk the cross-check still makes on each such pass finds nothing either. A follow-up ledger that is
+/// not idle, a staged notice and a queued-message marker written after those idle verdicts
+/// are each read as work on a later pass, and that pass's walk finds them.
+#[tokio::test]
+async fn idle_verdicts_agree_with_a_full_walk() {
+    use webagent_engine::runtime::scheduler::{DISPATCH_CROSS_CHECK, DISPATCH_CROSS_CHECKS};
+    let (_root, app) = fixture().await;
+    conversation(&app).await;
+    // A pending naming job keeps the account in the periodic scan's list; the scheduler's
+    // pass does not act on it. (A run claimed under a made-up loop owner would not do: the
+    // loop's recovery takes such a run back, which is real work.)
+    app.store
+        .put("session_naming:cross-check", &json!({}))
+        .await
+        .unwrap();
+    let file = app
+        .store
+        .pool
+        .connect_options()
+        .get_filename()
+        .to_path_buf();
+    DISPATCH_CROSS_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
+    let task = tokio::spawn(scheduler(app.clone()));
+    // This account's cross-checked walks: (the read found work, the walk found work).
+    let own = || -> Vec<(bool, bool)> {
+        DISPATCH_CROSS_CHECKS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(checked, _, _)| *checked == file)
+            .map(|(_, read, found)| (*read, *found))
+            .collect()
+    };
+    // Each wait has its own limit: a pass can take several seconds on a loaded test machine.
+    let wait_for = |after: usize, want: (bool, bool), what: &'static str| {
+        let app = app.clone();
+        let own = &own;
+        async move {
+            let started = std::time::Instant::now();
+            while !own()[after..].contains(&want) {
+                if started.elapsed() >= Duration::from_secs(90) {
+                    let mut seen = std::collections::BTreeMap::new();
+                    for walk in &own()[after..] {
+                        *seen.entry(*walk).or_insert(0) += 1;
+                    }
+                    let runs: Vec<(String, String)> =
+                        sqlx::query_as("SELECT id,status FROM run_index")
+                            .fetch_all(&app.store.pool)
+                            .await
+                            .unwrap();
+                    let commands: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM loop_commands WHERE acknowledged_at IS NULL",
+                    )
+                    .fetch_one(&app.store.pool)
+                    .await
+                    .unwrap();
+                    let keys: Vec<String> = sqlx::query_scalar(
+                        "SELECT key FROM docs WHERE key LIKE 'message_queued:%' OR key LIKE 'followup_queue:%' OR key LIKE 'background_notice:%' LIMIT 5",
+                    )
+                    .fetch_all(&app.store.pool)
+                    .await
+                    .unwrap();
+                    let pending = app.store.dispatch_work_pending().await;
+                    panic!(
+                        "{what}: no walk {want:?}; walks since (read, found) -> count: {seen:?}; runs {runs:?}; unacknowledged commands {commands}; keys {keys:?}; key read {pending:?}"
+                    );
+                }
+                crate::wake::notify(&app).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+    wait_for(0, (false, false), "idle account").await;
+    // Walks while nothing is written to the account; a write racing a pass (between its read
+    // and its walk) is not a mismatch, so only these stretches are judged.
+    let mut quiet = vec![(0, 0)];
+    for (key, value) in [
+        (
+            "followup_queue:cross-check-ledger",
+            json!({"schema_version":1,"session_id":"cross-check-ledger","revision":0,"held":true,"entries":[]}),
+        ),
+        (
+            "background_notice:cross-check-parent:event",
+            json!({"session_id":"cross-check-parent"}),
+        ),
+        ("message_queued:cross-check-queue", json!({})),
+    ] {
+        let after = own().len();
+        quiet.last_mut().unwrap().1 = after;
+        app.store.put(key, &value).await.unwrap();
+        wait_for(after, (true, true), key).await;
+        let _ = app.store.delete(key).await;
+        let after = own().len();
+        wait_for(after, (false, false), key).await;
+        let settled = own()[after..]
+            .iter()
+            .position(|walk| *walk == (false, false))
+            .unwrap();
+        quiet.push((after + settled + 1, usize::MAX));
+    }
+    app.stop.cancel();
+    task.await.unwrap();
+    DISPATCH_CROSS_CHECK.store(false, std::sync::atomic::Ordering::Relaxed);
+    let walks = own();
+    for (from, to) in quiet {
+        let to = to.min(walks.len());
+        assert!(
+            !walks[from.min(to)..to].contains(&(false, true)),
+            "a full walk found work the read missed"
+        );
+    }
+}
+
 #[tokio::test]
 async fn background_read_overlaps_model_and_delivers_at_next_boundary() {
     background_execution_journey("overlap").await;

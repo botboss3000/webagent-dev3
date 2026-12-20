@@ -367,7 +367,14 @@ pub trait SessionRecords: Sync {
         &'a self,
         sid: &'a str,
     ) -> impl Future<Output = Result<Vec<Value>>> + Send + 'a;
-    fn drain_message_queues(&self) -> impl Future<Output = Result<()>> + Send;
+    /// Returns whether any session had queued messages to act on.
+    fn drain_message_queues(&self) -> impl Future<Output = Result<bool>> + Send;
+    /// Whether the follow-up tick or the message-queue drain may have anything to do in this
+    /// account, from plain key presence (no decrypt). `true` (the default) keeps the account
+    /// visited on every pass.
+    fn dispatch_work_pending(&self) -> impl Future<Output = Result<bool>> + Send {
+        async { Ok(true) }
+    }
     fn cleanup_one_reasoning(&self) -> impl Future<Output = Result<bool>> + Send;
     /// Whether the account is at its storage limit: new runs do not start.
     fn storage_full(&self) -> impl Future<Output = Result<bool>> + Send {

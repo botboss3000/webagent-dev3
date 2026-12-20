@@ -884,3 +884,52 @@ async fn renewal_waits_out_a_long_writer_on_the_user_database_and_extends_the_le
         .await
         .unwrap());
 }
+
+/// P1: the scheduler's plain work read counts every run state the pass acts on (queued to
+/// claim, paused to restore, waiting for approval or parked for auto approval and expiry) and
+/// an unacknowledged loop command; running, externally waiting and finished runs and
+/// acknowledged commands are not work for the pass.
+#[tokio::test]
+async fn scheduler_work_read_counts_each_run_state_and_pending_commands() {
+    let f = Fixture::new().await;
+    sqlx::raw_sql("CREATE TABLE loop_commands(seq INTEGER PRIMARY KEY AUTOINCREMENT,command_id TEXT NOT NULL UNIQUE,run_id TEXT NOT NULL,schema_version INTEGER NOT NULL,kind TEXT NOT NULL,payload BLOB NOT NULL,created_at INTEGER NOT NULL,acknowledged_at INTEGER)").execute(&f.pool).await.unwrap();
+    let r = f.repo();
+    assert!(!r.scheduler_has_work().await.unwrap());
+    let run = json!({"id":"r","session_id":"s","status":"running","updated_at":1});
+    let mut tx = f.pool.begin().await.unwrap();
+    r.index_run(&mut tx, &run).await.unwrap();
+    tx.commit().await.unwrap();
+    for (status, work) in [
+        ("running", false),
+        ("waiting_external", false),
+        ("completed", false),
+        ("cancelled", false),
+        ("failed", false),
+        ("queued", true),
+        ("paused", true),
+        ("waiting_approval", true),
+        ("parked", true),
+    ] {
+        sqlx::query("UPDATE run_index SET status=? WHERE id='r'")
+            .bind(status)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(r.scheduler_has_work().await.unwrap(), work, "{status}");
+    }
+    sqlx::query("UPDATE run_index SET status='running' WHERE id='r'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let payload = f
+        .seal(&json!({"schema_version":1,"run_id":"r","kind":"run_status"}))
+        .unwrap();
+    sqlx::query("INSERT INTO loop_commands(command_id,run_id,schema_version,kind,payload,created_at) VALUES('c','r',1,'run_status',?,0)")
+        .bind(&payload)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert!(r.scheduler_has_work().await.unwrap());
+    assert_eq!(r.acknowledge_loop_commands().await.unwrap(), 1);
+    assert!(!r.scheduler_has_work().await.unwrap());
+}

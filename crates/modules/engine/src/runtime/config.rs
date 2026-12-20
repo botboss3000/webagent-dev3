@@ -69,6 +69,16 @@ pub struct Scheduler {
     /// admission-lock R5), read live before each wait.
     #[serde(default = "default_slot_reconcile_seconds")]
     pub slot_reconcile_seconds: u64,
+    /// P1 fallback: an account the scheduler's plain read finds idle still gets a full visit
+    /// once its last full visit in this process is this many seconds old (0 = never; at most
+    /// 3,600), read live on every pass.
+    #[serde(default = "default_idle_full_visit_seconds")]
+    pub idle_full_visit_seconds: u64,
+}
+/// Default seconds before an account found idle gets a fallback full visit.
+pub const DEFAULT_IDLE_FULL_VISIT_SECONDS: u64 = 60;
+fn default_idle_full_visit_seconds() -> u64 {
+    DEFAULT_IDLE_FULL_VISIT_SECONDS
 }
 /// Default seconds between periodic requester-slot reconcile passes.
 pub const DEFAULT_SLOT_RECONCILE_SECONDS: u64 = 30;
@@ -369,6 +379,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 writer_interval_ms: default_writer_interval_ms(),
                 writer_batch: default_writer_batch(),
                 slot_reconcile_seconds: default_slot_reconcile_seconds(),
+                idle_full_visit_seconds: default_idle_full_visit_seconds(),
             },
             context: Context {
                 max_context_bytes: 262144,
@@ -467,6 +478,7 @@ impl<C: SchemaCatalog> Config<C> {
             || !(1..=1_000).contains(&self.scheduler.writer_interval_ms)
             || !(1..=5_000).contains(&self.scheduler.writer_batch)
             || !(5..=3_600).contains(&self.scheduler.slot_reconcile_seconds)
+            || self.scheduler.idle_full_visit_seconds > 3_600
             || self.cache.document_budget_bytes > 268435456
             || self.cache.context_budget_bytes > 67108864
         {

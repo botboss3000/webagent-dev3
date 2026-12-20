@@ -6,6 +6,13 @@ use webagent_chat::messaging::{
     authority_changed, checked_text, stable_id, AuthorityChanged, MessageArgs, StartArgs,
 };
 pub(crate) use webagent_chat::messaging::{owns, starts};
+
+/// Key prefix of a background notice staged for a parent conversation
+/// (`background_notice:<parent>:<event>`, written by the storage half of this module); its
+/// delivery receipt is `receipt:` + the rest.
+pub(crate) const NOTICE_PREFIX: &str = "background_notice:";
+/// The first key after every [`NOTICE_PREFIX`] key (`;` follows `:`).
+pub(crate) const NOTICE_END: &str = "background_notice;";
 /// Argument types of the cross-session tools, checked against their tool.json by the root
 /// test. `notify` is declared by `start_session` only.
 #[cfg(test)]
@@ -787,13 +794,15 @@ fn notice_context(text: &str) -> String {
 /// Their sent receipts commit with it, so a retry never repeats a notice. A conversation
 /// that is no longer active drops its notices. A conversation whose delivery fails is logged
 /// and skipped (its notices stay staged for the next pass); the pass continues.
-pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
+/// Returns whether any notice was staged for a conversation (work the pass found).
+pub(crate) async fn deliver_notices(app: &App) -> Result<bool> {
     let mut parents: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
-    for notice in app.store.list("background_notice:").await? {
+    for notice in app.store.list(NOTICE_PREFIX).await? {
         if let Some(parent) = notice["session_id"].as_str() {
             parents.entry(parent.to_owned()).or_default().push(notice);
         }
     }
+    let found = !parents.is_empty();
     for (parent, notices) in parents {
         // One conversation's delivery is time-boxed: a notice that cannot be admitted in time
         // (a store or database wait) stays staged for a later pass instead of holding the
@@ -818,7 +827,7 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 /// The step a conversation's notice delivery is in, named in the deferral warning and record.

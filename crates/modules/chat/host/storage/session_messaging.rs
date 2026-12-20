@@ -266,7 +266,11 @@ impl Store {
         else {
             return Ok(());
         };
-        let marker = format!("background_notice:{parent}:{}", notice.event_key);
+        let marker = format!(
+            "{}{parent}:{}",
+            crate::session_messaging::NOTICE_PREFIX,
+            notice.event_key
+        );
         let sent = format!("receipt:background_notice:{}", notice.event_key);
         let known: i64 = sqlx::query_scalar("SELECT count(*) FROM docs WHERE key IN (?,?)")
             .bind(&marker)

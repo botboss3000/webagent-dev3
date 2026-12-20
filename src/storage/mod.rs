@@ -1711,6 +1711,8 @@ impl Store {
         counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
         // HELD-WRITE timer setting and counts (diagnostics; all zero while it is off).
         counters["held_writes"] = webagent_engine::runtime::held_write::snapshot();
+        // P1: fallback full visits of accounts found idle, and the work they found anyway.
+        counters["dispatch_work"] = webagent_engine::runtime::scheduler::dispatch_work_snapshot();
         // LONG-RUN S1: this loop's exclusive gate holds by call site (claim, step top, dispatch,
         // tool authorization, ...): counts and microseconds only, the 40 with the most wait,
         // read here when the row is written (the gate already records them; no new lock).

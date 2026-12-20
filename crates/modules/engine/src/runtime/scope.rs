@@ -103,6 +103,9 @@ impl<
     pub async fn scheduler_runs(&self) -> Result<Vec<(String, String)>> {
         self.repository().scheduler_runs().await
     }
+    pub async fn scheduler_has_work(&self) -> Result<bool> {
+        self.repository().scheduler_has_work().await
+    }
     pub async fn run_lease(&self, rid: &str) -> Result<crate::repository::RunLease> {
         self.repository().run_lease(rid).await
     }
