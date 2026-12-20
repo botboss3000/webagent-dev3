@@ -1272,17 +1272,28 @@ mod slot_index_tests {
     /// the whole table: the reconcile pass (held and set-aside slots of one account), the
     /// claim's place in line (and among the agent's people at once), the set-aside list and
     /// each admission's next sequence number. The per-session release keeps its session index.
-    #[tokio::test]
-    async fn run_path_slot_statements_use_an_index() {
+    async fn assert_plans_use_indexes() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
         store.requester_slots_schema().await.unwrap();
+        // EXPLAIN QUERY PLAN plans with the schema its connection loaded earlier and never
+        // reloads it, so a pooled connection that read the schema while `create_requester_slots`
+        // was still adding indexes (the pool opens a second connection when other work holds the
+        // first) reports a plan without them: "SEARCH requester_run_slots" for the sequence
+        // statement, seen in the full suite only. Each plan is read on a connection opened now.
+        let path = root.path().join("db/app.db");
         let plan = |sql: &'static str| {
-            let pool = store.app_pool.clone();
+            let path = path.clone();
             async move {
+                use sqlx::ConnectOptions;
+                let mut connection = sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(path)
+                    .connect()
+                    .await
+                    .unwrap();
                 let rows: Vec<(i64, i64, i64, String)> =
                     sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
-                        .fetch_all(&pool)
+                        .fetch_all(&mut connection)
                         .await
                         .unwrap();
                 rows.into_iter()
@@ -1311,6 +1322,11 @@ mod slot_index_tests {
         )
         .await;
         assert!(session.contains("requester_run_slots_session"), "{session}");
+    }
+
+    #[tokio::test]
+    async fn run_path_slot_statements_use_an_index() {
+        assert_plans_use_indexes().await;
     }
 }
 
