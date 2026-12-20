@@ -1,6 +1,6 @@
-/* Landing page behavior: scripted demo chats, the scroll-driven wheel, the safety
- * walkthrough, pricing estimator and the touch scroll rail. Loaded as a file because the
- * app CSP allows no inline script. */
+/* Landing page behavior: scripted demo chats, the scroll-driven wheel with its
+ * "See more demos" slide, the safety walkthrough, pricing estimator and the scroll rail.
+ * Loaded as a file because the app CSP allows no inline script. */
 {
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const IC={cal:'<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',lock:'<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',check:'<path d="M5 12.5l4.2 4.2L19 7"/>',clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',user:'<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.8 4-5.5 7.5-5.5s6.3 1.7 7.5 5.5"/>',bag:'<path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',warn:'<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',shield:'<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>',mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',note:'<path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',box:'<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',chart:'<path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/>',arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',book:'<path d="M3.5 5h6a2.5 2.5 0 0 1 2.5 2.5V20a2 2 0 0 0-2-2H3.5zM20.5 5h-6A2.5 2.5 0 0 0 12 7.5V20a2 2 0 0 1 2-2h6.5z"/>',spark:'<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M18.5 16v4M16.5 18h4"/>',cut:'<circle cx="6" cy="7" r="2.6"/><circle cx="6" cy="17" r="2.6"/><path d="M8.2 8.4L20 17M8.2 15.6L20 7"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10" cy="7" r="1.1"/><circle cx="15" cy="7" r="1.1"/>',sliders:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'};
@@ -618,22 +618,25 @@ $$('.chat').forEach(ch=>{
 });
 $('.s-vet .comp .ph').addEventListener('click',()=>{chats.vet.touch();chats.vet.send('Sent a photo')});
 $('#mx').addEventListener('change',e=>{const x=e.target;if(x.dataset.k){PM[x.dataset.k][+x.dataset.r]=x.checked?1:0}});
-$('#join').addEventListener('submit',e=>{e.preventDefault();$('#join-ok').hidden=false});
 
 /* ---------- the wheel ---------- */
-const body=document.body, wheel=$('#demos'), stage=$('#stage'), slides=$$('.slide',stage), dial=$('#dial');
+const body=document.body, wheel=$('#demos'), stage=$('#stage'), dial=$('#dial');
+let slides=$$('.slide:not(.xtra):not(.gone)',stage);
 /* any card button with data-say sends its words into that slide's chat */
 stage.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(!b)return;const ch=$('.chat',b.closest('.slide')),c=chats[ch.dataset.bot];c.touch();c.send(b.dataset.say);ping(ch)});
-const N=slides.length, LEAD=.6, TAIL=.45, D=.035;
-const NAMES=slides.map(s=>s.dataset.name);
+let N=slides.length, NAMES=slides.map(s=>s.dataset.name);
+const LEAD=.6, TAIL=.81, D=.035;
+/* each demo: the chat shows, then its launcher shows for the same stretch, then the wheel turns */
+const MINAT=.386, TS=.812, TE=.96;
 const hex=h=>{h=h.trim().replace('#','');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)||255)};
 let BG=[],PB=[255,255,255];
 function readBG(){BG=slides.map(s=>hex(getComputedStyle(s).getPropertyValue('--sbg')));PB=(getComputedStyle(body).backgroundColor.match(/[\d.]+/g)||[255,255,255]).slice(0,3).map(Number)}
 readBG();
-const SHOP_K=slides.indexOf($('.s-shop'));
-let HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0;
-dial.innerHTML=NAMES.map((n,i)=>`<button type="button" class="lab" data-go="${i}"><i></i>${n}</button>`).join('')+Array.from({length:N*4+5},()=>'<span class="tk"></span>').join('');
-const labs=$$('.lab',dial), tks=$$('.tk',dial);
+let SHOP_K=slides.indexOf($('.s-shop'));
+let holdBG=0,HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0;
+let labs=[],tks=[];
+function buildDial(){dial.innerHTML=NAMES.map((n,i)=>`<button type="button" class="lab" data-go="${i}"><i></i>${n}</button>`).join('')+Array.from({length:N*4+5},()=>'<span class="tk"></span>').join('');labs=$$('.lab',dial);tks=$$('.tk',dial)}
+buildDial();
 
 function layout(){
   HH=$('.nav').offsetHeight;document.documentElement.style.setProperty('--hh',HH+'px');
@@ -643,7 +646,7 @@ function layout(){
   const ph=W<700;
   sw=W;sh=H;top0=0;
   R=3*(W+H);DA=(W*1.5+120)/R;
-  seg=Math.max(640,H*1.6);
+  seg=Math.max(1600,H*5.4);
   wheel.style.height=(H+(LEAD+N-1+TAIL)*seg)+'px';
   slides.forEach(s=>{s.style.width=sw+'px';s.style.height=sh+'px';s.style.left=(W-sw)/2+'px';s.style.top=top0+'px'});
   rd=Math.min(Math.max(W*.75,460),1000);da=(ph?132:176)/rd;
@@ -654,7 +657,7 @@ function target(){
   const r=-wheel.getBoundingClientRect().top/seg-LEAD;
   if(r<0){const u=Math.min(1,Math.max(0,(r+LEAD)/(LEAD*.8)));return -LEAD+(LEAD-D)*(1-(1-u)**3)}
   if(r>=N-1)return N-1-D+2*D*Math.min(1,(r-N+1)/TAIL)*.5;
-  const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-.5)/(1-.5-.12)));
+  const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-TS)/(TE-TS)));
   return i-D+2*D*f+(1-2*D)*ease(u);
 }
 function draw(s){
@@ -669,7 +672,7 @@ function draw(s){
     el.style.setProperty('--near',Math.max(0,1-Math.abs(k-s)*2.2).toFixed(3));
   });
   const k0=Math.round(Math.max(0,Math.min(N-1,s))),t=Math.min(1,Math.abs(s-k0)/.5),f=t*t*(3-2*t),col=BG[k0].map((v,i)=>Math.round(v+(PB[i]-v)*f));
-  stage.style.background=`rgb(${col})`;if(typeof navEl!=='undefined')headTint();
+  if(!holdBG)stage.style.background=`rgb(${col})`;if(typeof navEl!=='undefined')headTint();
   labs.forEach((el,k)=>{const a=(k-s)*da,x=W/2+rd*Math.sin(a),y=34+rd*(1-Math.cos(a));el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${(a*57.2958).toFixed(2)}deg)`;el.style.opacity=Math.max(0,1-Math.abs(a)/1.1).toFixed(3);el.classList.toggle('on',Math.abs(k-s)<.5)});
   const ri=rd-26;
   tks.forEach((el,j)=>{const a=((j-2)/4-s)*da,x=W/2+ri*Math.sin(a),y=60+ri*(1-Math.cos(a));el.style.transform=`translate(${x.toFixed(1)}px,${(y-4).toFixed(1)}px) rotate(${(a*57.2958).toFixed(2)}deg)`;el.style.opacity=(Math.max(0,1-Math.abs(a)/1.2)*(j%4===2?1:.5)).toFixed(3)});
@@ -682,7 +685,7 @@ function settle(){
     const r=wheel.getBoundingClientRect();
     if(r.top>1||r.bottom<innerHeight-1)return;
     const k=Math.round(cur);
-    if(k>=0&&k<N&&Math.abs(k-cur)<.06&&!$('.sl.min',slides[k]))chats[$('.chat',slides[k]).dataset.bot].auto();
+    if(k>=0&&k<N&&Math.abs(k-cur)<.06&&!$('.sl.min',slides[k])){const ch=$('.chat',slides[k]);if(ch)chats[ch.dataset.bot].auto()}
   },700);
 }
 function tick(t){
@@ -700,8 +703,8 @@ const ro=new ResizeObserver(layout);ro.observe(stage);ro.observe($('.nav'));
 rmq.addEventListener('change',layout);
 layout();
 /* reduced motion: the stack plays each chat when it is mostly in view */
-const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&rmq.matches){const c=chats[$('.chat',e.target).dataset.bot];setTimeout(()=>c.auto(),600)}}),{threshold:.55});
-slides.forEach(s=>io.observe(s));
+const io=new IntersectionObserver(es=>es.forEach(e=>{const ch=$('.chat',e.target);if(ch&&e.isIntersecting&&rmq.matches){const c=chats[ch.dataset.bot];setTimeout(()=>c.auto(),600)}}),{threshold:.55});
+$$('.slide',stage).forEach(s=>io.observe(s));
 
 /* live sales on the web store */
 function liveTick(){
@@ -763,11 +766,17 @@ drawPrice();drawFit();
 /* ---------- header shadow, current section, and the scroll rail ---------- */
 const navEl=$('.nav'), rail=$('#rail'), rTh=$('.th',rail), rFl=$('.fl',rail), rTp=$('.tp',rail);
 const NAVMAP={demo:'#demos',safety:'#safety',pricing:'#pricing',faq:'#faq'};
-const PINS=[{n:'Top',el:$('.hero'),t:'top'}]
-  .concat(slides.map((s,k)=>({n:s.dataset.name,k,t:'demo'})))
-  .concat([['Safety','#safety','safety'],['How it works','#setup','setup'],['Pricing','#pricing','pricing'],['FAQ','#faq','faq'],['Early access','#start','start']].map(([n,s,t])=>({n,el:$(s),t})));
-rail.insertAdjacentHTML('beforeend',PINS.map((p,i)=>`<span aria-hidden="true" class="pn${p.t==='demo'?' dm':''}" data-i="${i}"></span><span aria-hidden="true" class="lb" data-i="${i}">${esc(p.n)}</span>`).join(''));
-const rPn=$$('.pn',rail), rLb=$$('.lb',rail);
+let PINS=[],rPn=[],rLb=[];
+function buildPins(){
+  let dn=0;
+  PINS=[{n:'Top',el:$('.hero'),t:'top'}]
+    .concat(slides.map((s,k)=>({n:s.dataset.name,k,t:'demo',dn:s.classList.contains('s-more')?0:++dn})))
+    .concat([['Safety','#safety','safety'],['How it works','#setup','setup'],['Pricing','#pricing','pricing'],['FAQ','#faq','faq']].map(([n,s,t])=>({n,el:$(s),t})));
+  $$('.pn,.lb',rail).forEach(e=>e.remove());
+  rail.insertAdjacentHTML('beforeend',PINS.map((p,i)=>`<span aria-hidden="true" class="pn${p.t==='demo'?' dm':''}" data-i="${i}"></span><span aria-hidden="true" class="lb" data-i="${i}">${esc(p.n)}</span>`).join(''));
+  rPn=$$('.pn',rail);rLb=$$('.lb',rail);
+}
+buildPins();
 let rMax=1,rH=1,rNow=-1,drag=null,tipT=0;
 const maxScroll=()=>Math.max(1,document.documentElement.scrollHeight-innerHeight);
 function pinY(p){
@@ -794,8 +803,8 @@ function railDraw(fOverride){
   if(i!==rNow){
     rNow=i;
     rPn.forEach((el,j)=>{el.classList.toggle('pa',j<=i);el.classList.toggle('now',j===i)});
-    const dm=PINS.filter(q=>q.t==='demo').length;
-    rTp.innerHTML=esc(p.n)+(p.t==='demo'?`<small>Demo ${p.k+1} of ${dm}</small>`:'');
+    const dm=PINS.filter(q=>q.dn).length;
+    rTp.innerHTML=esc(p.n)+(p.dn?`<small>Demo ${p.dn} of ${dm}</small>`:'');
     rTh.setAttribute('aria-valuetext',p.n);
     const cur=NAVMAP[p.t];
     $$('.nav nav a').forEach(a=>a.setAttribute('aria-current',a.getAttribute('href')===cur&&!a.classList.contains('cta')?'true':'false'));
@@ -880,7 +889,7 @@ railLayout();
 
 /* phones: move each demo's role switch into its chat header, and back on wider screens */
 const segMQ=matchMedia('(max-width:860px)');
-function placeSegs(){slides.forEach(sl=>{const seg=$('.seg',sl),home=$('.who',sl),hd=$('.ch-h',sl);if(!seg||!home||!hd)return;const t=segMQ.matches?hd:home;if(seg.parentNode!==t)t.appendChild(seg)})}
+function placeSegs(){$$('.slide',stage).forEach(sl=>{const seg=$('.seg',sl),home=$('.who',sl),hd=$('.ch-h',sl);if(!seg||!home||!hd)return;const t=segMQ.matches?hd:home;if(seg.parentNode!==t)t.appendChild(seg)})}
 segMQ.addEventListener('change',placeSegs);placeSegs();
 
 IC.min='<path d="M6 12h12"/>';
@@ -1044,12 +1053,11 @@ const dkq=matchMedia('(prefers-color-scheme: dark)');
 const onScheme=()=>{readBG();lastTint='';lastFT='';cur=null;kick();if(typeof navEl!=='undefined')headTint()};
 dkq.addEventListener?dkq.addEventListener('change',onScheme):dkq.addListener&&dkq.addListener(onScheme);
 /* scrolling through a demo minimizes its chat partway, before the wheel turns to the next one */
-const MINAT=.22;
 function scrollMin(){
   if(rmq.matches)return;
   const r=-wheel.getBoundingClientRect().top/seg-LEAD;
   slides.forEach((el,k)=>{
-    const S=W2[$('.chat',el).dataset.bot];if(!S)return;
+    const ch=$('.chat',el);if(!ch)return;const S=W2[ch.dataset.bot];if(!S)return;
     const want=r>=k+MINAT;
     if(S.want===want)return;
     S.want=want;want?minimize(S,true):restore(S,true);
@@ -1063,5 +1071,57 @@ function go(k){
   const y=wheel.getBoundingClientRect().top+scrollY+(LEAD+k)*seg+seg*.04;
   scrollTo({top:y,behavior:'smooth'});
 }
-$$('[data-go]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();go(+b.dataset.go)}));
+document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;e.preventDefault();go(+b.dataset.go)});
+/* "See more demos": open the six newer demos in place of that slide, then go to the one picked */
+const WORDS=['','One','Two','Three','Four','Five','Six'];
+function moreDemos(pick){
+  const mo=$('.s-more',stage);if(!mo||mo.classList.contains('gone'))return;
+  const left=$$('.slide.xtra',stage);if(!left.length)return;
+  const picks=pick==='all'?left:left.filter(sl=>sl.classList.contains('s-'+pick));if(!picks.length)return;
+  const moreBG=BG[slides.indexOf(mo)]||PB;
+  const fly=picks.map(sl=>{const key=[...sl.classList].find(c=>c.startsWith('s-')).slice(2),t=$('.mo-t.t-'+key,mo),cs=getComputedStyle(t);
+    return{sl,t,a:t.getBoundingClientRect(),c:cs.backgroundColor,k:cs.color,ac:cs.getPropertyValue('--a'),html:t.innerHTML}});
+  picks.forEach(sl=>{sl.classList.remove('xtra');stage.insertBefore(sl,mo)});
+  fly.forEach(f=>f.t.classList.add('done'));
+  const rest=$$('.slide.xtra',stage).length;
+  if(!rest)mo.classList.add('gone');else $('#mo-k').textContent=`${WORDS[rest]} more business${rest>1?'es':''}`;
+  slides=$$('.slide:not(.xtra):not(.gone)',stage);N=slides.length;NAMES=slides.map(s=>s.dataset.name);SHOP_K=slides.indexOf($('.s-shop'));
+  readBG();buildDial();buildPins();rNow=-1;placeSegs();layout();railLayout();
+  const t0=picks[0],k0=slides.indexOf(t0);
+  if(rmq.matches){scrollMin();go(k0);return}
+  /* land at the start of the first opened demo, with its chat showing */
+  scrollTo({top:wheel.getBoundingClientRect().top+scrollY+(LEAD+k0)*seg+seg*.04,behavior:'instant'});
+  cur=target();draw(cur);scrollMin();
+  t0.classList.add('fresh');setTimeout(()=>t0.classList.remove('fresh'),1500);
+  flyIn(fly,moreBG);
+}
+function flyIn(items,moreBG){
+  if(!stage.animate)return;
+  const sr=stage.getBoundingClientRect(),vh=innerHeight,E='cubic-bezier(.22,.8,.2,1)';
+  const box=r=>({left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+  holdBG=1;stage.style.background=`rgb(${moreBG})`;
+  setTimeout(()=>{stage.style.transition='background-color .5s ease';holdBG=0;draw(cur);setTimeout(()=>{stage.style.transition=''},650)},420);
+  items.forEach((it,j)=>{
+    const d=document.createElement('div');d.className='fly';d.setAttribute('aria-hidden','true');
+    d.style.background=it.c;d.style.color=it.k;d.style.setProperty('--a',it.ac);
+    d.innerHTML=`<div class="fi">${it.html}</div>`;Object.assign(d.style,box(it.a));
+    document.body.appendChild(d);
+    const from={...box(it.a),borderRadius:'18px',transform:'rotate(0deg)'};
+    let an;
+    if(j===0){
+      const to={...box(sr),borderRadius:'0px',transform:'rotate(0deg)'};
+      an=d.animate([{...from,opacity:1},{...to,opacity:1,offset:.7},{...to,opacity:0}],{duration:1050,easing:E,fill:'both'});
+      it.sl.animate([{opacity:0},{opacity:0,offset:.4},{opacity:1}],{duration:1050,easing:'ease-out'});
+    }else{
+      /* the rest drop into their places below this one */
+      const w=sr.width*.78,h=sr.height*.78,x=sr.left+(sr.width-w)/2+(j%2?1:-1)*sr.width*.04,y=vh+40+(j-1)*vh*.22;
+      const mid={left:(it.a.left+x)/2+'px',top:Math.max(it.a.top,vh*.62)+'px',width:(it.a.width+w)/2+'px',height:(it.a.height+h)/2+'px',borderRadius:'24px',transform:`rotate(${(j%2?1:-1)*2}deg)`};
+      const to={left:x+'px',top:y+'px',width:w+'px',height:h+'px',borderRadius:'28px',transform:`rotate(${(j%2?1:-1)*(3+j)}deg)`};
+      an=d.animate([{...from,opacity:1},{...mid,opacity:1,offset:.45},{...to,opacity:.9}],{duration:1150,delay:160+j*110,easing:E,fill:'both'});
+    }
+    d.firstChild.animate([{opacity:1},{opacity:0,offset:.35},{opacity:0}],{duration:j?1150:1050,delay:j?160+j*110:0,fill:'both'});
+    an.onfinish=()=>d.remove();setTimeout(()=>d.remove(),3000);
+  });
+}
+stage.addEventListener('click',e=>{const b=e.target.closest('[data-more]');if(b)moreDemos(b.dataset.more)});
 }
