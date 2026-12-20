@@ -101,6 +101,10 @@ pub enum Summarizer {
     #[serde(rename = "self")]
     SameModel,
 }
+/// Upper bound for `merge_tokens`, `min_fold_tokens` and `tail_floor_tokens`, shared by
+/// the runtime check and the Model page check (`webagent_models::compaction`).
+pub const MAX_THRESHOLD_TOKENS: usize = 10_000_000;
+
 /// Older policies without a merge threshold keep summary blocks to 50k tokens.
 fn default_merge_tokens() -> usize {
     50_000
@@ -180,11 +184,11 @@ impl Config {
             || self
                 .ceiling_tokens
                 .is_some_and(|tokens| tokens > 10_000_000)
-            || !(1..=1_000_000).contains(&self.merge_tokens)
+            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.merge_tokens)
             || !(1..=90).contains(&self.merge_percent)
-            || !(1..=1_000_000).contains(&self.min_fold_tokens)
+            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.min_fold_tokens)
             || !(1..=90).contains(&self.tail_percent)
-            || !(1..=1_000_000).contains(&self.tail_floor_tokens)
+            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.tail_floor_tokens)
             || self
                 .bytes_per_token
                 .is_some_and(|ratio| !(1.0..=16.0).contains(&ratio))

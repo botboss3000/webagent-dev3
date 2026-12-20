@@ -1364,6 +1364,9 @@ impl<
         use webagent_improvement_reports as reports;
         let events = std::mem::take(&mut run["improvement_events"]);
         // Failed or stale builds noted by their background notices (background.rs).
+        // Intentional: the keys are taken before the ability check below, so builds noted
+        // while Issue Reporting is off (or for a non-administrator) are dropped, never filed
+        // later (docs/issue-reporting.md).
         let pending = reports::pending_key(sid);
         let builds = match app.store.get(&pending).await {
             Ok(Some(keys)) if keys.as_array().is_some_and(|keys| !keys.is_empty()) => {

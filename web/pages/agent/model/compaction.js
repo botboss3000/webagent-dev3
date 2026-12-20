@@ -9,6 +9,8 @@ import {createConfigText} from '../../../components/config-text/config-text.js';
 
 const MAX_TOKENS = 1000000;
 const MAX_CEILING = 10000000;
+// The runtime's bound for the merge cap, minimum fold and tail floor (MAX_THRESHOLD_TOKENS).
+const MAX_THRESHOLD_TOKENS = 10000000;
 const MAX_CACHE_MINUTES = 1440;
 const MAX_TASKS_RETAINED = 9;
 const tokens = (n) => Number(n).toLocaleString();
@@ -29,13 +31,13 @@ function card(title, hint) {
 const FIELDS = [
   ['trigger_percent', 'Summary trigger', 'Share of each model’s room for input (its ceiling less the output reservation), in percent, at which a background summary starts while the agent keeps working. Applies to models whose own Summary trigger is blank. The run stops to fold at 98%, so a higher share means fewer summaries but less time for one to finish before a pause.', 10, 95],
   ['tail_percent', 'Verbatim tail', 'Share of each model’s ceiling, in percent, kept word for word after every fold, held between the floor and the cap below. A fold rounds it up to whole turns.', 1, 90],
-  ['tail_floor_tokens', 'Verbatim tail floor', 'Least recent history, in tokens, every fold keeps word for word.', 1, MAX_TOKENS],
+  ['tail_floor_tokens', 'Verbatim tail floor', 'Least recent history, in tokens, every fold keeps word for word.', 1, MAX_THRESHOLD_TOKENS],
   ['tail_tokens', 'Verbatim tail cap', 'Most recent history, in tokens, the verbatim tail reserves.', 1, MAX_TOKENS],
   ['summary_tokens', 'Summary allowance', 'Tokens a summary block may use. A larger allowance keeps more detail when a block covers a long stretch of history.', 1, MAX_TOKENS],
   ['max_summary_tokens', 'Summary block limit', 'Largest summary block stored in the conversation, in tokens.', 1, 16384],
   ['merge_percent', 'Merge threshold', 'Share of each model’s ceiling, in percent, that the summary blocks together may reach. Past it the oldest are merged into one block, keeping the newest two. Held at or below the cap below.', 1, 90],
-  ['merge_tokens', 'Merge threshold cap', 'Most summary blocks, in tokens, kept before the oldest are merged.', 0, MAX_TOKENS],
-  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 0, MAX_TOKENS],
+  ['merge_tokens', 'Merge threshold cap', 'Most summary blocks, in tokens, kept before the oldest are merged.', 1, MAX_THRESHOLD_TOKENS],
+  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 1, MAX_THRESHOLD_TOKENS],
   ['max_source_tokens', 'Summary input limit', 'Largest history one fold may cover, in tokens. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 1048576],
   ['tool_result_preview_tokens', 'Tool result preview', 'Largest tool result kept word for word inside a summary input, in tokens.', 256, 16384],
 ];

@@ -18,6 +18,11 @@ pub const CALLBACK_EVENTS: [&str; 3] = [
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// The settings file format; only 1 is accepted.
+    pub schema_version: u32,
+    /// Administrator notes in the shipped file; ignored.
+    #[serde(rename = "_instructions")]
+    pub instructions: serde::de::IgnoredAny,
     pub enabled: bool,
     pub allowed_hosts: Vec<String>,
     pub max_active: u32,
@@ -33,6 +38,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: 1,
+            instructions: serde::de::IgnoredAny,
             enabled: false,
             allowed_hosts: Vec::new(),
             max_active: 200,
@@ -55,14 +62,30 @@ impl Settings {
         Ok(settings)
     }
 
-    /// Reads the live callback settings and fails closed to disabled defaults.
+    /// Reads the live callback settings and fails closed to disabled defaults, logging an
+    /// unusable file once per distinct error.
     pub fn live() -> Self {
-        webagent_configuration::live::parsed(SETTINGS_PATH, 8_192, Self::parse).unwrap_or_default()
+        static LOGGED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        match webagent_configuration::live::parsed(SETTINGS_PATH, 8_192, Self::parse) {
+            Ok(settings) => settings,
+            Err(error) => {
+                let error = format!("{error:#}");
+                let mut logged = LOGGED
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if logged.as_deref() != Some(error.as_str()) {
+                    eprintln!("Callback settings {SETTINGS_PATH} are unusable; callbacks stay disabled: {error}");
+                    *logged = Some(error);
+                }
+                Self::default()
+            }
+        }
     }
 
     /// Confirms that the live settings preserve the bounded delivery policy.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.max_active == 0
+        if self.schema_version != 1
+            || self.max_active == 0
             || self.default_expiry_seconds == 0
             || self.max_expiry_seconds < self.default_expiry_seconds
             || self.max_expiry_seconds > 30 * 24 * 60 * 60
@@ -192,6 +215,18 @@ mod tests {
         assert_eq!(retry_at(1, 100, &config), Some(110));
         assert_eq!(retry_at(5, 100, &config), Some(3700));
         assert_eq!(retry_at(6, 100, &config), None);
+    }
+
+    #[test]
+    fn shipped_settings_file_parses_and_unknown_fields_are_refused() {
+        let shipped = Settings::parse(include_bytes!(
+            "../../../../config/notifications/callbacks.json"
+        ))
+        .expect("shipped callbacks.json parses");
+        assert_eq!(shipped.schema_version, 1);
+        assert!(!shipped.enabled);
+        assert!(Settings::parse(br#"{"schema_version":1,"surprise":true}"#).is_err());
+        assert!(Settings::parse(br#"{"schema_version":2}"#).is_err());
     }
 
     #[test]

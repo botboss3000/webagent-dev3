@@ -2015,6 +2015,8 @@ impl Issues {
     /// File friction the app detected in session `sid` (an administrator's run): the open
     /// or in-progress entry with the same signature `key` gets another occurrence; otherwise
     /// a new friction entry under [`DETECTED_FEATURE`] opens with this first occurrence.
+    /// Find-or-create and the occurrence run in one `BEGIN IMMEDIATE` transaction, so
+    /// concurrent filings of one signature share a single entry.
     pub async fn file_detected(
         &self,
         key: &str,
@@ -2025,18 +2027,31 @@ impl Issues {
     ) -> Result<Value> {
         let key = clip(key.trim(), SIGNATURE_LIMIT);
         let evidence = clip(evidence.trim(), NOTE_LIMIT);
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let existing = sqlx::query_scalar::<_, i64>(
             "SELECT id FROM entries WHERE error_signature=? AND status IN ('open','in_progress')
              ORDER BY id LIMIT 1",
         )
         .bind(&key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        let now = unix_now();
         let (entry, created) = match existing {
             Some(entry) => (entry, false),
             None => {
-                let feature_id = self.ensure_feature(DETECTED_FEATURE).await?;
-                let now = unix_now();
+                sqlx::query(
+                    "INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)",
+                )
+                .bind(DETECTED_FEATURE)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+                let feature_id =
+                    sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
+                        .bind(DETECTED_FEATURE)
+                        .fetch_one(&mut *tx)
+                        .await?;
                 let inserted = sqlx::query(
                     "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
                          error_signature,created_by,created_at,updated_at)
@@ -2050,13 +2065,30 @@ impl Issues {
                 .bind(user)
                 .bind(now)
                 .bind(now)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
                 (inserted.last_insert_rowid(), true)
             }
         };
-        self.occurrence_with(entry, &evidence, &key, meta, sid, user)
+        sqlx::query(
+            "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at,meta)
+             VALUES(?,?,?,?,?,?,?)",
+        )
+        .bind(entry)
+        .bind(sid)
+        .bind(&evidence)
+        .bind(&key)
+        .bind(user)
+        .bind(now)
+        .bind(if meta.is_object() { meta.to_string() } else { "{}".to_owned() })
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
+            .bind(now)
+            .bind(entry)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(json!({"entry": entry, "created": created}))
     }
 
@@ -2592,6 +2624,38 @@ mod tests {
             read["occurrences"][1]["error_signature"],
             "panic: index out of bounds"
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_detected_filings_share_one_entry() {
+        let (_root, issues) = tracker().await;
+        let issues = std::sync::Arc::new(issues);
+        let filings: Vec<_> = (0..8)
+            .map(|n| {
+                let issues = issues.clone();
+                tokio::spawn(async move {
+                    issues
+                        .file_detected("race: same key", "x", &json!({}), &format!("s{n}"), "admin")
+                        .await
+                        .unwrap()
+                })
+            })
+            .collect();
+        let mut entries = BTreeSet::new();
+        let mut created = 0;
+        for filing in filings {
+            let result = filing.await.unwrap();
+            entries.insert(result["entry"].as_i64().unwrap());
+            created += usize::from(result["created"] == true);
+        }
+        assert_eq!(entries.len(), 1);
+        assert_eq!(created, 1);
+        let entry = issues
+            .get(*entries.first().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry["occurrences"].as_array().unwrap().len(), 8);
     }
 
     #[tokio::test]

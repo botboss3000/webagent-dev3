@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Largest trigger, ceiling or output allowance a row may set, in tokens.
 pub const MAX_TOKENS: usize = 10_000_000;
+// The runtime's bound for the merge cap, minimum fold and tail floor, so a saved value
+// always passes the runtime check.
+use webagent_context_contracts::context_compaction::MAX_THRESHOLD_TOKENS;
 /// Longest prompt-cache timeout a row may set, in minutes (one day).
 pub const MAX_CACHE_TIMEOUT_MINUTES: u64 = 1_440;
 /// A blank trigger is this percent of the room the ceiling leaves for input.
@@ -211,7 +214,7 @@ impl AgentCompaction {
         if !within(self.trigger_percent, 10..=95)
             || !within(self.tail_tokens, 1..=MAX_TOKENS)
             || !within(self.tail_percent, 1..=90)
-            || !within(self.tail_floor_tokens, 1..=MAX_TOKENS)
+            || !within(self.tail_floor_tokens, 1..=MAX_THRESHOLD_TOKENS)
             || !within(self.summary_tokens, 1..=MAX_TOKENS)
             || !within(
                 self.max_summary_tokens,
@@ -221,9 +224,9 @@ impl AgentCompaction {
                 self.summary_reserve_tokens,
                 1..=65_536 / SETTING_BYTES_PER_TOKEN,
             )
-            || !within(self.merge_tokens, 0..=MAX_TOKENS)
+            || !within(self.merge_tokens, 1..=MAX_THRESHOLD_TOKENS)
             || !within(self.merge_percent, 1..=90)
-            || !within(self.min_fold_tokens, 0..=MAX_TOKENS)
+            || !within(self.min_fold_tokens, 1..=MAX_THRESHOLD_TOKENS)
             || !within(
                 self.max_source_tokens,
                 1..=4_194_304 / SETTING_BYTES_PER_TOKEN,
@@ -685,6 +688,26 @@ mod tests {
             .iter()
             .map(|p| (p.kind, p.entry_id.as_deref()))
             .collect()
+    }
+
+    #[test]
+    fn threshold_tokens_match_the_runtime_bounds() {
+        for set in [
+            |c: &mut AgentCompaction, v| c.merge_tokens = v,
+            |c: &mut AgentCompaction, v| c.min_fold_tokens = v,
+            |c: &mut AgentCompaction, v| c.tail_floor_tokens = v,
+        ] {
+            for (value, ok) in [
+                (0, false),
+                (1, true),
+                (MAX_THRESHOLD_TOKENS, true),
+                (MAX_THRESHOLD_TOKENS + 1, false),
+            ] {
+                let mut settings = AgentCompaction::default();
+                set(&mut settings, Some(value));
+                assert_eq!(settings.validate().is_ok(), ok, "{value}");
+            }
+        }
     }
 
     #[test]

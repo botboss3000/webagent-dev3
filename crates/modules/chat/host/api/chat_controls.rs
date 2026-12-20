@@ -324,8 +324,9 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's Message admission, Compaction and Run status slots after a Models-page change. A removed
-/// appointment clears that role's plan; a resolution that fails keeps the pinned plan.
+/// Re-resolve the agent's Message admission, Compaction and Run status slots after a Models-page change.
+/// An unappointed role resolves like admission does (System default, else Modes default) and is
+/// cleared only when that cannot resolve; an appointed role that fails keeps its pinned plan.
 async fn refresh_role_plans(
     app: &App,
     catalog: &model_selection::Catalog,
@@ -354,16 +355,14 @@ async fn refresh_role_plans(
             .agent_models
             .get(agent)
             .is_some_and(|models| models.roles.contains_key(&role));
-        let plan = if assigned {
-            let Ok(mut plan) = catalog.resolve_role(agent, role) else {
-                continue;
-            };
-            if app.pin_model_plan(&mut plan).await.is_err() {
-                continue;
-            }
-            json!(plan)
-        } else {
-            Value::Null
+        let resolved = match catalog.resolve_role(agent, role) {
+            Ok(mut plan) => app.pin_model_plan(&mut plan).await.ok().map(|_| plan),
+            Err(_) => None,
+        };
+        let plan = match resolved {
+            Some(plan) => json!(plan),
+            None if assigned => continue,
+            None => Value::Null,
         };
         if run.get(plan_field).is_some() && plan == run[plan_field] {
             continue;
@@ -615,7 +614,8 @@ mod tests {
             .unwrap()
             .entry_id = "two".into();
         roster.aliases.insert("two".into(), vec!["one".into()]);
-        app.store
+        catalog = app
+            .store
             .save_model_catalog(&catalog, catalog.revision)
             .await
             .unwrap();
@@ -626,6 +626,19 @@ mod tests {
             "model-two"
         );
         assert!(!apply_chat_model_preference(&app, &mut run).await.unwrap());
+        // Removing the appointment falls back to the defaults instead of clearing the plan.
+        catalog
+            .agent_models
+            .get_mut("shared_default")
+            .unwrap()
+            .roles
+            .remove(&model_selection::ModelRole::Admission);
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        apply_chat_model_preference(&app, &mut run).await.unwrap();
+        assert!(run["system_selection_plan"]["candidates"][0]["upstream_model"].is_string());
     }
 
     #[tokio::test]

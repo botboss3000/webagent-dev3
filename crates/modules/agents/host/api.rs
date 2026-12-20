@@ -438,14 +438,15 @@ async fn identity_put(
         if settings.enabled {
             let mut scoped = app.clone();
             scoped.store = store.clone();
-            // Validate the actual judge appointment before accepting an enabled gate.
+            // Validate the Manager appointment the review runtime (manager/src/runtime.rs)
+            // resolves before accepting an enabled gate.
             let mut plan = store
                 .agent_model_catalog(&id)
                 .await?
-                .resolve_role(&id, crate::model_selection::ModelRole::Admission)
+                .resolve_role(&id, crate::model_selection::ModelRole::Manager)
                 .map_err(|_| {
                     crate::bad(
-                        "Assign an authorized Message admission model before enabling incoming-message review",
+                        "Assign an authorized Manager model before enabling incoming-message review",
                     )
                 })?;
             scoped

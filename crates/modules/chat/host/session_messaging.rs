@@ -785,7 +785,8 @@ fn notice_context(text: &str) -> String {
 /// Deliver staged background notices: one steer message per conversation, carrying every
 /// notice staged so far. It wakes an idle agent and joins a running one at its next step.
 /// Their sent receipts commit with it, so a retry never repeats a notice. A conversation
-/// that is no longer active drops its notices.
+/// that is no longer active drops its notices. A conversation whose delivery fails is logged
+/// and skipped (its notices stay staged for the next pass); the pass continues.
 pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
     let mut parents: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
     for notice in app.store.list("background_notice:").await? {
@@ -806,7 +807,10 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
         )
         .await
         {
-            Ok(result) => result?,
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(session = %parent, "Background notice delivery failed; notices stay staged: {error:#}");
+            }
             Err(_) => {
                 let step = stage.current();
                 tracing::warn!(session = %parent, step, "Background notice deferred: delivery took longer than {} s", NOTICE_DELIVERY_LIMIT.as_secs());

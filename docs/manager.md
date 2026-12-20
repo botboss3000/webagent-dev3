@@ -11,7 +11,8 @@ contracts, or runtime code are imported.
 The agent Identity page has Review incoming messages and Acceptance criteria.
 Agent owners and delegated administrators edit these through the existing
 revision-fenced Identity API. Review defaults off. Enabling requires nonempty
-criteria and an authorized Message admission model (its own appointment, else Default). Review applies to
+criteria and an authorized Manager model, the role the review runtime resolves
+(`manager/src/runtime.rs`; its own appointment, else Default). Review applies to
 visitors; the agent's owner and members skip it unless Also review staff
 (`review_staff`) is on. Existing permissions,
 account ceilings, provider ownership, CSRF and session ownership remain mandatory.

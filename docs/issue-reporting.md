@@ -217,6 +217,10 @@ report steps enter its context, and nothing holds a turn or a task section open.
   `file_read: one result paged 3+ times`) gets an occurrence with the snippet and the
   session; otherwise a `friction` entry opens under the feature `Agent tools`. A resolved
   entry is not reopened: the friction seen again opens a new entry.
+- Intentionally, every flush takes the pending build keys before checking the ability, so
+  builds that fail while Issue Reporting is off (or for a non-administrator) are dropped, not
+  filed later when it is switched on. A single filing finds-or-creates its entry and records
+  the occurrence in one `BEGIN IMMEDIATE` transaction, so concurrent filings share one entry.
 
 ## Chat panel
 

@@ -114,8 +114,8 @@ model's first, then the Compaction model's, in chunks when one call cannot hold 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
 unusable appointment refuses the message (409); otherwise it inherits the System default
 (else the Modes default) and is left
-out when that cannot resolve. Use: the incoming-message review gate (an enabled gate needs
-it to resolve). The run-status call no longer uses it; see Run status below.
+out when that cannot resolve. The incoming-message review gate does not use it (see
+Manager below); the run-status call no longer uses it either; see Run status below.
 
 **Run status.** Pinned at admission in `run_status_selection_plan` with its own cursor
 `run_status_failover_state` (`role_plan`, `chat/host/api/chat_controls.rs`); the Run status
@@ -128,7 +128,9 @@ with no plan the fallback flag applies.
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
 
-**Manager.** `resolve_role(Manager)` in the manager runtime and scheduler.
+**Manager.** `resolve_role(Manager)` in the manager runtime and scheduler. Use: the
+incoming-message review gate; enabling review (`agents/host/api.rs`) requires this role to
+resolve and pin.
 
 **Critical tool guard.** `resolve_guard`: the Decision appointment (else the Decision default)
 and its aliases, or with neither the System default (else the Modes default) and its aliases. A text-model alias answers as text. Unusable models are
