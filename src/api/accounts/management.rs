@@ -2,6 +2,7 @@
 use crate::*;
 use axum::{extract::Path, Extension, Json};
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::AccountsInit;
 pub(crate) use webagent_accounts::api::{NewAccount, ProfileChange};
 impl webagent_accounts::api::Host for App {
     fn initial_guest_access(&self) -> webagent_accounts::InitialAccess<'_> {

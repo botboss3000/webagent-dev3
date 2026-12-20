@@ -4,6 +4,8 @@ pub(crate) use access::configuration::{page_allowed, validate_configuration, val
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccountsInit;
 pub(crate) async fn mode(app: &App) -> Result<String> {
     Ok(
         webagent_accounts::RegistrationMode::from_policy(&app.store.read_access_policy()?)?

@@ -1,6 +1,7 @@
 //! Shared fixtures for the runtime acceptance tests: isolated storage, a local provider and helpers.
 use super::*;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::AccountsInit;
 use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::TaskListStore;
 /// Build native catalog metadata without requiring independently compiled executable artifacts.

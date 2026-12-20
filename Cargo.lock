@@ -2298,6 +2298,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts-host",
  "webagent-boundary",
+ "webagent-storage",
  "webagent-storage-host",
 ]
 
@@ -3181,6 +3182,7 @@ dependencies = [
  "webagent-engine",
  "webagent-host-core",
  "webagent-native-tools",
+ "webagent-notifications",
  "webagent-storage",
  "webagent-usage",
  "webagent-webapp",

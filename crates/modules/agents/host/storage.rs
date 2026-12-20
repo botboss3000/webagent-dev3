@@ -10,6 +10,8 @@ use std::path::Path;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
+use webagent_access_host_storage::AccountsInit;
+#[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
 

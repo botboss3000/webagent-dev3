@@ -14,6 +14,8 @@ use std::sync::Arc;
 use webagent_access::widget_trial::{self, WidgetState, Widgets};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_access_host_storage::AccountsInit;
 use webagent_accounts_host::AccountsStore;
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_notifications_host_storage::UserNotices;

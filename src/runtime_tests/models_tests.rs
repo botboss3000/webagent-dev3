@@ -1,6 +1,7 @@
 //! Runtime acceptance tests: Model selection, catalogs, providers, failover and provider recovery.
 use super::*;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access_host_storage::AccountsInit;
 use webagent_access_host_storage::CapabilityStore;
 
 #[tokio::test]

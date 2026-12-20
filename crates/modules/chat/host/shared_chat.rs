@@ -17,17 +17,7 @@ pub fn actor(app: &App) -> &str {
         .unwrap_or(app.store.current_user_id())
 }
 pub async fn policy(store: &Store, agent: &str) -> Result<SharedChatPolicy> {
-    let scoped = store.for_agent(agent).await?;
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-        .bind(agent)
-        .fetch_one(&scoped.agent_pool)
-        .await?;
-    let value = scoped.unseal(&raw)?;
-    if value["shared_chat"].is_null() {
-        Ok(SharedChatPolicy::default())
-    } else {
-        Ok(serde_json::from_value(value["shared_chat"].clone())?)
-    }
+    webagent_storage_host::session_migrations::shared_chat_policy(store, agent).await
 }
 pub async fn staff(store: &Store, user: &str, agent: &str) -> Result<bool> {
     Ok(store.agent_authority(user, agent).await?["can_manage"] == true)

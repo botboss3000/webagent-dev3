@@ -23,6 +23,8 @@ pub mod own_skills;
 pub mod publication;
 pub mod reasoning_cleanup;
 pub mod review;
+pub mod session_migrations;
+pub mod user_plane;
 
 /// The storage handle's resources and primitives ([`StoreCore`], reached through `Deref`) with
 /// the storage-owned record methods of this crate.
@@ -72,4 +74,22 @@ impl webagent_webapp::preferences::RecordCodec for StorageStore {
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         StoreCore::unseal(self, value)
     }
+}
+
+/// Open a storage authority and add the notification tables its plane stages.
+pub async fn open_pool(
+    path: &std::path::Path,
+    events: bool,
+    runs: bool,
+) -> Result<sqlx::SqlitePool> {
+    let pool = webagent_storage::pool::open_pool(path, events, runs).await?;
+    if events {
+        let plane = if runs {
+            webagent_notifications::Plane::User
+        } else {
+            webagent_notifications::Plane::Application
+        };
+        webagent_notifications::schema(&pool, plane).await?;
+    }
+    Ok(pool)
 }
