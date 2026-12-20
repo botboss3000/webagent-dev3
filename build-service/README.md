@@ -1103,6 +1103,39 @@ so the markers, the kept steps after a disconnect and the one re-run of failing
 tests (alone, at `test_threads`) work as before. Sidekick and server suites both
 use lanes; a re-run's remaining steps and replays of retained tests run in one lane.
 
+## Test-skip shadow mode
+
+Record only (user decision 12-20): nothing is skipped by it, the full suite runs as before, and the existing
+skip (the test-pass ledger, keyed by every non-Rust workspace file) is unchanged. It collects the evidence
+for a narrower key before anyone trusts one.
+
+- **Trace.** On a fresh dev or stable compile with the mode on (below), the suite script compiles a small `LD_PRELOAD` shim
+  (`TRACE_SHIM` in `executor.py`; the compiler image has gcc but no strace, and adding strace would change the
+  image ID and every compile key) and runs each test executable with it and its own log,
+  `/output/test-trace/<executable>.log`: `r` opened, `s` checked (stat, access), `d` listed, workspace (`/build`)
+  paths only. The variables are set for that one step and unset after it, so the doctests, markers and
+  other steps never run with the shim. Steps, markers, threads and the exit status are unchanged; a shim that
+  does not compile leaves the run untraced. Child processes inherit the shim; a failing test is re-run alone
+  without it (the one-rerun rule), so a failure caused only by tracing shows as passed on re-run. Measured cost: about 0.5 µs per traced call. After the last step the logs are packed into
+  `/output/test-trace.tar` (fetched from the sidekick). Gaps: helper programs started with a cleared
+  environment, and statically linked ones, are not traced; doctests, re-runs, remainders and replays of
+  retained tests are not traced.
+- **Narrow key.** The executable's bytes, its helper programs and the environment proof without the source
+  digest and without the executor's own hash (`SHADOW_ENV_VERSION` stands in for it; raise it with any change
+  to how a test executable runs), plus, per traced path, its current bytes, its listing when it was opened or
+  listed as a folder (`openat` + `fdopendir`, as walkdir and glob read folders, logs `r`), or that it is absent. A fully passing traced run stores each executable's paths in
+  `<state_root>/test-skip-shadow/index/<identity>.json` (newest 2000 kept).
+- **Record.** Each fresh-compile release then records in the job (`test_skip_shadow`) and one line of
+  `<state_root>/test-skip-shadow/ledger.jsonl`: per executable `would_skip`, the reason, its outcome (`passed`,
+  `failed`, `failed_then_passed_on_rerun`, `not_run`) and its seconds; the totals; and every **wrong skip** — an
+  executable the narrow key would have skipped that then failed — with the job.
+- **Summary.** `buildctl test-skip-shadow [--last N]`: releases seen, traced releases, executables run, would
+  have been skipped, seconds that would have been saved, wrong skips with their jobs.
+- **On and off.** Off by default (`scheduler.test_skip_shadow`, read at broker start). The live switch, read at
+  each job start with no restart, wins: `buildctl test-skip-shadow on` (every job), `task TASK` (only that
+  task's jobs), `off` (no job), `clear` (back to the installed setting), `status`; it is the file
+  `<state_root>/coordination/test-skip-shadow.json`. A job decides once, so its suite and record agree.
+
 At deployment the browser container moves to the new API image beside the API
 and loop health checks (readiness does not read the browser); it is joined before
 a failed check goes on, and an automatic restore moves it back as before.

@@ -88,6 +88,68 @@ SUITE_MARK="@@sidekick-step-passed "
 # Its step is the script's last, so the pass markers and the one-rerun rule keep naming the right executable.
 SUITE_LANE_STEMS=("webagent_v3",)
 SUITE_SIDE_THREADS=3
+# Test-skip shadow mode (README "Test-skip shadow mode"): the suite records, per test executable, which
+# workspace files it opened, checked or listed, with this LD_PRELOAD shim compiled in the test container (the
+# compiler image has gcc but no strace, and adding strace would change its ID and every compile key). The
+# broker then records what a narrower pass key would have skipped; nothing is skipped by it.
+TRACE_SHIM=r"""/* Test file-access trace (test-skip shadow): records workspace paths a test opens, checks or lists.
+   Loaded with LD_PRELOAD into each test executable; writes "<kind> <path>" lines to $WT_LOG.
+   r = opened, s = stat/access (existence), d = listed. Only paths under $WT_ROOT (default /build) are kept. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+static int wt_fd=-1;static char wt_root[PATH_MAX]="/build";static size_t wt_len=6;
+__attribute__((constructor)) static void wt_init(void){const char*r=getenv("WT_ROOT");if(r&&*r&&strlen(r)<sizeof wt_root){strcpy(wt_root,r);wt_len=strlen(r);}
+ const char*p=getenv("WT_LOG");if(p&&*p)wt_fd=(int)syscall(SYS_openat,AT_FDCWD,p,O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC,0600);}
+static int wt_inside(const char*p){return strncmp(p,wt_root,wt_len)==0&&(p[wt_len]==0||p[wt_len]=='/');}
+static void wt_note(char kind,int dirfd,const char*path){
+ if(wt_fd<0||!path||!*path)return;
+ int saved=errno;char line[2*PATH_MAX+8];int n=-1;
+ if(path[0]=='/'){if(wt_inside(path))n=snprintf(line,sizeof line,"%c %s\n",kind,path);}
+ else{char base[PATH_MAX];ssize_t m=-1;
+  if(dirfd==AT_FDCWD){if(getcwd(base,sizeof base))m=(ssize_t)strlen(base);}
+  else{char link[64];snprintf(link,sizeof link,"/proc/self/fd/%d",dirfd);m=readlink(link,base,sizeof base-1);if(m>=0)base[m]=0;}
+  if(m>=0&&wt_inside(base))n=snprintf(line,sizeof line,"%c %s/%s\n",kind,base,path);}
+ if(n>0&&n<(int)sizeof line){ssize_t w=write(wt_fd,line,(size_t)n);(void)w;}
+ errno=saved;}
+#define REAL(f) static __typeof__(f)*real=NULL;if(!real)real=(__typeof__(f)*)dlsym(RTLD_NEXT,#f)
+static mode_t wt_mode(int flags,va_list a){return (flags&(O_CREAT|O_TMPFILE))?(mode_t)va_arg(a,int):0;}
+int open(const char*p,int f,...){va_list a;va_start(a,f);mode_t m=wt_mode(f,a);va_end(a);REAL(open);int r=real(p,f,m);wt_note('r',AT_FDCWD,p);return r;}
+int open64(const char*p,int f,...){va_list a;va_start(a,f);mode_t m=wt_mode(f,a);va_end(a);REAL(open64);int r=real(p,f,m);wt_note('r',AT_FDCWD,p);return r;}
+int openat(int d,const char*p,int f,...){va_list a;va_start(a,f);mode_t m=wt_mode(f,a);va_end(a);REAL(openat);int r=real(d,p,f,m);wt_note('r',d,p);return r;}
+int openat64(int d,const char*p,int f,...){va_list a;va_start(a,f);mode_t m=wt_mode(f,a);va_end(a);REAL(openat64);int r=real(d,p,f,m);wt_note('r',d,p);return r;}
+int __open_2(const char*p,int f){REAL(__open_2);int r=real(p,f);wt_note('r',AT_FDCWD,p);return r;}
+int __open64_2(const char*p,int f){REAL(__open64_2);int r=real(p,f);wt_note('r',AT_FDCWD,p);return r;}
+int __openat_2(int d,const char*p,int f){REAL(__openat_2);int r=real(d,p,f);wt_note('r',d,p);return r;}
+int __openat64_2(int d,const char*p,int f){REAL(__openat64_2);int r=real(d,p,f);wt_note('r',d,p);return r;}
+FILE*fopen(const char*p,const char*m){REAL(fopen);FILE*r=real(p,m);wt_note('r',AT_FDCWD,p);return r;}
+FILE*fopen64(const char*p,const char*m){REAL(fopen64);FILE*r=real(p,m);wt_note('r',AT_FDCWD,p);return r;}
+DIR*opendir(const char*p){REAL(opendir);DIR*r=real(p);wt_note('d',AT_FDCWD,p);return r;}
+int statx(int d,const char*p,int f,unsigned int m,struct statx*b){REAL(statx);int r=real(d,p,f,m,b);wt_note('s',d,p);return r;}
+int stat(const char*p,struct stat*b){REAL(stat);int r=real(p,b);wt_note('s',AT_FDCWD,p);return r;}
+int lstat(const char*p,struct stat*b){REAL(lstat);int r=real(p,b);wt_note('s',AT_FDCWD,p);return r;}
+int stat64(const char*p,struct stat64*b){REAL(stat64);int r=real(p,b);wt_note('s',AT_FDCWD,p);return r;}
+int lstat64(const char*p,struct stat64*b){REAL(lstat64);int r=real(p,b);wt_note('s',AT_FDCWD,p);return r;}
+int fstatat(int d,const char*p,struct stat*b,int f){REAL(fstatat);int r=real(d,p,b,f);wt_note('s',d,p);return r;}
+int fstatat64(int d,const char*p,struct stat64*b,int f){REAL(fstatat64);int r=real(d,p,b,f);wt_note('s',d,p);return r;}
+int access(const char*p,int m){REAL(access);int r=real(p,m);wt_note('s',AT_FDCWD,p);return r;}
+int faccessat(int d,const char*p,int m,int f){REAL(faccessat);int r=real(d,p,m,f);wt_note('s',d,p);return r;}"""
+SHADOW_INDEX_KEEP=2000
+# The narrow key's test-environment version, in place of the executor's own hash (which changes at every broker
+# install). Raise it with any change to how a test executable runs: container flags, mounts, tmpfs, stack,
+# environment, the trace shim or the suite script.
+SHADOW_ENV_VERSION=1
+SHADOW_TRACE_BYTES=256*1024*1024
 # The Core tier (desktop and phone installers, crates/app-shell/package.py) builds the root without the
 # Administrator pack or the local worker. Checking it in every Rust release keeps those feature gates from
 # breaking unseen; the log line gives its cost.
@@ -778,7 +840,22 @@ class Executor:
         """Whether a suite step is one that runs in its own lane (SUITE_LANE_STEMS)."""
         return bool(step)and step.startswith("tests/")and step.removeprefix("tests/").rsplit("-",1)[0]in SUITE_LANE_STEMS
     @staticmethod
-    def sidekick_suite_argv(selection,side_threads=0):
+    def trace_env(step):
+        """The environment line that traces one test executable into its own log (test-skip shadow)."""
+        return "export WT_LOG=/output/test-trace/"+step.removeprefix("tests/")+".log LD_PRELOAD=$wt"
+    @staticmethod
+    def trace_prologue():
+        """Compile the trace shim; any failure leaves $wt empty, so the suite runs untraced exactly as before."""
+        return ["rm -rf /output/test-trace /output/test-trace.tar && mkdir -p /output/test-trace || :",
+                "wt=; cat > /tmp/wt.c <<'WT_SHIM'",*TRACE_SHIM.split("\n"),"WT_SHIM",
+                "cc -shared -fPIC -O2 -o /tmp/wt.so /tmp/wt.c -ldl >/dev/null 2>&1 && wt=/tmp/wt.so && : >/output/test-trace/.enabled || :"]
+    @staticmethod
+    def trace_epilogue():
+        """After every step passed: one sorted log per executable, packed into one file the server can fetch."""
+        return ["unset LD_PRELOAD WT_LOG",
+                "(cd /output/test-trace && for f in *.log; do [ -f \"$f\" ] && sort -u -o \"$f\" \"$f\"; done; cd /output && tar -cf test-trace.tar test-trace) >/dev/null 2>&1 || :"]
+    @staticmethod
+    def sidekick_suite_argv(selection,side_threads=0,trace=False):
         """The selection's script with a marker after each step, so steps that passed survive a disconnect.
         A whole-workspace fallback selection (no script) has no steps.
 
@@ -786,7 +863,10 @@ class Executor:
         background with its own thread count and output file; the other steps run one after another beside
         it with side_threads; at the end its output is printed whole, then its marker. A failing step stops
         the script (set -e) and the lane with it, so markers still name exactly the steps that passed, in
-        script order."""
+        script order.
+
+        With trace (test-skip shadow), each test executable runs with the file-access shim and its own log; the
+        steps, markers and exit status are unchanged, and a shim that does not compile leaves the run untraced."""
         if selection["argv"][:2]!=["sh","-c"]:return selection["argv"],[]
         script=selection["argv"][2].split("\n")
         export=next((line for line in script if line.startswith("export LD_LIBRARY_PATH=")),None)
@@ -799,17 +879,23 @@ class Executor:
             if line in lanes:
                 n=len(joins);log="/tmp/suite-lane-%d.log"%n
                 cd,command=line.split(" && ",1)
-                starts+=["("+export+"; "+cd+" && exec "+command+") >"+log+" 2>&1 &","lane_%d=$!"%n]
+                starts+=["("+export+"; "+(Executor.trace_env(step)+"; "if trace else"")+cd+" && exec "+command+") >"+log+" 2>&1 &","lane_%d=$!"%n]
                 joins.append(("if wait $lane_%d; then cat %s; else lane_status=$?; cat %s; exit $lane_status; fi"%(n,log,log),step))
                 continue
             if lanes and step:line=re.sub(r"--test-threads=\d+$","--test-threads=%d"%side_threads,line)
+            traced=trace and step and step!="doctests"
+            if traced:lines.append(Executor.trace_env(step))
             lines.append(line)
+            # Only this executable runs traced: the doctests, markers and later steps never see the shim.
+            if traced:lines.append("unset LD_PRELOAD WT_LOG")
             if step:lines.append("echo "+shlex.quote(SUITE_MARK+step));steps.append(step)
+        at=1 if lines[:1]==["set -e"]else 0
         if starts:
             # The lanes start first (after set -e) and stop with the script, whatever ends it.
-            at=1 if lines[:1]==["set -e"]else 0
             lines[at:at]=starts+["trap 'kill "+" ".join("$lane_%d"%i for i in range(len(joins)))+" 2>/dev/null || :' EXIT"]
+        if trace:lines[at:at]=Executor.trace_prologue()
         for join,step in joins:lines+=[join,"echo "+shlex.quote(SUITE_MARK+step)];steps.append(step)
+        if trace:lines+=Executor.trace_epilogue()
         return ["sh","-c","\n".join(lines)],steps
     @staticmethod
     def sidekick_partial(text,steps):
@@ -914,14 +1000,17 @@ class Executor:
         # if the staged hashes equal the manifest built here and its script equals the one that manifest gives.
         staged=self.sidekick_json(settings,"stage",jid,stdin=json.dumps([[row["source"],row["file"]]for row in rows]).encode(),timeout=300)
         early={"argv":self.early_suite_argv(output,rows)}
-        argv,steps=self.sidekick_suite_argv(early,self.tuning("suite_side_threads",SUITE_SIDE_THREADS))
+        argv,steps=self.sidekick_suite_argv(early,self.tuning("suite_side_threads",SUITE_SIDE_THREADS),self.shadow_on(job))
         # Step order for a re-run (failed_step_command) is the script's own, which the markers follow.
         state["script"]=early["argv"][2].split("\n")if early["argv"][:2]==["sh","-c"]else[]
         def suite_run():
             try:return self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",sidekick=remote)
             except PermissionError:raise
             except Exception as error:
-                state["partial"],state["done"]=self.sidekick_partial(getattr(error,"log",None)or str(error),steps);raise
+                state["partial"],state["done"]=self.sidekick_partial(getattr(error,"log",None)or str(error),steps)
+                # The steps that passed before the first test failure, for the test-skip shadow record.
+                if Executor.suite_test_failure(error):state["shadow_first"]=list(state["done"])
+                raise
         running=self.background(suite_run,"sidekick-suite")
         # The core-features check runs on the sidekick beside its suite, on the target its test compile warmed.
         core=self.background(lambda:self.core_check(job,application,output,remote),"sidekick-core-check")
@@ -948,6 +1037,11 @@ class Executor:
             raise
         try:suite=running.result()
         finally:state["core"]=core.result()  # (log, error); the caller decides, after any suite failure
+        if self.shadow_on(job):
+            # Test-skip shadow: the traces of a fully passed suite; a missing or failed fetch only leaves it untraced.
+            try:self.sidekick_fetch(settings,job,output,["test-trace.tar"])
+            except PermissionError:raise
+            except Exception:(output/"test-trace.tar").unlink(missing_ok=True)
         record.update(decision="passed",seconds=round(time.time()-record["started_at"],3))
         return "Workspace tests compiled and run on the broker sidekick "+settings["host"]+".\n"+suite
     def core_check(self,job,application,output,sidekick=None):
@@ -2443,6 +2537,138 @@ class Executor:
             rows["tests/"+name]={"file":"tests/"+name,"package_id":value.get("package_id"),"source":executable.removeprefix("/output/")}
         return list(rows.values())
 
+    # --- Test-skip shadow mode (README "Test-skip shadow mode"): record only, nothing is skipped by it ---
+    @staticmethod
+    def trace_paths(text):
+        """One executable's trace log as {workspace path relative to /build: kinds}; r opened, s checked, d listed."""
+        paths={}
+        for line in text.splitlines():
+            kind,_,path=line.partition(" ")
+            if kind not in("r","s","d"):continue
+            path=posixpath.normpath(path)
+            if path!="/build"and not path.startswith("/build/"):continue
+            relative=path.removeprefix("/build").lstrip("/")
+            paths.setdefault(relative,set()).add(kind)
+        return {path:"".join(sorted(kinds))for path,kinds in paths.items()}
+    @staticmethod
+    def trace_fingerprint(application,relative,kinds,cache):
+        """What a traced path holds now: its bytes, its listing when listed, or that it is absent."""
+        key=(relative,bool(set(kinds)&{"d","r"}))
+        if key in cache:return cache[key]
+        path=Path(application)/relative if relative else Path(application)
+        try:
+            if path.is_symlink():value="link:"+os.readlink(path)
+            elif path.is_file():value="file:"+hashlib.sha256(path.read_bytes()).hexdigest()
+            # A directory opened (openat + fdopendir, as walkdir, ignore and glob do) or listed counts by its listing.
+            elif path.is_dir():value="dir:"+hashlib.sha256("\n".join(sorted(os.listdir(path))).encode()).hexdigest()if set(kinds)&{"d","r"}else"dir"
+            else:value="absent"
+        except OSError as error:value="error:"+type(error).__name__
+        cache[key]=value;return value
+    @staticmethod
+    def step_seconds(text,steps):
+        """Seconds each step's tests reported ("finished in"), from the output between its marker and the one before."""
+        seconds={};start=0
+        for match in re.finditer("^"+re.escape(SUITE_MARK)+r"(\S+)$",text,re.M):
+            if match[1]in steps and match[1]not in seconds:
+                seconds[match[1]]=round(sum(float(x)for x in re.findall(r"finished in ([0-9.]+)s",text[start:match.start()])),3)
+                start=match.end()
+        return seconds
+    def shadow_identity(self,blob,sha256,support):
+        """The narrow key's fixed part: executable bytes, helper programs and the environment proof without the
+        whole-source digest; the files it read are added per path."""
+        proof={k:v for k,v in self.test_proof(blob).items()if k not in("source_sha256","executor_sha256")}
+        proof["environment_version"]=SHADOW_ENV_VERSION
+        return hashlib.sha256(json.dumps({"binary":sha256,"support":support,"proof":proof},sort_keys=True).encode()).hexdigest()
+    @staticmethod
+    def trace_archive(path):
+        """{executable step: trace log text} from the suite's test-trace.tar, or None when the run was not traced."""
+        try:
+            if not path.is_file()or path.is_symlink():return None
+            logs={};enabled=False;total=0
+            with tarfile.open(path)as tar:
+                for member in tar:
+                    if not member.isfile():continue
+                    total+=member.size
+                    if total>SHADOW_TRACE_BYTES:return None
+                    name=member.name.removeprefix("./")
+                    if name=="test-trace/.enabled":enabled=True;continue
+                    found=re.fullmatch(r"test-trace/([a-z0-9_]+-[a-f0-9]{16})\.log",name)
+                    if found:logs["tests/"+found[1]]=tar.extractfile(member).read().decode("utf-8","replace")
+            return logs if enabled else None
+        except (OSError,tarfile.TarError,ValueError):return None
+    def test_skip_shadow(self,job,blob,application,output,selection,manifest,text,first_done,passed):
+        """Record what the narrower pass key would have skipped in this run, and how each executable did.
+
+        would_skip: an earlier traced pass of the same executable, helpers and environment proof read files that
+        all hold the same bytes, listings and existence now. outcome: passed, failed, failed_then_passed_on_rerun
+        or not_run. A would_skip whose executable failed is a wrong skip. Only a fully passing traced run records
+        the files each executable read. Never raises; never changes what runs or what the release decides."""
+        root=Path(self.config["state_root"])/"test-skip-shadow";index=root/"index"
+        index.mkdir(parents=True,exist_ok=True)
+        rows={row.get("file"):row for row in manifest.get("tests",[])}
+        support=sorted(item.get("sha256","")for item in [manifest.get("support")or{},*manifest.get("additional_support",[])])
+        order=[Executor.suite_step(line)for line in(selection["argv"][2].split("\n")if selection["argv"][:2]==["sh","-c"]else[])]
+        order=[step for step in order if step and step!="doctests"]
+        failed=None if first_done is None else next((step for step in order if step not in first_done),None)
+        seconds=Executor.step_seconds(text or"",order+["doctests"])
+        traces=Executor.trace_archive(output/"test-trace.tar")if passed else None
+        cache={};entries=[];wrong=[]
+        for entry in selection.get("run",[]):
+            step=entry["file"];row=rows.get(step)or{}
+            identity=self.shadow_identity(blob,row.get("sha256"),support)
+            record=index/(identity+".json");would=False
+            try:earlier=json.loads(record.read_text())if record.is_file()else None
+            except (OSError,ValueError):earlier=None
+            if earlier is None:reason="no earlier traced pass of this executable, helpers and environment"
+            else:
+                changed=[path for path,seen in earlier["paths"].items()
+                         if Executor.trace_fingerprint(application,path,seen["kinds"],cache)!=seen["fingerprint"]]
+                would=not changed
+                reason=("unchanged since job %s; %d files read"%(earlier.get("job_id","?")[:8],len(earlier["paths"]))if would
+                        else"%d of %d files read changed (first: %s)"%(len(changed),len(earlier["paths"]),changed[0][:120]))
+            if first_done is None:outcome="passed"if passed else"not_run"
+            elif step in first_done:outcome="passed"
+            elif step==failed:outcome="failed_then_passed_on_rerun"if passed else"failed"
+            else:outcome="passed"if passed else"not_run"
+            entries.append({"file":step,"would_skip":would,"reason":reason[:200],"outcome":outcome,"seconds":seconds.get(step)})
+            if would and outcome.startswith("failed"):wrong.append({"file":step,"outcome":outcome})
+            if traces is not None and step in traces and outcome=="passed":
+                paths=Executor.trace_paths(traces[step])
+                value={"job_id":job["job_id"],"at":time.time(),"file":step,"paths":{path:{"kinds":kinds,"fingerprint":Executor.trace_fingerprint(application,path,kinds,cache)}for path,kinds in paths.items()}}
+                temporary=record.with_name(".%s.%d.%s.new"%(record.name,os.getpid(),uuid.uuid4().hex[:8]))
+                temporary.write_text(json.dumps(value,sort_keys=True));os.replace(temporary,record)
+        held=sorted(index.glob("*.json"),key=lambda path:path.stat().st_mtime)
+        for old in held[:-SHADOW_INDEX_KEEP]:old.unlink(missing_ok=True)
+        skipped=[e for e in entries if e["would_skip"]]
+        summary={"traced":traces is not None,"executables":len(entries),"would_skip":len(skipped),
+                 "would_save_seconds":round(sum(e["seconds"]or 0 for e in skipped),3),"wrong_skips":wrong,
+                 "existing_rule_skipped":len(selection.get("skipped",[])),"suite_passed":passed}
+        line={"job_id":job["job_id"],"at":round(time.time(),3),"release_mode":job.get("release_mode","dev"),**summary}
+        with open(root/"ledger.jsonl","a")as ledger:ledger.write(json.dumps(line,sort_keys=True)+"\n")
+        job["test_skip_shadow"]={**summary,"entries":entries}
+        return job["test_skip_shadow"]
+    def shadow_switch_path(self):
+        return Path(self.config["state_root"])/"coordination"/"test-skip-shadow.json"
+    def shadow_on(self,job):
+        """Whether this job's suite is traced and recorded. The live switch (buildctl test-skip-shadow, read at each
+        job start, no restart) wins: on for every job, or only for the tasks it names; without it, the installed
+        setting scheduler.test_skip_shadow (default off). Decided once per job, so its suite and record agree."""
+        if "test_skip_shadow_on"not in job:
+            try:live=json.loads(self.shadow_switch_path().read_text())
+            except (OSError,ValueError):live=None
+            if isinstance(live,dict)and isinstance(live.get("enabled"),bool):
+                on=live["enabled"]or job.get("task_id")in(live.get("tasks")or[])
+            else:on=self.tuning("test_skip_shadow",False)is True
+            job["test_skip_shadow_on"]=on
+        return job["test_skip_shadow_on"]
+    def record_test_skip_shadow(self,job,blob,application,output,selection,manifest,text,first_done,passed):
+        """test_skip_shadow when it is on for this job; any error is recorded on the job and nothing else changes."""
+        if not self.shadow_on(job)or not selection or selection["argv"][:2]!=["sh","-c"]or not manifest:return None
+        try:return self.test_skip_shadow(job,blob,application,output,selection,manifest,text,first_done,passed)
+        except PermissionError:raise
+        except Exception as error:
+            job["test_skip_shadow"]={"error":(type(error).__name__+": "+str(error))[:300]};return None
+
     def record_test_passes(self,job,selection):
         """After the whole suite passed, remember each executable that ran so an identical one is skipped."""
         ledger=Path(self.config["state_root"])/"test-pass-ledger"
@@ -2895,7 +3121,7 @@ exit 0
             release_cargo=release_inputs()
             selection=self.test_selection(job,blob,application,output,state["manifest"])
             # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
-            argv,steps=self.sidekick_suite_argv(selection,side_threads)
+            argv,steps=self.sidekick_suite_argv(selection,side_threads,self.shadow_on(job))
             suite=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
             # A stable release ran the core-features check inside its test compile; a dev one runs it beside the suite.
             core=None if stable_release else self.background(lambda:self.core_check(job,application,output),"core-check")
@@ -2916,6 +3142,9 @@ exit 0
             def join_tests():
                 nonlocal suite_output,test_failure
                 join_suite()
+                if test_failure is not None:
+                    # The steps that passed before the first test failure, for the test-skip shadow record.
+                    state["shadow_first"]=self.sidekick_partial(getattr(test_failure,"log",None)or str(test_failure),steps)[1]
                 if test_failure is not None and steps:
                     try:suite_output,test_failure=self.local_recheck(job,application,output,selection,steps,test_failure),None
                     except PermissionError:raise
@@ -3001,6 +3230,8 @@ exit 0
             """Join the tests, then attest, retain and record; nothing is kept with a test proof before they pass."""
             nonlocal logs
             join_tests()
+            # Record only: what a narrower pass key would have skipped, and how each executable did.
+            self.record_test_skip_shadow(job,blob,application,output,selection,state.get("manifest"),suite_output,state.get("shadow_first"),test_failure is None)
             logs+=core_log
             # A suite failure is reported first; otherwise a failed core-features check fails the release here.
             if core_error is not None and test_failure is None:raise core_error
@@ -3107,3 +3338,42 @@ exit 0
             Path(destination).chmod(0o600)
             return Path(destination)
         finally:stream.close()
+
+
+def shadow_summary(state_root,limit=None):
+    """The test-skip shadow ledger summed: releases seen, executables that would have been skipped, the seconds
+    that would have been saved, and every wrong skip (would_skip, then the executable failed) with its job."""
+    path=Path(state_root)/"test-skip-shadow"/"ledger.jsonl";rows=[]
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            try:rows.append(json.loads(line))
+            except ValueError:continue
+    if limit:rows=rows[-limit:]
+    wrong=[{"job_id":row["job_id"],**item}for row in rows for item in row.get("wrong_skips",[])]
+    return {"releases":len(rows),"traced_releases":sum(1 for row in rows if row.get("traced")),
+            "executables_run":sum(row.get("executables",0)for row in rows),
+            "would_skip":sum(row.get("would_skip",0)for row in rows),
+            "would_save_seconds":round(sum(row.get("would_save_seconds",0)for row in rows),1),
+            "wrong_skips":len(wrong),"wrong_skip_list":wrong[-50:],
+            "first_at":rows[0]["at"]if rows else None,"last_at":rows[-1]["at"]if rows else None}
+
+
+def shadow_switch(state_root,action,task=None,reason=""):
+    """The live test-skip shadow switch (README "Test-skip shadow mode"): on, off, task TASK (on for that task's
+    jobs only, others as before), clear (back to the installed setting), or status. Read at each job start."""
+    path=Path(state_root)/"coordination"/"test-skip-shadow.json"
+    try:value=json.loads(path.read_text())
+    except (OSError,ValueError):value={}
+    if action=="status":return {"switch":value or None,"path":str(path)}
+    if action=="clear":path.unlink(missing_ok=True);return {"switch":None}
+    if action=="task":
+        if not isinstance(task,str)or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}",task):raise ValueError("task id required")
+        value={"enabled":value.get("enabled",False)is True,"tasks":sorted(set(value.get("tasks")or[])|{task})}
+    elif action=="on":value={"enabled":True,"tasks":value.get("tasks")or[]}
+    elif action=="off":value={"enabled":False,"tasks":[]}
+    else:raise ValueError("action is on, off, task, clear or status")
+    value.update(changed_at=time.time(),reason=str(reason)[:200])
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary=path.with_name(".%s.%d.%s.new"%(path.name,os.getpid(),uuid.uuid4().hex[:8]))
+    temporary.write_text(json.dumps(value,sort_keys=True));os.replace(temporary,path)
+    return {"switch":value}

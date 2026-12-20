@@ -33,6 +33,13 @@ PENDING_EXIT = 3
 DECISION_EXIT = 4
 
 
+def executor_module():
+    """The executor beside this file (the installed broker's own), loaded for read-only helpers."""
+    spec=importlib.util.spec_from_file_location("build_client_executor",Path(__file__).with_name("executor.py"))
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
+
+
 def opt_in_groups():
     """The listed opt-in test groups, read from the executor beside this file (the broker's own list)."""
     spec=importlib.util.spec_from_file_location("build_client_executor",Path(__file__).with_name("executor.py"))
@@ -881,6 +888,11 @@ def main():
     group.add_argument("--repeat",type=int,default=1,help="repetitions, 1 to 30 (default 1)")
     group.add_argument("--run-timeout",type=int,help="seconds per repetition, 60 to 3600 (default: the group's)")
     group.add_argument("--request-id",help="stable ID to resume a request (default: a new one)")
+    shadow=commands.add_parser("test-skip-shadow",help="sum the test-skip shadow ledger: would-skip counts, seconds, wrong skips (README \"Test-skip shadow mode\")")
+    shadow.add_argument("action",nargs="?",default="summary",choices=["summary","status","on","off","task","clear"],
+                        help="summary (default); the live switch: on, off, task TASK (that task only), clear (installed setting), status")
+    shadow.add_argument("task",nargs="?");shadow.add_argument("--reason",default="")
+    shadow.add_argument("--last",type=int,help="summary: only the most recent N releases")
     commands.add_parser("nightly-tests",help="run every listed opt-in group once on the published source and write the summary (the timer runs this)")
     commands.add_parser("docs-daily",help="ask the broker to queue today's docs reviewer run on open docs follow-up issues (the timer runs this)")
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
@@ -912,6 +924,10 @@ def main():
         request={"action":"test_group","group":args.group,"repeat":args.repeat,"request_id":args.request_id or "tg-"+uuid.uuid4().hex[:16],
                  **({"task_id":args.task,"expected_inputs_sha256":args.expected}if args.task else{}),**({"run_timeout_seconds":args.run_timeout}if args.run_timeout is not None else{})}
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="test-skip-shadow":
+        module=executor_module()
+        if args.action=="summary":print(json.dumps(module.shadow_summary(CONFIG["state_root"],args.last),indent=1,sort_keys=True));return 0
+        print(json.dumps(module.shadow_switch(CONFIG["state_root"],args.action,args.task,args.reason),sort_keys=True));return 0
     if args.command=="nightly-tests":
         summary=nightly_tests();print(json.dumps(summary,sort_keys=True));return 0 if summary["status"]!="failed"else 1
     if args.command=="docs-daily":

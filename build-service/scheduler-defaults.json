@@ -41,6 +41,7 @@
   "cargo_build_jobs": 10,
   "test_threads": 8,
   "suite_side_threads": 3,
+  "test_skip_shadow": false,
   "release_cpu_shares": 2,
   "phase_pids_limit": 1024,
   "cpu_floor_millis": {
