@@ -175,8 +175,24 @@ def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=Fals
   line=[e for e in line if e.get("tree")!=tree]
   if line:line[0]["front_since"]=now
  if peek:return ahead
- path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(line));os.replace(tmp,path)
+ write_install_queue(path,line)
  return ahead
+def write_install_queue(path,line):
+ """Replace the install queue file, owned like its folder (the state root's owner), so the broker reads it and drops an
+ abandoned task's entry (leave_install_queue) although root (lifecycle.py) writes it too."""
+ path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(line))
+ if os.geteuid()==0:
+  info=path.parent.stat();os.chown(tmp,info.st_uid,info.st_gid)
+ os.chmod(tmp,0o600);os.replace(tmp,path)
+def leave_install_queue(state_root,tree):
+ """Take a tree out of the install queue (its task was abandoned); the next entry's turn starts now."""
+ path=Path(state_root)/INSTALL_QUEUE
+ try:line=json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):return False
+ kept=[e for e in line if isinstance(e,dict) and e.get("tree")!=tree]
+ if len(kept)==len(line):return False
+ if kept and line and line[0].get("tree")==tree:kept[0]["front_since"]=time.time()
+ write_install_queue(path,kept);return True
 def queue_refusal(ahead):
  return ("Install queue: task %s is ahead (you are %d of %d). Its turn ends when it installs or in %d s; "
          "you get a board note when its release ends. Request the install again then."%(ahead.get("task_id"),ahead["position"],ahead["length"],ahead["turn_in"]))
@@ -217,10 +233,22 @@ def foreign_install(tree,lineage,tasks,sessions=None,running=None):
  holder={"tree":last,"task_id":owner[0],"status":owner[1],"session":(sessions or {}).get(last)}
  if len(owner)>2 and owner[2] is not None:holder["idle_seconds"]=owner[2]
  return holder
-# Whether a job receipt keeps the broker busy for an install: release work does, a running check is requeued instead.
-def holds_install(job):
+def decision_parked(job,now,hold_seconds):
+ """A release paused for a decision (UI tests failed twice, or a source synchronization) before any deployment
+ effect, for at least hold_seconds (install_safety.decision_hold_seconds): it gives up its queue place and no longer
+ holds installs. Its receipt survives a broker restart; decided, it is requeued with its first created_at, so it
+ gets its place back."""
+ if job.get("status")!="needs_decision" or job.get("effects_started"):return False
+ since=(job.get("ui_test_failure") or {}).get("at") or job.get("synchronization_at") or job.get("finished_at") or job.get("created_at") or 0
+ try:return now-float(since)>=hold_seconds
+ except (TypeError,ValueError):return True
+# Whether a job receipt keeps the broker busy for an install: release work does, a running check is requeued instead,
+# and a release parked on a decision (decision_parked) stops holding it once its hold time is over.
+def holds_install(job,now=None,hold_seconds=None):
  status=job.get("status")
- if status=="needs_decision":return True
+ if status=="needs_decision":
+  hold=install_safety().get("decision_hold_seconds",300) if hold_seconds is None else hold_seconds
+  return not decision_parked(job,time.time() if now is None else now,hold)
  if status=="running":return job.get("operation")!="check"
  return status=="queued" and bool(job.get("effects_started"))
 BOOT_PIN="50-reviewed-broker-release.conf"
@@ -307,7 +335,7 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
 # Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback"): a trial run of the
 # new broker before the swap, stacking over another open task's uncommitted install, and the automatic revert rules.
 SAFETY_DEFAULTS={"trial_ui_fixture":"web/shell/signed-out.browser.test.mjs","trial_timeout_seconds":600,
- "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":10800}
+ "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":10800,"decision_hold_seconds":300}
 def install_safety(scheduler=None):
  """scheduler.install_safety over this release's reviewed defaults (scheduler-defaults.json -> install_safety)."""
  try:reviewed=json.loads(Path(__file__).with_name("scheduler-defaults.json").read_text()).get("install_safety",{})
@@ -455,8 +483,12 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
  base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
  stages=trial_stages(changed);result={"tree":tree_dir.name,"code_sha256":digest,"stages":stages,"changed":changed[:40],"at":time.time()}
  if stages:
-  account=pwd.getpwnam(value["service_account"]);scratch=Path(value["state_root"])/"coordination/install-trials"/tree_dir.name
-  remove_tree(scratch);scratch.mkdir(parents=True,mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
+  account=pwd.getpwnam(value["service_account"]);trials=Path(value["state_root"])/"coordination/install-trials";scratch=trials/tree_dir.name
+  # Root makes these folders; the stages run as the service account, so it must own both (12-19: a root-owned
+  # install-trials folder refused the first real trial with Errno 13).
+  if trials.is_symlink():raise PermissionError("Install trial folder symlink")
+  trials.mkdir(parents=True,mode=0o700,exist_ok=True);os.chown(trials,account.pw_uid,account.pw_gid)
+  remove_tree(scratch);scratch.mkdir(mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
   command=["/usr/bin/python3","-I",str(Path(__file__).resolve()),"trial-run","--config",str(config_path),"--code",str(code),
            "--stages",",".join(stages),"--scratch",str(scratch)]
   try:
@@ -464,7 +496,10 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
                       capture_output=True,text=True,timeout=settings["trial_timeout_seconds"]+600,cwd="/",
                       env={"PATH":"/usr/local/bin:/usr/bin:/bin","WEBAGENT_BUILD_CONFIG":str(config_path),"HOME":account.pw_dir})
    reply=json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode==0 and out.stdout.strip() else None
-   result.update(passed=reply is not None,seconds=reply,error=None if reply is not None else (out.stderr or out.stdout).strip()[-1500:] or "trial exited %d"%out.returncode)
+   # The stage's own error is the traceback's last line; lead with it so a short refusal still names it.
+   lines=(out.stderr or out.stdout).strip().splitlines()
+   result.update(passed=reply is not None,seconds=reply,error=None if reply is not None else
+                 (lines[-1][:600]+(" | "+"\n".join(lines[:-1])[-900:] if len(lines)>1 else "") if lines else "trial exited %d"%out.returncode))
   except (subprocess.TimeoutExpired,ValueError,IndexError) as error:
    result.update(passed=False,error=type(error).__name__+": "+str(error)[-300:])
   finally:remove_tree(scratch)
@@ -592,7 +627,7 @@ def install(args):
   if receipt.name=="maintenance.json":continue
   job=json.loads(receipt.read_text())
   # Jobs queued behind the drain have not started, and a running check is requeued after the restart.
-  if holds_install(job):
+  if holds_install(job,time.time(),install_safety(value.get("scheduler"))["decision_hold_seconds"]):
    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"build queue not idle","job":job.get("job_id"),"status":job.get("status")})
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")

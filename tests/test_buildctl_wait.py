@@ -297,6 +297,29 @@ class MonitorTests(unittest.TestCase):
             code = client.monitor(task, job, request, pause, lambda: self.clock[0], self.state, **kwargs)
         return code, out.getvalue()
 
+    def test_a_closed_task_with_a_queued_release_is_not_reported_completed(self):
+        """12-19 (check-budget-flaky-3, job 6b787fea): exit 0 came while the release was still queued. Exit 0 only once
+        the job's own receipt says completed; a terminal progress read over a queued receipt keeps following."""
+        receipts = iter([{"job_id": "job-1", "status": "queued"}, {"job_id": "job-1", "status": "completed"}])
+        replies = iter([{"task_id": "t-1", "status": "closed", "job_id": "job-1"}, self.progress(status="completed"),
+                        self.progress(status="completed")])
+        def request(name, arguments):
+            if name == "v3_build_work":
+                return {"own": [next(replies)]}
+            if name == "v3_build_progress":
+                return next(replies)
+            if name == "v3_worker_job":
+                return next(receipts)
+            if name == "v3_build_status":
+                return {"containers": {"api": {"health": "healthy"}, "loop": {"health": "healthy"}}}
+            raise AssertionError(name)
+        pauses = []
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = client.monitor("t-1", None, request, pauses.append, lambda: 0.0, self.state)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(pauses), 1)
+        self.assertIn('"status": "completed"', out.getvalue())
+
     def test_stage_finish_wakes_once_then_relaunch_waits_for_the_next_event(self):
         compile_tests = {"stage": "compile tests", "id": "2", "seconds": 60}
         first = self.progress(running=[compile_tests], upcoming=[{"stage": "run tests", "id": "3a"}, {"stage": "release build", "id": "3b"}])

@@ -195,7 +195,8 @@ the live checkout or containers by hand. All commands below run **on the server*
 
 **Monitoring.** `monitor --task TASK` (or `--job JOB`) polls every 15 s and exits at
 the next thing worth reporting, printing a status line and the stage tables:
-- `0` completed with healthy containers; `1` failed, cancelled, uncertain,
+- `0` completed with healthy containers (the job's own receipt must say completed: a terminal progress read
+  over a receipt still queued or running keeps following); `1` failed, cancelled, uncertain,
   interrupted, needs a decision, or completed unhealthy; `2` no job appeared for
   the task within `--timeout` (default 3600 s).
 - `3` the job queued (naming the task and session it waits behind), its queue
@@ -1253,7 +1254,8 @@ breaking or blocking the others. Settings are `scheduler.install_safety` (defaul
   "trial_timeout_seconds": 600,
   "rollback_window_seconds": 7200,
   "rollback_min_tasks": 2,
-  "unreleased_limit_seconds": 10800
+  "unreleased_limit_seconds": 10800,
+  "decision_hold_seconds": 300
 }
 ```
 
@@ -1333,6 +1335,33 @@ that install's last-known-good release with the health test (`host_revert`, reco
 `decided_by: auto-rollback`), resumes, and notes the tasks. The request is archived as
 `broker-rollback.done.json` whatever happens, so it runs once. An install not made by the helper
 (`MANUAL_INSTALL`) is not reverted; the note says why.
+
+**Truthful install requests.** One `broker_install` request per task and tree: a repeat request
+for the same `task_id` and `tree_hash` while one is pending, approved (waiting or queued), running,
+or done and still the running broker gets that request back (`repeat: true`) instead of a new one;
+a failed, denied, cancelled or reverted one does not count. So a caller stopped while it waited (12-19:
+a harness limit killed the local install command after 30 min while the server finished the install)
+reruns and reads where the install stands: waiting for approval, queued and why (`waiting_for`),
+installing, installed but not released, or refused and why (`error`). When the install goes live,
+the installing task gets a board note: finish now; its release goes first, and a failed or missing
+release reverts it.
+
+**Releases paused on a decision.** A release paused for a decision before any deployment effect
+(UI tests failed twice, or a source synchronization) holds its queue place and broker installs for
+`decision_hold_seconds` (default 300) from when it paused (`lifecycle.decision_parked`; the host
+helper's drain and `lifecycle.py install` use the same rule). After that it no longer counts as
+busy for an install, and queue views (`queued_behind`, preflight peers) stop listing it ahead of
+other jobs. Its receipt survives a broker restart; once decided it is requeued with its first
+`created_at`, so it gets its place back.
+
+**Install queue file.** `coordination/install-queue.json` is owned by the state root's owner (0600)
+even when `lifecycle.py` writes it as root, so the broker reads it; abandoning a task takes its
+entry out at once (`leave_install_queue`) and the next entry's turn starts.
+
+**Read-only release copies in tests.** `tests/test_release_frozen_copy.py` runs `stamp_web_assets`,
+`unstamp_web_tree`, `ui_test_mount` and `stage_assets` against a real frozen copy (files 0444, folders
+0555; skipped as root, where modes prove nothing). It found that re-staging a job over its own
+served folder was refused on modes alone; `stage_assets` now compares only the executable bit.
 
 ## Operator release from any SSH session
 

@@ -155,6 +155,54 @@ class QueueAndSessionTests(unittest.TestCase):
         self.assertEqual(lifecycle.TRIAL_WAIT, 75)
 
 
+class DecisionParkTests(unittest.TestCase):
+    """Item 5: a release paused on a UI-test decision gives up its place after decision_hold_seconds."""
+    HOLD = SETTINGS["decision_hold_seconds"]
+
+    def paused(self, at, **extra):
+        return {"status": "needs_decision", "phase": "awaiting_ui_test_decision", "operation": "ui_deploy",
+                "ui_test_failure": {"at": at}, "created_at": at - 500, **extra}
+
+    def test_a_paused_release_holds_installs_only_for_its_hold_time(self):
+        self.assertEqual(self.HOLD, 300)
+        job = self.paused(1000.0)
+        self.assertTrue(lifecycle.holds_install(job, 1000.0 + self.HOLD - 1, self.HOLD))
+        self.assertFalse(lifecycle.holds_install(job, 1000.0 + self.HOLD, self.HOLD))
+        self.assertFalse(lifecycle.decision_parked(job, 1000.0 + self.HOLD - 1, self.HOLD))
+        # One whose deployment effects started always holds; running release work always holds.
+        self.assertTrue(lifecycle.holds_install(self.paused(1000.0, effects_started=True), 10 ** 9, self.HOLD))
+        self.assertTrue(lifecycle.holds_install({"status": "running", "operation": "ui_deploy"}, 10 ** 9, self.HOLD))
+        # A synchronization decision times from when it paused.
+        sync = {"status": "needs_decision", "phase": "checking_checkout", "synchronization_at": 50.0}
+        self.assertTrue(lifecycle.decision_parked(sync, 50.0 + self.HOLD, self.HOLD))
+
+    def test_queue_views_drop_a_parked_release_and_it_keeps_its_first_place(self):
+        source = (ROOT / "build-service/host.py").read_text()
+        self.assertIn("and (value is job or not self._decision_parked(value))", source)
+        self.assertIn("and not self._decision_parked(peer)", source)
+        # Deciding requeues it with its original created_at (the accept path never resets it).
+        accept = source[source.index("Same durable requeue as a synchronization"):][:600]
+        self.assertNotIn("created_at", accept)
+
+
+class InstallQueueFileTests(unittest.TestCase):
+    def test_an_abandoned_task_leaves_the_queue_and_the_next_turn_starts(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        tasks = {"a": ("task-a", "open"), "b": ("task-b", "open")}
+        lifecycle.install_turn(root, "a", tasks, 100.0, 900, blocked=True)
+        lifecycle.install_turn(root, "b", tasks, 101.0, 900, blocked=True)
+        path = root / lifecycle.INSTALL_QUEUE
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(lifecycle.leave_install_queue(root, "a"))
+        line = json.loads(path.read_text())
+        self.assertEqual([e["tree"] for e in line], ["b"])
+        self.assertGreater(line[0]["front_since"], 101.0)
+        self.assertFalse(lifecycle.leave_install_queue(root, "a"))
+        source = (ROOT / "build-service/host.py").read_text()
+        self.assertIn('self._lifecycle().leave_install_queue(self.state, item.get("key") or "")', source)
+
+
 class StackingTests(unittest.TestCase):
     def layout(self, base, tree):
         root = Path(tempfile.mkdtemp())
@@ -206,6 +254,14 @@ class StackingTests(unittest.TestCase):
         # Once A is closed too, the bytes are committed or dead and C replaces them.
         tasks[a_tree] = ("task-a", "closed")
         self.assertEqual(lifecycle.stale_tree(c, release, lineage=lineage, tasks=tasks), [])
+
+    def test_the_trial_folders_belong_to_the_account_that_runs_the_stages(self):
+        """12-19: the first real trial failed with Errno 13: root made coordination/install-trials and only chowned its child."""
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        ensure = source[source.index("\ndef ensure_trial("):source.index("\ndef tree_base(")]
+        self.assertIn("os.chown(trials,account.pw_uid,account.pw_gid)", ensure)
+        self.assertLess(ensure.index("os.chown(trials"), ensure.index("os.chown(scratch"))
+        self.assertIn("lines[-1][:600]", ensure)
 
     def test_the_old_refusal_is_gone_and_install_merges(self):
         source = (ROOT / "build-service/lifecycle.py").read_text()

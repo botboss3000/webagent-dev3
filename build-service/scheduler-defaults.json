@@ -91,6 +91,7 @@
     "trial_timeout_seconds": 600,
     "rollback_window_seconds": 7200,
     "rollback_min_tasks": 2,
-    "unreleased_limit_seconds": 10800
+    "unreleased_limit_seconds": 10800,
+    "decision_hold_seconds": 300
   }
 }

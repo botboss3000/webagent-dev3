@@ -430,13 +430,26 @@ class Helper:
             receipt = json.loads(path.read_text())
             # A release parked for a decision with no deployment effect started has no process a restart
             # would cut off (its receipt survives the restart); counting it held installs, and with them the
-            # whole drained queue, until someone decided (12-19: a closed task's parked ui_deploy).
+            # whole drained queue, until someone decided (12-19: a closed task's parked ui_deploy). It holds them
+            # only for install_safety.decision_hold_seconds, the same rule as lifecycle.decision_parked.
             if receipt.get("status") == "needs_decision" and not receipt.get("effects_started"):
-                continue
+                since = ((receipt.get("ui_test_failure") or {}).get("at") or receipt.get("synchronization_at")
+                         or receipt.get("finished_at") or receipt.get("created_at") or 0)
+                try:
+                    parked = self.clock() - float(since) >= self.decision_hold()
+                except (TypeError, ValueError):
+                    parked = True
+                if parked:
+                    continue
             if receipt.get("status") in ("running", "needs_decision") and not (
                     receipt.get("operation") == "check" and receipt.get("status") == "running"):
                 busy.append(path.name)
         return busy + [name for name, status in self.production_releases().items() if status in ("approved", "running")]
+
+    def decision_hold(self):
+        """install_safety.decision_hold_seconds from the build config (default 300, as scheduler-defaults.json)."""
+        value = ((self.build_config().get("scheduler") or {}).get("install_safety") or {}).get("decision_hold_seconds", 300)
+        return value if type(value) is int and 0 <= value <= 3600 else 300
 
     def require_idle(self):
         busy = self.busy()
@@ -545,6 +558,10 @@ class Helper:
             result = self.install_drained(args, request_id, run)
             result["drain"] = drain
             result["trial"] = trial
+            self.board_note(args["task_id"], "Automatic: your broker install " + str(result.get("installed_release"))[:8]
+                            + " is live for every session (previous " + Path(str(result.get("previous_release"))).name[:8]
+                            + "). Finish your task now: its release goes to the front of the queue and commits the install. "
+                            "A failed release, or none within the configured limit, reverts it automatically.")
             return result
         except BaseException as error:
             failure = error
@@ -933,6 +950,20 @@ class Helper:
                     waiting = self.load(path.stem)
                     if waiting["state"] == "pending" and waiting["action"] == action and waiting["args"] == args:
                         return waiting
+        if action == "broker_install":
+            # One request per task and tree: a repeat (a rerun after the caller was stopped) gets the request already
+            # waiting, running, or done and still the running broker, so it reports where that one stands.
+            running = Path(self.build_config()["service_dir"]).name
+            with self.lock:
+                for path in sorted((self.state / "requests").glob("*.json"), reverse=True):
+                    earlier = self.load(path.stem)
+                    if earlier["action"] != "broker_install" or earlier["args"].get("task_id") != args.get("task_id") \
+                            or earlier["args"].get("tree_hash") != args.get("tree_hash"):
+                        continue
+                    if earlier["state"] in ("pending", "approved", "running") or (
+                            earlier["state"] == "done" and not earlier.get("reverted_by")
+                            and (earlier.get("result") or {}).get("installed_release") == running):
+                        return {**earlier, "repeat": True}
         record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args),
                   "undo": spec["undo"], "boot_disk": boot_disk, "passphrase": bool(spec.get("passphrase")),
                   "root": bool(spec.get("root")),

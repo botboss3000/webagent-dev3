@@ -438,9 +438,9 @@ class SupervisorTests(unittest.TestCase):
                                   "stderr": "Install trial failed, nothing installed: ui_mount: PermissionError: [Errno 13]"})()
         return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
 
-    def install(self):
+    def install(self, task="t-1"):
         request = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
-                                           "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+                                           "args": {"task_id": task, "tree_hash": self.TREE}})
         self.assertIn("old", request["preview"])
         run = lambda command, timeout=30: self.fake(command).stdout
         return request, lambda: self.helper.install_broker(request["args"], request["id"], run)
@@ -529,6 +529,41 @@ class SupervisorTests(unittest.TestCase):
         self.helper.clock = lambda: 1000.0 + helper_module.ROLLBACK_SECONDS
         self.helper.start_waiting()
         self.assertEqual(len([c for c in self.commands if c[0] == "systemd-run"]), 1)
+
+    def test_a_repeat_install_request_gets_the_one_already_made(self):
+        """Item 4: rerunning the install (its caller stopped by a harness limit) reports the real request, not a new one."""
+        first = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        again = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        self.assertEqual((again["id"], again["repeat"]), (first["id"], True))
+        # Done and still the running broker: the same; refused (failed) or reverted: a new request.
+        record = self.helper.load(first["id"])
+        record.update(state="done", result={"installed_release": "old"})
+        self.helper.save(record)
+        self.assertEqual(self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                                  "args": {"task_id": "t-1", "tree_hash": self.TREE}})["id"], first["id"])
+        record.update(state="failed")
+        self.helper.save(record)
+        self.assertNotEqual(self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                                     "args": {"task_id": "t-1", "tree_hash": self.TREE}})["id"], first["id"])
+
+    def test_the_owner_gets_a_note_when_its_install_goes_live(self):
+        notes = []
+        self.helper.board_note = lambda task, text: notes.append((task, text))
+        request, install = self.install()
+        install()
+        self.assertEqual([t for t, _ in notes], ["t-1"])
+        self.assertIn("is live for every session", notes[0][1])
+
+    def test_a_paused_release_holds_the_install_drain_only_for_its_hold_time(self):
+        import json
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "needs_decision", "operation": "ui_deploy",
+                                                                "ui_test_failure": {"at": 1000.0 - 299}}))
+        self.assertEqual(["job2.json"], self.helper.busy())
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "needs_decision", "operation": "ui_deploy",
+                                                                "ui_test_failure": {"at": 1000.0 - 300}}))
+        self.assertEqual([], self.helper.busy())
 
     def test_a_release_without_the_trial_skips_it(self):
         request, install = self.install()
@@ -667,7 +702,8 @@ class SupervisorTests(unittest.TestCase):
 
     def test_a_second_install_waits_while_one_runs_and_starts_when_it_ends(self):
         first, _ = self.install()
-        second, _ = self.install()
+        # Another task: a repeat request for the same task and tree would get the first one back.
+        second, _ = self.install("t-2")
         started = lambda: [c for c in self.commands if c[0] == "systemd-run"]
         self.helper.run_approved(self.helper.load(first["id"]))
         self.helper.run_approved(self.helper.load(second["id"]))
@@ -681,7 +717,8 @@ class SupervisorTests(unittest.TestCase):
 
     def test_an_approved_install_can_be_cancelled_until_it_starts(self):
         first, _ = self.install()
-        second, _ = self.install()
+        # Another task: a repeat request for the same task and tree would get the first one back.
+        second, _ = self.install("t-2")
         self.helper.run_approved(self.helper.load(first["id"]))
         self.helper.run_approved(self.helper.load(second["id"]))
         cancelled = self.helper.handle(APP, {"op": "cancel", "id": second["id"], "by": "admin"})

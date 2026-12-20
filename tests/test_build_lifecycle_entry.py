@@ -150,7 +150,9 @@ class StaleTreeGuardTests(unittest.TestCase):
         self.assertFalse(lifecycle.holds_install({"status":"running","operation":"check"}))
         self.assertFalse(lifecycle.holds_install({"status":"queued"}))
         self.assertTrue(lifecycle.holds_install({"status":"running","operation":"build_deploy"}))
-        self.assertTrue(lifecycle.holds_install({"status":"needs_decision","operation":"check"}))
+        # A release paused on a decision holds installs only for decision_hold_seconds (test_install_safety.DecisionParkTests).
+        self.assertTrue(lifecycle.holds_install({"status":"needs_decision","operation":"check","finished_at":100.0},now=150.0,hold_seconds=300))
+        self.assertFalse(lifecycle.holds_install({"status":"needs_decision","operation":"check","finished_at":100.0},now=400.0,hold_seconds=300))
         self.assertTrue(lifecycle.holds_install({"status":"queued","effects_started":True}))
     def test_an_idle_open_holder_is_named_with_the_takeover_that_clears_it(self):
         """12-18: an open task whose chat stopped held every later install; the refusal names the safe takeover."""

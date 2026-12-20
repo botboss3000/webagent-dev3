@@ -6755,13 +6755,21 @@ class Broker:
         self.queue_index[job["job_id"]] = (stamp, changed)
         return changed
 
+    def _decision_parked(self, job):
+        """A release paused on a decision past install_safety.decision_hold_seconds (lifecycle.decision_parked): it has
+        given up its queue place, so queue views no longer put it ahead of anyone."""
+        if job.get("status") != "needs_decision":
+            return False
+        lifecycle = self._lifecycle()
+        return lifecycle.decision_parked(job, time.time(), lifecycle.install_safety(CONFIG.get("scheduler"))["decision_hold_seconds"])
+
     def _queue_preflight(self, job, administrator=False):
         pending = ("queued", "running", "needs_decision")
         if not job.get("isolated") or job["status"] not in pending:
             return None
         peers = sorted((peer for peer in self.jobs.values()
                         if peer["job_id"] != job["job_id"] and peer.get("isolated")
-                        and peer["status"] in pending and not peer.get("batch_parent")
+                        and peer["status"] in pending and not peer.get("batch_parent") and not self._decision_parked(peer)
                         and (administrator or (peer["user_id"], peer["workspace"]) ==
                              (job["user_id"], job["workspace"]))),
                        key=lambda peer: (peer.get("operation") not in HOT_OPERATIONS, peer["created_at"], peer["job_id"]))
@@ -6810,7 +6818,8 @@ class Broker:
         def order(value):
             return (value.get("operation") not in HOT_OPERATIONS, value.get("created_at") or 0, value.get("job_id") or "")
         pending = sorted((value for value in self.jobs.values()
-                          if value.get("status") in {"queued", "running", "needs_decision"}), key=order)
+                          if value.get("status") in {"queued", "running", "needs_decision"}
+                          and (value is job or not self._decision_parked(value))), key=order)
         position = next((index + 1 for index, value in enumerate(pending) if value is job), 1)
         ahead = []
         for other in pending[:position - 1][:8]:
@@ -11365,6 +11374,9 @@ class Broker:
                     if reason is not None:
                         item["abandoned_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self._save_work()
+                    # An abandoned task leaves the broker install queue at once, so the next install's turn starts.
+                    try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
+                    except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
                     released = {"scopes": [], "requested": []}
                     previous_state = None
                     if item.get("mode") == "isolated" and self.scheduler.mode == "enforce":

@@ -1104,7 +1104,10 @@ def stage_assets(root, job_id, blob, validate):
                 value=json.loads(existing[name][1]);value.pop("artifact_sha256",None)
                 wanted=json.loads(files[name][1]);wanted.pop("artifact_sha256",None)
                 if value==wanted:existing[name]=files[name]
-        if existing != files:
+        # A served release folder is read-only (Runner.readable_assets: 0444, or 0555 when executable), so only the
+        # executable bit of a mode is compared; the bytes must be equal.
+        served = lambda entries: {name: (bool(mode & 0o111), body) for name, (mode, body) in entries.items()}
+        if served(existing) != served(files):
             raise ValueError("frozen UI asset release changed")
     else:
         extract(destination, archive(files, lambda _: None), lambda _: None)

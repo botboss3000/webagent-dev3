@@ -91,7 +91,7 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
  "check_dropped_seconds":(0,86400),"reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
 # Allowed range of each install safety setting (trial_ui_fixture is a web/ or ui/ fixture path). Config: build-service/scheduler-defaults.json -> install_safety.
 INSTALL_SAFETY_LIMITS={"trial_ui_fixture":(0,0),"trial_timeout_seconds":(60,3600),"rollback_window_seconds":(600,7*86400),
- "rollback_min_tasks":(2,10),"unreleased_limit_seconds":(1800,7*86400)}
+ "rollback_min_tasks":(2,10),"unreleased_limit_seconds":(1800,7*86400),"decision_hold_seconds":(0,3600)}
 def scheduler_defaults():
  """Load reviewed source defaults; protected installation overrides remain the operator authority."""
  path=Path(__file__).with_name("scheduler-defaults.json")

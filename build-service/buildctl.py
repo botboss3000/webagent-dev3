@@ -525,6 +525,11 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         status = progress.get("status")
         if status in TERMINAL:
             job = request("v3_worker_job", {"job_id": job_id})
+            # The job's own receipt decides the outcome: a progress read that says terminal while the receipt is
+            # still queued or running (12-19: a closed task's queued release was reported completed) keeps following.
+            if job.get("job_id", job_id) != job_id or (job.get("status") is not None and job["status"] not in TERMINAL):
+                pause(POLL_SECONDS);continue
+            status = job.get("status") or status
             if following_check:
                 print(json.dumps({"task_id": task_id, "job_id": job_id, "check": True,
                                   "result": "check_" + str(status), "released": False,
