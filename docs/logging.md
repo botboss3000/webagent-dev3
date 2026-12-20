@@ -64,8 +64,8 @@ restart. They only log, and never change what the loop does.
 - **`diagnostics.dispatch_wait_warn_ms`** (default 10,000; 0 = off; at most 60,000). For each
   account, the scheduler awaits up to six dispatch steps in turn: `dispatch_work`,
   `account_gate`, `acknowledge_loop_commands`, `followup_tick`, `drain_message_queues` and
-  `scheduler_runs`. (`dispatch_work` is In progress (broker task p1-dispatch-skip); until that
-  release the first step is `account_gate`.)
+  `scheduler_runs`. An account the `dispatch_work` read finds idle logs only that step (see
+  below).
   Each time a step has waited another threshold, the loop logs `Loop dispatch step still waiting`
   with the step, the account and the time waited so far (target
   `webagent_engine::runtime::dispatch_timing`, level warn). The step keeps waiting. The
@@ -82,7 +82,7 @@ is read.
 
 ### Accounts with no dispatch work skip the loop gate
 
-In progress (broker task p1-dispatch-skip); not yet released.
+Released in commit c44f9696 (broker task p1-dispatch-skip).
 
 After an account is opened and before the loop's process-wide gate is taken, the scheduler
 makes one fresh read of plain columns and key names, on every pass (`dispatch_work`; nothing
