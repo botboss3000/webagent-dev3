@@ -107,17 +107,24 @@ test('a placed panel is not moved again when an activity group sits between it a
   assert.equal(list.children[2], card);
 });
 
-test('an answered panel sits where its answer message was, before the answer run, and stays', () => {
+test('an answered form keeps its note where asked; its copy waits for the answer run, then sits before it', () => {
+  const names = (list) => list.children.map((node) => node.dataset.seq || node.dataset.componentId || 'copy');
   const list = fakeList([
     { runId: 'a', seq: '1' }, { runId: 'a', seq: '2' },
-    // Run b's user message was the answer (left out); its reply is seq 5.
+    { componentId: 'p', componentRun: 'a', componentAfter: '1', componentCreated: '1' },
+    { componentCopy: 'p', componentAnswerRun: 'b' },
+    // Run b's user message was the answer (left out); its reply is seq 5. Both are undrawn yet.
     { runId: 'b', seq: '5' }, { runId: 'c', seq: '9' },
-    { componentId: 'p', componentRun: 'a', componentAnswerRun: 'b', componentAfter: '1', componentCreated: '1' },
   ]);
+  const later = list.children.splice(4, 2);
   placeCards(list);
-  assert.deepEqual(order(list), ['1', '2', 'p', '5', '9']);
+  assert.deepEqual(names(list), ['1', 'p', '2', 'copy']);
+  assert.equal(list.children[3].hidden, true);
+  list.children.push(...later);
   placeCards(list);
-  assert.deepEqual(order(list), ['1', '2', 'p', '5', '9']);
+  placeCards(list);
+  assert.deepEqual(names(list), ['1', 'p', '2', 'copy', '5', '9']);
+  assert.equal(list.children[3].hidden, false);
 });
 
 test('a panel holding the focused field stays put; without focus it is placed once', () => {

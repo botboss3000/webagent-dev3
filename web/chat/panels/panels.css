@@ -169,6 +169,8 @@ body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[typ
 /* An answered panel is the user's reply: it sits on the user side, greyed out. */
 .chat-panel-card.is-user { justify-content: flex-end; }
 .chat-panel-card.is-user > .chat-action { opacity: .75; }
+/* The short note an answered form leaves where it was asked. */
+.chat-panel-card > .v3-reply-done { margin: 4px 0; font-size: .85em; opacity: .7; }
 
 /* A panel waiting for older rows to be drawn keeps its place hidden; display above would show it. */
 .chat-panel-card[hidden] { display: none; }

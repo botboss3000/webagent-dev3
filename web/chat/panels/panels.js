@@ -99,7 +99,12 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     const audit = spec.authority === 'user_reply' && spec.type === 'audit_card';
     if (audit) { renderAudit(row, spec, existing); return; }
     if ((spec.authority !== 'display_only' && !reply && !replyForm) || !['status', 'todo_list', 'choice', 'approval', 'form'].includes(spec.type)) return;
-    if (existing && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
+    // The server's answered copy has the same revision as the local one drawn on submit, but only
+    // it names the answer's run, so it is still drawn: that adds the user-side copy live.
+    const answerArrived = Boolean(existing && (reply || replyForm)
+      && typeof spec.lifecycle?.message_run_id === 'string' && spec.lifecycle.message_run_id
+      && ![...list.children].some((node) => node.dataset.componentCopy === spec.id));
+    if (existing && !answerArrived && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
     const data = spec.data || {};
     const body = document.createElement('div');
     body.className = 'message-content';
@@ -162,16 +167,25 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     card.dataset.componentId = spec.id;
     card.dataset.componentRevision = String(row.revision);
     if (typeof row.run_id === 'string') card.dataset.componentRun = row.run_id;
-    // An answered panel stands in for the user's answer message: user side, at the answer.
-    const answerRun = spec.lifecycle?.message_run_id;
-    if ((reply || replyForm) && typeof answerRun === 'string' && answerRun) {
-      card.dataset.componentAnswerRun = answerRun;
-      card.classList.add('is-user');
-    }
     const panel = createChatAction({ title: spec.title || (reply ? 'Choice' : replyForm ? 'Form' : 'Session display'), body });
     if (reply || replyForm) panel.classList.add('v3-reply-panel');
     if (spec.lifecycle?.user_state) panel.classList.add('is-' + spec.lifecycle.user_state);
-    card.append(panel);
+    // An answered form leaves a short note where it was asked; its completed copy stands in for the
+    // user's answer message (left out of the transcript), on the user side where they answered.
+    for (const node of [...list.children]) if (node.dataset.componentCopy === spec.id) node.remove();
+    const answerRun = spec.lifecycle?.message_run_id;
+    if ((reply || replyForm) && spec.lifecycle?.user_state === 'answered') {
+      card.append(Object.assign(document.createElement('p'), { className: 'v3-reply-done', textContent: 'Form completed' }));
+      if (typeof answerRun === 'string' && answerRun) {
+        const copy = document.createElement('div');
+        copy.className = 'chat-panel-card is-user';
+        copy.dataset.componentCopy = spec.id;
+        copy.dataset.componentAnswerRun = answerRun;
+        copy.hidden = true;
+        copy.append(panel);
+        list.append(copy);
+      }
+    } else card.append(panel);
     // Where the card sits among the run's rows is transcript/placement.js's decision.
     if (typeof row.created_at === 'number') card.dataset.componentCreated = String(row.created_at);
     if (Number.isFinite(row.after_seq)) card.dataset.componentAfter = String(row.after_seq);
@@ -225,7 +239,10 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function components(items) {
     if (!Array.isArray(items)) return;
     const current = new Set(items.map((row) => row?.component?.id));
-    for (const node of [...list.children]) if (node.dataset.componentId && !current.has(node.dataset.componentId)) node.remove();
+    for (const node of [...list.children]) {
+      const id = node.dataset.componentId || node.dataset.componentCopy;
+      if (id && !current.has(id)) node.remove();
+    }
     transcript.setPanelAnswers(answeredRuns(items));
     for (const row of items.slice(0, 64)) render(row);
     transcript.placeCards();
