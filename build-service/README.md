@@ -682,6 +682,15 @@ The coordinated engine recipe compiles one release root binary: the live (`live-
 
 `compile_test` also runs `cargo check` of the root with the Core tier's features (`--no-default-features --features linked-context,stable-abilities`, the set `crates/app-shell/package.py` builds installers with), so a missing `administrator` or `local-worker` gate fails the release instead of the next installer build. Its log prints `Core features check: N s`. A stable release runs it at the end of `compile_test`; a dev `build_deploy` runs the same command as its own phase (`compile_test`, recipe `engine:rust1.90:compile_test:core-v1`, same target and incremental setting) beside the suite, on the sidekick when the sidekick runs the suite (re-run here if it fails or never finishes there). A suite failure is still the failure reported; otherwise a failed core check fails the release before deployment, and a compile whose core check did not pass is never kept for reuse. The stage table leaves this phase out of "compile tests".
 
+A dev release's live compile also adds `webagent-v3/dev-boundaries` (`DEV_BOUNDARY_FEATURE`, the
+build-time boundary checks of crate `webagent-boundary`) when the captured root `Cargo.toml` declares that
+feature (`declared_feature`, the stable release's guard style). The feature sits in `default` only, so test
+and check compiles already have it and `--no-default-features` builds do not. A stable release never passes
+it, and the core-features check stays as it is (stable configuration, feature off). The compiled-dependency
+and workspace snapshot compiles add it the same way (`snapshot_compiles`), so once the app declares it their
+keys change and each rebuilds once; engine artifacts and seeds follow the root `Cargo.toml` change as usual.
+No compiler recipe token changed, and before the app declares the feature every recipe is byte-identical.
+
 `compile_test` and the live release compile run with Cargo's `--timings`. The HTML reports move out of the target when the compile exits (pass or fail) to the job's execution output, `output/timings/<compile_test|compile_release>-<n>.html` (sidekick reports are fetched there); `cargo_timings` in the job names the folder and files. They never enter images, releases or the receipt body, and `live_recipe()` itself (bound into snapshot keys) is unchanged.
 
 Live compilation and deployment use /output/target. Fixed optimized live smoke runs beside the official context service, requires reuse/drain, and compares its two prepared results exactly with the linked (debug) smoke before certification; both proofs are retained.

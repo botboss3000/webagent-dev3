@@ -1282,6 +1282,20 @@ class DependencySnapshotTests(unittest.TestCase):
         self.assertEqual(job["dependency_snapshot"]["decision"],"unavailable")
         self.assertTrue(job["dependency_snapshot"]["detail"].endswith("could not compile `fixture` (lib)"))
         self.assertLessEqual(len(job["dependency_snapshot"]["detail"]),2000);self.assertIn("could not compile",log)
+    def test_the_dev_boundary_feature_joins_the_live_compiles_only_when_declared(self):
+        """12-20 root-boxing: dev live compiles add webagent-v3/dev-boundaries once the root declares it; stable never;
+        the core-features check stays without it. Until declared, every recipe and key stays byte-identical."""
+        live=module.Executor.live_recipe
+        self.assertEqual(self.worker.snapshot_binding(self.source)["compiles"],[module.SNAPSHOT_COMPILES,live()])
+        self.assertNotIn("dev-boundaries",live(True,boundaries=True)[2]);self.assertNotIn("dev-boundaries",module.CORE_CHECK)
+        before=self.worker.snapshot_binding(self.source)
+        (self.source/"Cargo.toml").write_text('[package]\nname="webagent-v3"\n[features]\ndefault=["dev-boundaries"]\ndev-boundaries=[]\n[workspace]\nmembers=["crates/chat"]\n')
+        self.assertTrue(module.declared_feature(self.source,"dev-boundaries"))
+        after=self.worker.snapshot_binding(self.source)
+        self.assertNotEqual(before,after)
+        self.assertTrue(after["compiles"][0].endswith("--features webagent-v3/live-context,webagent-v3/dev-boundaries"))
+        self.assertIn("--features webagent-v3/live-context,webagent-v3/dev-boundaries",after["compiles"][1][2])
+        self.assertFalse(module.declared_feature(self.root/"missing","dev-boundaries"))
     def test_changed_lockfile_selects_a_new_snapshot_and_cancellation_propagates(self):
         self.run_job()
         # 12-20: a member-only lock change (a moved file, a new workspace crate) keeps the third-party key and hits.

@@ -127,6 +127,17 @@ WORKSPACE_KEEP=2
 FROZEN_MTIME=946684800
 PINNED_EXECUTION="4f605f3b-4444-4447-a511-3a9d4b9677df"  # retained for recovery (operator pin)
 STABLE_FEATURE="stable-abilities"  # root feature a stable release adds to link ability crates
+# Root feature with the build-time boundary checks (crate webagent-boundary, 12-20). It sits in `default` only, so
+# tests and checks have it and --no-default-features builds do not: a DEV live compile adds it when the captured root
+# Cargo.toml declares it; a stable release never does, and the core-features check stays without it.
+DEV_BOUNDARY_FEATURE="dev-boundaries"
+def declared_feature(source,name):
+    """Whether the root Cargo.toml under source declares feature name (the stable release's guard style)."""
+    try:return name in tomllib.loads((Path(source)/"Cargo.toml").read_text()).get("features",{})
+    except (OSError,UnicodeError,ValueError):return False
+def snapshot_compiles(boundaries=False):
+    """SNAPSHOT_COMPILES with the dev live compile's boundary feature when the app declares it."""
+    return SNAPSHOT_COMPILES+(",webagent-v3/"+DEV_BOUNDARY_FEATURE if boundaries else "")
 # Cargo profile and target directory of the deployed live binary: stable releases use the
 # root's [profile.stable] (thin LTO, opt-level 3); dev releases keep the release profile.
 def live_profile(stable=False):return "stable"if stable else"release"
@@ -1243,9 +1254,11 @@ class Executor:
     def snapshot_binding(self,source,metadata=None):
         """Key compiled third-party objects by their own inputs (third_party_binding), compiler image, flags and every
         compile recipe. The snapshot holds third-party objects only and Cargo fingerprints still decide freshness, so a
-        member-only change reuses it; a feature drift the metadata misses makes a hit less warm, never wrong."""
+        member-only change reuses it; a feature drift the metadata misses makes a hit less warm, never wrong. The
+        compiles include the dev boundary feature only once the app declares it (one snapshot rebuild then)."""
+        boundaries=declared_feature(source,DEV_BOUNDARY_FEATURE)
         return {"dependencies":self.third_party_binding(source,metadata),"recipe":self.compiler_recipe(),"rustflags":RUSTFLAGS,
-            "version":SNAPSHOT_RECIPE,"compiles":[SNAPSHOT_COMPILES,self.live_recipe()]}
+            "version":SNAPSHOT_RECIPE,"compiles":[snapshot_compiles(boundaries),self.live_recipe(boundaries=boundaries)]}
 
     @staticmethod
     def snapshot_stub(source,metadata,stub):
@@ -1332,7 +1345,7 @@ class Executor:
                         if downloads.is_symlink()or not (downloads/"registry").is_dir():raise ValueError("Verified downloads unavailable")
                         shutil.copytree(downloads/"registry",work/"cargo/registry")
                         selected=" ".join("-p "+shlex.quote(name)for name in packages)
-                        log=self.phase(job,"dependency","engine",stub,work,["sh","-c",SNAPSHOT_COMPILES+"\ncargo clean --locked --offline "+selected+"\ncargo clean --release --locked --offline "+selected],"compiled-dependencies:rust1.90:stub-v1")
+                        log=self.phase(job,"dependency","engine",stub,work,["sh","-c",snapshot_compiles(declared_feature(source,DEV_BOUNDARY_FEATURE))+"\ncargo clean --locked --offline "+selected+"\ncargo clean --release --locked --offline "+selected],"compiled-dependencies:rust1.90:stub-v1")
                         built=work/"target"
                         if built.is_symlink()or not built.is_dir():raise ValueError("Snapshot target missing")
                         leftovers=self.snapshot_leftovers(built,names)
@@ -1463,7 +1476,8 @@ class Executor:
                 try:
                     stub=temporary/"stub";work=temporary/"output";work.mkdir()
                     names,hashes=self.workspace_stub(source,output/"dependency-metadata.json",stub)
-                    binding={"dependency":base,"recipe":WORKSPACE_RECIPE,"compiles":SNAPSHOT_COMPILES,"compiler":self.compiler_recipe()}
+                    compiles=snapshot_compiles(declared_feature(source,DEV_BOUNDARY_FEATURE))
+                    binding={"dependency":base,"recipe":WORKSPACE_RECIPE,"compiles":compiles,"compiler":self.compiler_recipe()}
                     key=hashlib.sha256(json.dumps({"binding":binding,"hashes":hashes},sort_keys=True).encode()).hexdigest()
                     destination=root/key;decision="hit"
                     if destination.is_symlink():raise ValueError("Workspace snapshot symlink")
@@ -1485,7 +1499,7 @@ class Executor:
                         # Unchanged files keep the previous objects fresh; without a previous
                         # snapshot every module compiles once from the dependency seed.
                         self.freshen(stub,previous[1]["hashes"]if previous else hashes)
-                        log=self.phase(job,"dependency","engine",stub,work,["sh","-c",SNAPSHOT_COMPILES+"\ncargo clean --locked --offline -p webagent-v3\ncargo clean --release --locked --offline -p webagent-v3"],"compiled-workspace:rust1.90:stub-root-v1")
+                        log=self.phase(job,"dependency","engine",stub,work,["sh","-c",compiles+"\ncargo clean --locked --offline -p webagent-v3\ncargo clean --release --locked --offline -p webagent-v3"],"compiled-workspace:rust1.90:stub-root-v1")
                         built=work/"target"
                         if built.is_symlink()or not built.is_dir():raise ValueError("Workspace snapshot target missing")
                         leftovers=self.root_leftovers(built,names)
@@ -1965,12 +1979,13 @@ class Executor:
         """Share optimized dependency objects while keeping the linked executable as a frozen artifact."""
         return ["cargo","build","--release","--locked","--offline","--bin","webagent-v3"]
     @staticmethod
-    def live_recipe(stable=False,incremental=False):
+    def live_recipe(stable=False,incremental=False,boundaries=False):
         """The deployed release build; a stable release also links ability crates (STABLE_FEATURE) under the stable profile.
 
         An incremental dev build keeps the root's incremental state instead of cleaning it; Cargo's
         fingerprints (with restored source mtimes) still decide what rebuilds."""
-        features="webagent-v3/live-context"+(",webagent-v3/"+STABLE_FEATURE if stable else "");profile="--profile stable"if stable else"--release"  # dev keeps its exact recipe (snapshot keys bind it)
+        # boundaries (DEV_BOUNDARY_FEATURE) applies to dev only: a stable release never passes it.
+        features="webagent-v3/live-context"+(",webagent-v3/"+STABLE_FEATURE if stable else ",webagent-v3/"+DEV_BOUNDARY_FEATURE if boundaries else "");profile="--profile stable"if stable else"--release"  # dev keeps its exact recipe (snapshot keys bind it)
         clean=""if incremental and not stable else"cargo clean "+profile+" --package webagent-v3 --locked --offline\n"
         return ["sh","-c","set -e\n"+clean+"cargo build --workspace "+profile+" --locked --offline --no-default-features --features "+features]
     def linked_dependencies(self,metadata,target,files):
@@ -2790,7 +2805,8 @@ exit 0
         early_wanted=defer_tests and not stable_release
         def release(release_cargo):
             # live_recipe() stays byte-identical (snapshot keys bind it); --timings is added only to the run here.
-            argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"]),"compile_release")
+            argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"],
+                boundaries=not stable_release and declared_feature(application,DEV_BOUNDARY_FEATURE)),"compile_release")
             compiled=False
             try:
                 result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)

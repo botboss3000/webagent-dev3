@@ -381,7 +381,9 @@ class EngineRebaseAttestationOrderTests(unittest.TestCase):
         self.run_engine(hook=True)
     def test_sources_without_smoke_hook_build_the_debug_app_once(self):
         self.run_engine(hook=False)
-    def run_engine(self,hook):
+    def test_a_declared_dev_boundary_feature_joins_the_dev_live_compile(self):
+        self.run_engine(hook=True,boundaries=True)
+    def run_engine(self,hook,boundaries=False):
         import test_admin_build as fixtures
         import uuid
         from unittest.mock import Mock,patch
@@ -419,9 +421,14 @@ class EngineRebaseAttestationOrderTests(unittest.TestCase):
             worker.core_dependencies=Mock(return_value={"src/main.rs"});worker.compiler_dependencies=Mock(return_value={"src/main.rs"})
             worker.collect_runtime_artifacts=Mock();worker.context_component_recipe=Mock(return_value="recipe");worker.artifact_hashes=Mock(return_value={})
             worker.retain_engine=Mock();worker.test_proof=Mock(return_value="proof")
-            blob=fixtures.context(extra={"v3/src/main.rs":"fn main(){}"})
+            blob=fixtures.context(extra={"v3/src/main.rs":"fn main(){}",**({"v3/Cargo.toml":'[package]\nname="webagent-v3"\n[features]\ndefault=["dev-boundaries"]\ndev-boundaries=[]\n'}if boundaries else{})})
             with patch.object(executor,"MOLD_SHA256",hashlib.sha256(b"mold").hexdigest()):
-                worker.engine(job,blob,lambda root,data:root.mkdir(parents=True,exist_ok=True),lambda data:"d"*64)
+                def extract(root,data):
+                    root.mkdir(parents=True,exist_ok=True)
+                    if boundaries:
+                        (root/"v3").mkdir(exist_ok=True)
+                        (root/"v3/Cargo.toml").write_text('[package]\nname="webagent-v3"\n[features]\ndefault=["dev-boundaries"]\ndev-boundaries=[]\n')
+                worker.engine(job,blob,extract,lambda data:"d"*64)
             self.assertEqual(timeline.count("attest"),3)
             self.assertIs(attested[0],blob)
             # The release base is re-proved before the deployable compile, which runs beside the suite.
@@ -445,7 +452,9 @@ class EngineRebaseAttestationOrderTests(unittest.TestCase):
             self.assertNotIn("--timings",executor.Executor.live_recipe()[-1])
             self.assertEqual(set(job["cargo_timings"]["reports"]),{"compile_test","compile_release"})
             # A dev job builds the live release without the stable feature (the stable/ folder is not a flag).
-            self.assertIn("--features webagent-v3/live-context\n",release+"\n");self.assertNotIn("stable-abilities",release)
+            self.assertIn("--features webagent-v3/live-context"+(",webagent-v3/dev-boundaries"if boundaries else"")+"\n",release+"\n");self.assertNotIn("stable-abilities",release)
+            # The core-features check never takes the dev boundary feature.
+            self.assertNotIn("dev-boundaries",core[0][-1])
             # Dev jobs compile incrementally and keep the root's incremental state (no clean).
             self.assertIs(job["cargo_incremental"],True);self.assertNotIn("cargo clean",release)
             builds=[argv for name,argv in calls if name=="linked_smoke"and argv[0]=="cargo"]
