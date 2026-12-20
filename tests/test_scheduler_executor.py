@@ -299,6 +299,17 @@ class CacheTests(unittest.TestCase):
             self.assertFalse((folder/"output/target").exists());self.assertTrue((folder/"source/v3/Cargo.lock").is_file())
         for name in [running,interrupted,uncertain,current["job_id"]]:self.assertTrue((self.root/"execution"/name/"output/artifacts/webagent-v3").is_file())
         self.assertTrue((self.artifacts/"webagent-v3").is_file())
+    def test_prune_also_keeps_the_newest_target_that_can_seed(self):
+        """12-20 (aba506b0, 8dda906c started cold): the newest completed target could not seed (a publication rebase
+        rewrote its candidate), and keeping only it deleted the last target that could."""
+        rebased=self.execution("completed",300);seedable=self.execution("completed",200);older=self.execution("completed",100)
+        self.worker.seedable_execution=lambda name,execution:name!=rebased
+        record=self.worker.prune_execution_targets({"job_id":self.execution("completed",10)})
+        self.assertEqual(set(record["kept_seeds"]),{rebased,seedable})
+        self.assertEqual({item["job_id"]for item in record["removed"]},{older})
+        # When the newest can seed, it alone is kept, as before.
+        self.worker.seedable_execution=lambda name,execution:True
+        self.assertEqual(set(self.worker.prune_execution_targets({"job_id":str(uuid.uuid4())})["kept_seeds"]),{rebased})
     def engine_receipt(self,name,mtime,recipe=None):
         import json,os
         path=self.root/"engine-artifacts"/(name+".json")

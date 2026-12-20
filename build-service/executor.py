@@ -111,6 +111,19 @@ TRACE_SHIM=r"""/* Test file-access trace (test-skip shadow): records workspace p
 static int wt_fd=-1;static char wt_root[PATH_MAX]="/build";static size_t wt_len=6;
 __attribute__((constructor)) static void wt_init(void){const char*r=getenv("WT_ROOT");if(r&&*r&&strlen(r)<sizeof wt_root){strcpy(wt_root,r);wt_len=strlen(r);}
  const char*p=getenv("WT_LOG");if(p&&*p)wt_fd=(int)syscall(SYS_openat,AT_FDCWD,p,O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC,0600);}
+/* Each distinct line is written once per process (a lock-free set of 64-bit FNV-1a hashes): tests that open or
+   poll the same file thousands of times otherwise wrote it thousands of times (proof run aba506b0: +26-34 s). */
+#define WT_SLOTS 65536
+static unsigned long long wt_seen[WT_SLOTS];
+static int wt_first(const char*line,int n){
+ unsigned long long h=1469598103934665603ULL;for(int k=0;k<n;k++)h=(h^(unsigned char)line[k])*1099511628211ULL;
+ if(!h)h=1;
+ unsigned long i=(unsigned long)(h&(WT_SLOTS-1));
+ for(int probe=0;probe<64;probe++,i=(i+1)&(WT_SLOTS-1)){
+  unsigned long long seen=__atomic_load_n(&wt_seen[i],__ATOMIC_RELAXED);
+  if(seen==h)return 0;
+  if(!seen){unsigned long long empty=0;if(__atomic_compare_exchange_n(&wt_seen[i],&empty,h,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED))return 1;if(empty==h)return 0;}}
+ return 1;}
 static int wt_inside(const char*p){return strncmp(p,wt_root,wt_len)==0&&(p[wt_len]==0||p[wt_len]=='/');}
 static void wt_note(char kind,int dirfd,const char*path){
  if(wt_fd<0||!path||!*path)return;
@@ -120,7 +133,7 @@ static void wt_note(char kind,int dirfd,const char*path){
   if(dirfd==AT_FDCWD){if(getcwd(base,sizeof base))m=(ssize_t)strlen(base);}
   else{char link[64];snprintf(link,sizeof link,"/proc/self/fd/%d",dirfd);m=readlink(link,base,sizeof base-1);if(m>=0)base[m]=0;}
   if(m>=0&&wt_inside(base))n=snprintf(line,sizeof line,"%c %s/%s\n",kind,base,path);}
- if(n>0&&n<(int)sizeof line){ssize_t w=write(wt_fd,line,(size_t)n);(void)w;}
+ if(n>0&&n<(int)sizeof line&&wt_first(line,n)){ssize_t w=write(wt_fd,line,(size_t)n);(void)w;}
  errno=saved;}
 #define REAL(f) static __typeof__(f)*real=NULL;if(!real)real=(__typeof__(f)*)dlsym(RTLD_NEXT,#f)
 static mode_t wt_mode(int flags,va_list a){return (flags&(O_CREAT|O_TMPFILE))?(mode_t)va_arg(a,int):0;}
@@ -2151,13 +2164,23 @@ class Executor:
     def seed_cargo_cache(self,job,blob,output):
         """Seed under the execution-target lock (see _seed_cargo_cache)."""
         with self.target_lock():return self._seed_cargo_cache(job,blob,output)
+    def seedable_execution(self,name,execution):
+        """Whether seed_cargo_cache could take this execution's target: its source still holds the bytes of its
+        captured candidate (a publication rebase rewrites candidate.tar; such a target never seeds)."""
+        captured=Path(self.config["state_root"])/name/"candidate.tar"
+        try:
+            if captured.is_symlink()or not captured.is_file()or(execution/"source").is_symlink():return False
+            blob=self.runner.execution_application_blob(captured.read_bytes())
+            return self.runner.execution_source_digest(execution/"source")==self.runner.execution_source_digest_blob(blob)
+        except (OSError,ValueError):return False
     def prune_execution_targets(self,job):
         """Delete execution output that no future build can select; keep everything else.
 
         Protected entirely: this job, the pinned recovery job and every execution whose receipt is
         missing or not terminal (completed/failed/cancelled). Of the rest:
         - output/target survives only for the newest completed execution per (current compiler recipe,
-          release mode, dependency_binding), the one seed_cargo_cache selects;
+          release mode, dependency_binding), and, when that one cannot seed (seedable_execution), also for the
+          newest one that can, the one seed_cargo_cache then selects;
         - output/artifacts and verified.json survive only when referenced by an engine-artifacts receipt
           cached_engine can still select (current recipe, among the newest 64 valid receipts, artifacts
           present), by a packaging-resume or legacy-image proof of a protected job, or for a failed
@@ -2204,15 +2227,20 @@ class Executor:
                 stale+=valid[64:]
                 keep_artifacts|={owner for _,owner in valid[:64]}
                 for path,_ in stale:path.unlink();record["receipts_removed"]+=1
-                newest={}
+                newest={};seedable={};kept=set()
                 for name,(execution,value)in sorted(states.items(),key=lambda item:item[1][0].lstat().st_mtime,reverse=True):
                     if name in protected:continue
                     output=execution/"output"
                     if value.get("status")=="completed"and value.get("compiler_recipe")==recipe and(output/"target").is_dir():
                         try:key=json.dumps([value.get("release_mode","dev"),self.dependency_binding(execution/"source/v3")],sort_keys=True)
                         except (OSError,ValueError):key=None
-                        if key is not None and key not in newest:newest[key]=name
-                    if (output/"target").is_dir()and name not in newest.values():
+                        if key is not None and key not in newest:newest[key]=name;kept.add(name)
+                        # Also keep the newest target that can still seed: a release rebased at publication rewrites
+                        # its candidate.tar, so seed_cargo_cache refuses it (source differs), and keeping only it
+                        # deleted the last seedable target (12-20: aba506b0 and 8dda906c started cold).
+                        if key is not None and not seedable.get(key)and(name==newest[key]or name not in kept):
+                            if self.seedable_execution(name,execution):seedable[key]=name;kept.add(name)
+                    if (output/"target").is_dir()and name not in kept:
                         freed=remove(output/"target");record["removed"].append({"job_id":name,"bytes":freed});record["bytes"]+=freed
                     if name not in keep_artifacts and((output/"artifacts").is_dir()or(execution/"verified.json").is_file()):
                         freed=sum(remove(path)for path in (output/"artifacts",execution/"verified.json")if path.exists())
@@ -2220,7 +2248,7 @@ class Executor:
                     for path in [output/"cargo",output/"workspace-target",*output.glob("previous-cargo-*")]if output.is_dir()else[]:
                         if path.is_symlink():record["refused"].append(name);continue
                         if path.exists():freed=remove(path);record["scratch_bytes"]+=freed;record["bytes"]+=freed
-                record["kept_seeds"]=sorted(newest.values());record["kept_artifacts"]=sorted(keep_artifacts&set(states))
+                record["kept_seeds"]=sorted(kept);record["kept_artifacts"]=sorted(keep_artifacts&set(states))
         except (OSError,ValueError)as error:
             record["error"]=type(error).__name__+": "+str(error)[:300]
         getattr(self.runner,"resource_progress",lambda _:None)(job)
@@ -2614,7 +2642,7 @@ class Executor:
         failed=None if first_done is None else next((step for step in order if step not in first_done),None)
         seconds=Executor.step_seconds(text or"",order+["doctests"])
         traces=Executor.trace_archive(output/"test-trace.tar")if passed else None
-        cache={};entries=[];wrong=[]
+        cache={};entries=[];wrong=[];pending=[]
         for entry in selection.get("run",[]):
             step=entry["file"];row=rows.get(step)or{}
             identity=self.shadow_identity(blob,row.get("sha256"),support)
@@ -2634,6 +2662,10 @@ class Executor:
             else:outcome="passed"if passed else"not_run"
             entries.append({"file":step,"would_skip":would,"reason":reason[:200],"outcome":outcome,"seconds":seconds.get(step)})
             if would and outcome.startswith("failed"):wrong.append({"file":step,"outcome":outcome})
+            pending.append((step,record,outcome))
+        # Written only after every entry was judged: two entries with one identity (the same executable bytes)
+        # must not judge each other on this run's own trace (proof run aba506b0).
+        for step,record,outcome in pending:
             if traces is not None and step in traces and outcome=="passed":
                 paths=Executor.trace_paths(traces[step])
                 value={"job_id":job["job_id"],"at":time.time(),"file":step,"paths":{path:{"kinds":kinds,"fingerprint":Executor.trace_fingerprint(application,path,kinds,cache)}for path,kinds in paths.items()}}

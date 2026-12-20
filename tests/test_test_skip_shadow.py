@@ -78,6 +78,16 @@ class TracedScriptTests(unittest.TestCase):
                 if step and step!="doctests":self.assertTrue(preload,line);continue
                 if step=="doctests"or line.startswith("echo ")or line.startswith("if wait")or line.startswith("(cd /output/test-trace"):
                     self.assertFalse(preload,line)
+    @unittest.skipUnless(shutil.which("cc"),"needs a C compiler")
+    def test_the_shim_writes_each_path_once_per_process(self):
+        folder=Path(tempfile.mkdtemp());self.addCleanup(shutil.rmtree,folder,True)
+        (folder/"wt.c").write_text(executor.TRACE_SHIM);(folder/"build").mkdir();(folder/"build/x").write_text("x")
+        subprocess.run(["cc","-shared","-fPIC","-O2","-o",str(folder/"wt.so"),str(folder/"wt.c"),"-ldl"],check=True)
+        # One process opens the same file 200 times (python3 is dynamically linked, like the test executables).
+        code="import os\nfor _ in range(200):open(os.environ['WT_ROOT']+'/x').read()"
+        subprocess.run(["python3","-c",code],check=True,env={**os.environ,"LD_PRELOAD":str(folder/"wt.so"),"WT_ROOT":str(folder/"build"),"WT_LOG":str(folder/"log")})
+        lines=(folder/"log").read_text().splitlines()
+        self.assertEqual(lines.count("r "+str(folder/"build/x")),1);self.assertEqual(len(lines),len(set(lines)))
     def test_trace_paths_normalise_and_keep_only_the_workspace(self):
         text="r /build/crates/a/../../config/x.json\ns /build/config/x.json\nd /build/data\nr /tmp/other\nr /buildx/y\n"
         self.assertEqual(E.trace_paths(text),{"config/x.json":"rs","data":"d"})
@@ -120,6 +130,11 @@ class ShadowRecordTests(unittest.TestCase):
         self.run_release(traces);self.assertEqual(self.run_release(traces)[0]["would_skip"],2)
         (self.app/"data/new").write_text("")
         self.assertFalse({e["file"]:e for e in self.run_release(traces)[0]["entries"]}[A]["would_skip"])
+    def test_two_entries_with_one_identity_do_not_judge_each_other_on_this_run(self):
+        """Proof run aba506b0: the first of two identical executables wrote its record before the second was judged."""
+        self.manifest["tests"][1]["sha256"]="a"*64
+        first,_=self.run_release({A:"",B:""},sha_b="a"*64)
+        self.assertEqual(first["would_skip"],0)
     def test_a_changed_executable_or_an_untraced_run_records_no_skip_basis(self):
         traces={A:"",B:""}
         self.run_release(traces)
