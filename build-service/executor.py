@@ -180,6 +180,10 @@ CORE_CHECK_RECIPE="engine:rust1.90:compile_test:core-v1"
 # (CORE_CHECK) - beside the suite, compile-only. Its time budget replaces the 600 s check cap.
 LIVE_CHECK_ARGV=["cargo","check","--locked","--offline",*FEATURE_PROFILES["live"]]
 LIVE_CHECK_RECIPE="engine:rust1.90:check:live-context-v1"
+# A check waits this long at most for another check to free the sidekick; then it runs on this server.
+SIDEKICK_CHECK_WAIT_SECONDS=900
+# A release's cancel of a lower-priority job holding the sidekick must complete within this; then it tests here.
+SIDEKICK_PREEMPT_SECONDS=60
 def with_timings(argv,name):
     """An sh -c compile recipe with Cargo's stable --timings on each cargo build/test line, and the report names.
 
@@ -402,6 +406,7 @@ class Executor:
     def __init__(self,runner,resources,config):
         """Bind fixed build recipes to the broker resource controller and reviewed installation."""
         self.runner=runner;self.resources=resources;self.config=config
+        self.preempted={}  # check job id -> the release that pre-empted its sidekick hold
     def compiler_recipe(self):
         """Bind every object/output certificate to the actual immutable linker image."""
         return COMPILER_RECIPE+":"+self.runner.compiler_runtime()["image"]
@@ -648,6 +653,51 @@ class Executor:
         value=self.tuning("sidekick",None)
         if not isinstance(value,dict):value=self.tuning("remote_tests",None)  # its name before the sidekick rename
         return value if isinstance(value,dict)else None
+    def job_record(self,job_id):
+        """Another job's receipt (the job holding the sidekick); {} when unknown."""
+        if not isinstance(job_id,str)or not re.fullmatch(r"[a-f0-9-]{36}",job_id):return{}
+        try:value=json.loads((Path(self.config["state_root"])/(job_id+".json")).read_text())
+        except (OSError,ValueError):return{}
+        return value if isinstance(value,dict)else{}
+    def job_operation(self,job_id):
+        return self.job_record(job_id).get("operation")
+    @staticmethod
+    def sidekick_rank(job):
+        """Priority on the sidekick, lower first: 0 a release's test half, 1 a check, 2 the ahead-of-time merged check
+        (item A marks its job sidekick_priority 2). An unknown holder ranks first, so it is never pre-empted."""
+        if not job:return -1
+        if job.get("operation")!="check":return 0
+        return 2 if job.get("sidekick_priority")==2 else 1
+    def sidekick_checks_on(self,job=None):
+        """The live switch for checks on the sidekick, default off: on for every check (checks-on), or only for named
+        tasks (checks-task TASK, for the measurements before it goes on)."""
+        state=self.sidekick_state()
+        return state.get("checks")is True or(job is not None and job.get("task_id")in(state.get("checks_tasks")or[]))
+    def sidekick_for_check(self,job):
+        """The sidekick for a check when checks may use it and it is free of a release: a check holding it is waited
+        for ("waiting for the sidekick behind <job>", at most SIDEKICK_CHECK_WAIT_SECONDS); a release holding it, a
+        switch that is off or anything failing sends the check to this server. Returns (settings, state) or None."""
+        if not self.sidekick_checks_on(job):return None
+        settings=self.sidekick(job)
+        if not settings:return None
+        state={};deadline=time.monotonic()+SIDEKICK_CHECK_WAIT_SECONDS;since=time.time()
+        try:
+            while True:
+                try:self.sidekick_claim(job,settings,state);return settings,state
+                except PermissionError:raise
+                except SidekickDeclined as error:
+                    holder=re.search(r"[a-f0-9-]{36}",str(error))
+                    if not holder or self.sidekick_rank(self.job_record(holder[0]))!=1 or time.monotonic()>=deadline or job.get("revoked"):raise
+                    job["resource_waiting"]={"state":"waiting","resource":"sidekick","reason":"sidekick_busy","since":since,
+                        "elapsed_seconds":round(time.time()-since),"owners":[{"job_id":holder[0],"phase":"check","state":"running"}]}
+                    getattr(self.runner,"resource_progress",lambda _:None)(job)
+                    time.sleep(15)
+        except PermissionError:raise
+        except Exception as error:
+            self.sidekick_note(job,settings,error,state,"claim",failed_step="claim");self.sidekick_release(settings,job,"fallback")
+            return None
+        finally:
+            if job.pop("resource_waiting",None):getattr(self.runner,"resource_progress",lambda _:None)(job)
     def sidekick(self,job):
         """The sidekick's settings when it should take this job's test half; otherwise None, with the reason on the job."""
         value=self.sidekick_settings()
@@ -984,18 +1034,28 @@ class Executor:
         jid=job["job_id"];record=job["sidekick"]={"host":settings["host"],"decision":"started","started_at":time.time()}
         self.sidekick_sync(settings,record)
         accepted=self.sidekick_json(settings,"begin",jid)
+        holder=accepted.get("job_id")if accepted.get("decision")=="busy"else None
+        if holder and self.sidekick_rank(job)<self.sidekick_rank(self.job_record(holder)):
+            # Priority on the sidekick (design-sidekick-checks.md): a release's test half, then checks in queue order,
+            # then the ahead-of-time merged check. A lower-priority holder is pre-empted: its cancel must complete
+            # within SIDEKICK_PREEMPT_SECONDS, then the claim is retried once; otherwise this job tests here as before
+            # and records why (a decline: no sidekick failure counts). The pre-empted job keeps its verified steps.
+            self.preempted[holder]=jid
+            try:self.sidekick_call(settings,"cancel",holder,timeout=SIDEKICK_PREEMPT_SECONDS)
+            except PermissionError:raise
+            except Exception as error:
+                self.preempted.pop(holder,None)
+                raise SidekickDeclined("pre-emption of job "+holder+" did not complete within %d s (%s)"%(SIDEKICK_PREEMPT_SECONDS,str(error)[:120]))from error
+            record["preempted"]=holder
+            accepted=self.sidekick_json(settings,"begin",jid)
+            if accepted.get("decision")=="accepted"and(self.job_record(holder).get("status")not in("running","queued")):
+                self.preempted.pop(holder,None)  # it had ended on its own as the cancel went out (nothing to finish)
         if accepted.get("decision")in {"busy","disabled"}:raise SidekickDeclined("sidekick "+accepted["decision"]+": "+str(accepted.get("reason")or accepted.get("job_id")or""))
         if accepted.get("decision")!="accepted":raise ValueError("Sidekick "+str(accepted.get("decision"))+": "+str(accepted.get("reason")or""))
         state["held"]=True
-    def sidekick_test_half(self,job,blob,application,output,settings,state):
-        """Compile the workspace tests on the sidekick, fetch them, then run the suite there.
-
-        Runs beside the release compile. It fills state as it goes (manifest, smoke proof, selection, and the suite
-        steps that passed), so the caller finishes here from the last completed step if anything fails. Passing
-        results are trusted: same image by ID, same source by digest, staged binaries hash-checked against the
-        manifest built here, so a test that fails in the suite fails the job once those tests also fail when re-run
-        here (sidekick_recheck; trust_test_failures, default on); anything else, or a failure with that setting
-        off, is rerun here before it can fail the job."""
+    def sidekick_remote(self,job,application,output,settings):
+        """Make the sidekick ready for this job's phases: the compiler image by ID, the captured source checked by
+        digest, and the job's offline crate store (sent once per dependency key); returns the phase's remote."""
         jid=job["job_id"];record=job["sidekick"]
         image,digest_value,synced=self.sidekick_prepare(job,application,settings,record)
         key=(job.get("dependency_cache")or{}).get("key")
@@ -1007,8 +1067,19 @@ class Executor:
                 with archive.open("rb")as stream:self.sidekick_call(settings,"put-cargo",jid,key,stdin=stream,timeout=1800)
             finally:archive.unlink(missing_ok=True)
             record["cargo_transferred"]=True
-        remote={"settings":settings,"image":image,"cargo_key":key}
         record.update(image=image,source_sha256=digest_value,source_changed=synced.get("changed"),cargo_key=key)
+        return {"settings":settings,"image":image,"cargo_key":key}
+    def sidekick_test_half(self,job,blob,application,output,settings,state):
+        """Compile the workspace tests on the sidekick, fetch them, then run the suite there.
+
+        Runs beside the release compile. It fills state as it goes (manifest, smoke proof, selection, and the suite
+        steps that passed), so the caller finishes here from the last completed step if anything fails. Passing
+        results are trusted: same image by ID, same source by digest, staged binaries hash-checked against the
+        manifest built here, so a test that fails in the suite fails the job once those tests also fail when re-run
+        here (sidekick_recheck; trust_test_failures, default on); anything else, or a failure with that setting
+        off, is rerun here before it can fail the job."""
+        jid=job["job_id"];record=job["sidekick"]
+        remote=self.sidekick_remote(job,application,output,settings)
         compile_argv,timings=with_timings(DEV_COMPILE_TEST_ARGV,"compile_test")
         state["logs"]=self.phase(job,"compile_test","engine",application,output,compile_argv,"engine:rust1.90:compile_test",sidekick=remote)
         self.sidekick_fetch(settings,job,output,["test-artifacts.json"])
@@ -1861,7 +1932,8 @@ class Executor:
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
         recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
-        log+=self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
+        remote=self.sidekick_compile_check(job,application,output,argv,recipe)if task=="check"else None
+        log+=remote if remote is not None else self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
             selected=test_filter(job.get("test_filter"))
             listed=selected.split(",")if selected else[]
@@ -1885,40 +1957,83 @@ class Executor:
         self.record_check_result(job,binding,key,log)
         return log
 
+    def sidekick_compile_check(self,job,application,output,argv,recipe):
+        """A compile check (check=check, any feature profile) on the sidekick's warm target when checks may use it
+        and it is free: same image by ID and source by digest; only the log comes back. Returns the log, or None
+        when it should run here (switch off, sidekick busy with a release, pre-empted, or any failure that is not
+        the compile's own). A compile error there fails the check as it would here."""
+        claimed=self.sidekick_for_check(job)
+        if not claimed:return None
+        settings,state=claimed
+        try:
+            remote=self.sidekick_remote(job,application,output,settings)
+            log=self.phase(job,"compile_test","engine",application,output,argv,recipe,sidekick=remote)
+        except PermissionError:
+            if not self.preempted.pop(job["job_id"],None):
+                self.sidekick_release(settings,job,"cancelled");raise
+            self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state);return None
+        except Exception as error:
+            if self.preempted.pop(job["job_id"],None):
+                self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state);return None
+            if Executor.sidekick_infrastructure(error)or not isinstance(error,RuntimeError):
+                self.sidekick_note(job,settings,error,state,"compile",failed_step="compile");self.sidekick_release(settings,job,"fallback");return None
+            self.sidekick_release(settings,job,"failed");raise
+        self.sidekick_outcome(settings);self.sidekick_release(settings,job,"passed")
+        job["sidekick"].update(decision="passed",seconds=round(time.time()-job["sidekick"]["started_at"],3))
+        return "Compile check run on the broker sidekick "+settings["host"]+".\n"+log
+    def check_preempted(self,job,settings,error,state):
+        """A release took the sidekick from this check: recorded as a decline (no sidekick failure counts)."""
+        step="suite"if state.get("selection")else"compile"
+        self.sidekick_note(job,settings,error,state,step,failed_step=step);job["sidekick"]["preempted"]=True
+        return "Broker sidekick pre-empted by a release ("+str(error)[:120]+"); the check finishes here.\n"
+    def check_rest_here(self,job,blob,application,output,state):
+        """What the sidekick did not finish of a check's test half, here: the test compile when the manifest is
+        missing, then the suite steps it did not pass (kept ones stay)."""
+        logs=state.pop("logs","")
+        if state.get("manifest")is None:
+            logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+            state["manifest"]=self.retain_test_manifest(output,output/"artifacts")
+        # Steps the sidekick passed count only once its staged executables and script were checked against the
+        # manifest built here (state["selection"] is set only then; sidekick_test_half drops them otherwise).
+        done=(state.get("done")or[])if state.get("selection")else[]
+        if not done:state.pop("partial",None)
+        selection=state.get("selection")or self.test_selection(job,blob,application,output,state["manifest"],run_all=True)
+        state["logs"]=logs
+        return state.get("partial","")+self.phase(job,"test","test",application,output,self.suite_remainder(selection,done)if done else selection["argv"],"engine:rust1.90:test")
     def evidence_test(self,job,blob,application,output,source,before):
         """A full check=test run the way a release tests: on the sidekick when it is free,
         the same test half (test compile there, the suite in lanes, the core-features and live compile checks
         beside it); otherwise here, the release's own test compile and lane suite with both compile checks beside
         it. A failing test gets the one re-run alone; a suite failure is reported before a compile-check failure.
         Raises on any failure; returns the log."""
-        state={};logs="";sidekick=self.sidekick(job)
-        if sidekick:
-            try:self.sidekick_claim(job,sidekick,state)
-            except PermissionError:raise
-            except Exception as error:
-                self.sidekick_note(job,sidekick,error,state,"claim",failed_step="claim");self.sidekick_release(sidekick,job,"fallback")
-                logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the check tests here.\n";sidekick=None
+        logs="";claimed=self.sidekick_for_check(job);sidekick,state=claimed if claimed else(None,{})
+        if not claimed and(job.get("sidekick")or{}).get("reason"):
+            logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the check tests here.\n"
         suite=None;checks=[]
         if sidekick:
             try:suite=self.sidekick_test_half(job,blob,application,output,sidekick,state)
             except PermissionError:
-                self.sidekick_release(sidekick,job,"cancelled");raise
+                if not self.preempted.get(job["job_id"]):
+                    self.sidekick_release(sidekick,job,"cancelled");raise
+                error=SidekickDeclined("pre-empted by release "+self.preempted.pop(job["job_id"]))
+                logs+=self.check_preempted(job,sidekick,error,state)
+                suite=self.check_rest_here(job,blob,application,output,state)
             except Exception as error:
-                step="suite"if state.get("selection")else"compile"
-                final=self.sidekick_note(job,sidekick,error,state,step,failed_step=step);self.sidekick_release(sidekick,job,"fallback")
-                if final and not self.sidekick_recheck(job,application,output,state):raise
-                logs+=state.pop("logs","")
-                if state.get("manifest")is None:
-                    logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
-                    state["manifest"]=self.retain_test_manifest(output,output/"artifacts")
-                selection=state.get("selection")or self.test_selection(job,blob,application,output,state["manifest"],run_all=True)
-                done=state.get("done")or[]
-                suite=state.get("partial","")+self.phase(job,"test","test",application,output,self.suite_remainder(selection,done)if done else selection["argv"],"engine:rust1.90:test")
+                if self.preempted.get(job["job_id"]):
+                    logs+=self.check_preempted(job,sidekick,SidekickDeclined("pre-empted by release "+self.preempted.pop(job["job_id"])),state)
+                else:
+                    step="suite"if state.get("selection")else"compile"
+                    final=self.sidekick_note(job,sidekick,error,state,step,failed_step=step);self.sidekick_release(sidekick,job,"fallback")
+                    if final and not self.sidekick_recheck(job,application,output,state):raise
+                suite=self.check_rest_here(job,blob,application,output,state)
             else:
                 self.sidekick_outcome(sidekick);self.sidekick_release(sidekick,job,"passed")
             logs+=state.pop("logs","")
-            # What the sidekick did not finish runs here.
-            checks=[state.get("core")or self.core_check(job,application,output),state.get("live")or self.live_check(job,application,output)]
+            # What the sidekick did not finish, or finished with an error (a fallback or pre-emption may have cut it
+            # off), runs here: this server's result decides, as for a release's core check.
+            done_there=lambda value:value if value and value[1]is None else None
+            checks=[done_there(state.get("core"))or self.core_check(job,application,output),
+                    done_there(state.get("live"))or self.live_check(job,application,output)]
         else:
             logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
             manifest=self.retain_test_manifest(output,output/"artifacts")

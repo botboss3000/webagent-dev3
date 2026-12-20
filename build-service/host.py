@@ -4553,8 +4553,10 @@ def job_progress(job, baselines, now):
         holder = owners[0]
         blocker = (f" behind job {str(holder.get('job_id'))[:8]} ({holder.get('task_id') or 'no task'}, {holder.get('phase')})"
                    + (f" and {len(owners) - 1} more" if len(owners) > 1 else "") + f", {round(lease.get('elapsed_seconds') or 0)} s so far")
+    if lease.get("resource") == "sidekick" and owners:
+        blocker = f" behind job {str(owners[0].get('job_id'))[:8]} (a check), {round(lease.get('elapsed_seconds') or 0)} s so far"
     verdict = (("waiting for compile slot" + blocker) if lease.get("state") == "waiting" and slot
-               else f"waiting for {lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
+               else f"waiting for {'the sidekick' if lease.get('resource') == 'sidekick' else lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
                else "no baseline" if stat is None else "on track" if elapsed <= stat["p50"]
                else "on track, slower than median" if elapsed <= stat["p90"] else "slow, past p90")
     low = sum(max(0, (stats.get(r["stage"]) or {}).get("p50", 0) - r["seconds"]) for r in running) + sum((stats.get(u["stage"]) or {}).get("p50", 0) for u in upcoming)
@@ -7613,12 +7615,22 @@ class Broker:
     def sidekick_switch(self,trusted,args):
         """Live on/off for the broker sidekick (status needs no rights). Outside the broker lock: status probes the
         sidekick over SSH and on/off also sync its program, each bounded to seconds."""
-        if set(args)-{"action","reason"}or args.get("action")not in {"status","on","off"}:raise ValueError("sidekick action is status, on or off")
+        if set(args)-{"action","reason","task"}or args.get("action")not in {"status","on","off","checks-on","checks-off","checks-task"}:
+            raise ValueError("sidekick action is status, on, off, checks-on, checks-off or checks-task")
+        if args["action"]=="checks-task"and not(isinstance(args.get("task"),str)and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",args["task"])):
+            raise ValueError("checks-task needs task: the task id whose checks may use the sidekick")
         executor=self.runner.executor;settings=executor.sidekick_settings()or{}
         if args["action"]!="status":
             if not(trusted.get("local_caller")or self.administrator(trusted)):raise PermissionError("Operator or administrator sidekick switch required")
-            reason=str(args.get("reason")or"")[:200];on=args["action"]=="on"
+            reason=str(args.get("reason")or"")[:200];on=args["action"]in("on","checks-on")
             def change(value):
+                # checks-on/off: whether checks may use the sidekick (design-sidekick-checks.md); releases are unaffected.
+                if args["action"]=="checks-task":
+                    value.update(checks_tasks=sorted(set(value.get("checks_tasks")or[])|{args["task"]}),checks_changed_at=time.time());return
+                if args["action"].startswith("checks-"):
+                    value.update(checks=on,checks_changed_by=trusted.get("user_id","operator"),checks_changed_at=time.time())
+                    if not on:value["checks_tasks"]=[]
+                    return
                 value.update(enabled=on,changed_by=trusted.get("user_id","operator"),changed_at=time.time(),reason=reason or("switched on"if on else"switched off"))
                 if on:value.update(failures=0,paused_until=0)
             executor.sidekick_update_state(change)
@@ -7630,7 +7642,7 @@ class Broker:
                     "program_current":status.get("code_sha256")==(hashlib.sha256(executor.sidekick_program()).hexdigest()if executor.sidekick_program()else None),
                     "free_gb":round((status.get("free_bytes")or 0)/2**30),**record}
             except Exception as error:live={"reachable":False,"error":str(error)[:200]}
-        return {"configured":settings.get("enabled")is True,"host":settings.get("host"),"enabled":state.get("enabled")is not False,
+        return {"configured":settings.get("enabled")is True,"host":settings.get("host"),"enabled":state.get("enabled")is not False,"checks":state.get("checks")is True,"checks_tasks":state.get("checks_tasks")or[],
             "paused_until":state.get("paused_until",0)if state.get("paused_until",0)>time.time()else 0,"failures":state.get("failures",0),
             "reason":state.get("reason",""),"last_error":state.get("last_error",""),"changed_by":state.get("changed_by"),"changed_at":state.get("changed_at"),"sidekick":live}
 

@@ -1243,6 +1243,21 @@ missing ones; they run in a per-job replay folder, never the warm compile target
 equal the retained manifest's; executables it passed are kept after a disconnect and the rest replay
 here. A test failure in a replay is re-run and judged the same way.
 
+**Checks on the sidekick** (design: control project `work/broker-monitoring/design-sidekick-checks.md`). Off
+by default: `buildctl sidekick checks-on|checks-off` (live, in `state.json` as `checks`), or `checks-task TASK`
+for only that task's checks (measurements before it goes on; `checks-off` clears them). On, a full `check=test`
+runs the release's test half there (see `evidence_test`) and a compile check (`check=check`, every feature
+profile) runs `cargo check` on its warm target, under the same integrity rules (image by ID, source digest,
+hash-checked executables; only the log of a compile check comes back). Priority (`Executor.sidekick_rank`):
+a release's test half, then checks, then the ahead-of-time merged check (`sidekick_priority` 2). A claim that
+finds a lower-priority job holding the sidekick pre-empts it: its `cancel` must complete within
+`SIDEKICK_PREEMPT_SECONDS` (60 s), then the claim is retried once; otherwise the claimant tests here as before
+and records why. The pre-empted check is a decline (no failure count or pause), keeps the suite steps it
+passed after its executables were verified, and finishes here at once (`sidekick.preempted`). A check that
+finds another check holding it waits up to `SIDEKICK_CHECK_WAIT_SECONDS` (900 s), shown as "waiting for the
+sidekick behind job X (a check)"; a release holding it sends the check here at once. Off, busy with a release
+or unreachable, a check runs here and never fails for that reason.
+
 **Sync.** `sidekick.py` ships in the broker release (install list) and reaches the sidekick
 automatically at its next job or `sidekick on`, so a broker install covers both machines.
 The sidekick keeps the last three programs. Kept by hand, rarely changed:

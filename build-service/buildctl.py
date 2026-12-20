@@ -877,7 +877,10 @@ def main():
     wait.add_argument("--timeout", type=int, default=MAX_WAIT_SECONDS,
                       help="seconds to poll an assigned job, 0-1800 (default: 1800)")
     sidekick=commands.add_parser("sidekick",help="broker sidekick: status, or switch it on/off live (no restart)")
-    sidekick.add_argument("action",choices=("status","on","off"))
+    sidekick.add_argument("action",choices=("status","on","off","checks-on","checks-off","checks-task"),
+                          help="checks-on/checks-off: whether checks may use the sidekick (releases always come first); "
+                               "checks-task TASK: only that task's checks (measurements before it goes on)")
+    sidekick.add_argument("task",nargs="?")
     sidekick.add_argument("--reason",default="")
     prod=commands.add_parser("production",help="production releases: request one (approved on the Host Admin page), list, status, "
         "or watch one (exits 0 published, 1 failed/denied/interrupted, 4 on an alert: slow stage, sidekick fallback, installers failed)")
@@ -1000,7 +1003,7 @@ def main():
         if args.action=="watch":return production_watch(args.release_id)
         print(json.dumps(call("v3_production",body),indent=1,sort_keys=True));return 0
     if args.command=="sidekick":
-        print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{})}),sort_keys=True));return 0
+        print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{}),**({"task":args.task}if args.task else{})}),sort_keys=True));return 0
     if args.command=="maintenance":
         print(json.dumps(call("build_service_maintenance",{"action":args.action,**({"task_id":args.task_id} if args.task_id else {})}),sort_keys=True));return 0
     if args.command == "_beat":

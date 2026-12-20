@@ -60,15 +60,21 @@ class EvidenceTestTests(unittest.TestCase):
         self.assertEqual(job["test_rerun"]["recheck"],"passed")
     def test_on_the_sidekick_it_runs_the_release_test_half_there(self):
         worker,calls=self.worker(sidekick=True)
-        worker.sidekick_claim=lambda job,settings,state:state.update(held=True);worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
+        # Claimed (the checks switch is on and the sidekick free): sidekick_for_check, tests/test_sidekick_checks.py.
+        worker.sidekick_for_check=lambda job:({"host":"h"},{"held":True});worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
         def half(job,blob,application,output,settings,state):
             state.update(core=("core ok\n",None),live=("live ok\n",None),logs="compiled there\n");return PASSED
         worker.sidekick_test_half=half
         log,job=self.run_test(worker)
         self.assertEqual(calls,[]);self.assertIn("live ok",log);worker.sidekick_release.assert_called_with({"host":"h"},job,"passed")
-        # A live compile that failed there fails the check.
+        # A live compile that failed there runs again here (a pre-emption or disconnect may have cut it off):
+        # passing here, the check passes; failing here too, it fails.
         def broken(job,blob,application,output,settings,state):
-            state.update(core=("",None),live=("",RuntimeError("live build broken")));return PASSED
+            state.update(core=("core ok\n",None),live=("",RuntimeError("live build broken")));return PASSED
+        worker.sidekick_test_half=broken
+        self.run_test(worker);self.assertIn(executor.LIVE_CHECK_RECIPE,[c[1]for c in calls])
+        worker,calls=self.worker(fail=[(executor.LIVE_CHECK_RECIPE,RuntimeError("live build broken"))])
+        worker.sidekick_for_check=lambda job:({"host":"h"},{"held":True});worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
         worker.sidekick_test_half=broken
         with self.assertRaisesRegex(RuntimeError,"live build broken"):self.run_test(worker)
     def test_only_a_full_test_check_takes_the_evidence_path(self):
