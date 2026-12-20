@@ -1527,7 +1527,12 @@ so a machine needs only SSH access:
    `workcopy TASK DIR` and `patch TASK DIR` make the patch for step 2 on the server.
 6. `close TASK --message-file FILE` verifies the completed job and container health, commits exactly the
    paths the task changed against its baseline (refusing checkout drift or another writer's staged changes),
-   releases every claim with that commit and stops the heartbeat once the task is complete.
+   releases every claim with that commit and stops the heartbeat once the task is complete. Bytecode
+   (`__pycache__/`) is never a task change. When the checkout already holds the released bytes committed
+   (a broker install's release commits itself), close makes no empty commit: it uses that commit (the
+   task's `release_commit`, else `HEAD`), releases the claims, or reports `already_committed` when the
+   task is already complete. The install trial runs its stages with `-B` and `PYTHONDONTWRITEBYTECODE=1`,
+   so it leaves no bytecode in the task tree (12-20, uncertain-hold-reach).
 
 The heartbeat runs detached under `~/.cache/webagent-buildctl/TASK/` and renews ownership every 20 seconds
 until `heartbeat TASK stop` or a completing `close`.

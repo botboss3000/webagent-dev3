@@ -489,12 +489,15 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
   if trials.is_symlink():raise PermissionError("Install trial folder symlink")
   trials.mkdir(parents=True,mode=0o700,exist_ok=True);os.chown(trials,account.pw_uid,account.pw_gid)
   remove_tree(scratch);scratch.mkdir(mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
-  command=["/usr/bin/python3","-I",str(Path(__file__).resolve()),"trial-run","--config",str(config_path),"--code",str(code),
+  # -B and PYTHONDONTWRITEBYTECODE: the stages import the task tree's own modules and must not leave
+  # __pycache__ bytecode in it (12-20: buildctl close then refused the tree as differing from the checkout).
+  command=["/usr/bin/python3","-I","-B",str(Path(__file__).resolve()),"trial-run","--config",str(config_path),"--code",str(code),
            "--stages",",".join(stages),"--scratch",str(scratch)]
   try:
    out=subprocess.run(command,user=account.pw_uid,group=account.pw_gid,extra_groups=os.getgrouplist(account.pw_name,account.pw_gid),
                       capture_output=True,text=True,timeout=settings["trial_timeout_seconds"]+600,cwd="/",
-                      env={"PATH":"/usr/local/bin:/usr/bin:/bin","WEBAGENT_BUILD_CONFIG":str(config_path),"HOME":account.pw_dir})
+                      env={"PATH":"/usr/local/bin:/usr/bin:/bin","WEBAGENT_BUILD_CONFIG":str(config_path),"HOME":account.pw_dir,
+                           "PYTHONDONTWRITEBYTECODE":"1"})
    reply=json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode==0 and out.stdout.strip() else None
    # The stage's own error is the traceback's last line; lead with it so a short refusal still names it.
    lines=(out.stderr or out.stdout).strip().splitlines()

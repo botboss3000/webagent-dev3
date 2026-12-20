@@ -311,8 +311,10 @@ def task_changes(tree):
                 base[member.name[3:]] = archive.extractfile(member).read()
     root = tree / "v3"
     current = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and not p.is_symlink()}
+    # Bytecode is never source: a stray __pycache__ (an import from the tree) must not count as a change.
     return sorted(name for name in set(base) | current
-                  if name not in current or name not in base or (root / name).read_bytes() != base[name])
+                  if "__pycache__" not in name.split("/")
+                  and (name not in current or name not in base or (root / name).read_bytes() != base[name]))
 
 
 def close(task_id, message, request=call, run=subprocess.run):
@@ -344,8 +346,16 @@ def close(task_id, message, request=call, run=subprocess.run):
         subject, _, rest = message.strip().partition("\n")
         message = subject + f" (broker job {task['job_id']})" + ("\n" + rest if rest else "") + "\n"
     run(git + ["add", "--", *paths], check=True)
-    run(git + ["commit", "-q", "-F", "-"], input=message, text=True, check=True)
-    commit = run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if run(git + ["diff", "--cached", "--name-only"], capture_output=True, text=True, check=True).stdout.strip():
+        run(git + ["commit", "-q", "-F", "-"], input=message, text=True, check=True)
+        commit = run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    else:
+        # The checkout already holds these exact bytes committed (a broker install's release commits itself, 12-20):
+        # an empty commit would fail, so use that commit and go on to release the claims.
+        commit = task.get("release_commit") or run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        if task.get("state") == "complete":
+            heartbeat(task_id, "stop")
+            return {"task_id": task_id, "commit": commit, "paths": paths, "state": "complete", "already_committed": True}
     reply = {}
     # The heartbeat keeps renewing, so read the revision right before each attempt; a row may list part of the scopes.
     for attempt in range(1, 9):

@@ -77,6 +77,12 @@ class TrialTests(unittest.TestCase):
             report = lifecycle.run_trial(self.code, self.value, SETTINGS, stages, self.root / "scratch")
         return report, commands
 
+    def test_the_trial_writes_no_bytecode_into_the_task_tree(self):
+        """12-20: trial stages import the tree's modules; their __pycache__ made buildctl close refuse the tree."""
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        self.assertIn('["/usr/bin/python3","-I","-B",str(Path(__file__).resolve()),"trial-run"', source)
+        self.assertIn('"PYTHONDONTWRITEBYTECODE":"1"', source)
+
     def test_stages_follow_the_changed_broker_files(self):
         self.assertEqual(lifecycle.trial_stages(["README.md"]), [])
         self.assertEqual(lifecycle.trial_stages(["ui_publication.py"]), ["stage_assets", "ui_mount", "deploy_dry_run"])

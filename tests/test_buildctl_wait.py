@@ -197,11 +197,11 @@ class OperatorCycleTests(unittest.TestCase):
             (self.tree / "v3" / name).write_bytes(body);(self.checkout / name).write_bytes(body)
         self.calls = []
     def tearDown(self):self.folder.cleanup()
-    def broker(self, job_status="completed", busy=False, refusal=None, state="complete"):
+    def broker(self, job_status="completed", busy=False, refusal=None, state="complete", task=None):
         def request(name, args):
             self.calls.append((name, args))
             if name == "v3_build_work" and args["action"] == "status":
-                return {"own": [{"task_id": "task-1", "job_id": "job-1", "workspace_path": str(self.tree / "v3")}]}
+                return {"own": [{"task_id": "task-1", "job_id": "job-1", "workspace_path": str(self.tree / "v3"), **(task or {})}]}
             if name == "v3_build_work" and args["action"] == "preflight":
                 return {"release_plan": {"refusal": refusal}, "synchronization": {"affected": 0}}
             if name == "v3_worker_job":return {"status": job_status}
@@ -213,12 +213,15 @@ class OperatorCycleTests(unittest.TestCase):
             if args.get("action") == "release_claims":return {"state": state, "scopes": []}
             raise AssertionError(name)
         return request
-    def runner(self, fail=()):
+    def runner(self, fail=(), committed=False):
+        """committed: the checkout already holds the released bytes committed, so `git add` stages nothing."""
         from types import SimpleNamespace
         def run(argv, **kwargs):
             self.calls.append(("run", argv))
             if any(word in argv for word in fail):return SimpleNamespace(returncode=1, stdout="", stderr="refused stale tree")
-            return SimpleNamespace(returncode=0, stdout="abc123\n" if "rev-parse" in argv else "", stderr="")
+            added = any(name == "run" and "add" in a for name, a in self.calls[:-1])
+            staged = "--cached" in argv and added and not committed
+            return SimpleNamespace(returncode=0, stdout="abc123\n" if "rev-parse" in argv else "src/edit.rs\n" if staged else "", stderr="")
         return run
     def test_task_changes_match_the_broker_definition(self):
         self.assertEqual(client.task_changes(self.tree), ["src/added.rs", "src/edit.rs", "src/gone.rs"])
@@ -230,6 +233,24 @@ class OperatorCycleTests(unittest.TestCase):
         release = next(args for name, args in self.calls if args and isinstance(args, dict) and args.get("action") == "release_claims")
         self.assertEqual((release["commit"], release["scopes"], release["expected_revision"]), ("abc123", ["module:broker"], 7))
         self.assertEqual(result["state"], "complete");beat.assert_called_once_with("task-1", "stop")
+    def test_task_changes_ignore_bytecode(self):
+        """12-20: the install trial left build-service/__pycache__/*.pyc in a task tree and close refused it."""
+        (self.tree / "v3/build-service/__pycache__").mkdir(parents=True)
+        (self.tree / "v3/build-service/__pycache__/release.cpython-314.pyc").write_bytes(b"bytecode")
+        self.assertEqual(client.task_changes(self.tree), ["src/added.rs", "src/edit.rs", "src/gone.rs"])
+    def test_close_accepts_a_release_the_broker_already_committed(self):
+        """12-20: the broker commits a broker install's release itself; close then failed on an empty commit."""
+        with patch.dict(client.CONFIG, {"checkout_root": str(self.checkout)}), patch.object(client, "heartbeat") as beat:
+            done = client.close("task-1", "m", self.broker(task={"state": "complete", "release_commit": "d5fa1f84"}), self.runner(committed=True))
+        self.assertEqual((done["commit"], done["state"], done["already_committed"]), ("d5fa1f84", "complete", True))
+        self.assertFalse(any(name == "run" and "commit" in argv for name, argv in self.calls));beat.assert_called_once_with("task-1", "stop")
+        # Not yet complete: the claims are still released, with the commit that holds the bytes.
+        self.calls.clear()
+        with patch.dict(client.CONFIG, {"checkout_root": str(self.checkout)}), patch.object(client, "heartbeat"):
+            result = client.close("task-1", "m", self.broker(), self.runner(committed=True))
+        release = next(args for name, args in self.calls if isinstance(args, dict) and args.get("action") == "release_claims")
+        self.assertEqual((release["commit"], result["state"]), ("abc123", "complete"))
+        self.assertFalse(any(name == "run" and "commit" in argv for name, argv in self.calls))
     def test_close_puts_the_job_on_the_subject_not_the_trailer(self):
         messages = []
         def run(argv, **kwargs):
