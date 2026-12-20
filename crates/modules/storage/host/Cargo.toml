@@ -18,6 +18,7 @@ tracing = "0.1"
 webagent-access = { path = "../../access" }
 webagent-accounts-host = { path = "../../accounts/host" }
 webagent-agents = { path = "../../agents" }
+webagent-boundary = { path = "../../../boundary" }
 webagent-chat = { path = "../../chat" }
 webagent-configuration = { path = "../../configuration" }
 webagent-context-contracts = { path = "../../../context-contracts" }

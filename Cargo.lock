@@ -3152,6 +3152,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts-host",
  "webagent-agents",
+ "webagent-boundary",
  "webagent-chat",
  "webagent-configuration",
  "webagent-context-contracts",

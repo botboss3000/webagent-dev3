@@ -128,7 +128,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::insert_interaction(self, tx, sid, run_id, step, item)
+        StorageStore::insert_interaction(self, tx, sid, run_id, step, item)
     }
     fn attach_execution_metadata<'a, 'c>(
         &'a self,
@@ -154,7 +154,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::insert_working_message(self, tx, sid, rid, message_id, text)
+        StorageStore::insert_working_message(self, tx, sid, rid, message_id, text)
     }
     fn replace_live_message<'a, 'c>(
         &'a self,
@@ -167,7 +167,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::replace_live_message(self, tx, sid, rid, message_id, text)
+        StorageStore::replace_live_message(self, tx, sid, rid, message_id, text)
     }
     fn drop_live_message<'a, 'c>(
         &'a self,
@@ -178,7 +178,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::drop_live_message(self, tx, sid, rid)
+        StorageStore::drop_live_message(self, tx, sid, rid)
     }
     fn keep_live_message<'a, 'c>(
         &'a self,
@@ -189,7 +189,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::keep_live_message(self, tx, sid, rid)
+        StorageStore::keep_live_message(self, tx, sid, rid)
     }
     fn insert_chat<'a, 'c>(
         &'a self,
@@ -202,7 +202,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::insert_chat(self, tx, sid, run_id, role, content)
+        StorageStore::insert_chat(self, tx, sid, run_id, role, content)
     }
     fn queue_session_naming<'a, 'c>(
         &'a self,

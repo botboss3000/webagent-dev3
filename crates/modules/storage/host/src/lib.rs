@@ -20,6 +20,7 @@ pub mod base_task;
 pub mod execution_metadata;
 pub mod mode_names;
 pub mod own_skills;
+pub mod publication;
 pub mod reasoning_cleanup;
 pub mod review;
 
