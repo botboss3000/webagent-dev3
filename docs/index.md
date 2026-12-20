@@ -127,6 +127,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [API memory: allocator (2026-12-03)](roadmap/api-memory-allocator.md) | API memory allocator (measured 2026-12-03, no change) | not pursued |
 | [Broker: empty failure_excerpt with --nocapture (parked 2026-12-20)](roadmap/broker-empty-failure-excerpt.md) | Broker failure_excerpt is empty for a filtered check that runs with --nocapture (parked 2026-12-20) | roadmap |
 | [Broker output masking gap (parked 2026-12-20)](roadmap/broker-output-masking.md) | Broker output masking gap (parked 2026-12-20) - passwords inside URLs and private-key blocks are not masked in build output | roadmap |
+| [Two failing broker tests (found 2026-12-20)](roadmap/broker-test-failures-12-20.md) | Two broker Python tests fail on published source (found 2026-12-20); both look like stale expectations, not broker bugs | roadmap |
 | [Browser sessions (2026-11-08)](roadmap/browser-session-limits.md) | Browser sessions (parked 2026-11-08) - configurable caps per app and per user with a queue, folders deleted with their chat | roadmap |
 | [Capacity: allocator values in force (parked 2026-12-20)](roadmap/capacity-allocator-settings.md) | Allocator values missing from storage_in_force in the Capacity answer (parked 2026-12-20) | roadmap |
 | [Capacity work not started (listed 2026-12-03)](roadmap/capacity-work.md) | Capacity work not started (2026-12-03) - more than two loops, maximum users on development, smaller images, worker as a release role, sidekick as a peak worker | roadmap |
