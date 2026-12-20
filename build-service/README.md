@@ -816,6 +816,35 @@ Classes are the work actually done (operation, compiled or reused artifacts,
 tests run or reused), computed from completed receipts. The read follows the
 same ownership rule as `buildctl job` and never returns logs.
 
+The same read carries a `detail` block (`progress_detail` in `host.py`) for the
+Builds page card and the `buildctl` status line and step table:
+- `steps`: every recipe-level step as its own row (dependency fetch, offline
+  check, test build, core-features check, tests, optimized compile, smoke tests,
+  metadata, linker proof, packaging, image builds, plugin and UI builds, each
+  deployment step), from `phase_timings`, `execution_history`, `active_phases`,
+  the live `execution_observation` and `phase_history`. Each has `state` (done,
+  running, waiting, failed, skipped, upcoming), `seconds`, `where` (server or
+  sidekick), `normal` p50-p90 and `samples`, and an `id` whose letters mark rows
+  whose times overlapped. A running local step adds `idle_seconds`, its last
+  meaningful output line (`last_line`, scrubbed of secrets, at most 160 characters;
+  the "Compiling <crate>" line when there is one) and `tests` (done, failed,
+  current). Cargo prints no unit count without a terminal, so there is no
+  "N of M units". A step held for a shared resource lease is a `waiting` row with
+  `waited_seconds`. Upcoming rows are the steps the job's class usually runs.
+- `waiting`: what a running job waits on (resource lease, publication, review or
+  its merged build), for how long and, for a lease, the holding job, task and
+  session. Queued jobs keep `queue` and `queued_behind`; a check re-queued by a
+  broker restart has `requeued` with the time.
+- `totals`: `queue_seconds` (admission wait), the three slowest steps and the last
+  finished `resource_wait` (resource, seconds, holding job and task).
+- `merge` (members, each with the check that admitted it), `check` (kind,
+  profile, threads, where, whether it counts as release evidence) and `failure`
+  (failing step, first error line, broker-fault step repeats from `step_retries`).
+
+Step ranges come from `step_baselines`: each class's 30 newest completed jobs
+(checks per kind), recomputed only when the number of completed jobs changes,
+beside the stage baselines, so a progress read never scans other receipts.
+
 ## Compiled-dependency snapshots
 
 Engine compiles start from a verified copy of third-party objects instead of an

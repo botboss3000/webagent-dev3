@@ -4627,6 +4627,287 @@ def idle_seconds(job, now):
     return round(max(0, now - last)) if last else 0
 
 
+# Progress detail (Builds page card, buildctl): every recipe-level step of a job as its own row,
+# what a running job is waiting on, totals, merge, check and failure facts. Built from fields the
+# job record already holds; step baselines are recomputed only when the completed-job count
+# changes (beside stage_baselines), so a progress read never scans other receipts.
+DEPLOY_STEP_PHASES = ("capturing_rollback", "stopping_loop", "stopping_api", "renaming_api", "creating_api", "starting_api",
+                      "renaming_loop", "creating_loop", "starting_loop", "checking_api", "checking_loop", "indexing_source",
+                      "switching_ui", "checking_ui", "promoting_checkout", "installing_broker", "deploying_host_service")
+STEP_PLAN_JOBS = 30  # completed jobs per class that set a class's step order and ranges
+# History phases that are not steps: whole-job containers, queue states and the container swap that the
+# timed recreate_* step already covers.
+HISTORY_SKIP = {"waiting", "building_api", "checking_source", "queued_check", "admitted", "batched_waiting",
+                "rebuilding_after_merge", "activating_api", "activating_loop"}
+
+
+def step_name(phase, recipe, target=None):
+    """The plain name of one execution step from its phase and recipe."""
+    recipe = recipe or ""
+    if phase == "dependency":
+        return "dependency fetch" if "fetch" in recipe else "offline dependency check"
+    if phase == "compile_test":
+        return "core-features check" if recipe in BESIDE_RECIPES or recipe.endswith(":core-v1") else "test build"
+    if phase == "engine_metadata":
+        return "linker proof" if "mold-proof" in recipe else "metadata"
+    if phase == "package":
+        return (str(target or "") + " image build").strip() if target else "image build"
+    names = {"test": "tests", "compile_release": "optimized compile", "compile_linked": "linked compile",
+             "linked_smoke": "linked smoke test", "live_smoke": "live smoke test", "packaging_api": "API packaging",
+             "packaging_loop": "loop packaging", "image_build_api": "API image build", "image_build_loop": "loop image build",
+             "early_rollback_save": "rollback save", "early_ui_tests": "early page tests", "rollback_export": "rollback save (deploy)",
+             "preparing_plugins": "plugin build", "plugin_compile": "plugin compile", "preparing_ui": "UI build",
+             "frontend_tests": "UI tests", "fmt": "format check", "ui_test": "UI tests", "building_loop": "loop build",
+             "waiting_publication": "wait for the publication slot", "recreate_api": "deploy: recreate api",
+             "recreate_loop": "deploy: recreate loop", "syncing_browser": "deploy: sync browser", "syncing_worker": "deploy: sync worker",
+             "checking_candidate_images": "deploy: check candidate images", "checking_runtime_mounts": "deploy: check runtime mounts",
+             "creating_candidates": "deploy: create candidates"}
+    if phase in names:
+        return names[phase]
+    if phase in DEPLOY_STEP_PHASES:
+        return "deploy: " + phase.replace("_", " ")
+    return str(phase or "step").replace("_", " ")
+
+
+def job_steps(job, now):
+    """[{name, phase, recipe, start, end, state, where, ...}] for one job, oldest first; no baselines yet."""
+    terminal = job.get("status") not in {"queued", "running"}
+    history = [e for e in job.get("execution_history") or [] if e.get("started_at")]
+    used = set()
+    def local_start(phase, recipe):
+        # Timings without a start take it from the matching local execution step, in order.
+        for i, e in enumerate(history):
+            if i not in used and e.get("phase") == phase and (e.get("recipe") or "") == (recipe or ""):
+                used.add(i)
+                return e
+        return None
+    rows = []
+    for t in job.get("phase_timings") or []:
+        phase, recipe = t.get("phase"), t.get("recipe")
+        step = None if t.get("started_at") else local_start(phase, recipe)
+        start = t.get("started_at") or (step or {}).get("started_at")
+        seconds = t.get("seconds")
+        outcome = t.get("outcome") or "completed"
+        state = ("done" if outcome == "completed" else "failed" if outcome in {"failed", "error"} else
+                 "running" if outcome == "running" and not terminal else "skipped" if outcome == "skipped" else
+                 "failed" if outcome == "running" else outcome)
+        if seconds is None and state == "done":
+            state = "running" if not terminal else "failed"
+        rows.append({"name": step_name(phase, recipe, (step or {}).get("target")), "phase": phase, "recipe": recipe,
+                     "start": start, "end": None if start is None or seconds is None else start + seconds,
+                     "seconds": seconds, "state": state, "where": t.get("where") or "server",
+                     "reused": bool(t.get("reused_from"))})
+    if not terminal:
+        seen = {(r["phase"], r["recipe"]) for r in rows if r["state"] == "running"}
+        live = job.get("execution_observation") or {}
+        for a in job.get("active_phases") or []:
+            if (a.get("phase"), a.get("recipe")) in seen or not a.get("started_at"):
+                continue
+            seen.add((a.get("phase"), a.get("recipe")))
+            rows.append({"name": step_name(a.get("phase"), a.get("recipe"), live.get("target") if live.get("recipe") == a.get("recipe") else None),
+                         "phase": a.get("phase"), "recipe": a.get("recipe"), "start": a["started_at"], "end": None,
+                         "seconds": None, "state": "running", "where": a.get("where") or "server", "reused": False})
+        if live.get("phase") and live.get("state") == "executing" and (live.get("phase"), live.get("recipe")) not in seen:
+            start = live.get("started_at") or now - (live.get("elapsed_seconds") or 0)
+            rows.append({"name": step_name(live["phase"], live.get("recipe"), live.get("target")), "phase": live["phase"],
+                         "recipe": live.get("recipe"), "start": start, "end": None, "seconds": None, "state": "running",
+                         "where": "server", "reused": False})
+    # Job phases without a timed step of their own (plugin and UI preparation, publication waits, older
+    # deployment records) come from the phase history; phases that also left a timing row are not repeated.
+    timed = {t.get("phase") for t in job.get("phase_timings") or []}
+    marks = sorted((e.get("at"), e.get("phase")) for e in job.get("phase_history") or [] if e.get("at"))
+    for i, (at, phase) in enumerate(marks):
+        if phase in timed or phase in HISTORY_SKIP or phase in STAGE_SKIP:
+            continue
+        end = marks[i + 1][0] if i + 1 < len(marks) else (job.get("finished_at") if terminal else None)
+        state = "done" if end is not None else "running"
+        if terminal and job.get("status") != "completed" and i + 1 == len(marks):
+            state = "failed"
+        rows.append({"name": step_name(phase, None), "phase": phase, "recipe": None, "start": at, "end": end,
+                     "seconds": None if end is None else end - at, "state": state, "where": "server", "reused": False})
+    rows.sort(key=lambda r: (r["start"] is None, r["start"] or 0))
+    return rows
+
+
+def step_class(job, cls=None):
+    """The job's class (job_progress's live class when given), with a check's kind added: a dependency check
+    and a full test check run different steps."""
+    return str(cls or job_class(job) or "") + ("/" + str(job.get("check_task")) if job.get("operation") == "check" else "")
+
+
+def step_baselines(jobs):
+    """{class: {"order": [names], "stats": {name: {p50, p90, n}}}} from each class's newest completed jobs."""
+    def pct(values, q):
+        values = sorted(values)
+        return round(values[min(len(values) - 1, int(round(q * (len(values) - 1))))])
+    plans = {}
+    for job in sorted(jobs, key=lambda j: j.get("finished_at") or 0, reverse=True):
+        if job.get("status") != "completed" or not job.get("finished_at") or not job.get("started_at"):
+            continue
+        plan = plans.setdefault(step_class(job), {"jobs": 0, "seen": {}, "first": {}, "seconds": {}})
+        if plan["jobs"] >= STEP_PLAN_JOBS:
+            continue
+        plan["jobs"] += 1
+        for row in job_steps(job, job["finished_at"]):
+            name = row["name"]
+            plan["seen"][name] = plan["seen"].get(name, 0) + 1
+            if row["start"] is not None:
+                plan["first"].setdefault(name, []).append(row["start"] - job["started_at"])
+            if row["seconds"] is not None and row["state"] == "done":
+                plan["seconds"].setdefault(name, []).append(max(0, row["seconds"]))
+    out = {}
+    for name, plan in plans.items():
+        usual = [s for s, n in plan["seen"].items() if n * 5 >= plan["jobs"]]
+        order = sorted(usual, key=lambda s: pct(plan["first"].get(s) or [10 ** 9], .5))
+        out[name] = {"order": order, "stats": {s: {"p50": pct(v, .5), "p90": pct(v, .9), "n": len(v)}
+                                               for s, v in plan["seconds"].items() if v}}
+    return out
+
+
+def last_output_line(observation, phase, limit=160):
+    """The live step's last meaningful output line: a "Compiling" line when the tail has one."""
+    lines = [line.strip() for e in (observation.get("events") or [])[-6:] if e.get("phase") == phase
+             for line in str(e.get("text") or "").splitlines() if line.strip()]
+    for line in reversed(lines):
+        if line.startswith(("Compiling ", "Running ", "Building ", "test ", "Finished ", "Downloaded ", "Fresh ")):
+            return line[:limit]
+    meaningful = [line for line in lines if not line.startswith(("|", "-->", "=", "^")) and not set(line) <= set("|^ -")]
+    return meaningful[-1][:limit] if meaningful else None
+
+
+def progress_detail(job, jobs, plans, now, session_of=lambda task_id: None, clean=lambda text: text, cls=None):
+    """The `detail` block of a progress read: steps, waiting, totals, merge, check, failure and re-queue facts.
+
+    `jobs` maps job id to record (only the job's merge partners are looked up); `plans` is step_baselines();
+    `session_of(task_id)` names a task's session; `clean(text)` scrubs output text before it leaves; `cls` is
+    job_progress's class, which already counts a running job's compile before its timing row exists."""
+    now = job.get("finished_at") or now
+    plan = plans.get(step_class(job, cls), {"order": [], "stats": {}})
+    stats = plan["stats"]
+    rows = job_steps(job, now)
+    observation = job.get("execution_observation") or {}
+    steps = []
+    for row in rows:
+        seconds = row["seconds"] if row["seconds"] is not None else (now - row["start"] if row["start"] else None)
+        stat = stats.get(row["name"])
+        step = {"name": row["name"], "phase": row["phase"], "state": row["state"], "where": row["where"],
+                "seconds": None if seconds is None else round(max(0, seconds)),
+                "normal": stat and [stat["p50"], stat["p90"]], "samples": (stat or {}).get("n", 0)}
+        if row["reused"]:
+            step["reused"] = True
+        if row["state"] == "running" and observation.get("phase") == row["phase"] and observation.get("recipe") == row["recipe"]:
+            last = max([observation.get(k) or 0 for k in ("last_output_at", "last_progress_at")] + [row["start"] or 0])
+            step["idle_seconds"] = round(max(0, now - last))
+            line = last_output_line(observation, row["phase"])
+            if line:
+                step["last_line"] = clean(line)
+            progress = observation.get("test_progress") or {}
+            if progress.get("availability") == "available" or progress.get("completed"):
+                step["tests"] = {"done": progress.get("completed", 0), "failed": progress.get("failed", 0),
+                                 **({"current": clean(str(progress["active"]))[:120]} if progress.get("active") else {})}
+        steps.append(step)
+    # Rows that run at the same time share a number and take letters (3a, 3b).
+    spans, group, number, end = [], [], 0, None
+    for step, row in zip(steps, rows):
+        if row["start"] is None:
+            continue
+        stop = row["end"] if row["end"] is not None else float("inf")
+        if end is None or row["start"] >= end:
+            if group:
+                spans.append(group)
+            group, end = [], stop
+        else:
+            end = max(end, stop)
+        group.append(step)
+    if group:
+        spans.append(group)
+    for number, group in enumerate(spans, 1):
+        for i, step in enumerate(group):
+            step["id"] = str(number) + ("abcdefghijklmnop"[i] if len(group) > 1 and i < 16 else "")
+    # A step held for a shared resource lease has not started: it shows as a waiting row, not as work.
+    lease = job.get("resource_waiting") or {}
+    if job.get("status") == "running" and lease.get("state") == "waiting" and lease.get("phase"):
+        name = step_name(lease["phase"], None)
+        stat = stats.get(name)
+        steps.append({"name": name, "phase": lease["phase"], "state": "waiting", "seconds": None,
+                      "waited_seconds": round(max(0, now - lease["since"])) if lease.get("since") else None,
+                      "normal": stat and [stat["p50"], stat["p90"]], "samples": (stat or {}).get("n", 0)})
+    # Steps this job's class usually runs that have not started yet.
+    started = {s["name"] for s in steps}
+    if job.get("status") in {"queued", "running"}:
+        for name in plan["order"]:
+            if name not in started:
+                stat = stats.get(name)
+                steps.append({"name": name, "state": "upcoming", "seconds": None,
+                              "normal": stat and [stat["p50"], stat["p90"]], "samples": (stat or {}).get("n", 0)})
+    detail = {"steps": steps}
+    # What a running job waits on: a shared resource lease, publication or review, or its merged build.
+    waiting = None
+    if job.get("status") == "running":
+        for key, kind in (("resource_waiting", "resource"), ("publication_wait", "publication"), ("review_wait", "review")):
+            wait = job.get(key) or {}
+            if wait.get("state") != "waiting":
+                continue
+            owner = (wait.get("owners") or [{}])[0]
+            label = ("Waiting for " + str(wait.get("resource") or "a shared resource") + " ("
+                     + str(wait.get("reason") or "busy").replace("_", " ") + ")") if kind == "resource" else "Waiting for " + kind
+            waiting = {"kind": kind, "label": label,
+                       "seconds": round(max(0, now - wait["since"])) if wait.get("since") else None}
+            if owner.get("job_id"):
+                waiting["behind"] = {"job_id": owner["job_id"], "task_id": owner.get("task_id"),
+                                     "session": session_of(owner.get("task_id")), "phase": owner.get("phase")}
+            break
+        if waiting is None and scheduler_module.merge_quiet(job):
+            group = (job.get("merge") or {}).get("group")
+            waiting = {"kind": "merge", "label": "Building inside merged build " + str(group or "")[:8], "seconds": None}
+    detail["waiting"] = waiting
+    if job.get("status") == "queued" and str(job.get("reason") or "").startswith("broker restarted"):
+        detail["requeued"] = [{"at": job.get("status_updated_at"), "reason": job["reason"]}]
+    queue = job.get("admission_wait_seconds")
+    if queue is None and job.get("started_at") and job.get("created_at"):
+        queue = job["started_at"] - job["created_at"]
+    done = sorted((s for s in steps if s.get("seconds") and s["state"] in {"done", "running", "failed"}),
+                  key=lambda s: -s["seconds"])
+    detail["totals"] = {"queue_seconds": None if queue is None else round(queue),
+                        "slowest": [{"name": s["name"], "seconds": s["seconds"]} for s in done[:3]]}
+    # The last finished wait for a shared resource (a compile slot another job held) is not work either.
+    last = job.get("last_resource_wait") or {}
+    if last.get("elapsed_seconds") and last.get("state") != "waiting":
+        owner = (last.get("owners") or [{}])[0]
+        detail["totals"]["resource_wait"] = {"resource": last.get("resource"), "seconds": round(last["elapsed_seconds"]),
+                                             "phase": last.get("phase"), "behind_job": owner.get("job_id"),
+                                             "behind_task": owner.get("task_id")}
+    # Merged builds: a group lists its members and the check that admitted each; a member names its group.
+    def route(member):
+        evidence = member.get("check_evidence") or {}
+        return ("finish --if-checked: " + str(evidence.get("check_task") or "check") + " job " + str(evidence.get("job_id") or "")[:8]
+                if isinstance(evidence, dict) and evidence.get("status") == "passed" else "unchecked")
+    group = job if job.get("merge_members") else jobs.get((job.get("merge") or {}).get("group") or "")
+    if group is not None and group.get("merge_members"):
+        members = [jobs.get(i) or {"job_id": i} for i in group["merge_members"]]
+        detail["merge"] = {"group": group.get("job_id"), "role": "group" if group is job else "member",
+                           "members": [{"job_id": m.get("job_id"), "task_id": m.get("task_id"), "route": route(m),
+                                        "status": m.get("status")} for m in members]}
+    if job.get("operation") == "check":
+        kind = job.get("check_task")
+        ui = job.get("ui_test_result") or {}
+        evidence = (job.get("check_source") != "published" and not job.get("probe")
+                    and (kind == "test" or (kind == "ui_test" and not ui.get("partial") and not ui.get("probe"))))
+        remote = any(t.get("where") == "sidekick" for t in job.get("phase_timings") or [])
+        detail["check"] = {"kind": kind, "profile": job.get("feature_profile"),
+                           "threads": (CONFIG.get("scheduler") or {}).get("test_threads", executor_module.TEST_THREADS) if kind in {"test", "python_test"}
+                           else (CONFIG.get("scheduler") or {}).get("cargo_build_jobs", int(executor_module.CARGO_BUILD_JOBS)),
+                           "where": "sidekick" if remote else "server", "counts_as_evidence": evidence}
+    if job.get("status") in {"failed", "stale", "cancelled", "uncertain", "interrupted"}:
+        failing = next((s["name"] for s in steps if s["state"] == "failed"), None) or next(
+            (s["name"] for s in reversed(steps) if s["state"] != "upcoming"), None)
+        retries = job.get("step_retries") or []
+        detail["failure"] = {"step": failing,
+                             "first_error": clean(failure_summary(str(job.get("reason") or ""), 240)) if job.get("reason") else None,
+                             "broker_fault_retried": ("; ".join("%s attempt %s (%s)" % (r.get("step"), r.get("attempt"), r.get("fault"))
+                                                                for r in retries[-3:]) if retries else None)}
+    return detail
+
 def container_mounts(runner, ids, batch=32):
     """Read only container mounts in bounded batches; full inspect bodies exceed the payload cap."""
     rows = []
@@ -13148,6 +13429,13 @@ class Broker:
                         value = job_progress(job, self._stage_baselines[1], time.time())
                     if scheduler_module.merge_quiet(job):
                         value["merge_quiet"] = True
+                    # Step-level detail for the Builds card and buildctl (progress_detail).
+                    if getattr(self, "_step_plans", (None,))[0] != completed:
+                        self._step_plans = (completed, step_baselines(list(self.jobs.values())))
+                    value["detail"] = progress_detail(
+                        job, self.jobs, self._step_plans[1], time.time(),
+                        session_of=lambda task_id: task_session(next((i for i in self.work.values() if i.get("task_id") == task_id), None)),
+                        clean=lambda text: scrub(text, self.runner.secrets), cls=value.get("class"))
                     cache[job["job_id"]] = (time.monotonic(), copy.deepcopy(value))
                 value["progress_note"] = progress_note(job)
                 if job.get("status") == "queued":

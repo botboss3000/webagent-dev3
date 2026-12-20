@@ -417,6 +417,9 @@ def stage_table(progress):
         flags = {"completed": " ✅", "running": " ⏳", "failed": " ❌", "interrupted": " ❌"}
         lines += [f"| {b['name'][0].upper() + b['name'][1:]}{flags.get(b['status'], '')} | {minutes(b.get('seconds'))} | "
                   f"{b.get('needed_by') or ''} | {b.get('result') or ''} |" for b in background]
+    steps = step_table(progress)
+    if steps:
+        lines += ["", steps]
     return "\n".join(lines)
 
 
@@ -428,8 +431,55 @@ def failure_excerpt(job):
     return next((row["failure_excerpt"] for row in reversed(rows) if row.get("failure_excerpt")), "")
 
 
+def detail_clause(progress):
+    """What the broker's step detail adds to the status line: a running job's wait (for what, behind whom) or its
+    running steps with the time since their last output and their last output line."""
+    detail = progress.get("detail") or {}
+    wait = detail.get("waiting")
+    if wait:
+        behind = wait.get("behind") or {}
+        held = (f" behind job {str(behind.get('job_id'))[:8]} ({behind.get('task_id')}, session \"{behind.get('session') or 'unknown'}\")"
+                if behind.get("job_id") else "")
+        took = f" {minutes(wait['seconds'])}" if wait.get("seconds") is not None else ""
+        return f"; WAITING, not working: {wait.get('label')}{took}{held}"
+    parts = []
+    for step in detail.get("steps") or []:
+        if step.get("state") != "running":
+            continue
+        bits = [f"{step['name']} {minutes(step.get('seconds'))}"]
+        if step.get("idle_seconds") is not None:
+            bits.append(f"last output {step['idle_seconds']}s ago")
+        if step.get("tests"):
+            bits.append(f"{step['tests'].get('done', 0)} tests done")
+        if step.get("last_line"):
+            bits.append(step["last_line"][:80])
+        parts.append(", ".join(bits))
+    return ("; now: " + " | ".join(parts)) if parts else ""
+
+
+def step_table(progress):
+    """Every recipe-level step from the broker's detail: state, where it ran, time and normal range."""
+    steps = (progress.get("detail") or {}).get("steps") or []
+    if not steps:
+        return ""
+    def normal(value):
+        return f"({value[0] / 60:.1f}-{value[1] / 60:.1f}m)" if value else ""
+    flags = {"done": "✅", "running": "⏳", "waiting": "⏸ waiting", "failed": "❌", "upcoming": "", "skipped": "skipped"}
+    lines = ["| # | Step | Where | Time (normal) |", "|---|---|---|---|"]
+    for step in steps:
+        took = "TBD" if step.get("state") == "upcoming" else minutes(step.get("waited_seconds") if step.get("state") == "waiting" else step.get("seconds"))
+        lines.append(f"| {step.get('id', '')} | {step['name']} {flags.get(step.get('state'), step.get('state'))}"
+                     f"{' (reused)' if step.get('reused') else ''} | {step.get('where', '')} | {took} {normal(step.get('normal'))} |")
+    return "\n".join(lines)
+
+
 def status_line(progress):
     """One line above the tables: what runs now, or what a queued job waits behind, and the time left."""
+    return status_head(progress) + ("" if progress.get("status") == "queued" else detail_clause(progress))
+
+
+def status_head(progress):
+    """status_line without the step detail."""
     running = progress.get("running_stages", [])
     count = len({str(s.get("id", "")).rstrip("abcdefgh") for s in progress.get("finished_stages", []) + running + progress.get("upcoming_stages", [])})
     if progress.get("status") == "queued":
