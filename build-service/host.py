@@ -4284,6 +4284,31 @@ def record_request(name, seconds, read, written, action=None):
         row["written"] += written
 
 
+def write_thread_stacks(folder, keep=200):
+    """Operator diagnostics: every thread's name and Python stack (code locations, no values) in a new file under
+    folder; the newest `keep` dumps are kept. Read-only for the broker: it takes no lock and changes no state."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    lines = []
+    for ident, frame in sys._current_frames().items():
+        lines.append(f"--- thread {names.get(ident, '?')} ({ident})")
+        lines.extend(line.rstrip("\n") for line in traceback.format_stack(frame, limit=40))
+    stamp = time.time_ns()
+    while True:
+        # Nanosecond names sort by time; two dumps in the same instant take the next free name.
+        path = folder / f"stacks-{stamp}.txt"
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            break
+        except FileExistsError:
+            stamp += 1
+    with os.fdopen(fd, "w") as stream:
+        stream.write("\n".join(lines) + "\n")
+    for old in sorted(folder.glob("stacks-*.txt"))[:-keep]:
+        old.unlink(missing_ok=True)
+    return {"path": str(path), "threads": len(names)}
+
+
 def write_performance(path):
     """Persist bounded timings atomically for operators; callers ignore failures."""
     with _PERF_LOCK:
@@ -11479,6 +11504,10 @@ class Broker:
             result=dict(self.ui_publication.rollback_preview(request,args))
             result["patch"]=checked_git_modes(result["patch"])
             return result
+        if name=="build_service_maintenance"and args.get("action")=="stacks":
+            # Taken before the broker lock, so it shows what the other threads are doing, not them waiting on it.
+            if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator stack dump only")
+            return write_thread_stacks(self.work_dir/"diagnostics")
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)

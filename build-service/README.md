@@ -598,6 +598,12 @@ stderr is in `broker-error.log` under the runtime root. Startup time grows with 
 job receipts: `Broker.__init__` parses every `*.json` receipt in the state root and runs its
 recovery passes over all jobs before it accepts connections.
 
+buildctl.py maintenance stacks (local operator only) writes every broker thread's
+name and Python stack (code locations, no values) to
+`coordination/diagnostics/stacks-<time>.txt` and keeps the newest 200. It runs
+before the broker lock and changes nothing, so a series of dumps taken a second
+apart shows which request or loop keeps a thread busy.
+
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
 job starts except that exact local operator task's. Isolated task work (begin,
 edits, reservations, checks and finish) is still admitted; its checks and

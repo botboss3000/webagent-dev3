@@ -889,7 +889,7 @@ def main():
     prod.add_argument("--bump",choices=("patch","minor","major"),default="patch")
     prod.add_argument("--notes",default="")
     maintenance=commands.add_parser("maintenance")
-    maintenance.add_argument("action",choices=("status","drain","resume"))
+    maintenance.add_argument("action",choices=("status","drain","resume","stacks"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator)")
     maintenance.add_argument("--task-id")
     note=commands.add_parser("note",help="leave a note on a task (yours or a blocking one); it is archived when that task ends")
     note.add_argument("task_id",help="your own task, shown as the author");note.add_argument("text")

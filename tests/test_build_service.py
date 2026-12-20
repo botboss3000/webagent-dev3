@@ -2428,6 +2428,17 @@ class AppShellVerificationTests(unittest.TestCase):
    self.assertFalse(match(self.frozen,body))
   self.assertFalse(match(b"<html>no title</html>",b"<html>no title</html>"+block))
 
+class ThreadStackDumpTests(unittest.TestCase):
+ def test_stack_dump_names_every_thread_and_keeps_the_newest(self):
+  with tempfile.TemporaryDirectory()as folder:
+   target=Path(folder)/"diagnostics"
+   first=fixtures.host.write_thread_stacks(target,keep=2)
+   text=Path(first["path"]).read_text()
+   self.assertIn("--- thread MainThread",text);self.assertIn("test_stack_dump_names_every_thread_and_keeps_the_newest",text)
+   self.assertGreaterEqual(first["threads"],1);self.assertEqual(oct(Path(first["path"]).stat().st_mode&0o777),"0o600")
+   for _ in range(3):fixtures.host.write_thread_stacks(target,keep=2);time.sleep(.002)
+   self.assertEqual(len(list(target.glob("stacks-*.txt"))),2)
+
 class SameJobPhaseOverlapTests(unittest.TestCase):
  def test_phases_of_one_job_share_a_component_while_other_jobs_wait(self):
   from test_scheduler_resources import Fake,G
