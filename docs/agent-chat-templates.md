@@ -49,5 +49,11 @@ Basil & Ember, Brightwater Tutoring, Manager console, Halftone Paper Co., Marlow
 Fernhill Animal Clinic and Juniper Hale. Editing those agents later does not change the
 templates. On 2026-12-19 each template's message bar gained the Chat options button
 (`chat-options`) at the left of the row that holds Send, in every composer stage, because the
-demo agents' bars predate it and the footer lets an agent's rows drop controls. To add a template, save the agent's overlay as a new `<id>.json` and add its row to
+demo agents' bars predate it and the footer lets an agent's rows drop controls. On 2026-12-19 six more were added for the landing page's More demos: Ridgeline Outfitters, Northgate
+Lofts, Paper Kite Press, Cedar & Pine Bookkeeping, Bayview Community Library and Kestrel Web Studio.
+No demo agents existed for them, so their overlays were written from the landing page's own demo
+styles (`web/landing/landing.css`), with their fonts (archivo, bricolage-grotesque, ibm-plex-sans,
+ibm-plex-mono, libre-baskerville, courier-prime) added to the font list. A test in
+`crates/modules/webapp/src/web_config_tests.rs` checks every template against the server's validator.
+To add a template, save the agent's overlay as a new `<id>.json` and add its row to
 `index.json`.

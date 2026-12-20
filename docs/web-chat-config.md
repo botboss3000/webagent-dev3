@@ -390,7 +390,7 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   stylesheets read the `--ap-misc-*` values with today's value as fallback.
 - **Validation** (`check_appearance` in `crates/modules/webapp/src/web_config.rs`): unknown groups and
   keys are refused, numbers are range-checked, colours use the exact colour grammar (a single literal
-  needs a `{light, dark}` pair), fonts come from the font list. The font list (`config/web/fonts.json`, stacks in `web/components/appearance/fonts.js`, server `FONT_KEYS`) has system, inter, serif, rounded and mono plus the landing page faces fraunces, dm-serif-display, instrument-serif, dm-sans, lexend, nunito and space-grotesk; a chat links `web/vendor/fonts/display.css` the first time its look names one of those.
+  needs a `{light, dark}` pair), fonts come from the font list. The font list (`config/web/fonts.json`, stacks in `web/components/appearance/fonts.js`, server `FONT_KEYS`) has system, inter, serif, rounded and mono plus the landing page faces fraunces, dm-serif-display, instrument-serif, dm-sans, lexend, nunito, space-grotesk, archivo, bricolage-grotesque, ibm-plex-sans, ibm-plex-mono, libre-baskerville and courier-prime; a chat links `web/vendor/fonts/display.css` the first time its look names one of those.
 
 Settings rows: `web.appearance.*` in `config/web/chat-ui.settings.json` (base, accent, border
 shift, panel radius/elevation/blur/alpha, inner scale, font, font size, hover shift, active accent,

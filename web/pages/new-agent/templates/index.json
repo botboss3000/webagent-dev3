@@ -35,6 +35,36 @@
    "id": "juniper-hale",
    "name": "Juniper Hale",
    "description": "Cellist and teacher"
+  },
+  {
+   "id": "ridgeline-outfitters",
+   "name": "Ridgeline Outfitters",
+   "description": "Outdoor gear, rentals and hikes"
+  },
+  {
+   "id": "northgate-lofts",
+   "name": "Northgate Lofts",
+   "description": "Apartment building front desk"
+  },
+  {
+   "id": "paper-kite-press",
+   "name": "Paper Kite Press",
+   "description": "Print studio"
+  },
+  {
+   "id": "cedar-pine-bookkeeping",
+   "name": "Cedar & Pine Bookkeeping",
+   "description": "Bookkeeping and year-end"
+  },
+  {
+   "id": "bayview-library",
+   "name": "Bayview Community Library",
+   "description": "Public library"
+  },
+  {
+   "id": "kestrel-web-studio",
+   "name": "Kestrel Web Studio",
+   "description": "Web design and hosting"
   }
  ]
 }

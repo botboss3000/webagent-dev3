@@ -56,7 +56,7 @@ const SURFACE_KEYS: [&str; 18] = [
 /// Non-surface keys whose value is a colour (`colour`: a bubble accent line) and gets the exact colour grammar.
 const COLOUR_LEAVES: [&str; 3] = ["background", "accent", "colour"];
 /// Font keys the chat theme may name; must match `config/web/fonts.json`.
-const FONT_KEYS: [&str; 12] = [
+const FONT_KEYS: [&str; 18] = [
     "system",
     "inter",
     "serif",
@@ -69,6 +69,12 @@ const FONT_KEYS: [&str; 12] = [
     "lexend",
     "nunito",
     "space-grotesk",
+    "archivo",
+    "bricolage-grotesque",
+    "ibm-plex-sans",
+    "ibm-plex-mono",
+    "libre-baskerville",
+    "courier-prime",
 ];
 const MAX_STRING_CHARS: usize = 200;
 const MAX_STYLES: usize = 16;

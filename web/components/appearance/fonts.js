@@ -15,11 +15,18 @@ export const FONT_STACKS = {
   lexend: "'Lexend', 'Inter', system-ui, sans-serif",
   nunito: "'Nunito', 'Inter', system-ui, sans-serif",
   'space-grotesk': "'Space Grotesk', 'Inter', system-ui, sans-serif",
+  'archivo': "'Archivo', 'Inter', system-ui, sans-serif",
+  'bricolage-grotesque': "'Bricolage Grotesque', 'Inter', system-ui, sans-serif",
+  'ibm-plex-sans': "'IBM Plex Sans', 'Inter', system-ui, sans-serif",
+  'ibm-plex-mono': "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+  'libre-baskerville': "'Libre Baskerville', Georgia, serif",
+  'courier-prime': "'Courier Prime', 'Courier New', ui-monospace, monospace",
 };
 
 export const FONT_KEYS = Object.keys(FONT_STACKS);
 
-const DISPLAY = new Set(['fraunces', 'dm-serif-display', 'instrument-serif', 'dm-sans', 'lexend', 'nunito', 'space-grotesk']);
+const DISPLAY = new Set(['fraunces', 'dm-serif-display', 'instrument-serif', 'dm-sans', 'lexend', 'nunito', 'space-grotesk',
+  'archivo', 'bricolage-grotesque', 'ibm-plex-sans', 'ibm-plex-mono', 'libre-baskerville', 'courier-prime']);
 const DISPLAY_CSS = '/web/vendor/fonts/display.css';
 
 /** The CSS stack for a font key (null for an unknown key), loading the display faces if needed. */

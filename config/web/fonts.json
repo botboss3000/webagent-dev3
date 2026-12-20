@@ -72,6 +72,42 @@
       "label": "Space Grotesk",
       "stack": "'Space Grotesk', 'Inter', system-ui, sans-serif",
       "shipped": true
+    },
+    {
+      "key": "archivo",
+      "label": "Archivo",
+      "stack": "'Archivo', 'Inter', system-ui, sans-serif",
+      "shipped": true
+    },
+    {
+      "key": "bricolage-grotesque",
+      "label": "Bricolage Grotesque",
+      "stack": "'Bricolage Grotesque', 'Inter', system-ui, sans-serif",
+      "shipped": true
+    },
+    {
+      "key": "ibm-plex-sans",
+      "label": "IBM Plex Sans",
+      "stack": "'IBM Plex Sans', 'Inter', system-ui, sans-serif",
+      "shipped": true
+    },
+    {
+      "key": "ibm-plex-mono",
+      "label": "IBM Plex Mono",
+      "stack": "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+      "shipped": true
+    },
+    {
+      "key": "libre-baskerville",
+      "label": "Libre Baskerville",
+      "stack": "'Libre Baskerville', Georgia, serif",
+      "shipped": true
+    },
+    {
+      "key": "courier-prime",
+      "label": "Courier Prime",
+      "stack": "'Courier Prime', 'Courier New', ui-monospace, monospace",
+      "shipped": true
     }
   ]
 }

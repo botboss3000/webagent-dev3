@@ -871,3 +871,21 @@ fn appearance_overlay_refuses_bad_values() {
         assert!(message.contains(expected), "{overlay}: {message}");
     }
 }
+
+/// Every chat style template (web/pages/new-agent/templates) is one the server accepts as an
+/// agent's overlay, so picking it on Identity → Profile never fails to save.
+#[test]
+fn every_chat_template_passes_the_check() {
+    let dir = config_root().join("../../web/pages/new-agent/templates");
+    let index = read(dir.join("index.json"));
+    let rows = index["templates"].as_array().expect("templates list");
+    assert!(rows.len() >= 13, "templates: {}", rows.len());
+    let base = real_base();
+    for row in rows {
+        let id = row["id"].as_str().expect("id");
+        let template = read(dir.join(format!("{id}.json")));
+        if let Err(error) = check(&base, &template["overlay"]) {
+            panic!("template {id} refused: {error}");
+        }
+    }
+}
