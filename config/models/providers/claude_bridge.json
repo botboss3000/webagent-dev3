@@ -7,8 +7,8 @@
   "default_effort": "medium",
   "models": [
     {
-      "id": "claude-fable-5-1",
-      "name": "Claude Fable 5.1",
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
       "input": ["text", "image"],
       "context": 950000,
       "characters_per_token": 2.2
