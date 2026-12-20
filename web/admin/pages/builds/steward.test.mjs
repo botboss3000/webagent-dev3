@@ -43,4 +43,5 @@ test('repeats count per rule, most recurring first, zeros dropped', () => {
   const model = stewardModel({steward: {repeats: {queued_idle: 1, stage_stalled: 4, timer_missed: 0, odd_rule: 2}}});
   assert.deepEqual(model.repeats.map(r => [r.label, r.count]), [['Stage stalled', 4], ['odd_rule', 2], ['Queued but idle', 1]]);
   assert.equal(ruleLabel('provider_error'), 'Provider error');
+  assert.equal(ruleLabel('uncertain_hold'), 'Uncertain release holds the queue');
 });

@@ -12,6 +12,7 @@ export const RULE_LABELS = {
   stage_stalled: 'Stage stalled',
   timer_missed: 'Timer missed',
   provider_error: 'Provider error',
+  uncertain_hold: 'Uncertain release holds the queue',
 };
 
 // A rule's plain label; unknown rules show their own name.
