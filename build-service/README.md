@@ -671,7 +671,9 @@ check=fmt runs `rustfmt --edition 2021 --check` and check=clippy runs `cargo cli
 
 The coordinated engine recipe compiles one release root binary: the live (`live-context`) build that is deployed. The linked-mode reference is the default-features debug binary that `compile_test` already builds and the workspace suite exercises; it runs the fixed offline context smoke right after the test compile, and the live smoke must produce identical prepared results (`optimized_mode_equivalence.linked_profile: debug`). No linked release binary is compiled, shipped or run (boot has no linked fallback). The live compile runs beside the full suite from a verified private source copy, after the release base is re-attested. Built-input attestation for UI rebases (`linked_stable.compiled_inputs`) names the deployed live closure. The live binary is always compiled; there is no equivalence-skip path.
 
-`compile_test` also runs `cargo check` of the root with the Core tier's features (`--no-default-features --features linked-context,stable-abilities`, the set `crates/app-shell/package.py` builds installers with), so a missing `administrator` or `local-worker` gate fails the release instead of the next installer build. Its log prints `Core features check: N s`.
+`compile_test` also runs `cargo check` of the root with the Core tier's features (`--no-default-features --features linked-context,stable-abilities`, the set `crates/app-shell/package.py` builds installers with), so a missing `administrator` or `local-worker` gate fails the release instead of the next installer build. Its log prints `Core features check: N s`. A stable release runs it at the end of `compile_test`; a dev `build_deploy` runs the same command as its own phase (`compile_test`, recipe `engine:rust1.90:compile_test:core-v1`, same target and incremental setting) beside the suite, on the sidekick when the sidekick runs the suite (re-run here if it fails or never finishes there). A suite failure is still the failure reported; otherwise a failed core check fails the release before deployment, and a compile whose core check did not pass is never kept for reuse. The stage table leaves this phase out of "compile tests".
+
+`compile_test` and the live release compile run with Cargo's `--timings`. The HTML reports move out of the target when the compile exits (pass or fail) to the job's execution output, `output/timings/<compile_test|compile_release>-<n>.html` (sidekick reports are fetched there); `cargo_timings` in the job names the folder and files. They never enter images, releases or the receipt body, and `live_recipe()` itself (bound into snapshot keys) is unchanged.
 
 Live compilation and deployment use /output/target. Fixed optimized live smoke runs beside the official context service, requires reuse/drain, and compares its two prepared results exactly with the linked (debug) smoke before certification; both proofs are retained.
 
@@ -924,7 +926,13 @@ are made newer than every seeded object, so Cargo rebuilds only changed crates
 and their dependents (the root is cleaned and always rebuilds). Seeding supplies
 starting objects only: all compiles, tests and smokes run on the captured inputs.
 `cargo_cache_seed` in the job records the source job, decision, Rust inputs
-differing, target size and restored/newer file counts.
+differing, target size and restored/newer file counts; on a miss it records
+`decision: miss` with `no_compatible_execution` or `insufficient_disk`.
+`cargo_cache_rejections` lists (at most 65) content-free reasons for every
+candidate execution skipped, newest first: for example `compiler_recipe_differs`,
+`compile_test_suite_or_release_not_completed`, `locked_manifests_differ`,
+`target_pruned`, `previous_execution_source_differs_from_candidate`. Recording
+only: it never changes which candidate seeds.
 
 Dev engine jobs compile incrementally (`cargo_incremental` in the job): every
 `engine:rust1.90:*` phase of the job runs `CARGO_INCREMENTAL=1`, because Cargo

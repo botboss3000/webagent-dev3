@@ -86,6 +86,27 @@ SUITE_MARK="@@sidekick-step-passed "
 # breaking unseen; the log line gives its cost.
 CORE_CHECK="started=$(date +%s)\ncargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities\necho \"Core features check: $(( $(date +%s) - started )) s\""
 COMPILE_TEST_ARGV=["sh","-c","set -e\ncargo test --workspace --locked --offline --no-run --message-format=json-render-diagnostics > /output/test-artifacts.json\ncargo build --workspace --exclude webagent-v3 --locked --offline --bins --message-format=json-render-diagnostics >> /output/test-artifacts.json\n"+CORE_CHECK]
+# A dev build_deploy runs the core-features check as its own phase beside the suite instead of at the end of
+# its test compile (same command and target; a failure still fails the release before deployment). Stable
+# releases keep COMPILE_TEST_ARGV. The recipe names that phase so the stage table leaves it out of "compile tests".
+DEV_COMPILE_TEST_ARGV=["sh","-c",COMPILE_TEST_ARGV[2].removesuffix("\n"+CORE_CHECK)]
+CORE_CHECK_ARGV=["sh","-c","set -e\n"+CORE_CHECK]
+CORE_CHECK_RECIPE="engine:rust1.90:compile_test:core-v1"
+def with_timings(argv,name):
+    """An sh -c compile recipe with Cargo's stable --timings on each cargo build/test line, and the report names.
+
+    Reporting only: no compiler argument, output or fingerprint changes. The HTML reports move from
+    /output/target/cargo-timings to /output/timings/<name>-<n>.html when the script exits, pass or fail, so the
+    seeded and hashed target never keeps them; stale reports of an earlier job go first (the sidekick's /output
+    persists)."""
+    commands=("cargo build ","cargo test ");lines=["rm -f /output/timings/"+name+"-*.html",
+        "trap 'mkdir -p /output/timings||true;n=0;for f in /output/target/cargo-timings/cargo-timing-*.html;do [ -f \"$f\" ]||continue;"
+        "n=$((n+1));mv \"$f\" /output/timings/"+name+"-$n.html||true;done;rm -rf /output/target/cargo-timings||true' EXIT"]
+    for line in argv[2].split("\n"):
+        command=next((c for c in commands if line.startswith(c)),None)
+        lines.append(command+"--timings "+line[len(command):]if command else line)
+    count=sum(line.startswith(commands)for line in argv[2].split("\n"))
+    return ["sh","-c","\n".join(lines)],["timings/%s-%d.html"%(name,n)for n in range(1,count+1)]
 # Compiled-dependency snapshots: stub compiles mirror the engine profiles exactly.
 SNAPSHOT_RECIPE="compiled-dependencies-v2"
 SNAPSHOT_COMPILES="set -e\ncargo test --workspace --locked --offline --no-run\ncargo build --workspace --locked --offline --bins\ncargo build --workspace --release --locked --offline --no-default-features --features webagent-v3/live-context"
@@ -835,8 +856,13 @@ class Executor:
             record["cargo_transferred"]=True
         remote={"settings":settings,"image":image,"cargo_key":key}
         record.update(image=image,source_sha256=digest_value,source_changed=synced.get("changed"),cargo_key=key)
-        state["logs"]=self.phase(job,"compile_test","engine",application,output,COMPILE_TEST_ARGV,"engine:rust1.90:compile_test",sidekick=remote)
+        compile_argv,timings=with_timings(DEV_COMPILE_TEST_ARGV,"compile_test")
+        state["logs"]=self.phase(job,"compile_test","engine",application,output,compile_argv,"engine:rust1.90:compile_test",sidekick=remote)
         self.sidekick_fetch(settings,job,output,["test-artifacts.json"])
+        try:self.sidekick_fetch(settings,job,output,timings)
+        except PermissionError:raise
+        except Exception:pass  # reporting only; record_timings lists what arrived
+        self.record_timings(job,output,"compile_test")
         names=self.sidekick_test_files(output/"test-artifacts.json");rows=self.sidekick_test_rows(output/"test-artifacts.json")
         # The suite starts on the sidekick at once; the executables copy here meanwhile. Its result counts only
         # if the staged hashes equal the manifest built here and its script equals the one that manifest gives.
@@ -849,6 +875,8 @@ class Executor:
             except Exception as error:
                 state["partial"],state["done"]=self.sidekick_partial(getattr(error,"log",None)or str(error),steps);raise
         running=self.background(suite_run,"sidekick-suite")
+        # The core-features check runs on the sidekick beside its suite, on the target its test compile warmed.
+        core=self.background(lambda:self.core_check(job,application,output,remote),"sidekick-core-check")
         try:
             self.sidekick_fetch(settings,job,output,names)
             record["fetched_files"]=len(names)
@@ -865,13 +893,33 @@ class Executor:
         except BaseException:
             # Stop the early suite: its result cannot count. Then wait for its thread before this job continues.
             self.sidekick_release(settings,job,"cancelled")
-            try:running.result()
-            except BaseException:pass
+            for handle in (running,core):
+                try:handle.result()
+                except BaseException:pass
             state.pop("partial",None);state.pop("done",None)
             raise
-        suite=running.result()
+        try:suite=running.result()
+        finally:state["core"]=core.result()  # (log, error); the caller decides, after any suite failure
         record.update(decision="passed",seconds=round(time.time()-record["started_at"],3))
         return "Workspace tests compiled and run on the broker sidekick "+settings["host"]+".\n"+suite
+    def core_check(self,job,application,output,sidekick=None):
+        """The core-features check (CORE_CHECK) of a dev build_deploy as its own phase beside the suite.
+
+        Returns (log, None) or ("", error); only cancellation (PermissionError) raises, so a caller can join it
+        before reporting a suite failure first. The caller fails the release with the error before deployment."""
+        try:return self.phase(job,"compile_test","engine",application,output,CORE_CHECK_ARGV,CORE_CHECK_RECIPE,**({"sidekick":sidekick}if sidekick else{})),None
+        except PermissionError:raise
+        except Exception as error:return "",error
+    def record_timings(self,job,output,name):
+        """Name the cargo --timings reports (with_timings) a compile left in this job's execution output; they never
+        enter images, releases or the receipt body."""
+        try:
+            files=sorted(p.name for p in (output/"timings").glob(name+"-*.html")if p.is_file()and not p.is_symlink())
+            folder=(output/"timings").relative_to(Path(self.config["state_root"])).as_posix()
+        except (OSError,ValueError,KeyError):files,folder=[],"output/timings"
+        with self.job_lock():
+            value=job.setdefault("cargo_timings",{"folder":folder,"reports":{}})
+            value["reports"][name]=files
     def linked_reference(self,job,application,output,state):
         """Linked reference: the root crate's default-features (linked) debug test binary, which compile_test
         built and the suite runs, executes the context smoke through an ignored test hook here."""
@@ -2020,51 +2068,64 @@ class Executor:
         files=self.runner.execution_entries(blob);folder=Path(self.config["state_root"])/"execution"
         if folder.is_symlink():raise ValueError("Compiler cache directory replaced")
         source=output.parent/"source";rust=self.rust_inputs(files);mode=job.get("release_mode","dev");binding=None;changed=None
+        # Every candidate skipped gets a content-free reason (recording only: it never changes the choice).
+        rejections=[]
+        def skip(reason):
+            rejections.append({"job_id":previous.name,"reason":reason})
+            job["cargo_cache_rejections"]=rejections[:65]  # 64 candidates at most, plus insufficient_disk
+        def miss(reason):
+            job["cargo_cache_seed"]={"decision":"miss","reason":reason,"candidates_skipped":len(rejections)};return False
         for previous in sorted(folder.iterdir(),key=lambda p:p.stat().st_mtime,reverse=True)[:64]:
             if previous.name==job["job_id"]or not re.fullmatch(r"[a-f0-9-]{36}",previous.name):continue
             receipt=Path(self.config["state_root"])/(previous.name+".json")
             captured=Path(self.config["state_root"])/previous.name/"candidate.tar"
             if any(path.is_symlink()for path in (previous,receipt,captured,previous/"source",previous/"output",previous/"output/cargo",previous/"output/target")):
                 raise ValueError("Compiler cache symlink")
-            if not receipt.is_file()or not captured.is_file():continue
+            if not receipt.is_file()or not captured.is_file():skip("no_receipt_or_captured_candidate");continue
             state=json.loads(receipt.read_text())
-            if state["job_id"]!=previous.name or state["status"]not in {"failed","completed"}or state.get("compiler_recipe")!=self.compiler_recipe()or state.get("release_mode","dev")!=mode:continue
+            if state["job_id"]!=previous.name:skip("receipt_names_other_job");continue
+            if state["status"]not in {"failed","completed"}:skip("status_"+("not_terminal"if state["status"]in {"queued","running"}else"cancelled_or_other"));continue
+            if state.get("compiler_recipe")!=self.compiler_recipe():skip("compiler_recipe_differs");continue
+            if state.get("release_mode","dev")!=mode:skip("release_mode_differs");continue
             # The job's own receipt proves its compile and suite finished; the in-memory resource
             # ledger keeps only the last 64 finished phases, which one full build already exceeds.
             success={p.get("phase")for p in state.get("phase_timings")or[]if p.get("outcome")=="completed"
                 and p.get("recipe")in {"engine:rust1.90:compile_test","engine:rust1.90:test","engine:rust1.90:release"}}
-            if not {"compile_test","test","compile_release"}<=success:continue
+            if not {"compile_test","test","compile_release"}<=success:skip("compile_test_suite_or_release_not_completed");continue
             # A build from before a layout change (such as abilities leaving plugins/) fails today's
             # allowlist; it simply cannot seed this compile.
             try:
                 old_blob=self.runner.execution_application_blob(captured.read_bytes())
                 old=self.runner.execution_entries(old_blob)
-            except ValueError:continue
+            except ValueError:skip("captured_candidate_unreadable");continue
             old_rust=self.rust_inputs(old)
-            def eligible():
+            def ineligible():
+                """None when this candidate may seed with changed inputs; otherwise why not."""
                 nonlocal binding
-                if changed or state["status"]!="completed"or not set(old_rust)<=set(rust):return False
+                if changed:return "newer_changed_input_candidate_kept"
+                if state["status"]!="completed":return "failed_job_needs_identical_inputs"
+                if not set(old_rust)<=set(rust):return "rust_input_deleted"
                 if binding is None:binding=self.dependency_binding(source/"v3")
-                return self.dependency_binding(previous/"source/v3")==binding
+                return None if self.dependency_binding(previous/"source/v3")==binding else "locked_manifests_differ"
             identical=old_rust==rust
-            if not identical and not eligible():continue
+            if not identical and (reason:=ineligible()):skip(reason);continue
             if self.runner.execution_source_digest(previous/"source")!=self.runner.execution_source_digest_blob(old_blob):
                 # A final UI rebase can differ from the original compiler snapshot; never seed mismatching bytes.
-                job.setdefault("cargo_cache_rejections",[]).append({"job_id":previous.name,"reason":"previous_execution_source_differs_from_candidate"})
+                skip("previous_execution_source_differs_from_candidate")
                 continue
             target=previous/"output/target"
-            if not target.is_dir():continue
+            if not target.is_dir():skip("target_pruned");continue
             local={self.local_dependency(name)for name in self.compiler_dependencies(target)}-{None}
-            if "v3/src/main.rs"not in local:continue
+            if "v3/src/main.rs"not in local:skip("target_lacks_root_dep_info");continue
             if identical and any(name not in old or name not in files or old[name]!=files[name]for name in local):
                 # A changed non-Rust compiled input (embedded JSON) seeds only as a changed-input candidate.
-                if not eligible():continue
+                if (reason:=ineligible()):skip("compiled_non_rust_input_changed:"+reason);continue
                 identical=False
             if identical:break
             # Remember the newest changed-input candidate; an older identical one is still preferred.
             changed=(previous,old_rust)
         else:
-            if changed is None:return False
+            if changed is None:return miss("no_compatible_execution")
             previous,old_rust=changed;identical=False
         target=previous/"output/target";size=incremental=0
         for path in target.rglob("*"):
@@ -2075,7 +2136,7 @@ class Executor:
         # Incremental state is only a speed-up: drop it before giving up the whole seed.
         keep=free>=size
         if not keep and free<size-incremental:
-            job.setdefault("cargo_cache_rejections",[]).append({"job_id":previous.name,"reason":"insufficient_disk"});return False
+            skip("insufficient_disk");return miss("insufficient_disk")
         def hashes(folder):return {name:sha for name,sha in self.artifact_hashes(folder).items()if keep or not self.incremental_path(name)}
         before=hashes(target)
         shutil.copytree(target,output/"target",symlinks=True,ignore=None if keep else lambda folder,names:[n for n in names if n=="incremental"and Path(folder).parent==target])
@@ -2633,11 +2694,14 @@ exit 0
             release_cargo=output/"cargo-release";shutil.rmtree(release_cargo,ignore_errors=True);shutil.copytree(cargo,release_cargo,symlinks=True)
             return release_cargo
         def release(release_cargo):
-            try:return self.phase(job,"compile_release","engine",linked_source/"v3",output,self.live_recipe(stable_release,job["cargo_incremental"]),"engine:rust1.90:release",cargo_home=release_cargo)
+            # live_recipe() stays byte-identical (snapshot keys bind it); --timings is added only to the run here.
+            argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"]),"compile_release")
+            try:return self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
             finally:
+                self.record_timings(job,output,"compile_release")
                 shutil.rmtree(linked_source,ignore_errors=True)
                 shutil.rmtree(release_cargo,ignore_errors=True)
-        state={};test_failure=None
+        state={};test_failure=None;core_log,core_error="",None
         def note_fallback(error):
             step="claim"if not state.get("held")else"suite"if state.get("selection")else"compile"
             return self.sidekick_note(job,sidekick,error,state,step,failed_step=step)
@@ -2651,7 +2715,9 @@ exit 0
         def local_test_half():
             """compile_test, manifest and focused checks here; their logs go to state."""
             shutil.rmtree(output/"artifacts/tests",ignore_errors=True);(output/"artifacts/test-manifest.json").unlink(missing_ok=True)
-            state["logs"]=state.get("logs","")+self.phase(job,"compile_test","engine",application,output,COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+            compile_argv,_=with_timings(COMPILE_TEST_ARGV if stable_release else DEV_COMPILE_TEST_ARGV,"compile_test")
+            try:state["logs"]=state.get("logs","")+self.phase(job,"compile_test","engine",application,output,compile_argv,"engine:rust1.90:compile_test")
+            finally:self.record_timings(job,output,"compile_test")
             artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
             state["manifest"]=self.retain_test_manifest(output,artifacts)
             state["logs"]+=self.focused_tests(job,application,output,fresh_tests=artifacts)
@@ -2690,6 +2756,10 @@ exit 0
                 test_failure=error;suite_output=""
             logs+=state.pop("logs","")
             selection=state.get("selection")
+            core_log,core_error=state.get("core")or("",ValueError("Core features check did not finish on the sidekick"))
+            if core_error is not None and test_failure is None:
+                # It failed or never finished there (a fallback): the check here decides.
+                core_log,core_error=self.core_check(job,application,output)
         else:
             local_test_half();logs+=state.pop("logs","")
             logs+=self.linked_reference(job,application,output,state)
@@ -2699,18 +2769,26 @@ exit 0
             # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
             argv,steps=self.sidekick_suite_argv(selection)
             suite=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
+            # A stable release ran the core-features check inside its test compile; a dev one runs it beside the suite.
+            core=None if stable_release else self.background(lambda:self.core_check(job,application,output),"core-check")
             try:live_log=release(release_cargo)
             finally:
-                try:suite_output=suite.result()
-                except Exception as error:
-                    if not Executor.suite_test_failure(error):raise
-                    test_failure=error;suite_output=""
+                try:
+                    try:suite_output=suite.result()
+                    except Exception as error:
+                        if not Executor.suite_test_failure(error):raise
+                        test_failure=error;suite_output=""
+                finally:
+                    if core is not None:core_log,core_error=core.result()
             if test_failure is not None and steps:
                 try:suite_output,test_failure=self.local_recheck(job,application,output,selection,steps,test_failure),None
                 except PermissionError:raise
                 except Exception as again:
                     if not Executor.suite_test_failure(again):raise
                     test_failure=again
+        logs+=core_log
+        # A suite failure is reported first; otherwise a failed core-features check fails the release here.
+        if core_error is not None and test_failure is None:raise core_error
         if test_failure is not None and any(state.get(key)is None for key in ("manifest","linked","proof")):raise test_failure
         manifest,linked,proof=state["manifest"],state["linked"],state["proof"]
         stable=output/"stable"
@@ -2772,6 +2850,8 @@ exit 0
             # job with the same inputs skips compiling but still runs every test (cached_engine replays them).
             # Anything going wrong here still reports the test failure itself.
             try:
+                # A compile whose core-features check did not pass is never kept: a reuse would skip that check.
+                if core_error is not None:raise ValueError("Core features check did not pass")
                 artifacts,dependencies=finish_compile()
                 self.retain_engine(job,blob,dependencies,self.artifact_hashes(artifacts),None)
                 job["compile_kept"]={"decision":"kept_without_test_proof"}

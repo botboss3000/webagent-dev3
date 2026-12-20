@@ -394,6 +394,8 @@ class EngineRebaseAttestationOrderTests(unittest.TestCase):
             worker=executor.Executor(runner,None,{"state_root":temporary});job={"job_id":str(uuid.uuid4())}
             created=(Path(temporary)/"execution"/job["job_id"]/"output/cargo/registry");created.mkdir(parents=True)
             def phase(job,name,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
+                # The dev core-features check is a compile_test phase of its own recipe, beside the suite.
+                name="core_check"if profile==executor.CORE_CHECK_RECIPE else name
                 timeline.append(name)
                 calls.append((name,argv))
                 if name=="compile_test":
@@ -430,12 +432,19 @@ class EngineRebaseAttestationOrderTests(unittest.TestCase):
             self.assertEqual((job["optimized_mode_equivalence"]["status"],job["optimized_mode_equivalence"]["linked_profile"]),("passed","debug"))
             # compile_test never builds the root app binary; only hookless sources fall back to it.
             compile_test=[argv for name,argv in calls if name=="compile_test"][0][-1]
+            release=[argv for name,argv in calls if name=="compile_release"][0][-1]
             builds=[line for line in compile_test.splitlines()if line.startswith("cargo build")]
             self.assertEqual(len(builds),1);self.assertIn("--exclude webagent-v3",builds[0])
-            # The Core tier's features are only type-checked (no binary).
-            self.assertIn("cargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities",compile_test.splitlines())
+            # The Core tier's features are only type-checked (no binary), in a dev job beside the suite, not in compile_test.
+            core=[argv for name,argv in calls if name=="core_check"]
+            self.assertEqual(len(core),1);self.assertNotIn("cargo check",compile_test)
+            self.assertIn("cargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities",core[0][-1].splitlines())
+            self.assertLess(timeline.index("compile_test"),timeline.index("core_check"))
+            # Both compiles write cargo --timings reports, named in the job; live_recipe() itself is unchanged.
+            self.assertIn("cargo test --timings --workspace",compile_test);self.assertIn("cargo build --timings --workspace",release)
+            self.assertNotIn("--timings",executor.Executor.live_recipe()[-1])
+            self.assertEqual(set(job["cargo_timings"]["reports"]),{"compile_test","compile_release"})
             # A dev job builds the live release without the stable feature (the stable/ folder is not a flag).
-            release=[argv for name,argv in calls if name=="compile_release"][0][-1]
             self.assertIn("--features webagent-v3/live-context\n",release+"\n");self.assertNotIn("stable-abilities",release)
             # Dev jobs compile incrementally and keep the root's incremental state (no clean).
             self.assertIs(job["cargo_incremental"],True);self.assertNotIn("cargo clean",release)
@@ -529,7 +538,7 @@ class ActivePhaseTests(unittest.TestCase):
 
 class EngineSuiteOverlapTests(unittest.TestCase):
     """The full suite runs beside the linked compile, which reads a private verified source copy."""
-    def run_engine(self,suite_error=None,linked_error=None,finish=False):
+    def run_engine(self,suite_error=None,linked_error=None,finish=False,core_error=None):
         import test_admin_build as fixtures
         import threading,uuid
         from unittest.mock import Mock,patch
@@ -542,6 +551,9 @@ class EngineSuiteOverlapTests(unittest.TestCase):
             worker=executor.Executor(runner,None,{"state_root":temporary});job={"job_id":str(uuid.uuid4())}
             root=Path(temporary)/"execution"/job["job_id"];(root/"output/cargo/registry").mkdir(parents=True)
             def phase(job,name,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
+                if profile==executor.CORE_CHECK_RECIPE:
+                    seen["core_thread"]=threading.current_thread().name;seen["core_overlapped"]=linked_started.wait(5)
+                    if core_error:raise RuntimeError(core_error)
                 if name=="test":
                     seen["suite_thread"]=threading.current_thread().name
                     seen["overlapped"]=linked_started.wait(5)
@@ -581,6 +593,17 @@ class EngineSuiteOverlapTests(unittest.TestCase):
         self.assertEqual(seen["error"],"stop after overlap")
         self.assertTrue(seen["overlapped"]);self.assertEqual(seen["suite_thread"],"phase-test")
         self.assertEqual(seen["linked_source"],seen["root"]/"linked-source/v3");self.assertTrue(seen["copy_present"]);self.assertTrue(seen["copy_removed"])
+    def test_core_check_runs_beside_the_suite_and_its_failure_fails_the_release(self):
+        seen=self.run_engine()
+        self.assertEqual(seen["core_thread"],"core-check");self.assertTrue(seen["core_overlapped"])
+        # Alone it fails the release before the finishing steps (and so before any deployment).
+        seen=self.run_engine(core_error="core features failed",finish=True)
+        self.assertEqual(seen["error"],"core features failed");self.assertEqual(seen["kept"],[]);self.assertFalse(seen["verified"])
+        # A suite test failure is still what the job reports, and the compile is not kept for reuse.
+        failed="test runtime_tests::b ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored"
+        seen=self.run_engine(suite_error=failed,core_error="core features failed",finish=True)
+        self.assertEqual(seen["error"],failed);self.assertEqual(seen["kept"],[])
+        self.assertEqual(seen["compile_kept"],{"decision":"not_kept","reason":"Core features check did not pass"})
     def test_suite_failure_wins_and_linked_failure_still_fails(self):
         self.assertEqual(self.run_engine(suite_error="suite failed",linked_error="link failed")["error"],"suite failed")
         seen=self.run_engine(linked_error="link failed")

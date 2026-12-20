@@ -107,6 +107,9 @@ class CacheTests(unittest.TestCase):
             receipt.write_text(json.dumps(value));output=self.output()
             self.assertFalse(self.worker.seed_cargo_cache(self.job,self.blob,output))
             self.assertFalse((output/"cargo").exists());self.assertFalse((output/"target").exists())
+            # Every skipped candidate and the final miss carry a content-free reason.
+            self.assertIn({"job_id":previous,"reason":"compiler_recipe_differs"},self.job["cargo_cache_rejections"])
+            self.assertEqual(self.job["cargo_cache_seed"]["decision"],"miss");self.assertEqual(self.job["cargo_cache_seed"]["reason"],"no_compatible_execution")
     def test_rejected_verified_resume_does_not_relabel_old_compiler_cache(self):
         import json
         from unittest.mock import patch
@@ -129,9 +132,11 @@ class CacheTests(unittest.TestCase):
         self.previous_cargo_cache()
         self.assertFalse(self.worker.seed_cargo_cache(self.job,self.candidate({"v3/config/embedded.json":"changed"}),self.output()))
         previous=next(p.stem for p in self.root.glob("*.json")if p.stem!=self.job["job_id"])
+        self.assertIn({"job_id":previous,"reason":"compiled_non_rust_input_changed:failed_job_needs_identical_inputs"},self.job["cargo_cache_rejections"])
         incomplete=[{**p,"outcome":"failed"}if p["phase"]=="test"else p for p in FINISHED_ENGINE]
         (self.root/(previous+".json")).write_text(__import__("json").dumps({"job_id":previous,"status":"failed","compiler_recipe":self.worker.compiler_recipe(),"phase_timings":incomplete}))
         self.assertFalse(self.worker.seed_cargo_cache(self.job,self.blob,self.output()))
+        self.assertIn({"job_id":previous,"reason":"compile_test_suite_or_release_not_completed"},self.job["cargo_cache_rejections"])
     def test_dependency_cache_rejects_source_drift_and_symlinks(self):
         """Caches are private captured inputs; filesystem substitution cannot seed a compiler."""
         previous,folder=self.previous_cargo_cache()

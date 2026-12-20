@@ -260,9 +260,11 @@ class HalfTests(unittest.TestCase):
         self.w.linked_reference=lambda job,app,output,state:state.update(linked="l",proof={"ok":1})or""
         self.w.test_selection=lambda job,blob,app,output,manifest,run_all=False:{"argv":["suite"],"run":[],"skipped":[]}
         self.w.early_suite_argv=lambda output,rows:["suite"]
-        self.suite_error=None;self.code="old"
+        self.suite_error=None;self.code="old";self.core_error=None
         def phase(job,phase,*args,sidekick=None,**kw):
-            self.calls.append(("phase",phase,sidekick is not None))
+            core=executor.CORE_CHECK_RECIPE in args
+            self.calls.append(("phase","core"if core else phase,sidekick is not None))
+            if core and self.core_error:raise self.core_error
             if phase=="test"and self.suite_error:raise self.suite_error
             return phase+" log\n"
         self.w.phase=phase
@@ -290,9 +292,17 @@ class HalfTests(unittest.TestCase):
         self.assertEqual(verbs,["status","update","status","begin","status","sync-source","has-cargo","stage"])
         self.calls.clear();self.run_half()
         self.assertNotIn("update",[c for c in self.calls if isinstance(c,str)])
-        self.assertEqual([c for c in self.calls if isinstance(c,tuple)],[("phase","compile_test",True),("phase","test",True)])
+        phases=[c for c in self.calls if isinstance(c,tuple)]
+        # The core-features check runs on the sidekick beside the suite (two threads: either may record first).
+        self.assertEqual(phases[0],("phase","compile_test",True));self.assertCountEqual(phases[1:],[("phase","test",True),("phase","core",True)])
         self.assertEqual(self.job["sidekick"]["decision"],"passed");self.assertEqual(self.job["focused_verification"]["status"],"not_applicable")
-        self.assertIn("selection",state)
+        self.assertIn("selection",state);self.assertEqual(state["core"],("compile_test log\n",None))
+        self.assertEqual(self.job["cargo_timings"]["reports"]["compile_test"],[])
+    def test_a_core_check_failure_on_the_sidekick_is_left_for_the_caller(self):
+        # The suite still passes there; the caller re-runs the check here before it can fail the release.
+        self.core_error=RuntimeError("core features failed")
+        logs,state=self.run_half()
+        self.assertIn("broker sidekick",logs);self.assertIs(state["core"][1],self.core_error)
     def test_busy_sidekick_or_changed_binaries_stop_the_half_for_a_local_run(self):
         with self.assertRaises(executor.SidekickDeclined):self.run_half(begin="busy")
         with self.assertRaises(executor.SidekickDeclined):self.run_half(accepting=False)
@@ -451,6 +461,18 @@ class StagePlaceTests(unittest.TestCase):
         self.assertEqual(host.stage_places(job),{"compile tests":"sidekick","run tests":"sidekick"})
         job["execution_history"].append({"phase":"test","started_at":260,"elapsed_seconds":20})
         self.assertEqual(host.stage_places(job)["run tests"],"sidekick → server")
+    def test_the_core_check_beside_the_suite_is_in_no_stage(self):
+        import test_admin_build as fixtures
+        host=fixtures.host
+        core="engine:rust1.90:compile_test:core-v1"
+        job={"status":"completed","phase_timings":[
+            {"phase":"compile_test","recipe":"engine:rust1.90:compile_test","seconds":11,"where":"sidekick","started_at":100},
+            {"phase":"test","seconds":130,"where":"sidekick","started_at":120},
+            {"phase":"compile_test","recipe":core,"seconds":43,"where":"sidekick","started_at":121}],
+            "execution_history":[{"phase":"compile_test","recipe":core,"started_at":300,"elapsed_seconds":40}]}
+        self.assertEqual(host.stage_spans(job)["compile tests"],[100,111])
+        self.assertEqual(host.stage_places(job)["compile tests"],"sidekick")
+        self.assertEqual(core,executor.CORE_CHECK_RECIPE)
     def test_a_running_replay_is_judged_as_a_replay_once_packaging_starts(self):
         import test_admin_build as fixtures
         job={"operation":"build_deploy","status":"running","started_at":0,

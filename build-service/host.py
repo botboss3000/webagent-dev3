@@ -4283,6 +4283,9 @@ STEP_PHASES = {"building_api", "checking_source"}
 STAGE_SKIP = {"engine_metadata", "linked_smoke", "start", "finished", "admitted", "queued_check", "ui_test", None} | STEP_PHASES
 STAGE_ORDER = ["dependencies", "format check", "compile tests", "run tests", "release build", "package release",
     "UI build and tests", "deploy and health checks"]
+# The dev core-features check runs as a compile_test phase beside the suite (executor CORE_CHECK_RECIPE);
+# it belongs to no stage, so "compile tests" keeps measuring the test compile alone.
+BESIDE_RECIPES = {"engine:rust1.90:compile_test:core-v1"}
 # Timed host steps that belong to a stage; early work runs beside the stages (background).
 HOST_STAGE = {"packaging_api": "package release", "packaging_loop": "package release",
     "image_build_api": "package release", "image_build_loop": "package release"}
@@ -4314,11 +4317,11 @@ def stage_spans(job, now=None):
             lo, hi = spans.get(name, (a, b))
             spans[name] = [min(lo, a), None if b is None or hi is None else max(hi, b)]
     for e in job.get("execution_history") or []:
-        if e.get("started_at"):
+        if e.get("started_at") and e.get("recipe") not in BESIDE_RECIPES:
             add(stage(e.get("phase"), e["started_at"]), e["started_at"], e["started_at"] + (e.get("elapsed_seconds") or 0))
     # Phases run on the broker sidekick leave timings only (no local execution step).
     for t in job.get("phase_timings") or []:
-        if t.get("where") == "sidekick" and t.get("started_at") and t.get("seconds") is not None:
+        if t.get("where") == "sidekick" and t.get("started_at") and t.get("seconds") is not None and t.get("recipe") not in BESIDE_RECIPES:
             add(STAGE_OF.get(t.get("phase")), t["started_at"], t["started_at"] + t["seconds"])
     # Image packaging runs on the host (no execution step) inside building_api since broker eb579161.
     for t in job.get("phase_timings") or []:
@@ -4328,7 +4331,8 @@ def stage_spans(job, now=None):
             elif not terminal:
                 add(HOST_STAGE[t["phase"]], t["started_at"], None)
     if not terminal:
-        running = [(a.get("phase"), a.get("started_at")) for a in job.get("active_phases") or [] if a.get("started_at")]
+        running = [(a.get("phase"), a.get("started_at")) for a in job.get("active_phases") or []
+                   if a.get("started_at") and a.get("recipe") not in BESIDE_RECIPES]
         live = job.get("execution_observation") or {}
         if not running and live.get("phase") and now is not None:
             running = [(live["phase"], now - (live.get("elapsed_seconds") or 0))]
@@ -4343,8 +4347,9 @@ def stage_spans(job, now=None):
 def stage_places(job):
     """{stage: "sidekick" | "sidekick → server"} for stages that ran on the broker sidekick; the second when
     the server also ran that stage's work (a fallback). Stages run only here are left out."""
-    remote = {STAGE_OF.get(t.get("phase")) for t in job.get("phase_timings") or [] if t.get("where") == "sidekick"}
-    local = {STAGE_OF.get(e.get("phase")) for e in job.get("execution_history") or []}
+    remote = {STAGE_OF.get(t.get("phase")) for t in job.get("phase_timings") or []
+              if t.get("where") == "sidekick" and t.get("recipe") not in BESIDE_RECIPES}
+    local = {STAGE_OF.get(e.get("phase")) for e in job.get("execution_history") or [] if e.get("recipe") not in BESIDE_RECIPES}
     return {stage: "sidekick → server" if stage in local else "sidekick" for stage in remote if stage}
 
 
