@@ -57,6 +57,103 @@ class SchedulerBrokerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch"):
             self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-stale-1",
                 "expected_revision":before["revision"]+7,"expected_epoch":before["epoch"]})
+    def journal_files(self):
+        folder=self.broker.work_dir/"scheduler-requests"
+        return sorted(folder.glob("*.json"))if folder.exists()else[]
+    def test_heartbeat_writes_no_request_journal_and_a_replay_is_harmless(self):
+        """HEARTBEAT LOCK 12-21: a heartbeat renews liveness through the store alone; other actions still journal."""
+        item=self.begin("heartbeat-fast");before=set(self.journal_files())
+        value=self.broker.scheduler.store.get(item["key"])
+        fenced={"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-1",
+            "expected_revision":value["revision"],"expected_epoch":value["epoch"]}
+        first=self.call("build_work",fenced)
+        self.assertEqual(set(self.journal_files()),before)
+        # The same request again (a client retry) returns the first result from the store's receipt.
+        self.assertEqual(self.call("build_work",fenced),first)
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["revision"],first["revision"])
+        # An unfenced heartbeat is filled from the current values; its resend with the same request ID differs
+        # only there and gets its first result back (12-21: such resends were "Request ID reused", 30 beats lost).
+        unfenced={"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-u"}
+        first_unfenced=self.call("build_work",unfenced)
+        self.assertEqual(self.call("build_work",unfenced),first_unfenced)
+        self.assertEqual(set(self.journal_files()),before)
+        # A new heartbeat renews; the stale fence still refuses an old pair.
+        later=self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-2"})
+        self.assertGreater(later["revision"],first_unfenced["revision"])
+        with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch"):
+            self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-3",
+                "expected_revision":first["revision"],"expected_epoch":first["epoch"]})
+        # A claim change in the same handler still writes its intent/completion record.
+        self.action("heartbeat-fast","reserve",paths=["README.md"])
+        self.assertEqual(len(set(self.journal_files())-before),1)
+    def test_startup_closes_a_heartbeat_left_pending_by_a_restart_but_keeps_other_pending_records(self):
+        """12-21: a beat interrupted by the 04:43 restart stayed pending and fenced its task until recovery."""
+        scheduler=self.broker.scheduler;item=self.begin("heartbeat-interrupted");other=self.begin("claim-interrupted")
+        owner=scheduler.owner(self.trusted,self.workspace)
+        def pending_record(task,args,action=None):
+            value=scheduler.store.get(task["key"])
+            args={**args,"expected_revision":value["revision"],"expected_epoch":value["epoch"]}
+            digest=hashlib.sha256(fixtures.host.scheduler_module.ownership.canonical([owner,args]).encode()).hexdigest()
+            path=scheduler.journal_path(owner,args["request_id"],task["key"])
+            record={"digest":digest,"state":"pending","request_id":args["request_id"],"task_key":task["key"],"value":value,"previous_job":None}
+            if action:record["action"]=action
+            scheduler.write_record(path,record);return path
+        # A record written before 12-21 (no action field), recognised by its recomputed digest.
+        beat=pending_record(item,{"action":"heartbeat","task_id":item["task_id"],"request_id":"beat-before-restart"})
+        claim=pending_record(other,{"action":"reserve","task_id":other["task_id"],"request_id":"claim-before-restart","paths":["README.md"]},"reserve")
+        self.assertTrue(scheduler.pending(item["key"]));self.assertTrue(scheduler.pending(other["key"]))
+        self.assertEqual(scheduler.close_interrupted_heartbeats(),["beat-before-restart"])
+        self.assertEqual(json.loads(beat.read_text())["state"],"abandoned")
+        self.assertIsNone(scheduler.pending(item["key"]))
+        self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"beat-after-restart"})
+        # The claim's record still needs its recovery.
+        self.assertEqual(json.loads(claim.read_text())["state"],"pending");self.assertTrue(scheduler.pending(other["key"]))
+    def test_ownership_uses_wal_and_a_heartbeat_never_leaves_normal_sync_for_a_claim_write(self):
+        store=self.broker.scheduler.store
+        with store.connect()as db:self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"wal")
+        item=self.begin("heartbeat-sync");used=[]
+        original=store.connect
+        def connect(sync="FULL"):
+            used.append(sync);db=original(sync)
+            used.append(db.execute("PRAGMA synchronous").fetchone()[0]);return db
+        with patch.object(store,"connect",side_effect=connect):
+            self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-sync-1"})
+            self.assertIn("NORMAL",used)
+            used.clear();self.action("heartbeat-sync","reserve",paths=["README.md"])
+        # Every claim write opened its own connection at FULL (2); none reused the heartbeat's NORMAL (1).
+        self.assertNotIn("NORMAL",used);self.assertIn(2,used);self.assertNotIn(1,used)
+    def test_a_heartbeat_that_revives_an_orphaned_task_commits_at_full_sync(self):
+        store=self.broker.scheduler.store;item=self.begin("heartbeat-orphan")
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(item["key"],))
+        used=[];original=store.transaction
+        def transaction(sync="FULL"):
+            used.append(sync);return original(sync)
+        with patch.object(store,"transaction",side_effect=transaction):
+            self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-orphan-1"})
+        self.assertEqual(used,["FULL"]);self.assertEqual(store.get(item["key"])["state"],"waiting")
+    def test_a_rollback_journal_database_converts_to_wal_on_open(self):
+        import sqlite3
+        path=self.root/"legacy.sqlite"
+        with sqlite3.connect(path)as db:db.execute("PRAGMA journal_mode=DELETE");db.execute("CREATE TABLE t(x)")
+        os.chmod(path,0o600)
+        fixtures.host.scheduler_module.ownership.Ownership(path)
+        with sqlite3.connect(path)as db:self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"wal")
+    def test_heartbeat_hold_measurement(self):
+        """Longest of 100 heartbeats through the broker transport (lock included), next to what the journal
+        records it no longer writes would have added (two write_record calls per heartbeat on the same disk)."""
+        item=self.begin("heartbeat-measure");times=[]
+        for n in range(100):
+            started=time.perf_counter()
+            self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-measure-%d"%n})
+            times.append(time.perf_counter()-started)
+        folder=self.broker.work_dir/"scheduler-requests";folder.mkdir(mode=0o700,exist_ok=True);removed=[]
+        for n in range(100):
+            started=time.perf_counter();path=folder/("measure-%d.json"%n)
+            self.broker.scheduler.write_record(path,{"state":"pending"});self.broker.scheduler.write_record(path,{"state":"done"})
+            removed.append(time.perf_counter()-started)
+        print("\nheartbeat x100: longest %.1f ms, median %.1f ms; removed journal writes per heartbeat: longest %.1f ms, median %.1f ms"
+              %(max(times)*1000,sorted(times)[50]*1000,max(removed)*1000,sorted(removed)[50]*1000))
+        self.assertEqual(len(times),100)
     def test_registry_trim_forgets_only_finished_pruned_tasks(self):
         """Old finished tasks leave both registries; open, tree-holding and newest-kept tasks stay."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=1
@@ -538,7 +635,11 @@ class SchedulerBrokerTests(unittest.TestCase):
             entered.set()
             if not release.wait(5):raise TimeoutError("fixture compiler barrier")
             return "passed"
-        with patch.object(self.runner,"cargo_task",create=True,side_effect=compile)as compiler:
+        # Rust checks may run side by side up to scheduler.max_rust_checks; at the limit (one here)
+        # the next check must wait queued instead of taking an execution slot.
+        limits={**self.broker.scheduler.config.get("scheduler",{}),"max_rust_checks":1}
+        with patch.dict(self.broker.scheduler.config,{"scheduler":limits}),\
+             patch.object(self.runner,"cargo_task",create=True,side_effect=compile)as compiler:
             first=self.call("v3_cargo_task",{"task_id":item["task_id"],"task":"check",
                 "expected_inputs_sha256":before,"request_id":"sequenced-check-first"})
             try:
@@ -1100,7 +1201,17 @@ class CloseoutHoldTests(unittest.TestCase):
             jobs={jid:{"job_id":jid,"status":"completed","isolated":True,"finished_at":0,**(job or {})},
                   "b"*8:{"job_id":"b"*8,"status":"completed","isolated":True,"finished_at":now},"c"*8:{"job_id":"c"*8,"status":"completed","isolated":True,"finished_at":now}}
             items={key:{"task_id":"docs","status":"closed","job_id":jid,"finished_at":0,**(task or {})}}
-            with patch.object(prune.pathlib.Path,"stat",return_value=type("S",(),{"st_mtime":0})()):
+            real_stat=prune.pathlib.Path.stat
+            class Aged:
+                """The real stat result with st_mtime 0, so every file is past the age grace."""
+                st_mtime=0
+                def __init__(self,result):self.result=result
+                def __getattr__(self,name):return getattr(self.result,name)
+            def aged(path,*args,**kwargs):
+                # Real stat underneath: missing paths still raise and st_mode stays real, which
+                # Path.exists/is_dir/is_symlink read through Path.stat on Python 3.12.
+                return Aged(real_stat(path,*args,**kwargs))
+            with patch.object(prune.pathlib.Path,"stat",aged):
                 return {p.name for p in prune.plan(root,items,jobs,[],now,grace=86400)},prune.closeout_holds(items,jobs,now,86400)
     def test_a_pending_closeout_keeps_its_release_files_until_the_grace_ends(self):
         kept,held=self.plan(7300)

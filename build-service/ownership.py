@@ -300,15 +300,27 @@ class Ownership:
             CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,task TEXT NOT NULL,at REAL NOT NULL,event TEXT NOT NULL);
             PRAGMA user_version=1;
             """)
-    def connect(self):
-        """Bound SQLite waits and keep writes serialized with explicit transactions."""
+        # Write-ahead log (persistent in the file once set): a commit appends to ownership.sqlite-wal instead of
+        # rewriting pages behind a rollback journal, and readers never block the writer. An existing rollback-
+        # journal database converts on this first open; while another connection holds it the switch fails and
+        # the next start retries, the database working as before meanwhile. Copies of the database must use
+        # SQLite's backup API, or take ownership.sqlite with its -wal (and -shm) files.
+        try:
+            with contextlib.closing(sqlite3.connect(self.path,timeout=5))as db:db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:pass
+    def connect(self,sync="FULL"):
+        """Bound SQLite waits and keep writes serialized with explicit transactions.
+
+        Every connection sets its own synchronous level and is closed after one transaction, so a heartbeat's
+        NORMAL never carries over to a claim, release or install write, which stay FULL."""
+        if sync not in ("FULL","NORMAL"):raise ValueError("Unknown synchronous level")
         db=sqlite3.connect(self.path,timeout=5,factory=Connection);db.row_factory=sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000");db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=5000");db.execute("PRAGMA foreign_keys=ON");db.execute("PRAGMA synchronous="+sync)
         return db
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self,sync="FULL"):
         """Roll back every transition and retry receipt together on failure."""
-        db=self.connect()
+        db=self.connect(sync)
         try:
             db.execute("BEGIN IMMEDIATE");yield db;db.commit()
         except BaseException:db.rollback();raise
@@ -331,11 +343,11 @@ class Ownership:
         if db is None:
             with self.connect()as connection:return self.list(connection)
         return [self.decode(r)for r in db.execute("SELECT * FROM tasks ORDER BY created,id LIMIT 1000")]
-    def mutate(self,request,body,operation):
+    def mutate(self,request,body,operation,sync="FULL"):
         """Exactly-once durable mutations, including rejected acquisitions that enter the queue."""
         if not isinstance(request,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request):raise ValueError("Stable request ID required")
         digest=hashlib.sha256(canonical(body).encode()).hexdigest()
-        with self.transaction()as db:
+        with self.transaction(sync)as db:
             old=db.execute("SELECT * FROM receipts WHERE id=?",(request,)).fetchone()
             if old:
                 if old["digest"]!=digest:raise ValueError("Request ID reused")
@@ -558,7 +570,13 @@ class Ownership:
             value=self.check(task,owner,revision,epoch,db)
             if value["state"]in {"complete","abandoned","takeover_pending"}:raise ValueError("Ownership not renewable")
             return self.update(db,value,heartbeat=self.clock(),state=value["state"]if value["state"]=="validating"else("owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting"))
-        return self.mutate(request,["heartbeat",task,owner,revision,epoch],operation)
+        # A pure renewal (the state stays as it is) commits with synchronous=NORMAL: in WAL that is an append with no
+        # fsync, so a power cut can lose only the last renewals, renewed on the next call. A heartbeat that changes
+        # the state (an orphaned task revived, owned without claims back to waiting) stays FULL like every claim,
+        # release and install change. Both run under the broker lock, so the state read here holds for the write.
+        current=self.get(task)
+        kept=current["state"]=="validating"or current["state"]==("owned"if current["scopes"]or current["evidence"].get("post_deployment_release")else"waiting")
+        return self.mutate(request,["heartbeat",task,owner,revision,epoch],operation,sync="NORMAL"if kept else"FULL")
     def reclaim(self,task,new_owner,request,reason="",administrator=False):
         """Admin/same-owner takeover of an orphaned task: keep draft/claims, fence old epoch, renew heartbeat."""
         if not isinstance(reason,str)or not 1<=len(reason)<=500:raise ValueError("Bounded reclaim reason required")

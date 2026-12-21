@@ -35,6 +35,9 @@
   "package_cache_enabled": false,
   "package_cache_download_workers": 4,
   "package_cache_max_age_seconds": 604800,
+  "package_cache_auto_refresh": true,
+  "package_cache_refresh_after_seconds": 518400,
+  "package_cache_refresh_retry_seconds": 3600,
   "package_cache_retention_seconds": 604800,
   "package_cache_max_bytes": 8589934592,
   "package_cache_prepare_memory_bytes": 3221225472,
@@ -44,6 +47,8 @@
   "ui_test_concurrency": 1,
   "test_skip_shadow": false,
   "release_cpu_shares": 2,
+  "early_confined": false,
+  "early_confined_jobs": 4,
   "phase_pids_limit": 1024,
   "cpu_floor_millis": {
     "test": 1000,

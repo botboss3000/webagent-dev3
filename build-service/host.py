@@ -3811,7 +3811,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256)
                 job.setdefault("images",{})[name]=image
             if role=="api":
-                self._package_browser(job,blob,artifacts)
+                # RELEASE CRITICAL PATH item 4 (12-20): the browser follower image builds beside the next steps (loop
+                # image reuse, plugin stage, UI) instead of before them (52-65 s on the critical path in 7d7b1e05 and
+                # 38e8ca73). The release joins it before deployment (_join_early); a failure still only records
+                # follower_images_error and the browser keeps following the API image.
+                self.browser_pending()[job_id]=self.executor.background(lambda:self._package_browser(job,blob,artifacts),"browser-image")
             self.resource_progress(job)
             return built[role][0],(compiler_log if role=="api"else"")+"".join(built[name][1]for name in roles)
         tag = TARGETS[1 if role=="loop" else 0]+":job-"+job_id
@@ -3823,6 +3827,22 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             raise ValueError("invalid image identity")
         self.retain_image(image,job_id)
         return image, log
+
+    def browser_pending(self):
+        """Browser follower image builds still running, by job id (RELEASE CRITICAL PATH item 4)."""
+        return self.__dict__.setdefault("_browser_pending",{})
+
+    def packaging_lock(self):
+        """One image build at a time per broker: each build clears BuildKit ingests first, which would cut a
+        follower image build running beside it."""
+        return self.__dict__.setdefault("_packaging_lock",threading.Lock())
+
+    def join_browser(self,job):
+        """Wait for this job's background browser image (it records its own outcome and never raises)."""
+        handle=self.browser_pending().pop(job["job_id"],None)
+        if handle is not None:
+            try:handle.result()
+            except Exception as error:job["follower_images_error"]=scrub(str(error),self.secrets)[:300]
 
     def _package_browser(self,job,blob,artifacts):
         """Stream D6: the browser container's own image (Dockerfile stage `browser`), packaged after
@@ -3902,7 +3922,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             if not re.fullmatch(r"sha256:[0-9a-f]{64}",image):raise ValueError("Image identity unavailable")
             return image,log
         # The daemon's profile names the API stage whenever it builds it (the larger image).
-        with self.executor.packager(job,role="api"if "api"in contexts else next(iter(contexts)))as builder:
+        with self.packaging_lock(),self.executor.packager(job,role="api"if "api"in contexts else next(iter(contexts)))as builder:
             self._clear_buildkit_ingests(builder,job)
             results={}
             for role in contexts:
@@ -4356,7 +4376,8 @@ BESIDE_RECIPES = {"engine:rust1.90:compile_test:core-v1"}
 # Timed host steps that belong to a stage; early work runs beside the stages (background).
 HOST_STAGE = {"packaging_api": "package release", "packaging_loop": "package release",
     "image_build_api": "package release", "image_build_loop": "package release"}
-EARLY_WORK = {"early_ui_tests": ("early UI tests", "ui"), "early_rollback_save": ("rollback save", "rollback")}
+EARLY_WORK = {"early_ui_tests": ("early UI tests", "ui"), "early_rollback_save": ("rollback save", "rollback"),
+    "early_confined_artifacts": ("component builds", "confined")}
 # Broker eb579161 (2026-11-02 05:15) changed build_deploy timings: the suite and release compile
 # stopped sharing a Cargo lock, both images build at once, and UI fixtures and the rollback save
 # start early. build_deploy ranges count only jobs created since; older jobs still give stage order.
@@ -4384,7 +4405,8 @@ def stage_spans(job, now=None):
             lo, hi = spans.get(name, (a, b))
             spans[name] = [min(lo, a), None if b is None or hi is None else max(hi, b)]
     for e in job.get("execution_history") or []:
-        if e.get("started_at") and e.get("recipe") not in BESIDE_RECIPES:
+        # Early component builds run beside the stages: they show as a Background row, not in a stage.
+        if e.get("started_at") and e.get("recipe") not in BESIDE_RECIPES and not e.get("early"):
             add(stage(e.get("phase"), e["started_at"]), e["started_at"], e["started_at"] + (e.get("elapsed_seconds") or 0))
     # Phases run on the broker sidekick leave timings only (no local execution step).
     for t in job.get("phase_timings") or []:
@@ -4399,7 +4421,7 @@ def stage_spans(job, now=None):
                 add(HOST_STAGE[t["phase"]], t["started_at"], None)
     if not terminal:
         running = [(a.get("phase"), a.get("started_at")) for a in job.get("active_phases") or []
-                   if a.get("started_at") and a.get("recipe") not in BESIDE_RECIPES]
+                   if a.get("started_at") and a.get("recipe") not in BESIDE_RECIPES and not a.get("early")]
         live = job.get("execution_observation") or {}
         if not running and live.get("phase") and now is not None:
             running = [(live["phase"], now - (live.get("elapsed_seconds") or 0))]
@@ -4427,7 +4449,11 @@ def job_class(job):
     timings = [(t.get("phase"), t.get("seconds") or 0) for t in job.get("phase_timings") or []]
     compiled = any(p in {"compile_test", "compile_linked", "compile_release"} and s > 30 for p, s in timings)
     tested = any(p == "test" and s > 60 for p, s in timings)
-    return f"build_deploy/{'compile' if compiled else 'artifacts-reused'}/{'tests-ran' if tested else 'tests-reused'}"
+    # Releases whose component builds ran beside the compile get their own class, so package-release times are not
+    # judged against the serial history.
+    early = any(p == "early_confined_artifacts" for p, _ in timings)
+    return (f"build_deploy/{'compile' if compiled else 'artifacts-reused'}/{'tests-ran' if tested else 'tests-reused'}"
+            + ("/early-confined" if early else ""))
 
 
 def stage_baselines(jobs):
@@ -5167,6 +5193,13 @@ class Broker:
                 # Stopped by a bump but not back in the queue yet when the broker stopped: finish returning it.
                 if job["status"] == "queued" and job.get("bump_request") and not job.get("effects_started"):
                     self._bump_back(job)
+                    continue
+                # A dependency preparation (operator or automatic) is never replayed: it has no draft to rebuild from.
+                # It ends here with a plain reason; the automatic refresh tick starts a fresh one later.
+                if job.get("claim_free") is True and job["status"] in ("queued", "running"):
+                    job.update(status="cancelled", phase="finished", finished_at=time.time(),
+                               reason="broker restarted during a dependency preparation; it was not replayed")
+                    self._save(job)
                     continue
                 # A queued job that never started did nothing, so it stays queued across a restart
                 # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
@@ -7071,6 +7104,85 @@ class Broker:
         if len(kept) > 512:
             kept.clear()
         kept[job["job_id"]] = (time.monotonic(), json.dumps(value))
+
+    def dependency_refresh_tick(self, after_release=False):
+        """Refresh the APT runtime dependency bases before they expire (12-21: they expire after
+        package_cache_max_age_seconds and nothing refreshed them, so a release failed at the expiry every week -
+        12-21 bcd56e13, 12-14, 12-07, 11-30, 11-21 - until an operator ran prepare_dependency_cache by hand).
+        When scheduler.package_cache_auto_refresh is on (default) and the oldest current base is older than
+        package_cache_refresh_after_seconds (6 days), start the same claim-free preparation the operator starts:
+        on the 60 s tick when the broker is idle, or at the end of a release (after_release: builds stay queued all
+        day, so idle may never come; the next release compiles beside it and its packaging waits for the BuildKit lock).
+        Never while drained or another preparation runs, and not sooner than package_cache_refresh_retry_seconds (1 h)
+        after the last attempt (recorded in dependency-cache/auto-refresh.json, kept across restarts). Returns the job
+        id it started, else None."""
+        settings = self._merge_settings() or {}
+        if not settings.get("package_cache_auto_refresh", True) or not self.package_cache.enabled:
+            return None
+        record = self._refresh_record()
+        if time.time() - record.get("last_attempt_at", 0) < int(settings.get("package_cache_refresh_retry_seconds", 3600)):
+            return None
+        def ready():
+            if self._maintenance()["drained"] or any(j.get("claim_free") is True and j.get("status") in ("queued", "running")
+                                                      for j in self.jobs.values()):
+                return False
+            return after_release or not (self.active_jobs or any(j.get("status") in ("queued", "running", "needs_decision")
+                                                                   for j in self.jobs.values()))
+        with self.lock:
+            if not ready():
+                return None
+            blob = self._current_release_blob()
+        age = self.package_cache.runtime_age(blob)
+        if age is not None and age < int(settings.get("package_cache_refresh_after_seconds", 518400)):
+            return None
+        with self.lock:
+            if not ready():
+                return None
+            now = time.time(); identity = str(uuid.uuid4()); event = threading.Event()
+            # request_key: broker startup indexes every receipt by it (a receipt without one stopped the broker starting).
+            job = {"job_id": identity, "request_key": "dependency-refresh-" + identity, "task_id": None, "user_id": "broker",
+                   "workspace": None, "operation": "check",
+                   "status": "running", "phase": "preparing_dependency_cache", "created_at": now, "started_at": now,
+                   "lease_until": now + 7200, "inputs_sha256": context_digest(blob)[0], "images": {}, "log": "",
+                   "phase_history": [], "rust_tests": {"status": "not_required"}, "dependency_refresh": True,
+                   "claim_free": True, "automatic": "dependency_refresh",
+                   "summary": "Automatic refresh of runtime dependency bases ("
+                              + ("missing" if age is None else "%.1f days old" % (age / 86400)) + ")"}
+            self.jobs[identity] = job; self.active_jobs.add(identity); self.active = next(iter(self.active_jobs))
+            self.job_cancellations[identity] = event; self._save(job)
+            self._refresh_record({**record, "last_attempt_at": now, "last_job": identity, "last_outcome": "running"})
+        broker_log("dependency bases " + job["summary"].split("(", 1)[1].rstrip(")") + ": automatic refresh " + identity[:8])
+        self.pool.submit(self._auto_refresh_job, job, blob, event)
+        return identity
+
+    def _refresh_record(self, value=None):
+        """The automatic refresh's last attempt and outcome (dependency-cache/auto-refresh.json): read, or replace."""
+        path = self.package_cache.folder / "auto-refresh.json"
+        if value is not None:
+            temporary = path.with_suffix(".new"); temporary.write_text(json.dumps(value, sort_keys=True)); os.replace(temporary, path)
+            return value
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _auto_refresh_job(self, job, blob, event):
+        """Run the preparation, then record its outcome; three failures in a row give one broker log line."""
+        try:
+            self._prepare_dependency_cache_job(job, blob, event)
+        finally:
+            record = self._refresh_record()
+            if job.get("status") == "completed":
+                record.update(last_outcome="completed", consecutive_failures=0, reported=False)
+            else:
+                record.update(last_outcome=job.get("status") or "failed", consecutive_failures=record.get("consecutive_failures", 0) + 1,
+                              last_reason=str(job.get("reason") or "")[:300])
+                if record["consecutive_failures"] >= 3 and not record.get("reported"):
+                    broker_log("automatic dependency refresh failed %d times in a row (last: %s); retried every hour; "
+                               "run build_work prepare_dependency_cache with refresh: true to see the error"
+                               % (record["consecutive_failures"], record["last_reason"][:160]))
+                    record["reported"] = True
+            self._refresh_record(record)
 
     def scheduler_housekeeping(self):
         """The scheduler's housekeeping (orphans, settled claims, registry trim, board) on the broker's 60 s tick, under
@@ -10414,7 +10526,9 @@ class Broker:
         """Whether the running root host helper is older than this broker release: a broker install does not update
         it (only Host Admin supervisor_update does), so install-path changes (waits for checks, the gap before the
         drain) are not active until then (12-20: they were not, unnoticed). None when the two cannot be compared."""
-        release = Path(__file__).with_name("host_helper.py")
+        # The live broker runs host.py from a file descriptor (/proc/self/fd/N), so __file__ has no sibling files:
+        # 12-21 the alarm never fired after group A (helper_drift read /proc/self/fd/host_helper.py and returned None).
+        release = _broker_module_file("host_helper.py")
         try:
             running = hashlib.sha256(self.RUNNING_HELPER.read_bytes()).hexdigest()
             ours = hashlib.sha256(release.read_bytes()).hexdigest()
@@ -13912,6 +14026,9 @@ class Broker:
                             # on these exact inputs; a merged build still runs the whole suite.
                             if check_job.get("feature_profile") not in (None, "default", "live"):
                                 refused("a core-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
+                            if check_job.get("tests_compiled") is not True:
+                                refused("this compile check did not build test targets (it ran before compile checks did).",
+                                        "Run check=check again on these inputs, then finish --if-checked.")
                         elif task_kind == "ui_test":
                             ui = check_job.get("ui_test_result") or {}
                             if ui.get("partial") or ui.get("probe"):
@@ -13922,6 +14039,7 @@ class Broker:
                             refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
                                           "route": "compile" if task_kind == "check" else "test",
+                                          **({"tests_compiled": True} if task_kind == "check" else {}),
                                           "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
@@ -14537,10 +14655,57 @@ class Broker:
         early = {"rollback": executor.background(rollback, "early-rollback")}
         if self.ui_publication.enabled(job):
             early["ui"] = executor.background(ui, "early-ui-tests")
+        if (job.get("release_root") and getattr(getattr(self, "scheduler", None), "mode", None) == "enforce"
+                and executor.tuning("early_confined", False)):
+            # Engine components and ability plugins compile from the frozen release source in their own caches and
+            # never read the release binary: run them beside the release compile at its low CPU weight. They never
+            # wait for a place, are parked first, and any doubt sends the work back to preparing_plugins.
+            stop = threading.Event()
+            root = job["release_root"]
+            def confined():
+                self.runner.job_context.early = True
+                self.runner.job_context.early_stop = stop
+                try:
+                    with host_phase(job, "early_confined_artifacts"):
+                        return self._build_confined(job)
+                except self.resources.EarlyDeferred:
+                    return None
+                except PermissionError:
+                    raise
+                except Exception as error:
+                    record("confined", error)
+                    raise
+            early["confined"] = (executor.background(confined, "early-confined-artifacts"), stop, root)
         return early
+
+    def _build_confined(self, job):
+        """Engine component and ability plugin artifacts from the job's frozen release source."""
+        root = Path(job["release_root"])
+        return (self.runner.build_engine_artifacts(job["job_id"], source_root=root),
+                self.runner.build_ability_artifacts(job["job_id"], source_root=root))
+
+    def _join_confined(self, job, started):
+        """The early confined build's artifacts if it finished on this job's current release source, else None
+        (build them now, as without early work: it only cost time)."""
+        if started is None:
+            return None
+        handle, _, root = started
+        try:
+            result = handle.result()
+        except PermissionError:
+            raise
+        except Exception:
+            return None
+        return result if result is not None and job.get("release_root") == root else None
 
     def _join_early(self, job, early):
         """Wait for overlapped work; a failure there only costs the time it would have saved."""
+        # Early confined work still here means the release ended before preparing_plugins: stop it, do not wait.
+        confined = early.pop("confined", None)
+        if confined is not None:
+            confined[1].set()
+            self.runner.executor.stop_early(job)
+        getattr(self.runner, "join_browser", lambda job: None)(job)
         results = {}
         for name, handle in early.items():
             try:
@@ -14653,10 +14818,15 @@ class Broker:
                 if self.scheduler.mode=="enforce":
                     self._phase(job,"preparing_plugins")
                     # Prepare confined artifacts first; freeze assets only after the final locked rebase.
-                    job["engine_artifacts"]=self._repeat_step(job,"preparing_plugins",
-                        lambda:self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"])))
-                    job["plugin_artifacts"]=self._repeat_step(job,"preparing_plugins",
-                        lambda:self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"])))
+                    # Built beside the compile when scheduler.early_confined is on; otherwise (or on any doubt) here, as before.
+                    confined=self._join_confined(job,early.pop("confined",None))
+                    if confined:
+                        job["engine_artifacts"],job["plugin_artifacts"]=confined
+                    else:
+                        job["engine_artifacts"]=self._repeat_step(job,"preparing_plugins",
+                            lambda:self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"])))
+                        job["plugin_artifacts"]=self._repeat_step(job,"preparing_plugins",
+                            lambda:self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"])))
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
@@ -14928,6 +15098,14 @@ class Broker:
                 else:
                     self.active_jobs.discard(job["job_id"])
                     self.active=next(iter(self.active_jobs),None)
+                # Between builds, before the next queued job starts (builds stay queued all day, so the idle tick may
+                # never fire near day 6; a refresh inside a release adds ~6 min, job 1b71d4d8 took 379 s): refresh old
+                # dependency bases now; the next release compiles beside it and its packaging waits for the BuildKit lock.
+                if job.get("operation") == "build_deploy" and job.get("status") == "completed":
+                    try:
+                        self.dependency_refresh_tick(after_release=True)
+                    except Exception as error:  # noqa: BLE001 - the idle tick and the in-release path remain
+                        broker_log("dependency refresh after release deferred: " + type(error).__name__)
                 if job["status"] not in ("uncertain", "interrupted"):
                     self._start_next()
 
@@ -15295,6 +15473,10 @@ def main():
                     await asyncio.to_thread(call_labelled, "scheduler_housekeeping", broker.scheduler_housekeeping)
                 except Exception:
                     print("Scheduler housekeeping deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "dependency_refresh_tick", broker.dependency_refresh_tick)
+                except Exception:
+                    print("Dependency base refresh check deferred", flush=True)
                 try:
                     await asyncio.to_thread(call_labelled, "steward_tick", broker.steward_tick)
                 except Exception:

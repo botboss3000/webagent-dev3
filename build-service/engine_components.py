@@ -169,6 +169,15 @@ def build_one(runner,job_id,root,state,assets,executor,scheduler,identity):
             if saved.get("input_key")!=key or saved.get("recipe")!=recipe or saved.get("artifact_sha256")!=hashlib.sha256(binary.read_bytes()).hexdigest():raise ValueError("Engine artifact changed")
             if any(name not in inputs or inputs[name]!=sha for name,sha in saved.get("compiled_inputs",{}).items())or not saved.get("compiled_inputs"):raise ValueError("Engine dependency attestation changed")
             reused=True
+        elif (previous:=precise_previous(assets,recipe,keyed,inputs))is not None:
+            # Same compiler, recipe and component manifests, and every file the earlier build's compiler
+            # read is unchanged: only Rust files it never read differ (for example a module's host/ files,
+            # which the root package compiles), so the earlier artifact is this build's output.
+            saved,earlier=previous
+            artifact.mkdir(parents=True,exist_ok=True);shutil.copyfile(earlier,binary);binary.chmod(0o555)
+            if hashlib.sha256(binary.read_bytes()).hexdigest()!=saved["artifact_sha256"]:raise ValueError("Engine artifact changed during reuse")
+            scheduler.Scheduler.write_record(receipt,{"input_key":key,"recipe":recipe,"compiled_inputs":saved["compiled_inputs"],"inputs":inputs,"reuse_inputs":keyed,"reused_from":saved["input_key"],"reuse_rule":"compiled_inputs","artifact_sha256":saved["artifact_sha256"]})
+            reused=True
         else:
             active=getattr(runner.job_context,"job",None)
             if active is None or active["job_id"]!=job_id:raise ValueError("Owned engine compilation required")
@@ -256,6 +265,43 @@ def seal_catalog(root,job_id,assets,base_release_id=None):
     if path.is_symlink():raise ValueError("Engine membership symlink")
     path.write_text(encoded);path.chmod(0o444)
     return payload
+
+def component_manifests(values):
+    """The manifest part of a reuse key: every crate Cargo.toml and the component's Cargo.toml/Cargo.lock digests."""
+    return {name:sha for name,sha in values.items()if name.endswith("Cargo.toml")or name.startswith(("Cargo.toml#","Cargo.lock"))}
+
+def precise_previous(assets,recipe,keyed,inputs,limit=16):
+    """An earlier artifact of the same recipe this build may reuse, as (receipt, executable path), or None.
+
+    Rules (any doubt means None, and the component compiles as before):
+    - same recipe (compiler image, flags, component and recipe version) and equal component manifests
+      (every crate Cargo.toml, Cargo.toml#component, Cargo.lock#component);
+    - every file in the earlier build's compiled_inputs (Cargo dep-info of its test and release compiles:
+      sources, include_str!/include_bytes! targets) has the same digest now;
+    - every other input that differs (changed, added or removed) is a Rust source the compiler never read,
+      or the raw root Cargo.toml/Cargo.lock whose component digests are equal. A newly compiled file needs
+      a mod/include line in a file that was read, so it shows up as a compiled input change. Non-Rust files
+      (fixtures, embedded config) that were not read still force a build: a test may read them at run time.
+    Components have no build scripts (closure() rejects them) and env! values come from the fixed recipe."""
+    wanted=component_manifests(keyed);checked=0
+    for receipt in sorted((assets/"artifacts").glob("*/engine-receipt.json"),key=lambda path:path.stat().st_mtime,reverse=True):
+        if receipt.is_symlink():continue
+        try:saved=json.loads(receipt.read_bytes())
+        except (OSError,ValueError):continue
+        if saved.get("recipe")!=recipe:continue
+        checked+=1
+        if checked>limit:return None
+        compiled=saved.get("compiled_inputs")or{};earlier=saved.get("inputs")or{}
+        if not compiled or not re.fullmatch(r"[a-f0-9]{64}",str(saved.get("artifact_sha256"))):continue
+        if component_manifests(saved.get("reuse_inputs")or{})!=wanted:continue
+        if any(inputs.get(name)!=sha for name,sha in compiled.items()):continue
+        differing=[name for name in set(earlier)|set(inputs)if earlier.get(name)!=inputs.get(name)]
+        if any(name not in ("Cargo.toml","Cargo.lock")and not name.endswith(".rs")for name in differing):continue
+        executable=[path for path in receipt.parent.iterdir()if path.name!="engine-receipt.json"]
+        if len(executable)!=1 or executable[0].is_symlink()or not executable[0].is_file():continue
+        if hashlib.sha256(executable[0].read_bytes()).hexdigest()!=saved["artifact_sha256"]:continue
+        return saved,executable[0]
+    return None
 
 def selectable_receipts(assets):
     """Receipts whose engine-component-builds folder seed_cache may still copy from; the broker prunes the rest."""

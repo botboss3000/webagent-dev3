@@ -36,11 +36,16 @@ def host_sample():
     except (OSError,ZeroDivisionError):disk_percent=None
     return {"available":memory["MemAvailable"],"total":memory["MemTotal"],"swap_free":memory.get("SwapFree",0),"swap_total":memory.get("SwapTotal",0),"pressure":pressure,"cpu":cpu,"disk_percent":disk_percent}
 # Measured admission and compiler parking. Config: build-service/scheduler-defaults.json -> reserve_bytes, reserve_percent, max_phases, max_parked, memory_pressure_percent; protected overrides.
+class EarlyDeferred(Exception):
+    """An early phase (work run beside the release compile) that cannot be admitted at once, or whose early
+    work was stopped: it never waits for a place, and the work runs at its usual step instead."""
+
 class AdmissionTimeout(TimeoutError):
     """A pre-effect admission wait can resume through normal host authorization."""
     recoverable_admission=True
 
 class Resources:
+    EarlyDeferred=EarlyDeferred
     """Control only broker-created container identities; ownership and execution authority remain separate."""
     def __init__(self,state,runner,policy=None,clock=time.monotonic,sampler=host_sample):
         """Restore measured history and fence unfinished phases for explicit recovery."""
@@ -237,7 +242,7 @@ class Resources:
                         time.sleep(.2);continue
                     raise
 
-    def enter(self,name,job,phase,profile,kind,timeout=None,hard_cap=None):
+    def enter(self,name,job,phase,profile,kind,timeout=None,hard_cap=None,early=False):
         """Wait for measured admission outside the broker lock; revocation still interrupts waiting."""
         ram_packaging=phase=="package"and kind=="package"and profile.endswith(":ram-v1")and bool(self.policy.get("package_tmpfs_bytes",0))
         cache_preparation=phase=="package"and kind=="package"and profile.startswith("buildkit:v0.25.1:runtime-base-v1:")
@@ -288,6 +293,10 @@ class Resources:
                 check=getattr(self.runner,"disk_admission",None)
                 disk_wait=check(name,job,phase,profile)if callable(check)else None
                 return disk_wait is None or disk_wait.get("admitted")is True
+            if early and self.enabled:
+                # An early phase takes a place only when one is free now and two stay free for the critical path.
+                busy=sum(1 for r in self.rows.values()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"})
+                if busy+1>self.policy.get("max_phases",4)-2 or not eligible():raise EarlyDeferred("Early phase deferred to its usual step")
             while self.enabled and not eligible():
                 # A running job on the same component will free it, so a job queued for that component keeps its place; any other wait times out on its own deadline.
                 if deadline is not None and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
@@ -331,7 +340,7 @@ class Resources:
             if value:job["last_resource_wait"]={**value,"state":"admitted","elapsed_seconds":round(time.monotonic()-wait_started,3)}
             if kind=="ui_test":job["phase"]="frontend_tests"
             now=self.clock()
-            self.rows[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0),"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
+            self.rows[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0)-(1 if early else 0),"early":early,"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
             if kind=="index"and job.get("internal_index"):
                 self.rows[name].update(internal_index=True,owner_user=job["user_id"],owner_workspace=job["workspace"])
             try:self.persist();report()

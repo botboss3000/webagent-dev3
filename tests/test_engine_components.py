@@ -269,6 +269,32 @@ class EngineTests(unittest.TestCase):
             self.assertIsNone(engine.seed_cache(state/"crate",assets,state,{**changed,"crates/context-service/Cargo.toml":"8"*64},"fixture-recipe",executor))
             (prior/"target/fixture").write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError,"changed"):engine.seed_cache(state/"other",assets,state,changed,"fixture-recipe",executor)
+    def test_precise_reuse_needs_unchanged_compiled_inputs_and_only_unread_rust_changes(self):
+        with tempfile.TemporaryDirectory()as temporary:
+            assets=Path(temporary)/"assets";folder=assets/"artifacts"/("a"*64);folder.mkdir(parents=True)
+            binary=folder/engine.BINARY;binary.write_bytes(b"service");digest=hashlib.sha256(b"service").hexdigest()
+            keyed={"Cargo.toml#component":"b"*64,"Cargo.lock#component":"c"*64,"crates/context-service/Cargo.toml":"9"*64,
+                   "crates/context-service/src/main.rs":"d"*64,"crates/context-service/host/api.rs":"e"*64,"crates/context-service/tests/fixture.json":"f"*64}
+            inputs={**{k:v for k,v in keyed.items()if "#"not in k},"Cargo.toml":"1"*64,"Cargo.lock":"2"*64}
+            compiled={"crates/context-service/src/main.rs":"d"*64,"crates/context-service/Cargo.toml":"9"*64}
+            (folder/"engine-receipt.json").write_text(json.dumps({"input_key":"a"*64,"recipe":"fixture-recipe","compiled_inputs":compiled,"inputs":inputs,"reuse_inputs":keyed,"artifact_sha256":digest}))
+            def reuse(new_keyed=None,new_inputs=None,recipe="fixture-recipe"):
+                return engine.precise_previous(assets,recipe,new_keyed or keyed,new_inputs or inputs)
+            # Only a Rust file the compiler never read changed (a root-compiled host/ file), one was added, the raw lock moved.
+            found=reuse(new_inputs={**inputs,"crates/context-service/host/api.rs":"7"*64,"crates/context-service/host/new.rs":"6"*64,"Cargo.lock":"3"*64})
+            self.assertIsNotNone(found);self.assertEqual(found[0]["input_key"],"a"*64);self.assertEqual(found[1],binary)
+            # A file the compiler read changed, or one was removed.
+            self.assertIsNone(reuse(new_inputs={**inputs,"crates/context-service/src/main.rs":"0"*64}))
+            self.assertIsNone(reuse(new_inputs={k:v for k,v in inputs.items()if k!="crates/context-service/src/main.rs"}))
+            # A non-Rust file nobody compiled (a test may read it at run time) changed or was added.
+            self.assertIsNone(reuse(new_inputs={**inputs,"crates/context-service/tests/fixture.json":"0"*64}))
+            self.assertIsNone(reuse(new_inputs={**inputs,"crates/context-service/tests/other.json":"0"*64}))
+            # Component manifests (lock closure, crate manifest) or the recipe differ.
+            self.assertIsNone(reuse(new_keyed={**keyed,"Cargo.lock#component":"0"*64}))
+            self.assertIsNone(reuse(new_keyed={**keyed,"crates/context-service/Cargo.toml":"0"*64}))
+            self.assertIsNone(reuse(recipe="other-recipe"))
+            # A tampered earlier executable is never reused.
+            binary.write_bytes(b"tampered");self.assertIsNone(reuse())
     def test_descriptor_rejects_unsupported_operation_and_recipe(self):
         with tempfile.TemporaryDirectory()as temporary:
             path=Path(temporary)/"component.json";value=self.descriptor();path.write_text(json.dumps(value));self.assertEqual(engine.descriptor(path),value)

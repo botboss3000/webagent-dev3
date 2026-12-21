@@ -326,6 +326,21 @@ class PackagingCache:
             return {role: self.check(state["bases"][recipe["key"]], recipe)
                     for role, recipe in desired.items()}
 
+    def runtime_age(self, blob):
+        """Seconds since the oldest current APT runtime base was prepared, read from state.json alone (no layout
+        rehash, so the broker's 60 s tick can afford it); None when one is missing (a refresh prepares it)."""
+        with self.guard:
+            state = self.state()
+            ages = []
+            for role, recipe in self.recipes(blob, state["generation"]).items():
+                if role not in ROLES:
+                    continue
+                row = state["bases"].get(recipe["key"])
+                if not row:
+                    return None
+                ages.append(time.time() - row["created_at"])
+            return max(ages) if ages else 0.0
+
     def fresh(self, blob, seconds):
         """True when every required base is verified and each APT runtime base (the ones a
         refresh rebuilds) was prepared within seconds; pinned dependency stages are not."""
@@ -345,7 +360,7 @@ class PackagingCache:
         fd = os.open(self.folder / "buildkit.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         acquired = False
         try:
-            deadline = time.monotonic() + 600
+            deadline = time.time() + self.CLAIM_WAIT_SECONDS; since = time.time()
             while not acquired:
                 self.broker._lease(job)
                 try:
@@ -353,12 +368,18 @@ class PackagingCache:
                     acquired = True
                 except BlockingIOError:
                     event = getattr(self.runner.job_context, "event", None)
-                    if time.monotonic() >= deadline or event is not None and event.is_set():
+                    # 12-21: a dependency preparation (the broker's automatic refresh, ~6 min or longer beside a
+                    # compile) is waited for up to its own deadline: a release never fails because of it.
+                    holder = self.running_preparation(job)
+                    limit = max(deadline, holder.get("lease_until", 0)) if holder else deadline
+                    if time.time() >= limit or event is not None and event.is_set():
                         raise ValueError("Persistent package cache busy")
-                    job["resource_waiting"] = {"reason": "package_cache_busy", "since": time.time()}
+                    job["resource_waiting"] = ({"reason": "dependency_refresh_running", "since": since,
+                                                "owners": [{"job_id": holder["job_id"], "phase": holder.get("phase"), "state": "running"}]}
+                                               if holder else {"reason": "package_cache_busy", "since": since})
                     self.broker._resource_progress(job)
                     time.sleep(.25)
-            if job.get("resource_waiting", {}).get("reason") == "package_cache_busy":
+            if job.get("resource_waiting", {}).get("reason") in ("package_cache_busy", "dependency_refresh_running"):
                 job.pop("resource_waiting", None)
                 self.broker._resource_progress(job)
             busy = self.runner.command(["docker", "ps", "--filter", "volume=" + self.volume, "--format", "{{.ID}}"], timeout=10).strip()
@@ -373,6 +394,17 @@ class PackagingCache:
             yield self.volume
         finally:
             os.close(fd)
+
+    CLAIM_WAIT_SECONDS = 600
+
+    def running_preparation(self, job):
+        """A dependency preparation (claim-free job) running now, other than job, else None."""
+        try:
+            others = list((getattr(self.broker, "jobs", None) or {}).values())
+        except RuntimeError:
+            return None
+        return next((other for other in others if other.get("claim_free") is True and other.get("status") == "running"
+                     and other.get("job_id") != job.get("job_id")), None)
 
     def seed_files(self):
         """Only checksummed, explicitly recorded Debian archives can seed a new base."""
@@ -428,10 +460,12 @@ class PackagingCache:
             raise PermissionError("V3 development cache only")
         with self.guard:
             state = self.state()
-            if refresh:
-                state["generation"] += 1
-                atomic(self.manifest, state)
-            desired = self.recipes(blob, state["generation"])
+            # A refresh prepares the next generation's bases under their own keys and switches state.json to that
+            # generation only once every base is ready (below). 12-21: bumping it first made every release that checked
+            # its bases during the ~6 min refresh (job 1b71d4d8: 379 s) fail "bases unavailable", and a failed refresh
+            # left no usable generation; now releases keep the current bases until the new ones exist.
+            generation = state["generation"] + 1 if refresh else state["generation"]
+            desired = self.recipes(blob, generation)
         output = self.folder / "preparations" / job["job_id"]
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         result = {}
@@ -486,6 +520,11 @@ class PackagingCache:
             result[role] = row
             job["dependency_bases"] = result.copy()
             self.broker._resource_progress(job)
+        if refresh:
+            with self.guard:
+                state = self.state()
+                state["generation"] = max(state["generation"], generation)
+                atomic(self.manifest, state)
         return result
 
     def package_inputs(self, job, blob):

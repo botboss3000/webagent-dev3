@@ -15,9 +15,9 @@ FAILED="test runtime_tests::b ... FAILED\ntest result: FAILED. 1 passed; 1 faile
 class EarlyPackagingTests(unittest.TestCase):
     """B4: a dev compile with deferred tests finishes its artifacts beside the suite; nothing is kept with a
     test proof, and verified.json is not written, until the tests pass."""
-    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False):
+    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False,side_error=None,seed_error=None):
         import test_admin_build as fixtures
-        seen={"phases":[]};suite_go=threading.Event();kept=[]
+        seen={"phases":[],"side_started":[]};suite_go=threading.Event();kept=[];side_both=threading.Event()
         runner=types.SimpleNamespace(execution_application_blob=fixtures.host.Runner.execution_application_blob,execution_entries=fixtures.host.Runner.execution_entries,
             execution_source_digest=lambda root:"source-digest",compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64},
             resource_progress=lambda job:None,attest_release_base=lambda job,blob:None,job_context=threading.local())
@@ -35,14 +35,23 @@ class EarlyPackagingTests(unittest.TestCase):
             if name=="compile_release":(output/"cargo-release/registry").mkdir(parents=True,exist_ok=True)
             if name=="live_smoke":
                 seen["live_smoke_suite_running"]=not suite_go.is_set()
+                # Both side containers start while the live smoke still runs (RELEASE CRITICAL PATH item 2).
+                seen["side_beside_live_smoke"]=side_both.wait(5)
                 if live_error:raise RuntimeError(live_error)
             if name=="engine_metadata":
+                seen["side_started"].append(profile)
+                if len(seen["side_started"])==2:side_both.set()
+                if side_error and profile==side_error[0]:raise side_error[1]
                 (output/"linked-comment.txt").write_text("mold 1.10.1");(output/"live-comment.txt").write_text("mold 1.10.1")
                 (output/"compiler").mkdir(exist_ok=True);(output/"compiler/mold").write_bytes(b"mold")
             return PASSED
         worker.phase=phase
         worker.validate_compiler_recipe=Mock(return_value=False);worker.cached_engine=Mock(return_value=None)
-        worker.seed_cargo_cache=Mock(return_value=False);worker.dependencies=Mock(return_value="offline ready\n");worker.dependency_snapshot=Mock(return_value="")
+        def seed(job,blob,output):
+            seen["seed_started_half"]=seen.get("half_started",False);time.sleep(0.3)
+            if seed_error:raise seed_error
+            seen["seed_done"]=True;return False
+        worker.seed_cargo_cache=seed;worker.dependencies=Mock(return_value="offline ready\n");worker.dependency_snapshot=Mock(return_value="")
         worker.workspace_snapshot=Mock(return_value="");worker.sidekick=Mock(return_value=None);worker.record_test_passes=Mock()
         worker.retain_test_manifest=Mock(return_value=ROOT_MANIFEST);worker.focused_tests=Mock(return_value="")
         worker.linked_smoke=Mock(return_value={"mode":"linked"});worker.smoke_artifact=Mock(return_value={})
@@ -52,9 +61,16 @@ class EarlyPackagingTests(unittest.TestCase):
         worker.prune_execution_targets=Mock()
         if sidekick:
             # The test half on the sidekick: manifest and linked proof part-way, then the suite.
-            worker.sidekick=Mock(return_value={"host":"h"});worker.sidekick_claim=lambda job,settings,state:state.update(held=True)
+            worker.sidekick=Mock(return_value={"host":"h"})
+            def claim(job,settings,state):
+                # The real claim pre-empts a check holding the sidekick (cancel within 60 s), then holds it.
+                seen["preempted_check_while_seeding"]=not seen.get("seed_done",False);time.sleep(0.1);state.update(held=True)
+            worker.sidekick_claim=claim
             worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
             def half(job,blob,application,output,settings,state):
+                seen["half_started"]=True;seen["half_before_seed_done"]=not seen.get("seed_done",False)
+                # As the real half does before its first fetch into this output folder.
+                worker.wait_target(job,state);seen["first_write_after_seed"]=seen.get("seed_done",False)
                 time.sleep(0.3);(output/"stable").mkdir(exist_ok=True)
                 state.update(manifest=ROOT_MANIFEST,linked=worker.linked_test_binary(ROOT_MANIFEST),proof={"mode":"linked"},selection={"argv":["sh","-c","set -e"],"skipped":[],"run":[]},logs="half\n")
                 try:return phase(job,"test","test",application,output,["sh"],"engine:rust1.90:test")
@@ -108,6 +124,33 @@ class EarlyPackagingTests(unittest.TestCase):
         self.assertNotIn("error",seen);self.assertTrue(seen["verified"]);self.assertIn("half",seen["log"])
         seen=self.engine(sidekick=True,suite_error=FAILED)
         self.assertEqual(seen["error"],FAILED);self.assertFalse(seen["verified"]);self.assertEqual(seen["kept"],[None])
+    def test_the_sidekick_half_starts_before_the_seed_copy_and_writes_only_after_it(self):
+        # RELEASE CRITICAL PATH item 3 (12-20): 340 s passed before the sidekick test build started in 7d7b1e05.
+        seen=self.engine(sidekick=True)
+        self.assertTrue(seen["half_started"]);self.assertTrue(seen["half_before_seed_done"])
+        self.assertTrue(seen["first_write_after_seed"]);self.assertNotIn("error",seen);self.assertTrue(seen["verified"])
+    def test_a_release_pre_empts_a_sidekick_check_while_its_seed_copy_runs(self):
+        # Item 3 moves the release's claim (and so its pre-emption of a check) before the seed copy; the release's
+        # own first write into its output still waits for the seed, and the release completes.
+        seen=self.engine(sidekick=True)
+        self.assertTrue(seen["preempted_check_while_seeding"]);self.assertTrue(seen["first_write_after_seed"])
+        self.assertNotIn("error",seen);self.assertTrue(seen["verified"])
+    def test_a_failed_seed_ends_the_sidekick_half_and_the_release(self):
+        seen=self.engine(sidekick=True,seed_error=RuntimeError("seed copy failed"))
+        self.assertEqual(seen["error"],"seed copy failed");self.assertFalse(seen.get("first_write_after_seed",False))
+        self.assertFalse(seen["verified"])
+    def test_wait_target_rules(self):
+        worker=executor.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
+        worker.wait_target({},{})  # a check's half has no target to wait for
+        ready=threading.Event();ready.set()
+        worker.wait_target({},{"target_ready":ready})
+        with self.assertRaisesRegex(RuntimeError,"preparation failed"):worker.wait_target({},{"target_ready":ready,"target_failed":True})
+    def test_the_real_half_waits_before_its_first_fetch(self):
+        import ast,inspect,textwrap
+        tree=ast.parse(textwrap.dedent(inspect.getsource(executor.Executor.sidekick_test_half)))
+        calls=[n.func.attr for n in ast.walk(tree)if isinstance(n,ast.Call)and isinstance(n.func,ast.Attribute)and n.func.attr in("wait_target","sidekick_fetch")]
+        lines={name:min((n.lineno,n.col_offset)for n in ast.walk(tree)if isinstance(n,ast.Call)and isinstance(n.func,ast.Attribute)and n.func.attr==name)for name in set(calls)}
+        self.assertLess(lines["wait_target"],lines["sidekick_fetch"])
     def test_a_test_failure_after_packaging_keeps_nothing_deployable(self):
         seen=self.engine(suite_error=FAILED)
         self.assertTrue(seen["returned_before_tests"])
@@ -124,6 +167,20 @@ class EarlyPackagingTests(unittest.TestCase):
         # A suite failure still wins.
         seen=self.engine(suite_error=FAILED,live_error="live smoke failed")
         self.assertEqual(seen["error"],FAILED);self.assertEqual(seen["kept"],[])
+    def test_metadata_and_the_linker_proof_run_beside_the_live_smoke(self):
+        # RELEASE CRITICAL PATH item 2 (12-20): 317 s of serial post-compile steps for 60 s of container work.
+        for stable in (False,True):
+            seen=self.engine(stable=stable)
+            self.assertTrue(seen["side_beside_live_smoke"]);self.assertNotIn("error",seen)
+            self.assertEqual(sorted(seen["side_started"]),["engine:rust1.90:metadata","engine:rust1.90:mold-proof"])
+            self.assertEqual(sorted(seen["job"]["linker_proof"]["comments"]),["linked","live"])
+    def test_a_failed_side_container_fails_the_release_after_both_ended(self):
+        for profile in ("engine:rust1.90:metadata","engine:rust1.90:mold-proof"):
+            seen=self.engine(stable=True,side_error=(profile,RuntimeError("side failed")))
+            self.assertEqual(seen["error"],"side failed");self.assertFalse(seen["verified"])
+        # A cancel or lease error from a side container is never masked by another failure.
+        seen=self.engine(stable=True,side_error=("engine:rust1.90:mold-proof",PermissionError("Build authority expired")),live_error="live smoke failed")
+        self.assertEqual(seen["error"],"Build authority expired")
     def test_a_stable_release_keeps_the_old_order(self):
         seen=self.engine(stable=True)
         self.assertFalse(seen["returned_before_tests"]);self.assertNotIn("early_packaging",seen["job"])

@@ -429,6 +429,8 @@ class Scheduler:
         self.board.on_event=self.board_event
         self.log_claims()
         self.cycles_seen={}
+        try:self.close_interrupted_heartbeats()
+        except Exception:pass  # never block startup; such a record then needs the usual recovery
     def steward_log(self,kind,item=None,detail=None):
         """Log one steward event through the broker, when it keeps an event log."""
         log=getattr(self.broker,"log_event",None)
@@ -1434,6 +1436,32 @@ class Scheduler:
         if JOURNAL_INDEX.fresh(folder):return JOURNAL_INDEX.first_pending(key,except_path)
         found=self._pending_scan(folder,key,except_path)
         return found
+    def close_interrupted_heartbeats(self):
+        """At startup, close heartbeat records a broker stop left pending (12-21: one interrupted beat refused every
+        later request of its task). A heartbeat changes only the lease, so there is nothing to recover: the
+        record becomes abandoned and stops fencing the task. Other actions keep the recovery rule."""
+        folder=self.broker.work_dir/"scheduler-requests"
+        if not folder.exists():return []
+        self._pending_scan(folder,None)  # refills JOURNAL_INDEX with every pending record
+        with JOURNAL_INDEX.lock:paths=sorted(JOURNAL_INDEX.pending)
+        closed=[]
+        for name in paths:
+            path=Path(name)
+            try:record=json.loads(path.read_text())
+            except (OSError,ValueError):continue
+            if record.get("state")!="pending"or not self.heartbeat_record(record):continue
+            self.write_record(path,{**record,"state":"abandoned","error":"Heartbeat interrupted by a broker restart; it changed only the lease"})
+            closed.append(record.get("request_id"))
+        return closed
+    @staticmethod
+    def heartbeat_record(record):
+        """Whether a journal record is a heartbeat: its action when recorded, else (records before 12-21 kept no
+        action) its digest recomputed from the heartbeat the broker filled in from the recorded task value."""
+        if "action"in record:return record["action"]=="heartbeat"
+        value=record.get("value")or{}
+        args={"action":"heartbeat","task_id":value.get("label"),"request_id":record.get("request_id"),
+              "expected_revision":value.get("revision"),"expected_epoch":value.get("epoch")}
+        return hashlib.sha256(ownership.canonical([value.get("owner"),args]).encode()).hexdigest()==record.get("digest")
     def _pending_scan(self,folder,key,except_path=None):
         """The full journal scan (the previous pending()), which also refills JOURNAL_INDEX."""
         # Journals accumulate for idempotency; reparse only records whose inode, mtime or size changed.
@@ -1469,11 +1497,25 @@ class Scheduler:
         owner=self.owner(trusted,workspace)
         administrative=action=="takeover"and self.broker.administrator(trusted)
         item=self.item(args,trusted,workspace,administrative)
-        if action=="heartbeat"and"expected_revision"not in args and"expected_epoch"not in args:
+        unfenced=action=="heartbeat"and"expected_revision"not in args and"expected_epoch"not in args
+        if unfenced:
             # Every call naming the task already renews liveness, so a heartbeat needs no fence: an omitted
             # pair means the task's current values; the owner check in the store still applies (issue 109).
             current=self.ensure(item,trusted,workspace)
             args={**args,"expected_revision":current["revision"],"expected_epoch":current["epoch"]}
+        if action=="heartbeat":
+            # A heartbeat only renews liveness: the store's own receipt already returns the first result for a
+            # replayed request ID and its check() refuses a stale revision or epoch, so it writes no
+            # scheduler-requests intent and completion records. Those were two file fsyncs and two fsyncs of a
+            # 205k-entry folder under the broker lock, which held it up to 35 s (HEARTBEAT LOCK, 12-21).
+            if self.pending(item["key"]):raise ValueError("Previous scheduler request requires recovery")
+            value=self.ensure(item,trusted,workspace)
+            if unfenced:
+                # The broker filled the fence from the current values, so a resend of the same request ID differs
+                # only there: it gets the first result instead of "Request ID reused" (12-21, 30 failed beats).
+                replay=self.store.receipt("action-"+hashlib.sha256(ownership.canonical([owner,value["id"],args.get("request_id")]).encode()).hexdigest())
+                if replay is not None:return replay
+            return self._handle(args,trusted,workspace,{"value":value})
         path=self.journal_path(owner,args.get("request_id"),item["key"])
         body=ownership.canonical([owner,args]);digest=hashlib.sha256(body.encode()).hexdigest()
         if path.is_symlink():raise PermissionError("Scheduler request symlink")
@@ -1489,7 +1531,7 @@ class Scheduler:
             if type(args.get("expected_revision"))is not int or type(args.get("expected_epoch"))is not int:raise ownership.unfenced(value)
             if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:raise ownership.stale(value)
             if action=="continue"and value["state"]not in {"owned","validating"}:raise ValueError("Recover editing ownership before continuation")
-            record={"digest":digest,"state":"pending","request_id":args["request_id"],"task_key":item["key"],"value":value,"previous_job":item.get("job_id")}
+            record={"digest":digest,"state":"pending","action":action,"request_id":args["request_id"],"task_key":item["key"],"value":value,"previous_job":item.get("job_id")}
             self.write_record(path,record)
         # The original CAS state remains available even when the SQLite mutation already committed.
         try:result=self._handle(args,trusted,workspace,record,path)

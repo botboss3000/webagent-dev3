@@ -26,6 +26,16 @@ class HelperDriftTests(unittest.TestCase):
         (key,incident),=incidents.items()
         self.assertEqual(incident["rule"],"helper_outdated");self.assertTrue(incident["waiting_on_user"])
         self.assertEqual(incident["detail"]["release_sha256"],drift["release_sha256"])
+    def test_a_broker_run_from_a_file_descriptor_finds_its_release_helper(self):
+        # The live broker runs host.py as /proc/self/fd/N; its release folder is WEBAGENT_BUILD_MODULE_ROOT.
+        root=Path(tempfile.mkdtemp());(root/"host_helper.py").write_bytes(b"# the release's helper\n")
+        fake=self.broker(b"# an older helper\n")
+        from unittest.mock import patch
+        with patch.object(host,"__file__","/proc/self/fd/11"),patch.object(host,"_module_root",root):
+            drift=fake.helper_drift()
+        self.assertFalse(drift["current"]);self.assertIn("host helper is older",drift["text"])
+        with patch.object(host,"__file__","/proc/self/fd/11"),patch.object(host,"_module_root",root):
+            self.assertTrue(self.broker(b"# the release's helper\n").helper_drift()["current"])
     def test_an_unreadable_helper_is_not_reported(self):
         fake=types.SimpleNamespace(RUNNING_HELPER=Path("/nonexistent/host_helper.py"))
         self.assertIsNone(host.Broker.helper_drift(fake))

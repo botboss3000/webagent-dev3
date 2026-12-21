@@ -125,13 +125,21 @@ class FinishEvidenceTests(unittest.TestCase):
         return item, digest
 
     def test_a_compile_check_admits_on_the_lighter_route(self):
-        item, digest = self.checked("light-finish", check_task="check", feature_profile="live")
+        item, digest = self.checked("light-finish", check_task="check", feature_profile="live", tests_compiled=True)
         result = self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
                                           "if_checked": True})
         self.assertEqual("compile", result["check_route"])
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual(("check", "compile"), (job["check_evidence"]["check_task"], job["check_evidence"]["route"]))
+        self.assertIs(True, job["check_evidence"]["tests_compiled"])
         self.assertEqual("compile", scheduler.merge_route(job))
+
+    def test_a_compile_check_without_test_targets_is_refused(self):
+        # FIRST MERGE 1148968f: a compile check passed while a #[cfg(test)] module did not compile.
+        item, digest = self.checked("no-tests-finish", check_task="check", feature_profile="default")
+        with self.assertRaisesRegex(ValueError, "did not build test targets"):
+            self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
+                                     "if_checked": True})
 
     def test_a_core_profile_compile_check_is_refused(self):
         item, digest = self.checked("core-finish", check_task="check", feature_profile="core")

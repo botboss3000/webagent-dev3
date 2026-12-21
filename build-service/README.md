@@ -1093,7 +1093,7 @@ per dependency key are kept; the cache is rebuildable and safe to delete.
 
 Before the snapshots, an engine job copies the private target of the newest
 compatible earlier execution (same compiler recipe; source digest, phase evidence
-and symlink checks as before; copy verified by hash; skipped when free disk would
+and symlink checks as before; copy proven by file snapshots, below; skipped when free disk would
 fall below `disk_min_free_bytes` plus the target's size). Identical Rust inputs may
 seed from a failed or completed execution as before. A Rust (or embedded input)
 change seeds only from a completed execution of the same release mode whose
@@ -1130,9 +1130,37 @@ crates are never incremental, so the shared snapshot stays valid). Seeding never
 crosses release modes; it copies `target/<profile>/incremental` when free disk
 covers `disk_min_free_bytes` plus the whole target, drops only that state when
 just the rest fits (`incremental: dropped_insufficient_disk`), and otherwise
-starts cold. Reuse and proofs never relied on byte-reproducible binaries: cache
+starts cold. A stable release copies no incremental state at all
+(`incremental: not_read_stable`): it compiles with `CARGO_INCREMENTAL=0` and never
+reads it. Reuse and proofs never relied on byte-reproducible binaries: cache
 receipts hash what was built and smokes compare results. The compiler recipe
 token `incremental-dev-v1` invalidated earlier caches once.
+
+Seed copy light (12-21). Each change of a crate's dependencies or features gives its
+unit a new `-C metadata`, so rustc starts a new `incremental/<crate>-<id>` folder and
+never reads the old one again; the root's bins change identity with almost every
+root split, so a kept target carried four `webagent_v3-*` folders of ~1.7 GB each
+(job 52680418: 18 such folders, 5.59 GB of 12.8 GB). `stale_incremental` decides
+exactly which folders no build reads again: a private execution target is written
+only by its own job, so a folder holding a session written at or after that job's
+`started_at` is one its compile used, and for a crate it compiled every other folder
+of that crate is dropped. Kept: every folder of a crate it did not compile (a fresh
+unit's folder is untouched and may be older than a stale one), of a host crate
+(`host_crates`: proc-macros and workspace packages that are build dependencies,
+which can have two units at once) and everything when the job's start or its
+`dependency-metadata.json` is unreadable. The worst case of a wrongly dropped folder
+is a slower compile of that crate (rustc starts its incremental state afresh), never a
+wrong binary. Dropped folders are deleted from the kept
+target (under the execution-targets lock) before the copy, so the 5.59 GB is freed
+at once and never copied (`stale_incremental_removed`, `stale_incremental_bytes`).
+The copy itself (`seed_copy`) no longer reads every file three more times: the
+(size, mtime_ns, inode) of every file in the kept target before and after the copy
+must match (nothing wrote it meanwhile) and the copy must hold exactly those paths
+with those sizes (nothing missing, short or empty); any difference fails the seed with
+the same "Previous compiler cache changed during copy" as the hashes did, and a link
+anywhere is refused as before. None of the release's proofs read those hashes:
+compiled inputs come from dep-info after the compile and the deployed binaries are
+hashed after it.
 
 ## Execution output pruning
 
@@ -1163,6 +1191,18 @@ reachable from the closure's packages (`Cargo.lock#component`; an ambiguous lock
 reference falls back to the whole file). Root-package edits, new workspace
 members and other packages' profile overrides no longer rebuild components.
 Source-stability and compiled-input checks still use raw file hashes.
+
+When that key has no artifact, the broker reuses an earlier artifact of the same
+recipe (`precise_previous`) if the component manifests are equal, every file in
+that build's `compiled_inputs` (Cargo dep-info of its test and release compiles)
+is unchanged, and every other differing input is a Rust file the compiler never
+read (for example a module's `host/` files, which the root package compiles) or
+the raw root `Cargo.toml`/`Cargo.lock` with equal component digests. Any other
+change, including an unread non-Rust file a test may read at run time, compiles
+as before. The new receipt records `reuse_rule: compiled_inputs` and
+`reused_from`. Replayed over the recorded builds (12-20), 160 rebuilds across
+seven components would have been reuses, every one byte-identical to the
+earlier artifact.
 
 ## Failing UI fixtures: one rerun, then operator judgement
 
@@ -1965,6 +2005,23 @@ for history, and below the high-water mark a task must also be idle for
 `scheduler.registry_retention_seconds` (default 604800, 7 days). Job receipts
 in `build-jobs/*.json` are never removed by this trim.
 
+## Heartbeats and the ownership database's write-ahead log
+
+A heartbeat only renews a task's liveness, so it writes no `coordination/scheduler-requests/`
+intent and completion records: the ownership store's own receipt returns the first result for
+a retried request with the same fence, and its revision and epoch check still refuses a stale
+pair. Every other ownership action keeps its records. (Until 12-21 each heartbeat made about
+seven disk syncs under the broker lock and held it up to 35 s.)
+
+`ownership.sqlite` runs in write-ahead-log mode (set on the broker's first open of an older
+rollback-journal file; it stays set in the file). A heartbeat that leaves the task's state as
+it is commits with `synchronous=NORMAL`, an append with no disk sync, so a power cut can lose
+only the last renewals, which the next heartbeat restores. Claims, releases, installs and a
+heartbeat that changes the state (an orphaned task revived) commit with `synchronous=FULL`.
+Each transaction opens its own connection, so the level never carries over. A copy of the
+database must use SQLite's backup API, or take `ownership.sqlite` together with its `-wal` and
+`-shm` files.
+
 `abandon` accepts an open task or such a failed closed task and, in the same
 call, drops every claim and queued request (ownership `abandoned`). It reports
 `released_scopes` and `cleared_requests`. A task with a live job is refused or,
@@ -2589,7 +2646,11 @@ is reconciled like any release. Rebuilds seed from the latest completed build as
 
 Lighter route (user decision 12-20): `finish --if-checked` (and build_work `finish` with `if_checked`) also
 accepts a passed default or live compile check (`check=check`) on the exact inputs; its `check_evidence.route` is
-`compile` (a full `check=test` or `ui_test` gives `test`) and the finish reply says `check_route`. A group that holds
+`compile` (a full `check=test` or `ui_test` gives `test`) and the finish reply says `check_route`. Default and live
+compile checks also type-check test targets (`cargo check --tests`, about +55 s on the server; the core check is
+unchanged) and record `tests_compiled: true`; only such a check gives the compile route, and its evidence carries the
+flag. An older compile check is refused with a request to run `check=check` again (FIRST MERGE 12-20: a compile
+check passed while a `#[cfg(test)]` module did not compile, failing a merged build). A group that holds
 any compile-route member has at most `scheduler.merge_light_max_members` members (default 2, 1-4, read live; 1 keeps
 compile-route releases out of merged builds). The merged build still runs the whole suite, and a failure takes the
 usual attribution and split path. Each member's `merge.route` and the group's `merge_route` record the route;

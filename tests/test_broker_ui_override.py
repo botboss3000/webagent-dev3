@@ -244,3 +244,36 @@ class MarkNotInstalledTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublicationOrderTests(unittest.TestCase):
+    """12-20: a Rust release ready to publish goes ahead of a page release that has not started publishing."""
+    def waiting_rust(self):
+        return {"job_id": "rust", "operation": "build_deploy", "status": "running", "phase": "waiting_publication",
+                "publication_wait": {"resource": "deploy_lock", "state": "waiting"}}
+    def test_a_page_release_lets_a_waiting_rust_release_go_first(self):
+        rust = self.waiting_rust()
+        ui, broker, job, _ = unit([], operation="ui_deploy", jobs={"rust": rust})
+        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
+        broker._batch_lease = lambda job: None
+        ui.wait_timeout = 4.0
+        def rust_publishes():
+            time.sleep(0.5); rust["phase"] = "capturing_rollback"; rust["publication_wait"]["state"] = "acquired"
+        threading.Thread(target=rust_publishes, daemon=True).start()
+        started = time.monotonic(); ui.acquire(job)
+        self.assertGreaterEqual(time.monotonic() - started, 0.45)  # held back while the Rust release waited
+        self.assertEqual(ui.holder["job_id"], "j"); broker.deploy_lock.release()
+    def test_it_never_holds_back_past_half_its_wait_limit(self):
+        ui, broker, job, _ = unit([], operation="ui_deploy", jobs={"rust": self.waiting_rust()})
+        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
+        broker._batch_lease = lambda job: None
+        ui.wait_timeout = 1.0
+        started = time.monotonic(); ui.acquire(job)
+        self.assertLess(time.monotonic() - started, 0.9); broker.deploy_lock.release()
+    def test_a_rust_release_never_holds_back(self):
+        other = dict(self.waiting_rust(), job_id="other")
+        ui, broker, job, _ = unit([], operation="build_deploy", jobs={"other": other})
+        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
+        broker._batch_lease = lambda job: None
+        started = time.monotonic(); ui.acquire(job)
+        self.assertLess(time.monotonic() - started, 0.3); broker.deploy_lock.release()

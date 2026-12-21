@@ -108,11 +108,29 @@ class UIPublication:
                     job.setdefault("publication_wait_history",[]).append(dict(value));job["publication_wait_history"]=job["publication_wait_history"][-16:]
                     self.broker._save(job)
 
+    def waiting_release(self,job):
+        """A Rust release (build_deploy) other than job that waits for the publication slot now, else None."""
+        try:others=list((getattr(self.broker,"jobs",None)or{}).values())
+        except RuntimeError:return None  # the table changed while read: no preference this time
+        for other in others:
+            wait=other.get("publication_wait")or{}
+            if(other.get("job_id")!=job["job_id"]and other.get("operation")=="build_deploy"and other.get("status")=="running"
+               and other.get("phase")=="waiting_publication"and wait.get("resource")=="deploy_lock"and wait.get("state")=="waiting"):
+                return other["job_id"]
+        return None
+
     def acquire(self,job,purpose="publication"):
-        """Track known owners without taking the broker lock across lock acquisition."""
-        acquired=False
+        """Track known owners without taking the broker lock across lock acquisition.
+
+        A page release that has not started publishing lets a Rust release that is ready to publish go first
+        (12-20: the slot otherwise goes to whichever polls first). It yields only during the first half of its own
+        wait limit, so the rule can never make it time out."""
+        acquired=False;started=time.monotonic()
         def probe():
             nonlocal acquired
+            if(job.get("operation")!="build_deploy"and time.monotonic()-started<self.wait_timeout/2
+               and self.waiting_release(job)is not None):
+                return False
             acquired=self.broker.deploy_lock.acquire(blocking=False);return acquired
         try:
             self.wait_for(job,"deploy_lock",probe,owner=lambda:dict(self.holder)if self.holder else None,purpose=purpose)

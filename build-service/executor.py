@@ -51,11 +51,18 @@ def test_summary(output,limit=10):
     shown=", ".join(names[:limit])+(" (+%d more)"%(len(names)-limit)if len(names)>limit else"")
     return "Tests: %d run, %d passed, %d failed: %s\n"%(len(ran),passed,len(ran)-passed,shown)
 def check_argv(task,profile=None):
-    """Preserve default check/test commands and expose live compilation as a standalone check."""
+    """Preserve default check/test commands and expose live compilation as a standalone check.
+
+    A default or live compile check also type-checks test targets (--tests, about +55 s on the server): test code that
+    does not compile fails the release anyway, and such a check is what admits a release to the lighter merge route
+    (FIRST MERGE 1148968f, 12-20: a compile check passed while a #[cfg(test)] module did not compile). The core check
+    stays the release's own core-features command."""
     selected=check_profile(profile)
     if task not in {"check","test"}or(selected!="default"and task!="check"):
         raise ValueError("Feature profiles apply only to compile checks")
-    return (["cargo","check","--locked","--offline",*FEATURE_PROFILES[selected]]if task=="check"else["cargo","test","--locked","--offline","--no-run"])
+    if task=="test":return["cargo","test","--locked","--offline","--no-run"]
+    return["cargo","check","--locked","--offline",*(["--tests"]if selected in CHECK_TESTS_PROFILES else[]),*FEATURE_PROFILES[selected]]
+CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test targets; their checks record tests_compiled
 
 RUST="rust:1.99-bookworm@sha256:e9da6f6c3ed5095fd5d33bf7cdf309830a178a8147888f1b2f76d5769bd9306c"
 # Native ability plugins never compile incrementally: their receipts keep the shared recipe,
@@ -416,6 +423,13 @@ class PrecheckInconclusive(RuntimeError):
 COMPILE_FAILURE_MARKERS=("error[E","could not compile")
 
 
+METADATA_SCRIPT="cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"
+def mold_script(linked,profile):
+    """The linker proof's commands: Mold comments of the linked and live binaries and the packaged Mold."""
+    return ("set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+profile+"/webagent-v3 > /output/live-comment.txt\n"
+            "mkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/")
+
+
 class Executor:
     """Fixed phase recipes; model arguments never become host commands or mount paths."""
     def __init__(self,runner,resources,config):
@@ -453,7 +467,23 @@ class Executor:
                 raise ValueError("Required "+role+" dependency missing or cannot be retained: "+reference+"; provision this pinned image before retry") from error
         if cache is not None and cache.enabled:
             try:job["dependency_bases"]=cache.ready(blob)
-            except (KeyError,OSError,ValueError) as error:
+            except ValueError as error:
+                # 12-21: the APT runtime bases expire after package_cache_max_age_seconds and a release failed at the
+                # expiry every week (12-21 bcd56e13) until an operator refreshed them by hand: refresh here, exactly as
+                # prepare_dependency_cache does, and continue. Any other cache problem still stops the release.
+                if str(error)!="Runtime dependency refresh required" or not self.tuning("package_cache_auto_refresh",True):
+                    raise ValueError("Verified runtime dependency bases unavailable ("+str(error)+"); run build_work prepare_dependency_cache on this task (refresh: true when they expired), then retry the release") from error
+                started=time.time();job["dependency_auto_refresh"]={"started_at":round(started,3),"reason":"expired"}
+                getattr(self.runner,"resource_progress",lambda _:None)(job)
+                # A refresh already running (the broker's automatic one, or an operator's) is waited for, not repeated.
+                with cache.preparation_guard:pass
+                try:job["dependency_bases"]=cache.ready(blob);job["dependency_auto_refresh"]["waited_for_running_refresh"]=True
+                except ValueError as again:
+                    if str(again)!="Runtime dependency refresh required":raise
+                    cache.prewarm(job,blob,refresh=True);cache.verify_consumption(job,blob)
+                    job["dependency_bases"]=cache.ready(blob)
+                job["dependency_auto_refresh"]["seconds"]=round(time.time()-started,3)
+            except (KeyError,OSError) as error:
                 raise ValueError("Verified runtime dependency bases unavailable ("+str(error)+"); run build_work prepare_dependency_cache on this task (refresh: true when they expired), then retry the release") from error
         job["packaging_preflight"]={"version":1,"source_sha256":hashlib.sha256(blob).hexdigest(),"images":retained,"verified_at":time.time()}
         getattr(self.runner,"resource_progress",lambda _:None)(job)
@@ -475,6 +505,15 @@ class Executor:
         since a 0-to-1 switch rebuilds every workspace crate. Snapshots, components, plugins, checks and
         stable releases stay non-incremental."""
         return "1"if job.get("cargo_incremental")is True and profile.startswith("engine:rust1.90:")else"0"
+    def stop_early(self,job):
+        """Kill this job's early (beside-the-compile) phase containers; their phases fail and the work is redone
+        at its usual step. Never raises: a container already gone needs nothing."""
+        jobhex=uuid.UUID(job["job_id"]).hex
+        try:names=self.runner.command(["docker","ps","-q","--filter","label=webagent.scheduler.job="+jobhex,"--filter","label=webagent.scheduler.early=1"],timeout=30).split()
+        except Exception:return
+        for name in names:
+            try:self.runner.command(["docker","kill",name],timeout=30)
+            except Exception:pass
     def tuning(self,key,default):
         """A build tuning value from the scheduler config (scheduler-defaults.json fills unset keys)."""
         return (self.config.get("scheduler")or{}).get(key,default)
@@ -494,6 +533,9 @@ class Executor:
         start at release_priority.check_shares, so a release comes first when the build slice is short of CPU."""
         low=["--cpu-shares",str(self.tuning("release_cpu_shares",2))]
         if job is not None and job.get("check_task")=="test_group":return low
+        # Early confined work (plugins beside the release compile) takes the lowest weight too: it uses only what the
+        # compile leaves idle (review C1).
+        if getattr(getattr(self.runner,"job_context",None),"early",False):return low
         reader=getattr(self,"release_priority",None)
         try:priority=reader()if callable(reader)else None
         except Exception:priority=None  # an unreadable setting keeps the shares as before
@@ -540,7 +582,8 @@ class Executor:
         job["active_verification"]={"id":token,"phase":phase,"recipe":profile,"started_at":time.time()}
         if getattr(self.runner,"job_context",None)is not None:self.runner.job_context.verification_id=token
         # Every running phase is listed: overlapping phases share one live observation.
-        with self.job_lock():job["active_phases"]=[a for a in job.get("active_phases",[])if a.get("id")!=token]+[{"id":token,"phase":phase,"recipe":profile,"started_at":time.time()}]
+        with self.job_lock():job["active_phases"]=[a for a in job.get("active_phases",[])if a.get("id")!=token]+[{"id":token,"phase":phase,"recipe":profile,"started_at":time.time(),
+            **({"early":True}if getattr(getattr(self.runner,"job_context",None),"early",False)else{})}]
         getattr(self.runner,"resource_progress",lambda _:None)(job)
         try:
             result=(self._sidekick_workload(job,phase,argv,profile,timeout,sidekick)if sidekick else
@@ -583,8 +626,13 @@ class Executor:
         output.mkdir(parents=True,exist_ok=True)
         cap=compiler_cap(job.get("compiler_memory_cap"))if phase in {"compile_test","compile_release","compile_linked","plugin_compile","plugin_test"}and kind in {"engine","plugin"}else None
         if cap is not None and not self.resources.enabled:raise ValueError("Compiler cap requires enforced resource admission")
+        # Early work (beside the release compile) runs at the compile's low CPU weight with fewer jobs, never waits for
+        # a place, and stops when its own flag is set; it is then redone at its usual step.
+        early=bool(getattr(self.runner.job_context,"early",False))
+        stop=getattr(self.runner.job_context,"early_stop",None)
+        if early and stop is not None and stop.is_set():raise self.resources.EarlyDeferred("Early work stopped")
         admission_started=time.monotonic()
-        self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap)
+        self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap,early=early)
         admission_seconds=time.monotonic()-admission_started;mark("admitted")
         # Checks budget only execution: queued time for a slot is added to the job's wait total.
         with self.job_lock():job["admission_wait_seconds"]=round(job.get("admission_wait_seconds",0)+admission_seconds,3)
@@ -592,10 +640,10 @@ class Executor:
         identity=None;success=False;diagnostic_complete=False;primary=False
         parent="webagent-build-"+self.config["instance"]+".slice"
         create=["docker","create","--name",name,"--cgroup-parent",parent,"--label","webagent.scheduler.instance="+self.config["instance"],"--label","webagent.scheduler.job="+jobhex,"--label","webagent.scheduler.phase="+phase,
-            "--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
+            *(["--label","webagent.scheduler.early=1"]if early else[]),"--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
             "--network","bridge"if network else"none","--mount","type=bind,src="+str(source)+",dst=/build"+(""if phase=="test"else",readonly"),
             "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),"-w","/build",
-            "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,
+            "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("early_confined_jobs",4)if early else self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,
             "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]
         if cap is not None:create[create.index(image):create.index(image)]=["--memory",str(cap),"--memory-swap",str(cap)]
         try:
@@ -619,7 +667,8 @@ class Executor:
             # Docker wait reports exit status as data. Logs and counters remain available afterward.
             self.runner.job_context.observation_scope={"phase":phase,"recipe":profile,"kind":kind,
                 "target":job.get("test_filter")or("workspace"if "--workspace"in argv else phase),
-                "verification_id":getattr(self.runner.job_context,"verification_id",None),"admission_seconds":round(admission_seconds,3)}
+                "verification_id":getattr(self.runner.job_context,"verification_id",None),"admission_seconds":round(admission_seconds,3),
+                **({"early":True}if early else{})}
             self.runner.job_context.last_observation=None
             try:
                 mark("exec");logs=self.runner.command(["docker","exec",name,*argv],timeout=timeout)
@@ -1131,6 +1180,13 @@ class Executor:
             record["cargo_transferred"]=True
         record.update(image=image,source_sha256=digest_value,source_changed=synced.get("changed"),cargo_key=key)
         return {"settings":settings,"image":image,"cargo_key":key}
+    def wait_target(self,job,state):
+        """RELEASE CRITICAL PATH item 3: the sidekick half's first write into this job's output waits until the
+        server's own target is prepared (seed copy, snapshots); a failed preparation ends the half."""
+        ready=state.get("target_ready")
+        if ready is None:return
+        if not ready.wait(3600):raise RuntimeError("Server compile target not prepared within an hour")
+        if state.get("target_failed"):raise RuntimeError("Server compile target preparation failed; the release stops")
     def sidekick_test_half(self,job,blob,application,output,settings,state):
         """Compile the workspace tests on the sidekick, fetch them, then run the suite there.
 
@@ -1144,7 +1200,7 @@ class Executor:
         remote=self.sidekick_remote(job,application,output,settings)
         compile_argv,timings=with_timings(DEV_COMPILE_TEST_ARGV,"compile_test")
         state["logs"]=self.phase(job,"compile_test","engine",application,output,compile_argv,"engine:rust1.90:compile_test",sidekick=remote)
-        self.sidekick_fetch(settings,job,output,["test-artifacts.json"])
+        self.wait_target(job,state);self.sidekick_fetch(settings,job,output,["test-artifacts.json"])
         try:self.sidekick_fetch(settings,job,output,timings)
         except PermissionError:raise
         except Exception:pass  # reporting only; record_timings lists what arrived
@@ -1961,6 +2017,8 @@ class Executor:
     def check(self,job,blob,task,timeout,extract):
         """Use the same attributable recipes for bounded foreground checks and release compilation."""
         profile=check_profile(job.get("feature_profile"));argv=None if task=="dependencies"or task in LINT_TASKS else check_argv(task,profile)
+        # The executor's own hash is in every certificate binding, so a reused result was made with this same command.
+        if task=="check"and profile in CHECK_TESTS_PROFILES:job["tests_compiled"]=True
         # Checks own their output folder, so they admit beside a release's engine phases; memory and CPU admission still apply.
         job["artifact_component"]="engine-check"
         root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
@@ -2171,7 +2229,7 @@ class Executor:
                 if core_error is not None:raise core_error
                 log+=core_log
                 record=job["sidekick"];remote={"settings":settings,"image":record["image"],"cargo_key":record["cargo_key"]}
-                log+=self.phase(job,"compile_test","engine",application,output,check_argv("check","live"),
+                log+=self.phase(job,"compile_test","engine",application,output,LIVE_CHECK_ARGV,
                                 "engine:rust1.90:check:live-context-v1",sidekick=remote)
             except (PermissionError,SidekickDeclined,PrecheckInconclusive):raise
             except Exception as error:
@@ -2657,29 +2715,93 @@ class Executor:
         else:
             if changed is None:return miss("no_compatible_execution")
             previous,old_rust=changed;identical=False
-        target=previous/"output/target";size=incremental=0
+        target=previous/"output/target"
+        # Incremental folders of older unit identities are never read again: deleted from the kept target (held under
+        # the execution-targets lock) before anything is measured or copied (stale_incremental).
+        owner=json.loads((Path(self.config["state_root"])/(previous.name+".json")).read_text())
+        dropped=self.stale_incremental(target,owner.get("started_at"),self.host_crates(previous/"output/dependency-metadata.json"))
+        dropped_bytes=0
+        for folder in dropped:
+            dropped_bytes+=sum(p.lstat().st_size for p in folder.rglob("*")if p.is_file());shutil.rmtree(folder)
+        size=incremental=0
         for path in target.rglob("*"):
             if path.is_file():
                 size+=path.lstat().st_size
                 if self.incremental_path(path.relative_to(target).as_posix()):incremental+=path.lstat().st_size
         free=shutil.disk_usage(output).free-int(self.config.get("scheduler",{}).get("disk_min_free_bytes",5*1024**3))
-        # Incremental state is only a speed-up: drop it before giving up the whole seed.
-        keep=free>=size
-        if not keep and free<size-incremental:
+        # Incremental state is only a speed-up: drop it before giving up the whole seed. A stable release compiles with
+        # CARGO_INCREMENTAL=0 and never reads it.
+        keep=free>=size and mode!="stable"
+        if free<size-incremental:
             skip("insufficient_disk");return miss("insufficient_disk")
-        def hashes(folder):return {name:sha for name,sha in self.artifact_hashes(folder).items()if keep or not self.incremental_path(name)}
-        before=hashes(target)
-        shutil.copytree(target,output/"target",symlinks=True,ignore=None if keep else lambda folder,names:[n for n in names if n=="incremental"and Path(folder).parent==target])
-        if before!=hashes(target)or before!=self.artifact_hashes(output/"target"):
-            raise ValueError("Previous compiler cache changed during copy")
+        before=self.seed_copy(target,output/"target",keep)
         stale=0 if identical else self.drop_stale_units(output/"target",files)
         restored,newer=self.restore_mtimes(source,previous/"source",output/"target")
         job["cargo_cache_reuse"]=previous.name
         job["cargo_cache_seed"]={"job_id":previous.name,"decision":"identical_rust_inputs"if identical else"changed_rust_inputs",
             "rust_inputs_differing":sum(old_rust.get(name)!=sha for name,sha in rust.items()),"target_files":len(before),
-            "target_bytes":size,"incremental_bytes":incremental,"incremental":"copied"if keep else"dropped_insufficient_disk",
+            "target_bytes":size,"incremental_bytes":incremental,
+            "incremental":"copied"if keep else"not_read_stable"if mode=="stable"else"dropped_insufficient_disk",
+            "stale_incremental_removed":len(dropped),"stale_incremental_bytes":dropped_bytes,
             "mtimes_restored":restored,"files_newer":newer,"stale_units_removed":stale}
         return True
+    @staticmethod
+    def host_crates(metadata_path):
+        """Crate names a release build compiles for the host (proc-macro targets, and every target of a workspace
+        package that is a build dependency): such a crate can have two release units at once, so its incremental
+        folders are never dropped. None when the metadata is unreadable, and then nothing is dropped."""
+        try:
+            value=json.loads(Path(metadata_path).read_text());packages={p["id"]:p for p in value["packages"]};host=set()
+            for package in value["packages"]:
+                host.update(t["name"].replace("-","_")for t in package["targets"]if "proc-macro"in t["kind"])
+            for node in value["resolve"]["nodes"]:
+                for dep in node.get("deps")or[]:
+                    if any(k.get("kind")=="build"for k in dep.get("dep_kinds")or[]):
+                        host.update(t["name"].replace("-","_")for t in packages[dep["pkg"]]["targets"])
+            return host
+        except (OSError,ValueError,KeyError,TypeError):return None
+    @staticmethod
+    def stale_incremental(target,since,host):
+        """Incremental folders of target/release that no build reads again. A private execution target is written only
+        by its own job, so a folder holding a session written at or after `since` (that job's start) is one that job's
+        compile used. For a crate the job compiled, every other folder of that crate is an older unit identity (its
+        -C metadata changed with a dependency or feature change) and is dropped. Kept: every folder of a crate the job
+        did not compile (a fresh unit's folder is untouched), of a host crate (two units may be current) and all
+        folders when since or host is None."""
+        folder=Path(target)/"release"/"incremental"
+        if since is None or host is None or folder.is_symlink()or not folder.is_dir():return[]
+        crates={}
+        for entry in folder.iterdir():
+            if entry.is_symlink()or not entry.is_dir():continue
+            touched=max([entry.lstat().st_mtime]+[p.lstat().st_mtime for p in entry.iterdir()])>=since
+            crates.setdefault(entry.name.rsplit("-",1)[0],[]).append((touched,entry))
+        return sorted(entry for crate,items in crates.items()if crate not in host and any(t for t,_ in items)
+            for touched,entry in items if not touched)
+    @staticmethod
+    def seed_copy(target,destination,incremental):
+        """Copy target to destination (without the profiles' incremental/ folders unless incremental) and prove the copy
+        the way the three hash passes did, without reading file contents again: no link anywhere (refused, as the hash
+        passes did); the (size, mtime_ns, inode) of every file in the source before and after the copy must be equal (nothing wrote the source meanwhile), and
+        the copy must hold exactly those paths with those sizes (nothing missing, short or empty). Returns the
+        snapshot; raises ValueError("Previous compiler cache changed during copy") as before."""
+        target,destination=Path(target),Path(destination)
+        def skipped(parent,name):return not incremental and name=="incremental"and len(Path(parent).parts)==1
+        def snapshot(root,full):
+            value={}
+            for folder,folders,names in os.walk(root):
+                parent=Path(folder).relative_to(root)
+                # A link could point anywhere (the hash passes refused them too): a cache holding one never seeds.
+                if any(os.path.islink(os.path.join(folder,n))for n in folders+names):raise ValueError("Compiler cache symlink in "+parent.as_posix())
+                folders[:]=[n for n in folders if not skipped(parent,n)]
+                for name in names:
+                    info=os.lstat(os.path.join(folder,name))
+                    value[(parent/name).as_posix()]=(info.st_size,info.st_mtime_ns,info.st_ino)if full else info.st_size
+            return value
+        before=snapshot(target,True)
+        shutil.copytree(target,destination,symlinks=True,ignore=lambda folder,names:[n for n in names if skipped(Path(folder).relative_to(target),n)])
+        if before!=snapshot(target,True)or{name:size for name,(size,_,_)in before.items()}!=snapshot(destination,False):
+            raise ValueError("Previous compiler cache changed during copy")
+        return before
     def drop_stale_units(self,target,files):
         """Remove the dep-info, fingerprint and incremental state of every unit whose dep-info names a local source this
         job's captured files lack (a moved or deleted input). Cargo rebuilds a unit with no fingerprint, and attestation
@@ -3325,14 +3447,23 @@ exit 0
             if defer_tests and not reused_tests:return artifacts,self.background(lambda:verify(logs),"engine-tests")
             logs=verify(logs)
             return artifacts,(Executor.finished(logs)if defer_tests else logs)
-        seeded=self.seed_cargo_cache(job,blob,output)
         cargo=output/"cargo";cargo.mkdir(exist_ok=True)
         inputs=digest(blob);before=self.runner.execution_source_digest(source)
+        # RELEASE CRITICAL PATH item 3 (12-20): the dependency step comes first (it never writes output/target; the
+        # sidekick needs its Cargo key and registry), so the sidekick's test half starts before the server's own
+        # target is prepared (seed copy up to 2.37 GB, snapshots: 244 s in 7d7b1e05). The half writes nothing into
+        # this output folder until target_ready is set (wait_target): a fetch during the seed copy would fail the
+        # copy or its hash check, or be overwritten by the previous job's test executables.
         logs=self.dependencies(job,application,output,prepare=True)
-        if seeded and stable_release:logs+=self.phase(job,"dependency","dependency",application,output,["cargo","clean","--package","webagent-v3"],"engine:rust1.90:clean-root",600)
-        else:logs+=self.dependency_snapshot(job,application,output);logs+=self.workspace_snapshot(job,application,output)
-        self.attest_release_base(job,context_blob)
         sidekick=self.sidekick(job)
+        target_ready=threading.Event()
+        def prepare_target():
+            """The server's own compile target: the seed copy, then the snapshots (or the stable clean)."""
+            nonlocal logs
+            seeded=self.seed_cargo_cache(job,blob,output)
+            if seeded and stable_release:logs+=self.phase(job,"dependency","dependency",application,output,["cargo","clean","--package","webagent-v3"],"engine:rust1.90:clean-root",600)
+            else:logs+=self.dependency_snapshot(job,application,output);logs+=self.workspace_snapshot(job,application,output)
+            self.attest_release_base(job,context_blob)
         # The release compile reads a verified private copy that no test container mounts (tests mount
         # the application writable); the post-suite digest check still applies.
         linked_source=root/"linked-source"
@@ -3366,7 +3497,7 @@ exit 0
                 if not(compiled and early_wanted):
                     shutil.rmtree(linked_source,ignore_errors=True)
                     shutil.rmtree(release_cargo,ignore_errors=True)
-        state={};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
+        state={"target_ready":target_ready};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
         side_threads=self.tuning("suite_side_threads",SUITE_SIDE_THREADS)
         def note_fallback(error):
             step="claim"if not state.get("held")else"suite"if state.get("selection")else"compile"
@@ -3393,8 +3524,9 @@ exit 0
                 try:result=self.sidekick_test_half(job,blob,application,output,sidekick,state)
                 except PermissionError:raise
                 except Exception as error:
-                    # Finish here at once, beside the release compile that is still running.
-                    final=note_fallback(error);self.sidekick_release(sidekick,job,"fallback")
+                    # Finish here at once, beside the release compile that is still running (once this server's
+                    # own target is prepared: the local steps below write into it).
+                    final=note_fallback(error);self.sidekick_release(sidekick,job,"fallback");self.wait_target(job,state)
                     if final and not self.sidekick_recheck(job,application,output,state):raise
                     state["logs"]=state.get("logs","")+"Broker sidekick did not finish ("+job["sidekick"]["reason"][:200]+"); "+("its failing tests passed when re-run here (a false alarm); "if job["sidekick"].get("recheck")=="passed"else"")+"the rest of the test half runs here.\n"
                     if state.get("manifest")is None:state.pop("logs",None);local_test_half();state["logs"]="Broker sidekick did not finish ("+job["sidekick"]["reason"][:200]+"); the test half runs here.\n"+state["logs"]
@@ -3409,14 +3541,17 @@ exit 0
             def half_run():
                 try:return half_work()
                 finally:half_done.set()
-            # The whole test half runs on the sidekick while the release compiles here at once.
+            # The whole test half runs on the sidekick while this server prepares its target and compiles.
             half=self.background(half_run,"sidekick-tests")
             def stop_tests():
                 # Stop the sidekick's work, then let its thread finish before this job's folders are reused.
+                state.setdefault("target_failed",not target_ready.is_set());target_ready.set()
                 self.sidekick_release(sidekick,job,"cancelled")
                 try:half.result()
                 except BaseException:pass
-            try:release_cargo=release_inputs();live_log=release(release_cargo)
+            try:
+                prepare_target();target_ready.set()
+                release_cargo=release_inputs();live_log=release(release_cargo)
             except BaseException:
                 stop_tests();raise
             def linked_ready():
@@ -3438,6 +3573,7 @@ exit 0
                     # It failed or never finished there (a fallback): the check here decides.
                     core_log,core_error=self.core_check(job,application,output)
         else:
+            prepare_target();target_ready.set()
             local_test_half();logs+=state.pop("logs","")
             logs+=self.linked_reference(job,application,output,state)
             # The full suite runs beside the live (deployed) release compile.
@@ -3479,7 +3615,27 @@ exit 0
             """The steps after the compile that complete and attest its artifacts, reading the source tree at base
             (the captured source, or the compile's private copy); returns (artifacts, dependencies, log)."""
             app=base/"v3";text=live_log;linked,proof=state["linked"],state["proof"]
-            text+=self.phase(job,"live_smoke","test",app,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
+            # RELEASE CRITICAL PATH (12-20): the core metadata reads only the source and the Cargo home, and the linker
+            # proof only the two binaries that exist by now, so both containers run beside the live smoke instead of
+            # one after another after it (317 s for 60 s of container work in job 7d7b1e05). They write different
+            # files from it (core-metadata.json, *-comment.txt, compiler/); a job's phases may overlap.
+            side={"metadata":self.background(lambda:self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",METADATA_SCRIPT],"engine:rust1.90:metadata",cargo_home=cargo_home),"engine-metadata"),
+                  "mold":self.background(lambda:self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",mold_script(linked,live_profile(stable_release))],"engine:rust1.90:mold-proof",60,cargo_home=cargo_home),"mold-proof")}
+            try:
+                live_text=self.phase(job,"live_smoke","test",app,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
+            finally:
+                # Both side containers end before anything reads their files or the folders are reused; a failure is
+                # reported after the live smoke's own (cancel and lease errors first).
+                done={}
+                for key,handle in side.items():
+                    try:done[key]=("",handle.result())
+                    except BaseException as error:done[key]=(error,None)
+                # A cancel or lease error stops the release whatever else failed (it replaces a live smoke error).
+                for key in ("metadata","mold"):
+                    if isinstance(done[key][0],PermissionError):raise done[key][0]
+            for key in ("metadata","mold"):
+                if done[key][0]!="":raise done[key][0]
+            text+=live_text
             live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
             job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
             (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
@@ -3492,7 +3648,6 @@ exit 0
             target=artifacts/"optimization-cargo/registry";target.parent.mkdir()
             shutil.copytree(registry,target)
             dependencies=self.compiler_dependencies(output/"target")
-            self.phase(job,"engine_metadata","dependency",app,output,["sh","-c","cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"],"engine:rust1.90:metadata",cargo_home=cargo_home)
             metadata=self.metadata_receipt(output/"core-metadata.json")
             core=self.core_dependencies(metadata,output/"target",live_profile(stable_release))
             (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
@@ -3507,8 +3662,7 @@ exit 0
             job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":proof,"deployed":False}
             (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
             if "v3/src/main.rs"not in {self.local_dependency(name)for name in dependencies}:raise ValueError("Compiler dependency attestation missing")
-            text+=self.phase(job,"engine_metadata","dependency",app,output,
-                ["sh","-c","set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+live_profile(stable_release)+"/webagent-v3 > /output/live-comment.txt\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/"],"engine:rust1.90:mold-proof",60,cargo_home=cargo_home)
+            text+=done["mold"][1]
             comments={}
             for mode in ("linked","live"):
                 body=(output/(mode+"-comment.txt")).read_bytes()

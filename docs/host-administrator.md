@@ -228,11 +228,18 @@ the sidekick switch accept the operator or an administrator.
 Release images are built offline from prepared runtime bases (OCI images built from
 checksum-pinned Debian bookworm images plus current packages from bookworm-security). The APT
 bases (`api`, `loop`) expire after 7 days (`scheduler.package_cache_max_age_seconds`); pinned
-dependency stages (`voice`) are kept until their recipe changes. An expired or missing base
-fails a release before compiling with "Verified runtime dependency bases unavailable
-(<reason>); run build_work prepare_dependency_cache on this task (refresh: true when they
-expired), then retry the release". No timer refreshes them; the first release after expiry
-triggers the fix.
+dependency stages (`voice`) are kept until their recipe changes. The broker refreshes them by
+itself: on its 60-second tick, when the oldest current APT base is older than
+`scheduler.package_cache_refresh_after_seconds` (default 6 days), the broker is not drained and
+no job is queued or running, it starts the same claim-free preparation as
+`prepare_dependency_cache` with `refresh: true` (a "check" job, summary "Automatic refresh of
+runtime dependency bases"). A release that still meets expired bases refreshes them itself
+before packaging and continues (`dependency_auto_refresh` on its job record). Both follow
+`scheduler.package_cache_auto_refresh` (default on). A missing or changed base, or the switch
+off, still fails the release before compiling with "Verified runtime dependency bases
+unavailable (<reason>); run build_work prepare_dependency_cache on this task (refresh: true
+when they expired), then retry the release". (Until 12-21 nothing refreshed them and a release
+failed at every expiry.)
 
 A refresh never touches the host OS, `/etc`, or a running container: it adds a new generation
 of bases in the broker's BuildKit cache (`build-jobs/dependency-cache/state.json`). Older

@@ -2551,6 +2551,29 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
     other={"job_id":"other-job","lease_until":time.time()+60,"artifact_component":"engine"}
     with self.assertRaisesRegex(TimeoutError,"component_busy"):scheduler.enter("other",other,"compile_test","engine:rust1.90:compile_test","engine",timeout=.02)
    finally:scheduler.finish("suite",True);scheduler.finish("linked",True)
+ def test_an_early_phase_never_waits_keeps_two_places_and_is_parked_first(self):
+  from test_scheduler_resources import Fake,G
+  with tempfile.TemporaryDirectory()as folder:
+   runner=Fake();scheduler=fixtures.host.resource_module.Resources(folder,runner,{"mode":"enforce","max_phases":4},sampler=lambda:{"available":20*G,"total":24*G,"pressure":{}})
+   runner.resource_progress=lambda job:None
+   job={"job_id":"release-job","lease_until":time.time()+60,"artifact_component":"engine","priority":0}
+   scheduler.enter("release",job,"compile_release","engine:rust1.90:release","engine",timeout=.2)
+   try:
+    # One place busy, two stay free: the early component compile is admitted at a lower priority.
+    scheduler.enter("early",job,"plugin_compile","plugin:rust1.90:engine-model-discovery","plugin",timeout=.2,early=True)
+    self.assertTrue(scheduler.rows["early"]["early"]);self.assertLess(scheduler.rows["early"]["priority"],scheduler.rows["release"]["priority"])
+    # Under memory pressure the parking order (priority first) picks the early phase before the release compile.
+    order=sorted(("release","early"),key=lambda n:(scheduler.rows[n]["priority"],-scheduler.rows[n]["metrics"].get("memory",0),-scheduler.rows[n]["started"]))
+    self.assertEqual(order[0],"early")
+    scheduler.finish("early",True)
+    # With the suite running too, an early phase would leave fewer than two places: deferred at once, no wait.
+    scheduler.enter("suite",job,"test","engine:rust1.90:test","test",timeout=.2)
+    started=time.monotonic()
+    with self.assertRaises(fixtures.host.resource_module.EarlyDeferred):
+     scheduler.enter("late",job,"plugin_compile","plugin:rust1.90:engine-model-discovery","plugin",timeout=5,early=True)
+    self.assertLess(time.monotonic()-started,1);self.assertNotIn("late",scheduler.rows)
+    scheduler.finish("suite",True)
+   finally:scheduler.finish("release",True)
  def test_a_check_admits_beside_a_release_engine_phase(self):
   from test_scheduler_resources import Fake,G
   with tempfile.TemporaryDirectory()as folder:

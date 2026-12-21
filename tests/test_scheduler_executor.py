@@ -464,9 +464,10 @@ if __name__=="__main__":unittest.main()
 
 class FeatureProfileTests(unittest.TestCase):
     def test_allowlist_keeps_default_commands_and_rejects_arbitrary_args(self):
-        self.assertEqual(module.check_argv("check"),["cargo","check","--locked","--offline"])
+        self.assertEqual(module.check_argv("check"),["cargo","check","--locked","--offline","--tests"])
         self.assertEqual(module.check_argv("test"),["cargo","test","--locked","--offline","--no-run"])
-        self.assertEqual(module.check_argv("check","live"),["cargo","check","--locked","--offline","--no-default-features","--features","live-context"])
+        self.assertEqual(module.check_argv("check","live"),["cargo","check","--locked","--offline","--tests","--no-default-features","--features","live-context"])
+        self.assertNotIn("--tests",module.check_argv("check","core"))   # the release's own core-features command
         for bad in ["all","--all-features",{},[],True]:
             with self.assertRaisesRegex(ValueError,"Unsupported"):module.check_profile(bad)
         with self.assertRaisesRegex(ValueError,"only to compile"):module.check_argv("test","live")
@@ -485,6 +486,7 @@ class FeatureProfileTests(unittest.TestCase):
                 self.assertEqual(compile_call[5],module.check_argv("check",profile))
                 self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else""))
                 self.assertEqual(compile_call[1:3],("compile_test","engine"))
+                self.assertEqual(profile!="core",job.get("tests_compiled",False))
 
 class RealFeatureProfileTests(unittest.TestCase):
     @unittest.skipUnless(__import__("os").environ.get("WEBAGENT_TEST_REAL_RUST_PROFILE")=="1","Explicit pinned-toolchain fixture")

@@ -1585,7 +1585,7 @@ class BuildTests(unittest.TestCase):
                     self.call(tool, {"task_id":"inspect-task", "path":denied}, trusted=admin)
         (source / "src").mkdir(exist_ok=True)
         (source / "src/binary.rs").write_bytes(b"binary\0guard")
-        with self.assertRaisesRegex(ValueError, "text bound"):
+        with self.assertRaisesRegex(ValueError, r"src/binary\.rs is binary \(contains NUL bytes\)"):
             self.call("v3_source_read", {"task_id":"inspect-task", "path":"src/binary.rs"}, trusted=admin)
         baseline = (source.parent / "baseline.tar").read_bytes()
         task_blob = host.release.snapshot(source.parent, host.TASK_CONTEXT, host.context_digest)
