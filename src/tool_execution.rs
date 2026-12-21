@@ -6,30 +6,11 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 pub use webagent_engine::tools::execution::Permit;
 pub use webagent_engine::tools::execution::{background_capable, max_supported_concurrency};
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NativeActions;
-impl webagent_engine::tools::execution::ActionCatalog for NativeActions {
-    type Protection = crate::actions::Protection;
-    fn supported(name: &str) -> bool {
-        crate::actions::supported(name)
-    }
-    fn default_protection(name: &str) -> Option<Self::Protection> {
-        crate::actions::default_on(name).then_some(crate::actions::Protection::On)
-    }
-    fn is_read(name: &str) -> bool {
-        crate::tools::is_read(name)
-    }
-    fn retry(name: &str) -> webagent_engine::tools::retry_guard::Retry {
-        crate::tools::retry(name)
-    }
-}
-pub type Settings = webagent_engine::tools::execution::Settings<NativeActions>;
-pub fn advanced_policies(name: &str) -> Value {
-    webagent_engine::tools::execution::advanced_policies::<NativeActions>(name)
-}
-pub fn resolve(value: &Value, name: &str) -> Result<Settings> {
-    webagent_engine::tools::execution::resolve::<NativeActions>(value, name)
-}
+// The Engine's action catalog for the native tools, and the tool execution settings bound to it,
+// live in the native catalog crate (below the root).
+pub(crate) use webagent_native_catalog::tool_execution::{
+    advanced_policies, resolve, NativeActions, Settings,
+};
 #[cfg(test)]
 pub async fn acquire(
     scope: &std::path::Path,

@@ -14,9 +14,10 @@ pub mod optimization;
 pub mod optimization_settings;
 pub mod mcp;
 mod schemas;
+pub mod tool_execution;
 pub mod tool_lists;
 pub use schemas::{
-    actions_supported, advertise_repeat, core_native_supported, definition_problems,
+    actions_default_on, actions_supported, advertise_repeat, core_native_supported, definition_problems,
     folder_handlers, folder_schemas, live_tool_names, native_schemas,
     native_schemas_without_administrator, normalize_native_schemas,
 };

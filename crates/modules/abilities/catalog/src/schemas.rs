@@ -7,6 +7,14 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use webagent_native_tools as native;
 
+/// Whether repeat protection is on for `name` when no setting chooses otherwise. The root's
+/// actions host re-exports it.
+pub fn actions_default_on(name: &str) -> bool {
+    webagent_actions::default_on(name)
+        || webagent_abilities::tool_definitions::get(name)
+            .is_some_and(|d| d.duplicate_protection.is_some())
+}
+
 /// Whether the actions ledger handles `name`: its `tool.json` declares repeat protection or
 /// marks it critical (or it is the owner-purchase fixture). The root's actions host re-exports it.
 pub fn actions_supported(name: &str) -> bool {

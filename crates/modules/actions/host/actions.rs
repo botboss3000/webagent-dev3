@@ -14,10 +14,7 @@ use webagent_actions_host_storage::ActionStore;
 pub(crate) use webagent_native_catalog::actions_supported as supported;
 
 /// Whether repeat protection is on for `name` when no setting chooses otherwise.
-pub(crate) fn default_on(name: &str) -> bool {
-    webagent_actions::default_on(name)
-        || tool_definitions::get(name).is_some_and(|d| d.duplicate_protection.is_some())
-}
+pub(crate) use webagent_native_catalog::actions_default_on as default_on;
 
 async fn ledger(app: &App, run: &Value) -> Result<Store> {
     ledger_on(&app.store, run).await
