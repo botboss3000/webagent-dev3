@@ -960,7 +960,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     name.textContent = provenance(row.summary).text || row.label;
     const when = document.createElement('span');
     when.className = 'bq-row-when';
-    when.textContent = 'active ' + shortAge(row.idle) + ' ago';
+    when.textContent = row.lastJob ? 'last job ' + shortAge(nowSeconds - row.lastJob) + ' ago' : 'no job yet';
     top.append(name, when);
     const meta = document.createElement('p');
     meta.className = 'bq-row-meta';

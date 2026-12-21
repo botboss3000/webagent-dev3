@@ -50,7 +50,7 @@ test('coming lists open tasks with nothing running, newest activity first, and d
     {label: 'busy', state: 'owned', heartbeat: NOW - 5, scopes: []},
     {label: 'ready', state: 'owned', heartbeat: NOW - 60, idle_seconds: 300, created: NOW - 7200, session: 'Chat A',
       scopes: ['module:backend:chat', 'path:a.rs', 'path:b.rs']},
-    {label: 'idle', state: 'owned', heartbeat: NOW - 30, idle_seconds: 3 * 86400, created: NOW - 4 * 86400, scopes: ['module:ui']}];
+    {label: 'idle', state: 'owned', heartbeat: NOW - 30, idle_seconds: 30, created: NOW - 4 * 86400, scopes: ['module:ui']}];
   const parts = splitSections(groups, tasks, NOW);
   assert.deepEqual(parts.coming.map(row => row.label), ['ready', 'idle']);
   const ready = parts.coming[0];
@@ -58,8 +58,8 @@ test('coming lists open tasks with nothing running, newest activity first, and d
   assert.equal(ready.paths, 2);
   assert.equal(ready.state.text, 'Checks passed, ready to release');
   assert.equal(ready.dim, false);
-  // Last active comes from idle_seconds, not the keep-alive heartbeat; a check's summary is not the task's name.
-  assert.equal(ready.lastActive, NOW - 300);
+  // Last activity is the newest job's time, not the keep-alive heartbeat; a check's summary is not the task's name.
+  assert.equal(ready.lastJob, NOW - 600);
   assert.equal(ready.summary, '');
   assert.equal(parts.coming[1].dim, true);
   assert.equal(parts.coming[1].state.text, 'Editing');
