@@ -50,7 +50,7 @@ pub async fn stop_session_resources(
     keep_builds: bool,
 ) -> Result<(), ApiError> {
     if uuid::Uuid::parse_str(sid).is_err() {
-        return Err(invalid("Invalid session identifier"));
+        return Err(invalid("Invalid session identifier: a session ID is a UUID"));
     }
     if app.store.get(&webagent_host_core::key("session", sid)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
