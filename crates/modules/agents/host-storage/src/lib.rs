@@ -1,8 +1,9 @@
-//! Additive split of nondefault agent records from the original shared agent DB.
+//! Additive split of nondefault agent records from the original shared agent DB (moved below the
+//! root in root split A1; the root names it `agent_storage`).
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
-use crate::store::session::MainNotesStoreExt;
-use crate::store::StoreRootExt;
-use crate::{access, store::Store};
+use webagent_access as access;
+use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -69,7 +70,7 @@ struct Snapshot {
     docs: Vec<DocRow>,
 }
 
-pub(crate) use webagent_storage_host::agent_plane::open_agent_pool;
+pub use webagent_storage_host::agent_plane::open_agent_pool;
 
 async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
     let row = sqlx::query("SELECT id,name,description,provider,model,status,metadata,revision,created_at,updated_at FROM agents WHERE id=?")
@@ -295,7 +296,8 @@ async fn validate_destination(
 
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait AgentStorageStoreExt {
+#[allow(async_fn_in_trait)]
+pub trait AgentStorageStoreExt {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()>;
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
@@ -474,8 +476,7 @@ impl AgentStorageStoreExt for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_storage::AgentStorageStoreExt;
-    use crate::store::session::MainNotesStoreExt;
+    use webagent_store_host::session::MainNotesStoreExt;
     #[tokio::test]
     async fn split_preserves_source_and_reopens_with_matching_records() {
         let dir = tempfile::tempdir().unwrap();
@@ -660,7 +661,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let mut state = crate::main_chat::empty();
+        let mut state = webagent_chat::main_chat::empty();
         state["agent_id"] = json!("notes_agent");
         let pending = json!({"request":"pending-startup","state":state,"extra":[],"previous_session":null,"expected_session_revision":null});
         sqlx::query("INSERT INTO docs(key,value) VALUES('main_chat_pending',?)")

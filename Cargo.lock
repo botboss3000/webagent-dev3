@@ -2432,6 +2432,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-agents-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts-host",
+ "webagent-agents",
+ "webagent-chat",
+ "webagent-storage-host",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-app-chat-access"
 version = "0.1.0"
 dependencies = [
@@ -3426,6 +3447,7 @@ dependencies = [
  "webagent-administration-host",
  "webagent-agent-management",
  "webagent-agents",
+ "webagent-agents-host-storage",
  "webagent-app-chat-access",
  "webagent-app-runs",
  "webagent-app-state",

@@ -26,8 +26,8 @@ mod accounts;
 mod actions;
 #[cfg(feature = "administrator")]
 mod administrator_services;
-#[path = "../crates/modules/agents/host/storage.rs"]
-mod agent_storage;
+// Per-agent storage is the `webagent-agents-host-storage` crate (root split A1).
+use webagent_agents_host_storage as agent_storage;
 #[path = "../crates/modules/agents/host/api.rs"]
 mod agents_api;
 mod background_tasks;
