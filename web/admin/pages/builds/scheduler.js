@@ -31,6 +31,15 @@ export function schedulerPanel() {
   const {details: phaseSection, count: phaseCount, list: phases} = collapsible('build-scheduler-phases', 'Measured build phases');
   root.append(summary, message, tasks, phaseSection);
   let snapshot = {}, stopped = false, busy = false, offset = 0, updateRevision = 0;
+  // The page's list answer may leave the per-phase rows out (only phase_count); they are read once the
+  // "Measured build phases" disclosure is opened, and again on each refresh while it stays open.
+  let phaseRows = null;
+  async function readPhases() {
+    try { phaseRows = (await send({action: 'resources'})).phases || {}; }
+    catch (error) { if (!stopped) message.textContent = error.message; }
+    if (!stopped) render();
+  }
+  phaseSection.addEventListener('toggle', () => { if (phaseSection.open && !snapshot.resources?.phases) void readPhases(); });
   const requests = new Map();
 
   // Page-owned feedback uses config/ui/vibrate.json -> enabled, duration_ms.
@@ -193,8 +202,10 @@ export function schedulerPanel() {
     taskList.append(pages);
     for (const legacy of ownership.legacy || []) paragraph(taskList, legacy.task_id + ' · Existing task needs ownership classification');
     phases.replaceChildren();
-    phaseCount.textContent = String(Object.keys(resources.phases || {}).length);
-    for (const phase of Object.values(resources.phases || {})) {
+    const rows = resources.phases || phaseRows || {};
+    phaseCount.textContent = String(resources.phase_count ?? Object.keys(rows).length);
+    if (!resources.phases && !phaseRows && phaseSection.open) paragraph(phases, 'Reading the measured phases…');
+    for (const phase of Object.values(rows)) {
       const card = document.createElement('article'); card.className = 'build-card';
       const title = document.createElement('h4'); title.textContent = label(phase.phase) + ' · ' + label(phase.state); card.append(title);
       const link = document.createElement('a'); link.href = '/app?tab=builds&job_id=' + encodeURIComponent(phase.job_id);
@@ -228,7 +239,11 @@ export function schedulerPanel() {
         try { value.scheduler = await send({action: 'reservations', offset, limit: 20}); }
         catch (error) { if (!stopped) message.textContent = error.message; }
       }
-      if (!stopped && revision === updateRevision) { snapshot = value; render(); }
+      if (!stopped && revision === updateRevision) {
+        snapshot = value;
+        render();
+        if (phaseSection.open && !value.resources?.phases) void readPhases();
+      }
     },
     destroy() { stopped = true; }
   };

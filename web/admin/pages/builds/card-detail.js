@@ -93,6 +93,15 @@ function checkFacts(main, detail) {
 
 // What the card says about a job: its mode, the headline, wait lines, totals, check, merge and
 // failure facts. `jobs` is the admin job list (session names by task); `now` is server seconds.
+// What a job paused for a decision waits for, in plain words.
+export function decisionWhat(main) {
+  if (main.phase === 'awaiting_ui_test_decision') {
+    const files = /UI tests failed twice: ([^;]+)/.exec(main.reason || '')?.[1];
+    return 'a decision on failed page tests' + (files ? ' (' + files.trim() + ')' : '');
+  }
+  return 'a decision on source synchronization';
+}
+
 export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 1000, reason = ''}) {
   const detail = snapshot.detail || {};
   const failed = FAILED.has(main.status);
@@ -143,7 +152,7 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     headline = 'not working';
   } else if (main.status === 'needs_decision') {
     mode = 'waiting';
-    headline = 'for a decision (source synchronization)';
+    headline = 'for ' + decisionWhat(main);
   } else if (main.status === 'completed') {
     mode = 'done';
     headline = '';
@@ -201,7 +210,9 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     const aheadWho = ahead ? {task: ahead.name || ahead.task_id || String(ahead.job_id || '').slice(0, 8),
       session: ahead.session || sessionOf(ahead.task_id)} : null;
     if (main.status === 'needs_decision') {
-      wait = {what: 'a decision on source synchronization', seconds: null};
+      // Counted from when the job stopped for the decision (its last phase change).
+      const since = [...(main.phase_history || [])].reverse().find(item => item.phase === main.phase)?.at;
+      wait = {what: decisionWhat(main), since: Number.isFinite(since) ? since : null};
     } else if (detail.waiting) {
       const behind = detail.waiting.behind;
       wait = {what: String(detail.waiting.label || words(detail.waiting.kind)).replace(/^Waiting for /, ''),
@@ -244,8 +255,14 @@ export const STALE_READ_SECONDS = 30;
 export function verdictLine(model, {age = 0, now = Date.now() / 1000, readAt = null, askedAt = null} = {}) {
   if (!model.live) return null;
   const silent = readAt != null ? now - readAt : askedAt != null ? now - askedAt : 0;
-  const asOf = readAt != null && silent > STALE_READ_SECONDS
-    ? ' · as of ' + new Date(readAt * 1000).toLocaleTimeString() + ', broker silent ' + ago(silent) : '';
+  // A read older than 30 s: the last known verdict exactly as it stood when read (nothing counts on),
+  // greyed by the card, with the time it was read. A silent broker is never "possibly stuck".
+  if (readAt != null && silent > STALE_READ_SECONDS) {
+    const then = verdictLine(model, {age: 0, now: readAt});
+    return {tone: 'old', text: (then ? then.text : 'Working') + ' · as of ' + new Date(readAt * 1000).toLocaleTimeString()
+      + '; broker silent ' + ago(silent)};
+  }
+  const asOf = '';
   if (model.wait) {
     const w = model.wait;
     const time = w.since != null ? now - w.since : w.seconds != null ? w.seconds + age : null;
@@ -276,8 +293,7 @@ export function verdictLine(model, {age = 0, now = Date.now() / 1000, readAt = n
       + (quiet != null ? '; last output ' + ago(quiet) + ' ago' + (step.line ? ': ' + step.line : '') : '') + asOf};
   }
   if (silent > STALE_READ_SECONDS) {
-    return {tone: 'silent', text: 'Broker did not answer for ' + ago(silent)
-      + (readAt != null ? '; showing the state from ' + new Date(readAt * 1000).toLocaleTimeString() : '')};
+    return {tone: 'silent', text: 'Broker did not answer for ' + ago(silent) + '; showing the state from the job list'};
   }
   return {tone: 'working', text: 'Working' + (model.headline ? ': ' + model.headline : '')
     + (quiet != null ? '; last output ' + ago(quiet) + ' ago' : '')};
@@ -414,8 +430,11 @@ export function detailBlock(model, {all = false, onToggle = () => {}, age = () =
   table.classList.toggle('tp-none-hot', !hot);
   box.append(table, foot);
   const draw = () => {
-    const seconds = model.live ? age() : 0;
     const now = serverNow();
+    // A stale read freezes every count at the moment it was read; the block is greyed (tp-old).
+    const old = model.live && readAt != null && now - readAt > STALE_READ_SECONDS;
+    box.classList.toggle('tp-old', old);
+    const seconds = model.live && !old ? age() : 0;
     // Running and queued cards: one plain verdict line (verdictLine); finished cards keep their word.
     const verdict = verdictLine(model, {age: seconds, now, readAt, askedAt: askedAt()});
     modeWord.hidden = Boolean(verdict);
@@ -432,8 +451,9 @@ export function detailBlock(model, {all = false, onToggle = () => {}, age = () =
     }
     const t = model.totals;
     const parts = [];
-    if (t.queue != null) parts.push('Queue ' + minutes(job?.status === 'queued' ? now - job.created_at : t.queue) + ' min');
-    if (Number.isFinite(job?.started_at)) parts.push('build ' + minutes((Number.isFinite(job.finished_at) ? job.finished_at : now) - job.started_at) + ' min');
+    const clock = old ? readAt : now;
+    if (t.queue != null) parts.push('Queue ' + minutes(job?.status === 'queued' ? clock - job.created_at : t.queue) + ' min');
+    if (Number.isFinite(job?.started_at)) parts.push('build ' + minutes((Number.isFinite(job.finished_at) ? job.finished_at : clock) - job.started_at) + ' min');
     if (t.normal && model.live) parts.push('normal ' + minutes(t.normal[0]) + '–' + minutes(t.normal[1]));
     if (Array.isArray(t.remaining) && model.live) {
       const [low, high] = t.remaining.map(value => value - seconds);

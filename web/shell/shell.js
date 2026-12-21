@@ -724,6 +724,8 @@ async function boot() {
   if (await gate()) {
     // Signed out: this browser's saved conversations go, as the old shell's sign-out did.
     void import('../chat/core/conversation-cache.js').then((cache) => cache.clearConversations());
+    // The Builds page's kept list for this tab (admin/pages/builds/builds.js keep()).
+    try { sessionStorage.removeItem('v3-builds-last-answer'); } catch {}
     window.__boot?.reveal();
     return;
   }
@@ -953,6 +955,7 @@ async function boot() {
   window.addEventListener('v3-account-signed-out', async () => {
     const cache = await import('../chat/core/conversation-cache.js');
     await cache.clearConversations().catch(() => {});
+    try { sessionStorage.removeItem('v3-builds-last-answer'); } catch {}
     window.location.reload();
   });
 

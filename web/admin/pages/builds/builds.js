@@ -5,7 +5,9 @@ import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
 import {stewardCard} from './steward.js';
 import {cardModel, detailBlock, plainPhase} from './card-detail.js';
+import {splitSections, checkName, isCheck, age as shortAge, firstLine, receiptStages, OLDER_PAGE} from './sections.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
@@ -89,6 +91,9 @@ function phaseStages(job) {
   // Plain step names and no range: these rows only stand in until the broker's step data arrives.
   const stage = (phase, index) => ({id: String(index + 1), stage: plainPhase(phase), seconds: null, normal: null, samples: null});
   const rows = phases.map(stage);
+  // The running stand-in row counts from when its phase began (phase history), never from zero.
+  const began = [...(job.phase_history || [])].reverse().find(item => item.phase === job.phase)?.at ?? job.started_at;
+  if (at >= 0 && Number.isFinite(began) && isActive(job)) rows[at].seconds = Math.max(0, Date.now() / 1000 - began);
   if (job.status === 'queued') return {finished_stages: [], upcoming_stages: rows};
   return isActive(job) || job.status !== 'completed' && at >= 0
     ? {finished_stages: rows.slice(0, cut), running_stages: rows.slice(cut, cut + 1), upcoming_stages: rows.slice(cut + 1)}
@@ -124,7 +129,9 @@ function taskRank(group) {
 // A task's main job, its snapshot and the time counted since that snapshot was read.
 function jobProgress(group, detail) {
   const main = group.main;
-  const offset = (detail?.now || Date.now() / 1000) - Date.now() / 1000;
+  // Server clock minus browser clock, measured when the answer arrived (clientAt); measuring it at each draw
+  // would make every read look fresh and hide a silent broker.
+  const offset = Number.isFinite(detail?.now) && Number.isFinite(detail?.clientAt) ? detail.now - detail.clientAt : 0;
   const job = (detail?.task?.jobs || []).find(item => item.job_id === main.job_id);
   const live = isActive(main);
   const age = live && job?.snapshot_at ? liveSeconds(0, job.snapshot_at, offset) : 0;
@@ -150,26 +157,25 @@ function jobSeconds(job) {
   return Math.max(0, (Number.isFinite(job.finished_at) ? job.finished_at : Date.now() / 1000) - start);
 }
 
-// Plain words for each broker check a task can run before its release.
-const CHECK_NAMES = {check: 'Compile check', test: 'Tests', fmt: 'Format check', clippy: 'Lint check',
-  crate: 'Crate compile', ui_test: 'UI tests'};
-const isCheckJob = job => Boolean(job.check) || job.kind === 'check' || job.operation === 'check';
 // The steps a task ran before release, oldest first, then its newest release (null until finish).
-function preReleaseSteps(jobs) {
+// A check is named by its kind (compile, full test, page test, broker Python) from the job row, or from
+// the step detail of the task's progress read when the row does not carry it.
+function preReleaseSteps(jobs, detail) {
   const ordered = [...jobs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
-  const release = ordered.filter(job => !isCheckJob(job)).pop() || null;
-  return [...ordered.filter(isCheckJob).map(job => ({job, name: CHECK_NAMES[job.check] || phaseLabel(job.check || 'check')})),
+  const release = ordered.filter(job => !isCheck(job)).pop() || null;
+  const checkOf = job => (detail?.task?.jobs || []).find(item => item.job_id === job.job_id)?.snapshot?.detail?.check;
+  return [...ordered.filter(isCheck).map(job => ({job, name: checkName(job, checkOf(job))})),
     {job: release, name: 'Release'}];
 }
 
 // The always-visible Before release list of a task card: each check, then the release.
-function beforeRelease(jobs) {
+function beforeRelease(jobs, detail) {
   const box = document.createElement('div');
   box.className = 'tp-steps';
   const title = document.createElement('h4');
   title.textContent = 'Before release';
   box.append(title);
-  for (const {job, name} of preReleaseSteps(jobs)) {
+  for (const {job, name} of preReleaseSteps(jobs, detail)) {
     const tone = job ? stateFor(job).tone : 'idle';
     const row = document.createElement('div');
     row.className = 'tp-step';
@@ -201,14 +207,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
   let stopped = false;
   let loading = false;
   let snapshot = {jobs: [], containers: {}};
-  const dismissedKey = 'v3-builds-dismissed-job-ids';
-  const readDismissed = () => {
-    try { return new Set(JSON.parse(localStorage.getItem(dismissedKey) || '[]')); }
-    catch { return new Set(); }
-  };
-  let dismissed = readDismissed();
-  let activeOnly = false;
-  const enabledStatuses = new Map();
+  // The last list answer this tab kept (sessionStorage), drawn at once on the next visit; null once a
+  // fresh answer arrived. Older releases shown ("See older builds") and finished cards opened in full.
+  const SAVED_KEY = 'v3-builds-last-answer';
+  let savedAt = null;
+  let olderShown = 0;
+  const expanded = new Set();
+  let olderJobs = [];
   const cancelRequests = new Map();
   const cancelMessages = new Map();
   const cancelling = new Set();
@@ -223,26 +228,6 @@ export function mountBuilds(panel, onStatus = () => {}) {
   let panelNodes = [];
   let stripSync = () => {};
   let flashTimer = null;
-  const filters = document.createElement('div');
-  filters.className = 'build-filters';
-  filters.setAttribute('aria-label', 'Filter builds by status');
-  const clear = document.createElement('select');
-  clear.setAttribute('aria-label', 'Clear finished builds from this view');
-  for (const [value, label] of [['completed', 'Clear completed'], ['failed-cancelled', 'Clear failed & cancelled'], ['all', 'Clear all finished']]) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = label;
-    clear.append(option);
-  }
-  const clearButton = document.createElement('button');
-  clearButton.type = 'button';
-  clearButton.textContent = 'Clear';
-  const reset = document.createElement('button');
-  reset.type = 'button';
-  reset.textContent = 'Reset view';
-  const controls = document.createElement('div');
-  controls.className = 'build-clear-controls';
-  controls.append(clear, clearButton, reset);
   panel.replaceChildren();
   const update = document.createElement('button');
   update.type = 'button';
@@ -300,7 +285,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   synchronization.setAttribute('role', 'status');
   const toolbar = document.createElement('div');
   toolbar.className = 'build-toolbar';
-  toolbar.append(update, filters, controls);
+  toolbar.append(update);
   const scheduler = schedulerPanel();
   // The scheduler's own resource sentence is replaced by the tiles at the top of the page.
   scheduler.root.querySelector(':scope > p').hidden = true;
@@ -569,7 +554,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const origin = provenance(group.main.summary);
     return detail?.task?.name || origin.text || group.task_id || group.main.job_id.slice(0, 8);
   }
-  // How many tasks sit before and after this one, naming the queue ahead for a queued task.
+  // How many running or queued tasks sit before and after this one, naming the queue ahead for a queued task.
   function aheadText(group, index, total, jobSnapshot) {
     const ahead = index, behind = total - index - 1;
     if (group.main.status === 'queued' && (jobSnapshot.queued_behind || []).length) {
@@ -819,7 +804,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return advanced;
   }
   // One task's panel: live stages and counters, with every receipt detail inside Advanced.
-  function taskPanel(group, index, total, firstActiveIndex, openKeys, linkedId) {
+  // `place` is the task's spot among running and queued jobs ({index, total}), or null: a finished card or one
+  // waiting for a decision shows no position.
+  function taskPanel(group, place, first, openKeys, linkedId) {
     const main = group.main;
     const detail = details.get(group.task_id);
     const progress = jobProgress(group, detail);
@@ -835,7 +822,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     card.dataset.active = String(live);
     card.dataset.task = group.key;
     if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
-    if (index === 0 && live) card.classList.add('tp-accent');
+    if (first && live) card.classList.add('tp-accent');
     const head = document.createElement('header');
     head.className = 'tp-head';
     const glyph = document.createElement('span');
@@ -870,20 +857,23 @@ export function mountBuilds(panel, onStatus = () => {}) {
       }
       titles.append(sessionLine);
     }
-    const side = document.createElement('div');
-    side.className = 'tp-side';
-    const position = document.createElement('span');
-    position.className = 'tp-pos';
-    position.textContent = (index + 1) + ' of ' + total;
-    const ahead = document.createElement('span');
-    ahead.className = 'tp-ab';
-    ahead.textContent = aheadText(group, index, total, jobSnapshot);
-    side.append(position, ahead);
-    head.append(glyph, titles, side);
+    head.append(glyph, titles);
+    if (place) {
+      const side = document.createElement('div');
+      side.className = 'tp-side';
+      const position = document.createElement('span');
+      position.className = 'tp-pos';
+      position.textContent = (place.index + 1) + ' of ' + place.total + ' in line';
+      const ahead = document.createElement('span');
+      ahead.className = 'tp-ab';
+      ahead.textContent = aheadText(group, place.index, place.total, jobSnapshot);
+      side.append(position, ahead);
+      head.append(side);
+    }
     card.append(head);
     const sequence = document.createElement('div');
     sequence.className = 'tp-seq';
-    if (index === firstActiveIndex) {
+    if (first) {
       const flag = document.createElement('span');
       flag.className = 'tp-label';
       flag.textContent = main.status === 'running' ? 'Building now' : 'Next';
@@ -896,10 +886,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
       sequence.append(document.createTextNode(' · ' + plainPhase(main.phase)));
     }
     card.append(sequence);
+    // A finished card without a progress read (an older release) draws its steps from its receipt instead.
+    let fromReceipt = null;
+    if (!live && !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages)) {
+      fromReceipt = receiptStages(main) || receiptStages(receiptFor(main.job_id));
+    }
     // Working, waiting or stuck, every step, totals and the failure (card-detail.js).
-    const fallback = !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages);
+    const fallback = !fromReceipt && !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages);
     const serverNow = () => Date.now() / 1000 + progress.offset;
-    const model = cardModel({main, snapshot: fallback ? {...jobSnapshot, ...phaseStages(main)} : jobSnapshot,
+    const model = cardModel({main, snapshot: fromReceipt || (fallback ? {...jobSnapshot, ...phaseStages(main)} : jobSnapshot),
       jobs: snapshot.jobs, now: serverNow(), reason: main.reason});
     const asked = detailAsked.get(group.task_id);
     const block = detailBlock(model, {all: allSteps.has(group.key), age: ageNow, serverNow, job: main,
@@ -910,12 +905,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (fallback) {
       const pending = document.createElement('p');
       pending.className = 'tp-pending';
-      pending.textContent = group.task_id && !detailAt.has(group.task_id)
-        ? 'Step timings are loading from the broker…'
+      pending.textContent = !live && receipts.get(main.job_id) === null ? 'Reading the step times from the job record…'
+        : group.task_id && !detailAt.has(group.task_id) && live ? 'Step timings are loading from the broker…'
         : 'No step timings recorded; steps follow the build phases.';
       card.append(pending);
     }
-    card.append(beforeRelease(group.jobs));
+    card.append(beforeRelease(group.jobs, detail));
     const stale = document.createElement('p');
     stale.className = 'tp-stale';
     card.append(stale);
@@ -938,6 +933,166 @@ export function mountBuilds(panel, onStatus = () => {}) {
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => entry.node.classList.remove('qflash'), 1500);
   }
+  // Server clock minus browser clock, from the list answer.
+  const serverOffset = () => Number.isFinite(snapshot.now) && Number.isFinite(snapshot.readAt) ? snapshot.now - snapshot.readAt : 0;
+  // A part heading: "Now", "Coming", "Recent releases", with a short count line.
+  function sectionHead(title, note) {
+    const head = document.createElement('div');
+    head.className = 'bq-head';
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    const line = document.createElement('span');
+    line.className = 'bq-counts';
+    line.textContent = note;
+    head.append(heading, line);
+    return head;
+  }
+  // One COMING row: task, session, what it changes, where it stands, when opened and last active.
+  function comingNode(row, nowSeconds) {
+    const item = document.createElement('article');
+    item.className = 'bq-row bq-coming-row';
+    item.dataset.tone = row.state.tone;
+    if (row.dim) item.classList.add('bq-dim');
+    const top = document.createElement('div');
+    top.className = 'bq-row-top';
+    const name = document.createElement('strong');
+    name.className = 'bq-row-name';
+    name.textContent = provenance(row.summary).text || row.label;
+    const when = document.createElement('span');
+    when.className = 'bq-row-when';
+    when.textContent = 'active ' + shortAge(row.idle) + ' ago';
+    top.append(name, when);
+    const meta = document.createElement('p');
+    meta.className = 'bq-row-meta';
+    meta.textContent = [row.label, row.session ? 'session “' + row.session + '”' : '',
+      row.opened ? 'opened ' + shortAge(nowSeconds - row.opened) + ' ago' : ''].filter(Boolean).join(' · ');
+    const scope = document.createElement('p');
+    scope.className = 'bq-row-meta';
+    scope.textContent = 'Changes: ' + ([...row.modules.slice(0, 4), row.modules.length > 4 ? '+' + (row.modules.length - 4) + ' more' : '']
+      .filter(Boolean).join(', ') || 'no module claims yet') + (row.paths ? ' · ' + row.paths + ' file' + (row.paths === 1 ? '' : 's') : '');
+    const state = document.createElement('p');
+    state.className = 'bq-row-state';
+    state.textContent = row.state.text;
+    item.append(top, meta, scope, state);
+    return item;
+  }
+  // One RECENT row: a finished release, compact; a failure in red with its first reason line. Tap opens the full card.
+  function recentNode({group, release}, nowSeconds) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'bq-row bq-recent-row';
+    const failed = release.status !== 'completed';
+    item.dataset.tone = failed ? 'danger' : 'success';
+    const top = document.createElement('span');
+    top.className = 'bq-row-top';
+    const glyph = document.createElement('span');
+    glyph.className = 'bq-row-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = failed ? '!' : '✓';
+    const name = document.createElement('strong');
+    name.className = 'bq-row-name';
+    name.textContent = groupName(group);
+    const when = document.createElement('span');
+    when.className = 'bq-row-when';
+    const end = release.finished_at || release.created_at;
+    when.textContent = (LABELS[release.status] || release.status) + ' ' + shortAge(nowSeconds - end) + ' ago';
+    top.append(glyph, name, when);
+    const meta = document.createElement('span');
+    meta.className = 'bq-row-meta';
+    const seconds = jobSeconds(release);
+    meta.textContent = [group.task_id, release.session_name ? 'session “' + release.session_name + '”' : '',
+      seconds == null ? '' : 'took ' + minutes(seconds) + ' min'].filter(Boolean).join(' · ');
+    item.append(top, meta);
+    if (failed && release.reason) {
+      const reason = document.createElement('span');
+      reason.className = 'bq-row-state';
+      reason.textContent = firstLine(release.reason);
+      item.append(reason);
+    }
+    item.setAttribute('aria-label', groupName(group) + ', ' + (LABELS[release.status] || release.status) + '. Open the full card.');
+    item.addEventListener('click', event => { requestTouchVibration(event); expanded.add(group.key); render(); });
+    return item;
+  }
+  // A linked job outside the parts above: its full card from the job list, or from its own receipt when older.
+  function linkedCard(jobId, groups) {
+    const group = groups.find(item => item.jobs.some(job => job.job_id === jobId));
+    if (group) {
+      const node = taskPanel(group, null, false, new Set(), jobId);
+      panelNodes.push({key: group.key, node});
+      return node;
+    }
+    const box = document.createElement('div');
+    box.className = 'bq-linked';
+    const cached = linkedJobs.get(jobId);
+    if (cached === undefined) {
+      linkedJobs.set(jobId, null);
+      fetch('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/result', {credentials: 'same-origin', cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null)
+        .then(data => { linkedJobs.set(jobId, data?.job || false); if (!stopped) render(); })
+        .catch(() => { linkedJobs.set(jobId, false); if (!stopped) render(); });
+    }
+    if (!cached) {
+      const note = document.createElement('p');
+      note.className = 'build-missing';
+      note.textContent = cached === false ? 'The linked build ' + jobId.slice(0, 8) + ' could not be read.' : 'Loading the linked build ' + jobId.slice(0, 8) + '…';
+      box.append(note);
+      return box;
+    }
+    const job = {...cached, job_id: jobId};
+    const node = taskPanel({key: 'linked:' + jobId, task_id: job.task_id || '', jobs: [job], main: job, others: [], active: isActive(job)},
+      null, false, new Set(), jobId);
+    box.append(node);
+    return box;
+  }
+  const linkedJobs = new Map();
+  // Finished jobs' receipts (…/result) for their step times, read once when their card is opened.
+  const receipts = new Map();
+  function receiptFor(jobId) {
+    if (!receipts.has(jobId)) {
+      receipts.set(jobId, null);
+      fetch('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/result', {credentials: 'same-origin', cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null)
+        .then(data => { receipts.set(jobId, data?.job || false); if (!stopped) render(); })
+        .catch(() => receipts.set(jobId, false));
+    }
+    return receipts.get(jobId) || null;
+  }
+  // "See older builds": the next ten finished releases, from the jobs already in the list or from the
+  // broker's light index of older releases (`older`), so nothing older is requested at all.
+  function showOlder(known) {
+    if (olderShown < known) { olderShown = Math.min(known, olderShown + OLDER_PAGE); render(); return; }
+    const have = new Set(olderJobs.map(job => job.job_id));
+    const next = (snapshot.older || []).filter(row => !have.has(row.job_id)).slice(0, OLDER_PAGE);
+    if (!next.length) return;
+    olderJobs = [...olderJobs, ...next];
+    olderShown = known + next.length;
+    render();
+  }
+  // Keeps the last list answer and the live tasks' step detail for this tab (sessionStorage), so the next
+  // visit draws at once instead of an empty page with a spinner. Best effort: storage may be unavailable.
+  // No log text is kept: job logs, output lines and first error lines are dropped (the shell also clears
+  // this copy on sign-out, shell.js boot).
+  function keep(data) {
+    try {
+      const live = new Set(data.jobs.filter(isActive).map(job => job.task_id).filter(Boolean));
+      const jobs = data.jobs.map(({log, log_bytes, log_truncated, ...job}) => job);
+      const steps = snap => snap?.detail ? {...snap, detail: {...snap.detail, failure: undefined,
+        steps: (snap.detail.steps || []).map(({last_line, ...step}) => step)}} : snap;
+      const kept = [...details].filter(([id]) => live.has(id)).map(([id, item]) => [id, {...item, task: item.task
+        ? {...item.task, jobs: (item.task.jobs || []).map(job => ({...job, snapshot: steps(job.snapshot)}))} : item.task}]);
+      sessionStorage.setItem(SAVED_KEY, JSON.stringify({at: Date.now(), snapshot: {...data, jobs}, details: kept}));
+    } catch {}
+  }
+  function restore() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(SAVED_KEY) || 'null');
+      if (!Array.isArray(saved?.snapshot?.jobs)) return;
+      snapshot = saved.snapshot;
+      for (const [id, data] of saved.details || []) { details.set(id, data); detailAt.set(id, 0); }
+      savedAt = saved.at;
+      render();
+    } catch {}
+  }
   // Reads each task's broker detail, keeping the last good copy for ten seconds per task.
   async function loadDetails(groups) {
     const now = Date.now();
@@ -952,11 +1107,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
         if (response.ok) {
           const data = await response.json();
           if (data?.task) {
+            data.clientAt = Date.now() / 1000;
             // A job whose progress read failed this time keeps its last good snapshot (and its read time).
             const before = new Map((details.get(id)?.task?.jobs || []).map(job => [job.job_id, job]));
             data.task.jobs = (data.task.jobs || []).map(job => job.snapshot ? job : before.get(job.job_id)?.snapshot ? before.get(job.job_id) : job);
             details.set(id, data);
             changed = true;
+            keep(snapshot);
           }
         }
       } catch {
@@ -1028,60 +1185,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     renderBoard(snapshot.board);
     showSynchronization(synchronization, snapshot.synchronization);
-    const jobs = snapshot.jobs;
+    const listed = new Set(snapshot.jobs.map(job => job.job_id));
+    const jobs = [...snapshot.jobs, ...olderJobs.filter(job => !listed.has(job.job_id))];
     const groups = groupTasks(jobs);
-    const statuses = [...new Set(groups.map(group => String(group.main.status || 'unknown')))].sort();
-    for (const statusName of statuses) if (!enabledStatuses.has(statusName)) enabledStatuses.set(statusName, true);
-    for (const statusName of [...enabledStatuses.keys()]) if (!statuses.includes(statusName)) enabledStatuses.delete(statusName);
-    filters.replaceChildren();
-    const addChip = (key, title, enabled, toggle) => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'build-filter-chip';
-      chip.dataset.filter = key;
-      chip.setAttribute('aria-pressed', String(enabled));
-      const flag = document.createElement('span');
-      flag.setAttribute('aria-hidden', 'true');
-      flag.textContent = '⚑';
-      chip.append(flag, document.createTextNode(title));
-      chip.addEventListener('click', () => {
-        toggle();
-        render();
-        // Rendering refreshes the chips; retain keyboard focus on the same filter.
-        [...filters.children].find(item => item.dataset.filter === key)?.focus?.();
-      });
-      filters.append(chip);
-    };
-    addChip('active', 'Active', activeOnly, () => { activeOnly = !activeOnly; });
-    for (const statusName of statuses) {
-      const title = phaseLabel(statusName);
-      addChip(statusName, title[0].toUpperCase() + title.slice(1),
-        enabledStatuses.get(statusName) !== false,
-        () => { enabledStatuses.set(statusName, enabledStatuses.get(statusName) === false); });
-    }
-    const persistDismissed = () => { try { localStorage.setItem(dismissedKey, JSON.stringify([...dismissed])); } catch {} };
-    clearButton.onclick = () => {
-      const mode = clear.value;
-      for (const group of groups) for (const job of group.jobs) {
-        const terminal = job.status === 'completed' || stoppedStatuses.has(job.status);
-        const match = mode === 'completed' ? job.status === 'completed'
-          : mode === 'failed-cancelled' ? ['failed', 'cancelled'].includes(job.status) : terminal;
-        if (match) dismissed.add(job.job_id);
-      }
-      persistDismissed(); render();
-    };
-    reset.onclick = () => {
-      activeOnly = false;
-      dismissed.clear(); persistDismissed();
-      for (const statusName of statuses) enabledStatuses.set(statusName, true);
-      render();
-    };
+    const nowSeconds = Date.now() / 1000 + serverOffset();
+    const parts = splitSections(groups, snapshot.scheduler?.tasks, nowSeconds);
     const linkedId = new URL(location.href).searchParams.get('job_id');
-    const visible = groups.filter(group => !group.jobs.every(job => dismissed.has(job.job_id))
-      && (!activeOnly || group.active)
-      && enabledStatuses.get(String(group.main.status || 'unknown')) !== false);
-    status.hidden = !snapshot.busy;
-    status.textContent = snapshot.busy ? 'A development build is active.' : '';
+    status.hidden = true;
     // Keep each panel's Advanced state and the strip position across a poll.
     const openKeys = new Set();
     for (const node of list.querySelectorAll('.task-panel')) {
@@ -1092,80 +1202,96 @@ export function mountBuilds(panel, onStatus = () => {}) {
     list.replaceChildren();
     tickers = [];
     panelNodes = [];
-    if (!visible.length) {
-      status.hidden = false;
-      status.textContent = activeOnly ? 'No active builds match the filters.'
-        : jobs.length ? 'No builds match the filters.' : 'No development builds recorded.';
-      return;
+    if (savedAt) {
+      // Drawn from the last answer this tab kept; replaced in place when the broker answers.
+      const old = document.createElement('p');
+      old.className = 'bq-saved';
+      old.setAttribute('role', 'status');
+      old.textContent = 'Showing the list from ' + new Date(savedAt).toLocaleTimeString() + '; asking the broker for a fresh one…';
+      list.append(old);
     }
-    if (linkedId && !jobs.some(job => job.job_id === linkedId)) {
-      const notice = document.createElement('p');
-      notice.className = 'build-missing';
-      notice.textContent = 'The linked job is outside the recent build list.';
-      list.append(notice);
+    // A linked job that is neither running nor among the recent releases is fetched by its ID and shown first.
+    const shownIds = new Set([...parts.now, ...parts.recent.map(item => item.group), ...parts.older.slice(0, olderShown).map(item => item.group)]
+      .flatMap(group => group.jobs.map(job => job.job_id)));
+    if (linkedId && !shownIds.has(linkedId)) list.append(linkedCard(linkedId, groups));
+
+    // NOW: every running or waiting job, full cards, in queue order.
+    const now = parts.now;
+    const running = now.filter(group => group.main.status === 'running').length;
+    const queued = now.filter(group => group.main.status === 'queued').length;
+    const decisions = now.filter(group => group.main.status === 'needs_decision').length;
+    list.append(sectionHead('Now', now.length ? [running ? running + ' running' : '', queued ? queued + ' waiting' : '',
+      decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : ''].filter(Boolean).join(' · ') : 'nothing running or waiting'));
+    if (now.length) {
+      const stripWrap = document.createElement('div');
+      stripWrap.className = 'qstrip-wrap';
+      const strip = document.createElement('div');
+      strip.className = 'qstrip';
+      makeCarousel(strip);
+      strip.setAttribute('aria-label', 'Running and waiting builds');
+      const leftChevron = chevronButton('‹', 'Scroll the queue left', 'left');
+      const rightChevron = chevronButton('›', 'Scroll the queue right', 'right');
+      leftChevron.addEventListener('click', () => strip.scrollBy({left: -160, behavior: 'smooth'}));
+      rightChevron.addEventListener('click', () => strip.scrollBy({left: 160, behavior: 'smooth'}));
+      now.forEach((group, index) => strip.append(queueChip(group, index, now.length)));
+      stripWrap.append(leftChevron, strip, rightChevron);
+      if (now.length > 1) list.append(stripWrap);
+      stripSync = () => {
+        const max = strip.scrollWidth - strip.clientWidth;
+        const left = strip.scrollLeft > 1;
+        const right = max > 1 && strip.scrollLeft < max - 1;
+        leftChevron.classList.toggle('visible', left);
+        rightChevron.classList.toggle('visible', right);
+        strip.classList.toggle('fade-left', left);
+        strip.classList.toggle('fade-right', right);
+      };
+      strip.addEventListener('scroll', stripSync, {passive: true});
+      requestAnimationFrame(() => { strip.scrollLeft = keepScroll; stripSync(); });
+      now.forEach((group, index) => {
+        const node = taskPanel(group, parts.place.get(group.key) || null, index === 0, openKeys, linkedId);
+        panelNodes.push({key: group.key, node});
+        list.append(node);
+      });
     }
-    const running = visible.filter(group => group.main.status === 'running').length;
-    const queued = visible.filter(group => group.main.status === 'queued').length;
-    const decisions = visible.filter(group => group.main.status === 'needs_decision').length;
-    const finished = visible.length - running - queued - decisions;
-    const counts = [
-      running ? running + ' building' : '',
-      queued ? queued + ' queued' : '',
-      decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : '',
-      finished ? finished + ' finished' : ''
-    ].filter(Boolean).join(' · ') || 'idle';
-    const head = document.createElement('div');
-    head.className = 'bq-head';
-    const heading = document.createElement('h2');
-    heading.textContent = 'Build queue · ' + visible.length + ' task' + (visible.length === 1 ? '' : 's');
-    const countLine = document.createElement('span');
-    countLine.className = 'bq-counts';
-    countLine.textContent = counts;
-    head.append(heading, countLine);
-    list.append(head);
-    const firstActiveIndex = visible.findIndex(group => group.active);
-    const aheadLine = document.createElement('p');
-    aheadLine.className = 'bq-ahead';
-    if (firstActiveIndex >= 0) {
-      const first = visible[firstActiveIndex];
-      const firstSnapshot = jobProgress(first, details.get(first.task_id)).snapshot;
-      aheadLine.textContent = 'First in the queue: ' + groupName(first) + ' · '
-        + aheadText(first, firstActiveIndex, visible.length, firstSnapshot);
-    } else {
-      aheadLine.textContent = 'No build is running · ' + visible.length + ' task' + (visible.length === 1 ? '' : 's') + ' in the queue.';
+
+    // COMING: open broker tasks with nothing running or queued, most recently active first.
+    const total = snapshot.scheduler?.total;
+    list.append(sectionHead('Coming', parts.coming.length
+      ? parts.coming.length + ' open task' + (parts.coming.length === 1 ? '' : 's') + ' with nothing running'
+        + (Number.isFinite(total) && total > (snapshot.scheduler?.tasks || []).length ? ' (first ' + (snapshot.scheduler.tasks || []).length + ' of ' + total + ' open tasks read)' : '')
+      : 'no other open tasks'));
+    if (parts.coming.length) {
+      const box = document.createElement('div');
+      box.className = 'bq-coming';
+      for (const row of parts.coming) box.append(comingNode(row, nowSeconds));
+      list.append(box);
     }
-    list.append(aheadLine);
-    const stripWrap = document.createElement('div');
-    stripWrap.className = 'qstrip-wrap';
-    const strip = document.createElement('div');
-    strip.className = 'qstrip';
-    makeCarousel(strip);
-    strip.setAttribute('aria-label', 'Build queue');
-    const leftChevron = chevronButton('‹', 'Scroll the queue left', 'left');
-    const rightChevron = chevronButton('›', 'Scroll the queue right', 'right');
-    leftChevron.addEventListener('click', () => strip.scrollBy({left: -160, behavior: 'smooth'}));
-    rightChevron.addEventListener('click', () => strip.scrollBy({left: 160, behavior: 'smooth'}));
-    visible.forEach((group, index) => strip.append(queueChip(group, index, visible.length)));
-    stripWrap.append(leftChevron, strip, rightChevron);
-    list.append(stripWrap);
-    // Fades only the edge that still has content, and shows only the chevron that can still move.
-    stripSync = () => {
-      const max = strip.scrollWidth - strip.clientWidth;
-      const left = strip.scrollLeft > 1;
-      const right = max > 1 && strip.scrollLeft < max - 1;
-      leftChevron.classList.toggle('visible', left);
-      rightChevron.classList.toggle('visible', right);
-      strip.classList.toggle('fade-left', left);
-      strip.classList.toggle('fade-right', right);
-    };
-    strip.addEventListener('scroll', stripSync, {passive: true});
-    requestAnimationFrame(() => { strip.scrollLeft = keepScroll; stripSync(); });
-    visible.forEach((group, index) => {
-      const node = taskPanel(group, index, visible.length, firstActiveIndex, openKeys, linkedId);
-      panelNodes.push({key: group.key, node});
-      list.append(node);
-    });
-    void loadDetails(groups);
+
+    // RECENT: the last three finished releases (a failure first, in red); older ones only on request.
+    list.append(sectionHead('Recent releases', parts.recent.length ? 'last ' + parts.recent.length : 'none yet'));
+    const recentBox = document.createElement('div');
+    recentBox.className = 'bq-recent';
+    for (const item of [...parts.recent, ...parts.older.slice(0, olderShown)]) {
+      if (expanded.has(item.group.key) || item.group.jobs.some(job => job.job_id === linkedId)) {
+        const node = taskPanel(item.group, null, false, openKeys, linkedId);
+        panelNodes.push({key: item.group.key, node});
+        recentBox.append(node);
+      } else recentBox.append(recentNode(item, nowSeconds));
+    }
+    list.append(recentBox);
+    const olderLeft = parts.older.length - olderShown;
+    const indexLeft = (snapshot.older || []).filter(row => !olderJobs.some(job => job.job_id === row.job_id)).length;
+    if (olderLeft > 0 || indexLeft > 0) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'bq-older';
+      more.textContent = 'See older builds';
+      more.addEventListener('click', event => { requestTouchVibration(event); showOlder(parts.older.length); });
+      list.append(more);
+    }
+    // Step detail only for what is live, opened or linked; finished rows need no broker read.
+    void loadDetails(groups.filter(group => group.active || expanded.has(group.key)
+      || group.jobs.some(job => job.job_id === linkedId)));
   }
   // Each open note: its text, then which task it is on, who left it and when.
   function renderBoard(feed) {
@@ -1203,6 +1329,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
       if (!response.ok) throw Error('Build status unavailable (' + response.status + ')');
       const data = await response.json();
       if (!Array.isArray(data.jobs)) throw Error('Build status response is invalid');
+      data.readAt = Date.now() / 1000;
+      savedAt = null;
+      keep(data);
       readLoops().then(view => { if (!stopped) { loopStrip.hidden = false; paintLoopsStrip(view, loopStrip); } }).catch(() => {});
       if (!stopped) { snapshot = data; onStatus(data.jobs.filter(isActive).length); render(); }
       void newVersion.check();
@@ -1214,6 +1343,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
   }
   update.addEventListener('click', () => { void load(); });
+  restore();
   void load();
   void loadAuditors();
   const timer = setInterval(load, 5000);

@@ -503,3 +503,29 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
 #tab-builds .build-auditors .ac-config-control{flex:0 1 auto;max-width:100%;min-width:0}
 #tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
+/* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
+#tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
+#tab-builds .bq-head + .bq-head{margin-top:4px}
+#tab-builds .bq-coming,#tab-builds .bq-recent{display:grid;gap:8px;margin-bottom:18px}
+#tab-builds .bq-row{display:grid;gap:3px;width:100%;min-width:0;padding:10px 12px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);font:inherit;text-align:left;-webkit-tap-highlight-color:transparent}
+#tab-builds button.bq-row{cursor:pointer}
+#tab-builds button.bq-row:hover{border-color:var(--accent)}
+#tab-builds button.bq-row:active{background:var(--accent-soft)}
+#tab-builds button.bq-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .bq-row-top{display:flex;align-items:baseline;gap:8px;min-width:0}
+#tab-builds .bq-row-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tab-builds .bq-row-when{flex:none;font-size:.8rem;color:var(--fg-3)}
+#tab-builds .bq-row-meta{margin:0;font-size:.8rem;color:var(--fg-3);overflow-wrap:anywhere}
+#tab-builds .bq-row-state{margin:0;font-size:.85rem;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .bq-row-glyph{flex:none;font-weight:700}
+#tab-builds .bq-row[data-tone=success] .bq-row-glyph,#tab-builds .bq-coming-row[data-tone=success] .bq-row-state{color:var(--success)}
+#tab-builds .bq-row[data-tone=danger]{border-color:color-mix(in srgb,var(--danger) 55%,var(--border))}
+#tab-builds .bq-row[data-tone=danger] .bq-row-glyph,#tab-builds .bq-row[data-tone=danger] .bq-row-state{color:var(--danger)}
+#tab-builds .bq-dim{opacity:.6}
+#tab-builds .bq-older{justify-self:start;margin:0 0 18px;font:inherit;font-size:.85rem;padding:7px 12px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bq-older:hover{border-color:var(--accent)}
+#tab-builds .bq-older:active{background:var(--accent-soft)}
+#tab-builds .bq-linked{margin-bottom:14px}
+/* A stale progress read: the last known verdict and steps stay, greyed, with the time they were read. */
+#tab-builds .tp-detail.tp-old .tp-stages,#tab-builds .tp-detail.tp-old .tp-totals,#tab-builds .tp-detail.tp-old .tp-steps-foot{opacity:.55}
+#tab-builds .tp-headline[data-tone=old]:not([data-tone=""]){color:var(--fg-3);font-weight:500}

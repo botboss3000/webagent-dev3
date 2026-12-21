@@ -174,7 +174,12 @@ test('verdict 3: silent past the step p90 is amber, past 15 min is red', () => {
 
 test('verdict 4: a stale read keeps the line and says how old it is; no read at all says the broker is silent', () => {
   const model = cardModel({main: running(), now: NOW, snapshot: withSteps([{id: '1', name: 'tests', state: 'running', seconds: 60, idle_seconds: 2}])});
-  assert.match(verdictLine(model, {now: NOW, readAt: NOW - 120}).text, /^Working: tests on server .* · as of .*, broker silent 2.0 min$/);
+  // The line is frozen as it stood when read: 60 s on the step, output 2 s before, greyed (tone old).
+  const old = verdictLine(model, {now: NOW, readAt: NOW - 120, age: 120});
+  assert.equal(old.tone, 'old');
+  assert.match(old.text, /^Working: tests on server for 60 s; last output 2 s ago · as of .*; broker silent 2.0 min$/);
+  // Silence never turns into "possibly stuck": 20 min without an answer still shows the frozen line.
+  assert.match(verdictLine(model, {now: NOW, readAt: NOW - 1200, age: 1200}).text, /^Working: tests .*broker silent 20.0 min$/);
   const none = verdictLine(cardModel({main: running(), snapshot: {}, now: NOW}), {now: NOW, readAt: null, askedAt: NOW - 95});
   assert.deepEqual(none, {tone: 'silent', text: 'Broker did not answer for 95 s; showing the state from the job list'});
 });

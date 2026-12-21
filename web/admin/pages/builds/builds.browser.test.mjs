@@ -43,8 +43,11 @@ const server=http.createServer(async(req,res)=>{
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[{job_id:'job-skip-1',task_id:'task-skip',operation:'deploy',status:'completed',phase:'finished',created_at:1,started_at:1,finished_at:2,
-  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs'],session_name:'Owner chat',session_id:'sess-owner-1'}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
+  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs'],log:'compile output line',session_name:'Owner chat',session_id:'sess-owner-1'}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
+ // An older job, outside the list: the direct link reads its receipt.
+ if(url.pathname==='/api/v3/admin/builds/job-old-9/result'){reply({job:{job_id:'job-old-9',task_id:'task-old',operation:'ui_deploy',status:'failed',
+  phase:'finished',created_at:1,started_at:1,finished_at:5,summary:'Old linked release',reason:'UI tests failed twice: v3/web/a.test.mjs',session_name:'Old chat'}});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
   if(req.method==='PUT'){
@@ -188,6 +191,11 @@ try{
    assert.match(card.text,/Queued but idle ×3/);
    assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5,true,'the steward card stays inside the viewport');
    assert.equal(card.display,mobile?'block':'table-cell','phone stacks rows; desktop keeps a table');
+   // A finished release is one compact Recent row; tapping it opens the full card.
+   await page.waitForFunction(()=>document.querySelector('#tab-builds .bq-recent-row, #tab-builds .build-card.task-panel'));
+   assert.equal(await page.evaluate(()=>{const row=document.querySelector('#tab-builds .bq-recent-row');
+    if(row)row.click();return document.querySelector('#tab-builds .tp-pos')?.textContent||'';}),'',
+    'a finished card shows no queue position');
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-card.task-panel'));
    // A stage with no auditor leaves no mark on the task card, even from an older job that carries one.
    assert.equal(await page.locator('#tab-builds .tp-audit-skipped').count(),0);
@@ -236,7 +244,25 @@ try{
    await context.close();
   }
  }
- console.log('builds auditors: collapsed heading with saved count and unsaved note, four role dropdowns, skipped-audit line, ability and model-family warnings, digest-fenced save, desktop and phone, dark and light pass');
+ // Direct job links: a job in the list opens its full card; an older one is read from its receipt and shown first.
+ {
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const base='http://127.0.0.1:'+server.address().port+'/fixture';
+  await page.goto(base+'?job_id=job-skip-1');
+  await page.waitForFunction(()=>document.querySelector('#tab-builds .build-card.task-panel.linked'));
+  assert.match(await page.locator('#tab-builds .build-card.task-panel.linked .tp-name').textContent(),/Skipped audit fixture/);
+  await page.goto(base+'?job_id=job-old-9');
+  await page.waitForFunction(()=>document.querySelector('#tab-builds .bq-linked .build-card.task-panel.linked'));
+  assert.match(await page.locator('#tab-builds .bq-linked .tp-name').textContent(),/Old linked release/);
+  // The linked card comes before the Now part, and the kept list in this tab holds no log text.
+  assert.equal(await page.evaluate(()=>{const linked=document.querySelector('#tab-builds .bq-linked');
+   const head=document.querySelector('#tab-builds .bq-head');return Boolean(linked.compareDocumentPosition(head)&Node.DOCUMENT_POSITION_FOLLOWING);}),true);
+  assert.equal(await page.evaluate(()=>/"log"/.test(sessionStorage.getItem('v3-builds-last-answer')||'')),false);
+  assert.equal(errors.length,0);
+  await context.close();
+ }
+ console.log('builds auditors: collapsed heading with saved count and unsaved note, four role dropdowns, skipped-audit line, ability and model-family warnings, digest-fenced save, desktop and phone, dark and light; direct job links (listed and older) pass');
 }finally{
  await browser?.close();server.close();
 }

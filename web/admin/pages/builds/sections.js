@@ -1,0 +1,105 @@
+'use strict';
+import {plainPhase} from './card-detail.js';
+// The Builds page in three parts: NOW (running or waiting jobs), COMING (open broker tasks with no
+// job running or queued) and RECENT (the last finished releases). Pure functions; builds.js draws them.
+
+const STOPPED = new Set(['failed', 'cancelled', 'stale', 'uncertain', 'interrupted']);
+const FINISHED = status => status === 'completed' || STOPPED.has(status);
+export const RECENT_RELEASES = 3;
+export const OLDER_PAGE = 10;
+export const IDLE_DIM_SECONDS = 86400;
+
+// A check job of the broker (any `buildctl check`), as opposed to a release.
+export const isCheck = job => Boolean(job?.check || job?.check_task) || job?.kind === 'check' || job?.operation === 'check';
+
+// Plain names for each kind of broker check, with the feature profile when it is not the default one.
+const CHECK_KINDS = {check: 'Compile check', test: 'Full test check', ui_test: 'Page test check',
+  python_test: 'Broker Python check', clippy: 'Lint check', fmt: 'Format check', dependencies: 'Dependency check',
+  crate: 'Crate compile check', merge_precheck: 'Merge check'};
+export function checkName(job, progress) {
+  const kind = job?.check_task || job?.check || progress?.kind;
+  const profile = job?.feature_profile || progress?.profile;
+  let name = CHECK_KINDS[kind] || (kind ? String(kind).replaceAll('_', ' ') + ' check' : 'Check');
+  if (kind === 'test' && (job?.test_filter || progress?.filtered)) name = 'Focused test check';
+  if (profile && profile !== 'default') name += ' (' + profile + ' features)';
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+// Splits task groups (builds.js groupTasks: {key, task_id, jobs, main, active}) into the three parts.
+// `tasks` is the broker's open-task list (dashboard `scheduler.tasks`).
+export function splitSections(groups, tasks = [], now = Date.now() / 1000) {
+  const live = groups.filter(group => group.active);
+  // Only running and queued jobs hold a place in the line; a job waiting for a decision does not.
+  const line = live.filter(group => ['running', 'queued'].includes(group.main.status));
+  const place = new Map(line.map((group, index) => [group.key, {index, total: line.length}]));
+  const busy = new Set(live.map(group => group.task_id).filter(Boolean));
+  const coming = (Array.isArray(tasks) ? tasks : [])
+    .filter(task => task?.label && !busy.has(task.label) && task.state !== 'complete' && task.state !== 'abandoned')
+    .map(task => comingRow(task, groups.find(group => group.task_id === task.label), now))
+    .sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
+  // A finished release: the newest finished non-check job of a task with nothing running.
+  const releases = [];
+  for (const group of groups) {
+    if (group.active) continue;
+    const release = group.jobs.find(job => !isCheck(job) && FINISHED(job.status));
+    if (release) releases.push({group, release, finished: release.finished_at || release.created_at || 0});
+  }
+  releases.sort((a, b) => b.finished - a.finished);
+  const recent = releases.slice(0, RECENT_RELEASES)
+    .sort((a, b) => Number(b.release.status !== 'completed') - Number(a.release.status !== 'completed') || b.finished - a.finished);
+  return {now: live, place, coming, recent, older: releases.slice(RECENT_RELEASES)};
+}
+
+// One COMING row: what the task changes and where it stands, in plain words.
+export function comingRow(task, group, now) {
+  const scopes = Array.isArray(task.scopes) ? task.scopes : [];
+  const modules = scopes.filter(scope => scope.startsWith('module:')).map(scope => scope.slice(7));
+  const paths = scopes.filter(scope => scope.startsWith('path:')).length;
+  const last = group?.jobs?.[0];
+  const heartbeat = Number(task.heartbeat) || 0;
+  const lastActive = Math.max(heartbeat, last?.finished_at || 0, last?.created_at || 0) || Number(task.created) || 0;
+  return {label: task.label, session: task.session || last?.session_name || '', summary: task.summary || last?.summary || '',
+    modules, paths, state: comingState(task, last), opened: Number(task.created) || null, lastActive,
+    idle: lastActive ? Math.max(0, now - lastActive) : null, dim: lastActive ? now - lastActive > IDLE_DIM_SECONDS : false,
+    jobId: last?.job_id || null};
+}
+
+// Where an open task stands, from its broker state and its newest job.
+export function comingState(task, last) {
+  if (task.state === 'orphaned') return {tone: 'danger', text: 'Owner stopped sending keep-alives'};
+  if (task.state === 'waiting_install' || task.install_waiting) return {tone: 'progress', text: 'Waiting for an install turn'};
+  if (last && STOPPED.has(last.status) && !isCheck(last)) {
+    return {tone: 'danger', text: 'Parked after a failed release' + (last.reason ? ': ' + firstLine(last.reason) : '')};
+  }
+  if (last && isCheck(last) && last.status === 'completed') return {tone: 'success', text: 'Checks passed, ready to release'};
+  if (last && isCheck(last) && STOPPED.has(last.status)) {
+    return {tone: 'danger', text: 'Last check failed' + (last.reason ? ': ' + firstLine(last.reason) : '')};
+  }
+  if (last && !isCheck(last) && last.status === 'completed') return {tone: 'success', text: 'Released; not yet closed'};
+  return {tone: 'idle', text: 'Editing'};
+}
+
+export function firstLine(text) {
+  const line = String(text || '').split('\n').map(part => part.trim()).find(Boolean) || '';
+  return line.length > 140 ? line.slice(0, 139) + '…' : line;
+}
+
+// "12 min", "3 h", "2 d": a short age for a row.
+export function age(seconds) {
+  if (!Number.isFinite(seconds)) return '—';
+  if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + ' min';
+  if (seconds < 86400) return Math.round(seconds / 3600) + ' h';
+  return Math.round(seconds / 86400) + ' d';
+}
+
+// A finished job's step table from its receipt's phase_timings (…/result): each timed step with its time and
+// where it ran. A step left open by an earlier attempt (no seconds) is not shown. Null when there are none.
+export function receiptStages(job) {
+  const timings = (job?.phase_timings || []).filter(item => Number.isFinite(item?.seconds));
+  if (!timings.length) return null;
+  const steps = timings.map((item, index) => ({id: String(index + 1),
+    name: plainPhase(item.phase) + (item.reused_from ? ' (reused)' : ''),
+    state: ['failed', 'interrupted', 'cancelled'].includes(item.outcome) ? 'failed' : 'done',
+    seconds: item.seconds, normal: null, where: item.where || 'server', reused: Boolean(item.reused_from)}));
+  return {status: job.status, finished_stages: [], detail: {steps}};
+}
