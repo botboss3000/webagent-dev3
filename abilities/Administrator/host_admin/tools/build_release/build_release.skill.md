@@ -6,7 +6,7 @@ ignored with a one-line `warning` instead of refused.
 
 | Action | Takes |
 | --- | --- |
-| `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256`; optional `test_filter` (test), `feature_profile` (check), `ui_tests`/`source` (ui_test), `python_tests` (python_test, required), `timeout_seconds` |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test, combined), `expected_inputs_sha256`; optional `test_filter` (test), `feature_profile` (check), `ui_tests`/`source` (ui_test), `python_tests` (python_test, required), `parts` (combined, required), `timeout_seconds` |
 | `finish` | `expected_inputs_sha256`, `requests` (the `u` labels it delivers); optional `part`, `if_checked`; after `needs_decision`, `sync_decision` + `expected_sync_digest` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (from build_status status) |
 | `abandon` | none for your task; admin: `task_id`, `reason` (optional `task_key`) |
@@ -25,6 +25,9 @@ ignored with a one-line `warning` instead of refused.
 while a check runs. For Rust: `crate` after each round of edits, then `check`
 (`feature_profile` default; also live/core when shared host code or optional crates change),
 `test` with `test_filter` for changed modules and new tests, then `fmt` and `clippy`.
+After a round of Rust edits, send these as ONE `check=combined` with `parts` (for example
+`["compile:default", "compile:live", "test:<module>"]`): one test build serves every test part, each part
+reports its own result, and a part already passed on these inputs is skipped.
 `web/` changes pass `ui_test` before finish; `build-service/` changes pass `python_test`.
 Guidance and JSON need no Rust checks. A known unrelated UI failure: set `ui_waivers`
 with build_edit first.

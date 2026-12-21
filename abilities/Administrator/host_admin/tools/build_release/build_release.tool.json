@@ -23,12 +23,13 @@
       "task_key": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
       "request_id": {"type": "string"},
       "job_id": {"type": "string"},
-      "check": {"type": "string", "enum": ["check", "test", "fmt", "clippy", "crate", "ui_test", "python_test"]},
+      "check": {"type": "string", "enum": ["check", "test", "fmt", "clippy", "crate", "ui_test", "python_test", "combined"]},
       "expected_inputs_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
       "test_filter": {"type": "string", "pattern": "^[A-Za-z0-9_:]{1,160}(,[A-Za-z0-9_:]{1,160}){0,15}$"},
       "feature_profile": {"type": "string", "enum": ["default", "live", "core"]},
       "ui_tests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 600}},
       "python_tests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+      "parts": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "pattern": "^(dependencies|compile:(default|live)|test:[A-Za-z0-9_:]{1,160}(,[A-Za-z0-9_:]{1,160}){0,15})$"}},
       "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
       "source": {"type": "string", "enum": ["draft", "published"]},
       "requests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "pattern": "^u[1-9][0-9]{0,5}$"}},
@@ -59,7 +60,7 @@
   "usage_hint": "A field the action does not take is ignored with a one-line warning. finish, check and wait return a job ID at once; end your turn and wait for the notice.",
   "hints": {
     "actions": {
-      "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), timeout_seconds.",
+      "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), parts (combined, required), timeout_seconds. check=combined runs several checks as one job: parts lists dependencies, compile:default, compile:live and test:<filter> (up to 16); one test build serves every test part, each part gets its own result, and a part already passed on these inputs is skipped.",
       "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part and if_checked. The begin summary is the release note.",
       "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
       "wait": "wait takes job_id, or none to follow your task's queued claim request. End your turn."
