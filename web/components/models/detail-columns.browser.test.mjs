@@ -26,6 +26,13 @@ try{
  for(const [label,viewport,touch] of [['desktop',{width:1200,height:900},false],['phone',{width:390,height:844},true]]){
   const context=await browser.newContext({viewport,hasTouch:touch,isMobile:touch});
   const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  // Kept only for the diagnosis below: the Delete click once hung for 6 s (1 in 40 suite runs) with no cause found.
+  const trail=[];const pending=new Set();let dialogOpen=null;
+  const note=line=>{trail.push(Date.now()%100000+' '+line);if(trail.length>60)trail.shift();};
+  page.on('console',m=>note('console.'+m.type()+' '+m.text().slice(0,160)));
+  page.on('dialog',d=>{dialogOpen=d.type()+' '+d.message().slice(0,60);note('dialog '+dialogOpen);});
+  page.on('request',r=>pending.add(r.method()+' '+r.url().replace(/^https?:\/\/[^/]+/,'')));
+  for(const done of ['requestfinished','requestfailed'])page.on(done,r=>pending.delete(r.method()+' '+r.url().replace(/^https?:\/\/[^/]+/,'')));
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   const mount=(menu)=>page.evaluate(async(menu)=>{
    const {mountModelTable}=await import('/web/components/models/model-table.js');
@@ -107,8 +114,21 @@ try{
   await page.waitForFunction(()=>window.calls.saves.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls.saves[0]),[['own','high'],['shared','']],where+': effort saved on the row');
   assert.equal(await page.locator('.ac-saved-injected[data-entry-id="own"] .ac-saved-col[data-col="effort"]').textContent(),'high',where+': the effort column follows');
-  page.once('dialog',d=>d.accept());
-  await page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action',{hasText:'Delete from My Models'}).click();
+  page.once('dialog',d=>{d.accept();dialogOpen=null;});
+  const deleteButton=page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action',{hasText:'Delete from My Models'});
+  try{await deleteButton.click();}
+  catch(error){
+   // Everything a diagnosis needs, printed so the broker's job receipt keeps it. A dialog left open blocks the
+   // page, so each read is bounded.
+   const bounded=(promise,ms=1500)=>Promise.race([promise.catch(e=>'failed: '+e.message),new Promise(r=>setTimeout(()=>r('no answer in '+ms+' ms'),ms))]);
+   const box=await bounded(deleteButton.boundingBox());
+   const state=await bounded(page.evaluate(b=>({viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],
+    popovers:[...document.querySelectorAll('.ac-saved-roles-popover')].map(n=>n.hidden?'hidden':'open'),
+    atPoint:b&&typeof b==='object'?(e=>e&&(e.tagName+'.'+e.className+' "'+(e.textContent||'').trim().slice(0,40)+'"'))(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)):null,
+    calls:window.calls}),box));
+   console.error('DIAGNOSIS '+where+' Delete click: '+JSON.stringify({error:error.message.split('\n')[0],dialogOpen,box,state,pending:[...pending],trail}));
+   throw error;
+  }
   await page.waitForFunction(()=>window.calls.deleted.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls.deleted),['own'],where+': deleted from My Models');
   // Another person's model has no Delete; Remove asks for a second press.
