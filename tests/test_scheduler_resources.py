@@ -314,6 +314,35 @@ class ResourceTests(unittest.TestCase):
             return result
         self.runner.resource_request=stats
 
+    def test_memory_pressure_with_plenty_of_free_memory_stops_and_freezes_nothing(self):
+        # 12-21 sampling: during release image builds PSI some reached 8.7 % with 21-23 GB free (4.5 times the
+        # reserve); check 9d24ed16 lost about 4 min to such a stop. With the factor 2, pressure counts only under
+        # 2 x the reserve. The default stays 0 (the old rule) until the user decides.
+        on={**m.PRIORITY_OFF,"weight":8,"compiler_margin_percent":20,"preempt_checks":True}
+        self.pressure_scene(on)
+        reserve=self.scheduler.reserve()
+        self.assertTrue(self.scheduler.pressure_counts({**self.sample,"available":int(4.5*reserve),"pressure":{"memory":8.7}}))
+        self.scheduler.policy["memory_pressure_headroom_factor"]=2
+        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job,trigger=None,recheck=None:stopped.append((list(job_ids),recheck()))
+        self.sample.update(available=int(4.5*reserve));self.sample["pressure"]["memory"]=8.7
+        for _ in range(2):
+            self.scheduler.tick();self.time+=6
+        self.assertEqual([],stopped)
+        self.assertFalse(any(c["operation"]=="freeze"for c in self.runner.calls))
+        self.assertEqual(("running","running"),(self.scheduler.rows["rel"]["state"],self.scheduler.rows["chk"]["state"]))
+        # The same pressure under twice the reserve counts as before: the check is stopped, the re-read agrees.
+        self.sample.update(available=int(1.5*reserve))
+        for _ in range(2):
+            self.scheduler.tick();self.time+=6
+        self.assertEqual(["check"],stopped[0][0]);self.assertEqual("memory_pressure",stopped[0][1]["cause"])
+        # 0 restores the old rule (pressure at any free memory).
+        self.scheduler.policy["memory_pressure_headroom_factor"]=0
+        self.assertTrue(self.scheduler.pressure_counts({**self.sample,"available":int(4.5*reserve)}))
+        # The monitor kept the history in its own folder.
+        lines=[m.json.loads(l)for l in (Path(self.root.name)/"scheduler"/"pressure.jsonl").read_text().splitlines()]
+        self.assertEqual([False,False,True,True],[l["counts"]for l in lines])
+        self.assertEqual(8.7,lines[0]["psi_some_avg10"]);self.assertIn("check:compile_test",lines[0]["phases"])
+
     def test_memory_pressure_never_parks_the_release_while_a_check_runs(self):
         on={**m.PRIORITY_OFF,"weight":8,"compiler_margin_percent":20}
         # preempt_checks off: the check is frozen, not the release (it used to be largest-memory first).

@@ -628,12 +628,38 @@ class Resources:
                     self.persist();self.condition.notify_all()
                     return copy.deepcopy(self.controls[token]["result"])
 
+    def pressure_counts(self,sample):
+        """Memory pressure (PSI some avg10 over memory_pressure_percent) counts only while free memory is under
+        memory_pressure_headroom_factor times the reserve (default 0: at any free memory, as before; 2 is proposed and
+        is the user's decision, since it relaxes a guard that protects the running app). 12-21 sampling: during
+        release image builds PSI reached 8.7 % (some and full alike) with 21-23 GB free, 4.5 times the reserve;
+        stopping or freezing a compile frees memory, which was not short. Below the reserve always counts."""
+        factor=self.policy.get("memory_pressure_headroom_factor",0)
+        return(sample["pressure"]["memory"]>self.policy.get("memory_pressure_percent",5)
+               and(not factor or sample["available"]<factor*self.reserve()))
+
+    def pressure_log(self,sample,now):
+        """Keep memory history in scheduler/pressure.jsonl (this module's own folder): one line per tick while PSI is
+        over 1 % or free memory under three times the reserve, otherwise one a minute; rotated at 2 MB to
+        pressure.jsonl.1. Never raises."""
+        try:
+            notable=sample["pressure"]["memory"]>1 or sample["available"]<3*self.reserve()
+            if not notable and now-getattr(self,"last_pressure_line",-60)<60:return
+            self.last_pressure_line=now
+            path=self.folder/"pressure.jsonl"
+            if path.exists()and path.stat().st_size>2*1024*1024:path.replace(self.folder/"pressure.jsonl.1")
+            with self.lock:phases=sorted(r["job_id"][:8]+":"+r["phase"]for r in self.rows.values()if r["state"]in {"running","parked"})
+            line={"at":round(time.time(),1),"psi_some_avg10":sample["pressure"]["memory"],"available":sample["available"],
+                  "reserve":self.reserve(),"counts":self.pressure_counts(sample),"phases":phases}
+            with path.open("a")as stream:stream.write(json.dumps(line,separators=(",",":"))+"\n")
+        except (OSError,ValueError,KeyError,TypeError):pass
+
     def pressure_recheck(self):
         """Read memory again just before a pressure stop takes effect, under the broker lock (12-21: 9d24ed16 was
         stopped on a reading up to 6 s old; the stop had waited 6.3 s for the broker lock). Returns the fresh
         trigger, or None when memory is no longer low and the check keeps running."""
         sample=self.sampler();reserve=self.reserve();threshold=self.policy.get("memory_pressure_percent",5)
-        cause="available_below_reserve"if sample["available"]<reserve else"memory_pressure"if sample["pressure"]["memory"]>threshold else None
+        cause="available_below_reserve"if sample["available"]<reserve else"memory_pressure"if self.pressure_counts(sample)else None
         if cause is None:return None
         return {"rule":"pressure_controller","cause":cause,"available_bytes":sample["available"],"reserve_bytes":reserve,
                 "psi_some_avg10":sample["pressure"]["memory"],"psi_threshold_percent":threshold,"sampled_at":time.time(),"rechecked":True}
@@ -691,7 +717,8 @@ class Resources:
                 with self.condition:
                     self.rebalance_cpu();self.persist();self.condition.notify_all()
                 self.last_cpu_adjust=now
-        pressure=sample["pressure"]["memory"]>self.policy.get("memory_pressure_percent",5)
+        pressure=self.pressure_counts(sample)
+        self.pressure_log(sample,now)
         if pressure:
             if self.pressure_since is None:self.pressure_since=now
         else:self.pressure_since=None

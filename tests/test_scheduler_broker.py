@@ -254,6 +254,30 @@ class SchedulerBrokerTests(unittest.TestCase):
         with patch.object(scheduler,"housekeeping",side_effect=lambda full=True:calls.append(full)):
             self.call("build_work",{"action":"reservations","task_id":self.begin("housekeeping-listing")["task_id"]})
         self.assertTrue(calls and not any(calls))
+    def test_a_pass_touches_every_running_job_in_one_normal_sync_transaction(self):
+        """12-21 group J: one FULL-sync transaction per running job held the broker lock 2-3.5 s in start passes."""
+        scheduler=self.broker.scheduler;store=scheduler.store
+        items=[self.begin("touch-batch-%d"%n)for n in range(3)]
+        for item in items:self.action(item["task_id"],"reserve",paths=["README.md"])
+        old=time.time()-600
+        with store.transaction()as db:db.executemany("UPDATE tasks SET heartbeat=? WHERE id=?",[(old,i["key"])for i in items])
+        for n,item in enumerate(items):
+            value=store.get(item["key"])
+            self.broker.jobs["touch-job-%d"%n]={"job_id":"touch-job-%d"%n,"status":"running","ownership_id":item["key"],"user_id":item["user_id"],
+                                               "workspace":item["workspace"],"ownership_epoch":value["epoch"],"lease_until":time.time()+120}
+        levels=[];real=store.transaction
+        def transaction(sync="FULL"):
+            levels.append(sync);return real(sync)
+        with patch.object(store,"transaction",side_effect=transaction):
+            store.touch_many([(self.broker.jobs["touch-job-%d"%n]["ownership_id"],scheduler.owner({"user_id":i["user_id"]},i["workspace"]),
+                               self.broker.jobs["touch-job-%d"%n]["ownership_epoch"])for n,i in enumerate(items)])
+        self.assertEqual(levels,["NORMAL"])
+        self.assertTrue(all(store.get(i["key"])["heartbeat"]>old+300 for i in items))
+        with patch.object(store,"touch_many",wraps=store.touch_many)as touched:
+            scheduler.housekeeping(full=False)
+        self.assertEqual(touched.call_count,1);self.assertEqual(len(touched.call_args.args[0]),3)
+        for n in range(3):self.broker.jobs.pop("touch-job-%d"%n)
+
     def test_audit_events_are_indexed_and_keep_alive_reads_before_its_write_transaction(self):
         import sqlite3
         store=self.broker.scheduler.store

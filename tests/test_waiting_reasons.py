@@ -106,6 +106,22 @@ class WaitingReasonTests(unittest.TestCase):
         self.broker._note_slot_freed({"job_id": "u", "operation": "ui_deploy", "parallel_ui": True})
         self.assertNotIn("_slot_freed", self.broker.__dict__)
 
+    def test_a_release_admitted_before_the_previous_runner_freed_the_slot_still_gets_its_gap_once(self):
+        # 12-21: 893778b6 started 10 s after broker release 3b7a11e2 finished, before 3b7a11e2's runner thread freed
+        # the slot, and had no start_gap; the slot freed afterwards must not open a second gap for the next start.
+        done = {"job_id": "3b7a11e2-0000-4000-8000-000000000000", "operation": "host_service_deploy", "status": "completed",
+                "finished_at": time.time() - 10, "closeout_seconds": 2.0, "finish_steps": {"lock_wait": 1.2}, "created_at": 1}
+        self.broker.jobs[done["job_id"]] = done
+        self.broker.__dict__.pop("_slot_freed", None)
+        job = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        self.assertIs(job, self.start()[0][1][0])
+        gap = job["start_gap"]
+        self.assertEqual((gap["after_job"], gap["closeout_seconds"], gap["finish_steps"], gap["before_slot_freed"]),
+                         (done["job_id"], 2.0, {"lock_wait": 1.2}, True))
+        self.assertGreaterEqual(gap["seconds"], 10)
+        self.broker._note_slot_freed(done)  # the runner thread frees the slot afterwards
+        self.assertNotIn("_slot_freed", self.broker.__dict__)
+
     def test_a_release_queued_after_the_slot_freed_shows_the_idle_part(self):
         # 12-21: b0cfc018 started 317 s after fa5cca1b freed the slot, but was queued only 10 s before it started.
         freed = time.time() - 317

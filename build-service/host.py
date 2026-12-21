@@ -17,6 +17,7 @@ import io
 import importlib.util
 import inspect
 import traceback
+import itertools
 import json
 import os
 from pathlib import Path
@@ -929,10 +930,14 @@ class CommandObservation:
             self.job["execution_observation"] = value
             # The phase thread keeps its own copy: overlapping phases share the job's.
             self.runner.job_context.last_observation = value
-            getattr(self.runner, "resource_progress", lambda _: None)(self.job)
+        # After leaving observation_lock (the broker lock): the progress save takes it only for its snapshot.
+        getattr(self.runner, "resource_progress", lambda _: None)(self.job)
 
 
 _CONTEXT_DIGESTS = {}
+# Job file write order (Broker._write_job): one counter, so a later snapshot always wins the rename.
+_SAVE_ORDER, _SAVE_ORDER_LOCK = itertools.count(), threading.Lock()
+FINAL_JOB_STATUSES = {"completed", "failed", "cancelled", "stale", "uncertain", "interrupted"}
 
 
 def context_digest(blob):
@@ -4372,7 +4377,7 @@ class BrokerLock:
     def __exit__(self, *exc):
         self.release()
 
-    def watch_once(self, threshold, now=None, min_gap=30.0):
+    def watch_once(self, threshold, now=None, min_gap=10.0):
         """The slow-hold watchdog's check (scheduler.slow_hold_seconds): while one hold is past `threshold`, log the
         holder's current stack and the number of waiting threads once, at most once per `min_gap` seconds, so the
         cause of a long hold is named while it happens (a release-time log line only says who held it). Source
@@ -5351,16 +5356,37 @@ class Broker:
             current=self.runner.inspect(name)
             if not self.runner.healthy(name,current["Image"]):raise ValueError("Current consumer unhealthy")
 
+    PROGRESS_SAVE_SECONDS=5
     def _resource_progress(self,job):
-        """Publish bounded phase admission details under normal durable job serialization."""
-        with self.lock:self._save(job)
+        """Publish bounded phase admission and progress details, at most once per PROGRESS_SAVE_SECONDS per job: the
+        snapshot is taken under the broker lock (a whole state, milliseconds), the write and its fsync after it is
+        released (12-21 group J: these saves held the lock up to 20.8 s under compile load). Skipped progress is
+        written by the job's next save; readers (stall check, Builds page, buildctl) read the job from memory."""
+        if job.get("status")in FINAL_JOB_STATUSES:return  # a final job's state saves cover it
+        now=time.monotonic();saved=self.__dict__.setdefault("_progress_saved",{})
+        if now-saved.get(job["job_id"],float("-inf"))<self.PROGRESS_SAVE_SECONDS:return
+        saved[job["job_id"]]=now
+        with self.lock:data,sequence=Broker._job_snapshot(self,job)
+        Broker._write_job(self,job,data,sequence,sync_directory=False)
+        Broker.dashboard_changed(self,job)
 
     def _save(self, job):
+        """A state save: the snapshot, then its synced write, before the caller replies. Callers that change state hold
+        the broker lock, so the snapshot is a whole state."""
+        data, sequence = Broker._job_snapshot(self, job)
+        Broker._write_job(self, job, data, sequence, sync_directory=True)
+        Broker.dashboard_changed(self, job)
+        # Called on the class so a bare broker without the event log (tests, tools) still saves.
+        Broker._job_event(self, job)
+        if job.get("status") in FINAL_JOB_STATUSES:
+            # A finished job saves no more progress, so its progress clock goes (group J review item 4). Its write
+            # sequence stays (one int per job, like self.jobs itself): dropping it would let a progress write still in
+            # flight look newer than this final save and put the older state back.
+            self.__dict__.get("_progress_saved", {}).pop(job["job_id"], None)
+
+    def _job_snapshot(self, job):
+        """The job's bytes and their place in its write order."""
         job["status_updated_at"] = time.time()
-        path = self.state / (job["job_id"] + ".json")
-        # Phase threads can save the same job at once: each save writes its own temporary file, or
-        # the first rename would take the other's file and fail it (job left uncertain).
-        temporary = self.state / (job["job_id"] + ".tmp-" + uuid.uuid4().hex)
         for attempt in range(8):
             # An overlapping phase thread may add a key mid-serialization; retry the snapshot.
             try:
@@ -5369,24 +5395,41 @@ class Broker:
             except RuntimeError:
                 if attempt == 7:
                     raise
+        with _SAVE_ORDER_LOCK:
+            sequence = next(_SAVE_ORDER)
+        return data, sequence
+
+    def _write_job(self, job, data, sequence, sync_directory):
+        """Write one snapshot: the temporary file and its fsync take no lock; only the rename, kept to snapshots newer
+        than the file's, holds the job file's order lock (microseconds), so a state save never waits on another
+        save's disk sync. The temporary file is synced before it is renamed, so a power cut leaves the old or the new
+        complete file, never an empty one (11-02)."""
+        path = self.state / (job["job_id"] + ".json")
+        # Phase threads can save the same job at once: each save writes its own temporary file, or
+        # the first rename would take the other's file and fail it (job left uncertain).
+        temporary = self.state / (job["job_id"] + ".tmp-" + uuid.uuid4().hex)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, path)
+            written = self.__dict__.setdefault("_written_sequence", {})
+            with _SAVE_ORDER_LOCK:
+                if sequence > written.get(job["job_id"], -1):
+                    os.replace(temporary, path)
+                    written[job["job_id"]] = sequence
+                else:
+                    temporary.unlink(missing_ok=True)  # a newer snapshot is already on disk
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
-        directory = os.open(self.state, os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-        Broker.dashboard_changed(self, job)
-        # Called on the class so a bare broker without the event log (tests, tools) still saves.
-        Broker._job_event(self, job)
+        if sync_directory:
+            directory = os.open(self.state, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
     @staticmethod
     def event_owner(item):
@@ -7096,6 +7139,8 @@ class Broker:
         (closeout_seconds, shown on its own). Caller holds self.lock."""
         if job.get("operation") == "check" or job.get("parallel_ui"):
             return
+        if self.__dict__.get("_gap_after") == job["job_id"]:
+            return  # a start already took its gap from this job's finished_at (see _record_start_gap)
         finished = job.get("finished_at") or time.time()
         self._slot_freed = {"at": finished, "job": job["job_id"], "closeout_seconds": job.get("closeout_seconds"),
                             "finish_steps": dict(job.get("finish_steps") or {}),
@@ -7107,7 +7152,17 @@ class Broker:
         pass, and the rest), and clear it. Caller holds self.lock."""
         gap = self.__dict__.pop("_slot_freed", None)
         if gap is None:
-            return
+            # The next release can be admitted once the previous one's status is final, before its runner thread
+            # frees the slot (12-21: 893778b6 started 10 s after broker release 3b7a11e2 finished and had no gap).
+            # Take the gap from the latest finished slot job that no start has used yet.
+            last = max((j for j in self.jobs.values() if j is not job and j.get("operation") != "check"
+                        and not j.get("parallel_ui") and isinstance(j.get("finished_at"), (int, float))),
+                       key=lambda j: j["finished_at"], default=None)
+            if last is None or last["job_id"] == self.__dict__.get("_gap_after"):
+                return
+            gap = {"at": last["finished_at"], "job": last["job_id"], "closeout_seconds": last.get("closeout_seconds"),
+                   "finish_steps": dict(last.get("finish_steps") or {}), "steps": {}, "before_slot_freed": True}
+        self._gap_after = gap["job"]
         seconds = round(time.time() - gap["at"], 3)
         steps = {k: v for k, v in gap["steps"].items() if v is not None}
         queued = job.get("created_at")
@@ -7118,7 +7173,8 @@ class Broker:
             steps["idle_before_queued"] = round(max(0.0, min(queued - freed, seconds - sum(steps.values()))), 3)
         steps["other"] = round(max(0.0, seconds - sum(steps.values())), 3)
         job["start_gap"] = {"after_job": gap["job"], "slot_freed_at": gap["at"], "seconds": seconds, "steps": steps,
-                            "closeout_seconds": gap.get("closeout_seconds"), "finish_steps": gap.get("finish_steps") or {}}
+                            "closeout_seconds": gap.get("closeout_seconds"), "finish_steps": gap.get("finish_steps") or {},
+                            **({"before_slot_freed": True} if gap.get("before_slot_freed") else {})}
 
     def _waiting(self, job, reason):
         """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
@@ -13670,6 +13726,7 @@ class Broker:
 
     def handle(self, request):
         """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
+        self._preflight_prewarm(request)
         result = self._handle(request)
         args = request.get("arguments")
         if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
@@ -13679,6 +13736,34 @@ class Broker:
             if hold is not None:
                 result = {**result, "queue_held_by": hold}
         return result
+
+    def _preflight_prewarm(self, request):
+        """Before the broker lock: parse the archives a preflight reads (its job's or tree's base and task, the live
+        release), so the locked preflight finds them in the entries and digest caches, which are keyed by the bytes'
+        hash, so changed bytes are parsed again under the lock. Best effort and read-only: any error skips it (12-21
+        group J: release.entries under the lock held it 2-10 s per preflight)."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if request.get("name") not in {"build_work", "v3_build_work"} or not isinstance(args, dict) or args.get("action") != "preflight":
+            return
+        try:
+            item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
+                         and i.get("mode") == "isolated"), None)
+            if item is None:
+                return
+            job = self.jobs.get(item.get("job_id"))
+            folder = self.work_dir / "trees" / item["key"] if item.get("key") else None
+            if job:
+                blobs = [(self.state / job["job_id"] / n).read_bytes() for n in ("base.tar", "task.tar")]
+            elif item.get("status") == "open" and folder is not None:
+                blobs = [(folder / "baseline.tar").read_bytes(), release.snapshot(folder, TASK_CONTEXT, context_digest)]
+            else:
+                return
+            blobs.append(self._current_release_blob())
+            for blob in blobs:
+                release.entries(blob, context_digest)
+            release.entries(release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True)[0], context_digest)
+        except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
+            return
 
     def _handle(self, request):
         """Authorize broker operations and classify actual compiler consumers before a frozen release is admitted."""
@@ -16572,15 +16657,19 @@ def main():
         except Exception:
             print("Container capacity update deferred", flush=True)
     slow_hold = CONFIG.get("scheduler", {}).get("slow_hold_seconds", 2)
+    report_gap = CONFIG.get("scheduler", {}).get("slow_hold_report_gap_seconds", 10)
     def lock_watchdog():
         """Names the code behind a long broker-lock hold while it runs (BrokerLock.watch_once)."""
         while True:
             time.sleep(0.5)
             try:
-                broker.lock.watch_once(slow_hold)
+                broker.lock.watch_once(slow_hold, min_gap=report_gap)
             except Exception:  # noqa: BLE001 - diagnostics only; the broker must keep running
                 pass
     threading.Thread(target=lock_watchdog, name="lock-watchdog", daemon=True).start()
+    # The first journal index fill, off the broker lock, so the first heartbeat after a start does not scan
+    # (12-21: a cold scan parses all ~207,000 records, 30 s under the lock).
+    threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
     async def run():
         task = asyncio.create_task(serve(broker, listener))
         async def notice_postprocess():
@@ -16606,6 +16695,11 @@ def main():
                     await asyncio.to_thread(call_labelled, "scheduler_housekeeping", broker.scheduler_housekeeping)
                 except Exception:
                     print("Scheduler housekeeping deferred", flush=True)
+                try:
+                    # Outside the broker lock (scheduler.journal_rescan); pending() reads the index it refills.
+                    await asyncio.to_thread(call_labelled, "journal_rescan", broker.scheduler.journal_rescan)
+                except Exception:
+                    print("Journal rescan deferred", flush=True)
                 try:
                     # Holds that end by a clock are looked at without waiting for a request (12-21).
                     await asyncio.to_thread(call_labelled, "queue_tick", broker.queue_tick)

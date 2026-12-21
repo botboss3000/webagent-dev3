@@ -397,13 +397,28 @@ class JournalIndex:
     RESCAN_SECONDS=60
     def __init__(self):
         self.lock=threading.Lock();self.folder=None;self.scanned=0.;self.pending={}
+        # A scan runs outside the broker lock (12-21 group J), so writes land while it reads: write_record's notes
+        # made during a scan are replayed onto its result, and a request written between scans is never lost.
+        self.scan_lock=threading.Lock();self.scanning=False;self.during=[]
     def fresh(self,folder):
         with self.lock:return self.folder==str(folder)and time.monotonic()-self.scanned<self.RESCAN_SECONDS
+    def filled(self,folder):
+        """Whether a completed scan of folder backs the index (any age: write_record keeps it current)."""
+        with self.lock:return self.folder==str(folder)
+    def begin_scan(self):
+        with self.lock:self.scanning=True;self.during=[]
     def refill(self,folder,pending):
-        with self.lock:self.folder=str(folder);self.scanned=time.monotonic();self.pending=dict(pending)
+        with self.lock:
+            pending=dict(pending)
+            for path,entry in self.during:
+                if entry is None:pending.pop(path,None)
+                else:pending[path]=entry
+            self.folder=str(folder);self.scanned=time.monotonic();self.pending=pending;self.scanning=False;self.during=[]
     def note(self,path,value):
         """write_record's update: a record becomes or stops being pending."""
         with self.lock:
+            if self.scanning:
+                self.during.append((str(path),(value.get("task_key"),value.get("request_id"))if isinstance(value,dict)and value.get("state")=="pending"else None))
             if self.folder!=str(path.parent):return
             if isinstance(value,dict)and value.get("state")=="pending":self.pending[str(path)]=(value.get("task_key"),value.get("request_id"))
             else:self.pending.pop(str(path),None)
@@ -1226,9 +1241,10 @@ class Scheduler:
         log, retention, board, queued patch fits) at most once per scheduler.housekeeping_full_seconds; the 60 s tick
         always runs it. Before 12-21 every guarded request ran the whole pass under the broker lock (6-20 s each)."""
         if self.mode!="enforce":return
-        for job in self.broker.jobs.values():
-            if job.get("ownership_id")and job["status"]in {"queued","running"}and not job.get("revoked")and job.get("lease_until",0)>time.time():
-                self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
+        self.store.touch_many([(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
+                               for job in list(self.broker.jobs.values())
+                               if job.get("ownership_id")and job["status"]in {"queued","running"}and not job.get("revoked")
+                               and job.get("lease_until",0)>time.time()])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
         self.settle()
@@ -1504,12 +1520,18 @@ class Scheduler:
         """Fence edits while a previous ownership transition needs exact-request recovery."""
         folder=self.broker.work_dir/"scheduler-requests"
         if not folder.exists():return None
-        # The journal holds every request ever made (about 194,000 files); scanning it took the broker lock for
-        # each heartbeat. The index is filled by one scan and kept current by write_record, the only writer; a
-        # full rescan at most every JournalIndex.RESCAN_SECONDS still notices any other change.
-        if JOURNAL_INDEX.fresh(folder):return JOURNAL_INDEX.first_pending(key,except_path)
-        found=self._pending_scan(folder,key,except_path)
-        return found
+        # The journal holds every request ever made (about 207,000 files); scanning it took the broker lock for
+        # each heartbeat. The index is filled by one scan and kept current by write_record, the only writer. Once
+        # filled it answers every call: the periodic rescan (journal_rescan) runs on the broker tick and at start,
+        # outside the broker lock (12-21 group J: the 60 s rescan inside a heartbeat held the lock 2-37 s).
+        if JOURNAL_INDEX.filled(folder):return JOURNAL_INDEX.first_pending(key,except_path)
+        return self._pending_scan(folder,key,except_path)
+    def journal_rescan(self):
+        """The periodic full journal scan, called without the broker lock (tick and startup); it notices records
+        changed by anything other than write_record. Returns whether it scanned."""
+        folder=self.broker.work_dir/"scheduler-requests"
+        if not folder.exists()or JOURNAL_INDEX.fresh(folder):return False
+        self._pending_scan(folder,None);return True
     INTERRUPTED_BEAT_SECONDS=6*3600
 
     def close_interrupted_heartbeats(self):
@@ -1543,7 +1565,13 @@ class Scheduler:
               "expected_revision":value.get("revision"),"expected_epoch":value.get("epoch")}
         return hashlib.sha256(ownership.canonical([value.get("owner"),args]).encode()).hexdigest()==record.get("digest")
     def _pending_scan(self,folder,key,except_path=None):
-        """The full journal scan (the previous pending()), which also refills JOURNAL_INDEX."""
+        """The full journal scan (the previous pending()), which also refills JOURNAL_INDEX. One scan at a time."""
+        with JOURNAL_INDEX.scan_lock:
+            JOURNAL_INDEX.begin_scan()
+            try:return self._pending_scan_locked(folder,key,except_path)
+            finally:
+                with JOURNAL_INDEX.lock:JOURNAL_INDEX.scanning=False
+    def _pending_scan_locked(self,folder,key,except_path=None):
         # Journals accumulate for idempotency; reparse only records whose inode, mtime or size changed.
         cache=self.__dict__.setdefault("_journal_states",{})
         entries=sorted((e for e in os.scandir(folder)if e.name.endswith(".json")),key=lambda e:e.name);pending={}

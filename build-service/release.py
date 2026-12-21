@@ -408,15 +408,31 @@ def checkout_write(root, args):
     return ({"path": checkout_display(items), "status": "deleted"}, [("/".join(items), None, True)])
 
 
+_ENTRIES = {}
+
+
 def entries(blob, validate):
+    """The archive's files as {path: (mode, bytes)}. The same bytes are parsed once (keyed by their hash, so a changed
+    blob never hits): a preflight parses its candidate several times, and since 12-21 (group J) the broker parses it
+    once before taking its lock, so the locked part finds it here. Callers get their own dict."""
     validate(blob)
-    result = {}
-    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as archive:
-        for member in archive:
-            if member.isfile():
-                result[member.name.removeprefix("./")] = (
-                    member.mode & 0o777, archive.extractfile(member).read())
-    return result
+    key = hashlib.blake2b(blob, digest_size=32).digest()
+    found = _ENTRIES.get(key)
+    if found is None:
+        found = {}
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as archive:
+            for member in archive:
+                if member.isfile():
+                    found[member.name.removeprefix("./")] = (
+                        member.mode & 0o777, archive.extractfile(member).read())
+        _ENTRIES[key] = found
+        # Four archives (base, task, live, candidate: one preflight's set) of ~35 MB each stay parsed.
+        while len(_ENTRIES) > 4:
+            try:
+                _ENTRIES.pop(next(iter(_ENTRIES)), None)
+            except (RuntimeError, StopIteration):  # another thread changed it meanwhile
+                break
+    return dict(found)
 
 
 def archive(files, validate):

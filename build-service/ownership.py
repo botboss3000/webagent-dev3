@@ -594,10 +594,20 @@ class Ownership:
         return self.mutate(request,["reclaim",task,new_owner,administrator,reason],operation)
     def touch(self,task,owner,epoch):
         """Refresh activity for a live bounded delegated job without changing the source CAS revision."""
-        with self.transaction()as db:
-            value=self.get(task,db)
-            if value["owner"]==owner and value["epoch"]==epoch and value["state"]in {"owned","validating"}:
-                db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(self.clock(),task))
+        self.touch_many([(task,owner,epoch)])
+    def touch_many(self,items):
+        """touch() for several (task, owner, epoch) in one transaction. It changes only lease times, so it commits with
+        synchronous=NORMAL like a same-state heartbeat (a power cut loses at most these renewals; the next pass
+        restores them). 12-21 group J: one FULL-sync transaction per running job held the broker lock 2-3.5 s in
+        start passes under compile load."""
+        if not items:return
+        with self.transaction("NORMAL")as db:
+            now=self.clock()
+            for task,owner,epoch in items:
+                try:value=self.get(task,db)
+                except ValueError:continue
+                if value["owner"]==owner and value["epoch"]==epoch and value["state"]in {"owned","validating"}:
+                    db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(now,task))
     def keep_alive(self,owner,within):
         """Refresh owned tasks of a session whose app lease is live, so a task waiting on the
         user (or on its own approval card) does not lapse, nor one queued for claims behind

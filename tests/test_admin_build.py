@@ -987,10 +987,34 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(scheduler.pending("k2"), "via-write")  # no rescan needed
         outside = folder / ("d" * 64 + ".json")
         outside.write_text('{"state":"pending","task_key":"k3","request_id":"outside"}')
-        index.scanned = 0.0  # the periodic rescan
+        self.assertIsNone(scheduler.pending("k3"))  # a filled index answers; no rescan inside a request
+        index.scanned = 0.0; self.assertTrue(scheduler.journal_rescan())  # the periodic rescan, on the tick
         self.assertEqual(scheduler.pending("k3"), "outside")
         scheduler.write_record(path, {"state": "done", "task_key": "k2", "request_id": "via-write"})
         self.assertIsNone(scheduler.pending("k2"))
+
+    def test_a_request_written_while_the_off_lock_rescan_reads_is_still_seen(self):
+        """12-21 group J: the rescan runs outside the broker lock, so a pending record written after it listed the
+        folder (or a record that stops pending meanwhile) must survive its refill."""
+        scheduler = self.broker.scheduler
+        module = type(scheduler).pending.__globals__
+        index = module["JOURNAL_INDEX"]
+        folder = self.broker.work_dir / "scheduler-requests"; folder.mkdir(parents=True, exist_ok=True)
+        settled = folder / ("b" * 64 + ".json")
+        scheduler.write_record(settled, {"state": "pending", "task_key": "k6", "request_id": "settles-mid-scan"})
+        real = module["os"].scandir
+        def listing_then_writes(path):
+            entries = list(real(path))  # the scan has listed the folder ...
+            scheduler.write_record(folder / ("a" * 64 + ".json"), {"state": "pending", "task_key": "k5", "request_id": "raced"})
+            scheduler.write_record(settled, {"state": "done", "task_key": "k6", "request_id": "settles-mid-scan"})
+            return iter(entries)  # ... and these writes land before its refill
+        index.scanned = 0.0
+        with patch.object(module["os"], "scandir", side_effect=listing_then_writes):
+            self.assertTrue(scheduler.journal_rescan())
+        with patch.object(type(scheduler), "_pending_scan", side_effect=AssertionError("scan inside a request")):
+            self.assertEqual(scheduler.pending("k5"), "raced")
+            self.assertIsNone(scheduler.pending("k6"))
+        self.assertFalse(index.scanning); self.assertEqual(index.during, [])
 
     def test_two_schedulers_share_the_pending_index_without_a_rescan(self):
         import copy
@@ -2280,6 +2304,18 @@ class BuildTests(unittest.TestCase):
                 self.assertIsNotNone(lock.watch_once(2, now=lock.held_since + 3, min_gap=0))
         self.assertEqual(len(log.call_args_list), 2)
         self.assertIsNone(lock.watch_once(2))  # not held
+
+    def test_watchdog_settings_default_to_2_s_and_a_10_s_report_gap_and_are_validated(self):
+        """12-21 group J: the report gap is scheduler.slow_hold_report_gap_seconds (was a fixed 30 s)."""
+        config = host._config_module
+        defaults = config.scheduler_defaults()
+        self.assertEqual((defaults["slow_hold_seconds"], defaults["slow_hold_report_gap_seconds"]), (2, 10))
+        for key, value in (("slow_hold_report_gap_seconds", 0), ("slow_hold_report_gap_seconds", 301), ("slow_hold_report_gap_seconds", 1.5),
+                           ("slow_hold_seconds", 0)):
+            with self.assertRaisesRegex(ValueError, key, msg=key):
+                config.validate({**config.defaults(), "scheduler": {**defaults, key: value}})
+        source = Path(host.__file__).read_text()
+        self.assertIn("broker.lock.watch_once(slow_hold, min_gap=report_gap)", source)
 
     def test_idle_counts_between_commands_and_stall_watch_logs_once(self):
         now = 10_000.0

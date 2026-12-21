@@ -435,7 +435,12 @@ reason on record): `preemptions[].trigger` on the check's receipt and the `pre-e
 `broker-error.log` give the rule (`admission_headroom`, `slice_refused` or `pressure_controller` with
 cause `available_below_reserve` or `memory_pressure`), free memory, the reserve, the phase and its
 estimate or the memory pressure value, threshold and duration, and how long before acting it was sampled.
-A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
+With `memory_pressure_headroom_factor` (0–8, default 0: memory pressure counts at any free memory, as
+before; 2 is proposed and is the user's decision) set, memory pressure counts only while free memory is under that many times the reserve (`Resources.pressure_counts`; 12-21
+sampling: PSI reached 8.7 % during release image builds with 21–23 GB free, and check 9d24ed16 lost
+about 4 min to such a stop); free memory under the reserve always counts. The monitor keeps the history
+in `scheduler/pressure.jsonl` (each tick while PSI is over 1 % or free memory under three times the
+reserve, else once a minute; rotated at 2 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 `_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
 event; `_start_next` rebuilds it from its draft and it starts when headroom allows. Its task gets one
@@ -481,7 +486,9 @@ release or merged group gets `start_gap` on its receipt (`after_job`, `seconds`,
 `idle_before_queued` when it was queued after the slot freed and the rest as `other`,
 `closeout_seconds`, and `finish_steps`: the parts of `finish_to_free` — `docs_launch`, `audit`, `join_early`,
 `publication_release`, `reconcile`, `lock_wait`, with the closeout in between), so a gap between releases
-explains itself. The deferred draft re-merge runs after the job leaves the slot (`after_publication_seconds`). Memory, disk,
+explains itself. A release admitted once the previous one's status is final but before its runner thread
+freed the slot (12-21: 893778b6 after broker release 3b7a11e2) takes its gap from that job's `finished_at`
+(`before_slot_freed: true`, no per-step split); the late slot-free then opens no second gap. The deferred draft re-merge runs after the job leaves the slot (`after_publication_seconds`). Memory, disk,
 packaging and admission keys are described in their own sections below.
 
 ### App container capacity (`container_capacity`)
@@ -738,7 +745,8 @@ innermost broker frame is a `with self.lock` line is waiting for the broker lock
 Slow-hold watchdog: while one broker-lock hold passes `scheduler.slow_hold_seconds` (default 2,
 1-60), a watchdog thread writes to `broker-error.log` "broker lock held Ns so far by LABEL
 (K waiting)" with the holder thread's current stack (code locations, no values). It reports
-each hold once and at most once per 30 s, so bursts cannot flood the log. The release-time line
+each hold once and at most once per `scheduler.slow_hold_report_gap_seconds` (default 10, 1-300; 30 until
+12-21 group J, which hid most holds), so bursts cannot flood the log. The release-time line
 "broker lock held Ns by LABEL" (holds over 5 s) only names the holder; this names the code.
 (12-21: after group F, holds of 8-35 s remained that 1-per-second stack samples did not catch.)
 
@@ -2018,7 +2026,13 @@ object in the broker process (`JOURNAL_INDEX`): one full scan fills it and
 `write_record`, the only code that writes this folder, keeps it current. The index
 trusts that: a record written or changed by anything else is seen at the next full
 rescan, at most 60 s later (`JournalIndex.RESCAN_SECONDS`). Until 12-20 every heartbeat
-scanned and stat-ed every journal file (about 194,000) under the broker lock.
+scanned and stat-ed every journal file (about 194,000) under the broker lock. Since 12-21 (group J)
+no request scans once the index is filled: the rescan (`Scheduler.journal_rescan`) runs on the
+broker's 60 s tick and once at start (thread `journal-fill`), outside the broker lock, and
+`write_record` calls made while it reads are replayed onto its result, so a request written
+between its folder listing and its refill is still seen. Only a `pending()` before the first
+fill completes scans inside the request. (12-21: the rescan inside heartbeats held the lock
+2-37 s; the cold scan after a restart parses all ~207,000 records.)
 
 The Builds dashboard (`v3_build_dashboard`) is built outside the broker lock by one caller
 at a time and shared for `READ_CACHE_SECONDS`; it takes the broker lock only while it
@@ -2046,6 +2060,11 @@ for up to `DASHBOARD_MAX_AGE` (30 s), which bounds how stale container health, G
 steward card can be; each reused answer carries its own `now`. The checkout drift report is reused for
 `DASHBOARD_SYNC_SECONDS` (60 s) while the published release (`_release_id`) stays the same, and rows without a
 log excerpt are projected without the log scrub. Scheduler rows carry the work item's `last_activity_at`.
+
+Preflight parses its archives (base, task, live release, merged candidate) before it takes the broker
+lock (`Broker._preflight_prewarm`, best effort); `release.entries` and `context_digest` cache them by the
+bytes' hash (4 archives of ~35 MB, 32 digests), so the locked preflight reuses the parse and anything that
+changed meanwhile is parsed again under the lock (12-21: `release.entries` under the lock held it 2-10 s).
 
 ## Explicit owner claim release
 
@@ -2286,6 +2305,10 @@ a retried request with the same fence, and its revision and epoch check still re
 pair. Every other ownership action keeps its records. (Until 12-21 each heartbeat made about
 seven disk syncs under the broker lock and held it up to 35 s.)
 
+Each housekeeping pass renews the lease of every running or queued job's task in one transaction
+(`Ownership.touch_many`) committed with `synchronous=NORMAL`, like a same-state heartbeat (12-21 group J:
+one FULL-sync transaction per job held the broker lock 2-3.5 s in start passes under compile load).
+
 `ownership.sqlite` runs in write-ahead-log mode (set on the broker's first open of an older
 rollback-journal file; it stays set in the file). A heartbeat that leaves the task's state as
 it is commits with `synchronous=NORMAL`, an append with no disk sync, so a power cut can lose
@@ -2294,6 +2317,18 @@ heartbeat that changes the state (an orphaned task revived) commit with `synchro
 Each transaction opens its own connection, so the level never carries over. A copy of the
 database must use SQLite's backup API, or take `ownership.sqlite` together with its `-wal` and
 `-shm` files.
+
+Job file saves (`Broker._save`, `_job_snapshot`, `_write_job`): a save serializes the job (a state change holds
+the broker lock, so this is a whole state) and takes the next number of one write order; it writes and fsyncs
+its temporary file with no lock held, then renames it over the job file only if no later snapshot is there
+already (`_SAVE_ORDER_LOCK`, a rename, microseconds). State saves (phase, status, results) also fsync the
+directory and finish before their reply. Progress-only saves (`_resource_progress`: admission details,
+resource and test progress) take the broker lock just for the snapshot (milliseconds), write after
+releasing it, and run at most once per `Broker.PROGRESS_SAVE_SECONDS` (5) per job and never for a final
+job; skipped progress goes out with the job's next save. A state save never waits on a progress save's
+disk sync, and an older snapshot can never replace a newer file. The stall check, the Builds page and
+`buildctl` read jobs from memory, so a coalesced file never makes a live job look stalled (12-21: progress
+saves, two fsyncs each under the lock, held it up to 20.8 s while compiles loaded the disk).
 
 ## Broker record retention
 

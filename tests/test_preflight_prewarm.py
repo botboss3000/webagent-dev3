@@ -1,0 +1,67 @@
+"""12-21 group J: preflight parses its archives before the broker lock; the locked part finds them cached by hash."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import uuid
+
+import test_admin_build as fixtures
+
+host = fixtures.host
+release = host.release
+
+
+def blob(text):
+    """A valid build context whose README differs per text."""
+    files = release.entries(fixtures.context(), host.context_digest)
+    files["v3/README.md"] = (0o644, text.encode())
+    return release.archive(files, host.context_digest)
+
+
+class EntriesCacheTests(unittest.TestCase):
+    def test_the_same_bytes_are_parsed_once_and_changed_bytes_again_and_callers_get_their_own_dict(self):
+        first, second = blob("one"), blob("two")
+        release._ENTRIES.clear()
+        with patch.object(release.tarfile, "open", wraps=release.tarfile.open) as opened:
+            a = release.entries(first, host.context_digest)
+            a["v3/extra"] = (0o644, b"mine")
+            b = release.entries(first, host.context_digest)
+            self.assertEqual(opened.call_count, 1)
+            self.assertNotIn("v3/extra", b)
+            self.assertEqual(release.entries(second, host.context_digest)["v3/README.md"][1], b"two")
+            self.assertEqual(opened.call_count, 2)
+        for n in range(6):
+            release.entries(blob("n%d" % n), host.context_digest)
+        self.assertLessEqual(len(release._ENTRIES), 4)
+
+
+class PrewarmTests(unittest.TestCase):
+    def test_a_preflight_parses_base_task_live_and_candidate_before_taking_the_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            job_id = str(uuid.uuid4()); folder = broker.state / job_id; folder.mkdir(parents=True)
+            base, task, live = blob("base"), blob("task"), blob("base")
+            (folder / "base.tar").write_bytes(base); (folder / "task.tar").write_bytes(task)
+            broker.jobs[job_id] = {"job_id": job_id, "status": "failed", "created_at": 1}
+            broker.work["k" * 64] = {"key": "k" * 64, "task_id": "warm-task", "mode": "isolated", "job_id": job_id, "status": "open",
+                                     "user_id": "u", "workspace": str(uuid.uuid4())}
+            release._ENTRIES.clear()
+            seen = []
+            def locked(request):
+                seen.append((broker.lock.holder_ident, len(release._ENTRIES)))
+                return {}
+            with patch.object(broker, "_current_release_blob", return_value=live), patch.object(broker, "_handle", side_effect=locked):
+                broker.handle({"name": "v3_build_work", "arguments": {"action": "preflight", "task_id": "warm-task"}})
+            self.assertEqual(seen, [(None, 2)])  # base (== live) and task, before _handle and without the lock
+            with patch.object(release.tarfile, "open", side_effect=AssertionError("parsed under the lock")):
+                for warmed in (base, task, live):
+                    release.entries(warmed, host.context_digest)
+            # Any other request is not touched, and a failure inside the warm-up never reaches the caller.
+            with patch.object(broker, "_handle", return_value={"ok": 1}), patch.object(release, "snapshot", side_effect=OSError("gone")):
+                self.assertEqual(broker.handle({"name": "v3_build_work", "arguments": {"action": "status"}}), {"ok": 1})
+                broker.work["k" * 64].update(job_id=None)
+                self.assertEqual(broker.handle({"name": "v3_build_work", "arguments": {"action": "preflight", "task_id": "warm-task"}}), {"ok": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()
