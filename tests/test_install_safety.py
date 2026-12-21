@@ -482,7 +482,8 @@ class BrokerSideTests(unittest.TestCase):
 
     def test_every_uncommitted_install_of_the_chain_goes_first_oldest_first(self):
         source = (ROOT / "build-service/host.py").read_text()
-        self.assertIn('not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first)', source)
+        # 12-21: an install owner's release of any kind goes first (group C's plugin_deploy got no priority).
+        self.assertIn('not (value.get("operation") in RELEASE_OPERATIONS and value.get("task_id") in first)', source)
         self.assertIn("waits for the release of the broker install it went over", source)
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)

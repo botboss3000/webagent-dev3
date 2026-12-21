@@ -2182,6 +2182,18 @@ def regex_search(pattern, files, limit, timeout=10):
     found = json.loads(done.stdout)
     return found[:limit], len(found) > limit
 
+def check_parts_view(rows):
+    """A combined check's part rows for the dashboard: at most 5 failing tests each, the reason's first line only."""
+    view = []
+    for row in rows or []:
+        row = dict(row)
+        if row.get("failing_tests"):
+            row["failing_tests"] = list(row["failing_tests"])[:5]
+        if row.get("reason"):
+            row["reason"] = str(row["reason"]).strip().splitlines()[0][:200] if str(row["reason"]).strip() else ""
+        view.append(row)
+    return view
+
 def checked_digests(item, current, kind=None):
     """Input digests whose passing check of this kind counts for finish --if-checked: the current inputs, plus the pre-merge inputs a scoped re-check carried over for that kind."""
     carried = item.get("checks_carried") or {}
@@ -2717,6 +2729,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     execution_entries=staticmethod(lambda blob:release.entries(blob,context_digest))
     execution_source_digest_blob=staticmethod(lambda blob:context_digest(blob)[0])
     execution_source_digest=staticmethod(lambda root:context_digest(release.snapshot(root,CONTEXT,context_digest))[0])
+    execution_source_blob=staticmethod(lambda root:release.snapshot(root,CONTEXT,context_digest))
 
     def snapshot(self, inspection=False):
         # Helper path is service configuration, never a tool argument. It must
@@ -6608,6 +6621,10 @@ class Broker:
             return
         for job in sorted(self.jobs.values(), key=lambda value: value["created_at"]):
             if job.get("isolated") and job["status"] == "queued" and job["operation"] in HOT_OPERATIONS:
+                reason = self._release_held(job)
+                if reason:
+                    self._waiting(job, reason)
+                    continue
                 self._start_parallel_ui(job)
                 return
 
@@ -6836,6 +6853,36 @@ class Broker:
         held off by a stream of fast releases; it waits only for those already running (minutes)."""
         return self._maintenance().get("drained") and any(
             j.get("status") == "running" and j.get("operation") not in HOT_OPERATIONS | {"check"} for j in self.jobs.values())
+    def _install_hold(self):
+        """The task of a pending broker install that holds new starts (maintenance "hold"), else None. A hold older than
+        the install's gap wait plus five minutes has lapsed (its helper stopped without a resume)."""
+        state=self._maintenance()
+        if state.get("drained") or not state.get("held"):return None
+        limit=60*int(CONFIG.get("scheduler",{}).get("park_after_minutes")or 15)+300
+        return state.get("task_id") if time.time()-float(state.get("since")or 0)<limit else None
+    def _release_held(self,job,owners=None):
+        """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
+        install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
+        that release is queued or running or within install_release_grace_seconds of the install (its owner finishing)."""
+        task=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
+        hold=self._install_hold()
+        if hold is not None and task!=hold:
+            return "broker install pending (task "+str(hold)+"): new releases wait so the install finds a gap"
+        grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
+        for owner,at in (self._install_owner_times() if owners is None else owners):
+            if owner==task:continue
+            own=[j for j in self.jobs.values() if j.get("task_id")==owner and j.get("operation")in RELEASE_OPERATIONS and j.get("status")in("queued","running")]
+            if own or time.time()-at<grace:
+                return "waits for the release of task "+owner+", whose broker install is live and uncommitted (its bytes are untested until it commits)"
+        return None
+    def _install_owner_times(self):
+        """(task, install time) of the running broker's uncommitted installs, oldest first; () otherwise."""
+        try:
+            lifecycle=self._lifecycle()
+            chain=lifecycle.install_chain(lifecycle.read_lineage(CONFIG["install_root"]),Path(CONFIG["service_dir"]).name,
+                                          self._install_tasks(list(self.jobs.values())))
+            return tuple((owner[0],float(entry.get("at")or 0)) for entry,owner in chain if owner[0])
+        except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return ()
     def _maintenance_allowed(self,trusted,args):
         state=self._maintenance()
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
@@ -6906,7 +6953,7 @@ class Broker:
         """_start_next's queue order (also what a queued job is shown waiting behind): the release of a task whose
         broker install is live and uncommitted (first, from _install_owner), then queue place: a manually set
         queue_key, else hot UI operations ahead, then age (scheduler.queue_key; README "Manual queue order")."""
-        return (not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
+        return (not (value.get("operation") in RELEASE_OPERATIONS and value.get("task_id") in first),
                 scheduler_module.queue_key(value, HOT_OPERATIONS), value["created_at"])
 
     def _retry_failed_first(self, job):
@@ -7027,6 +7074,10 @@ class Broker:
                     if job.get("operation") == "check":
                         view.update(check_task=job.get("check_task"), feature_profile=job.get("feature_profile"),
                                     test_filter=bool(job.get("test_filter")))
+                        if job.get("check_task") == "combined":
+                            # One item per part on the card (README "Combined checks"), small enough for every row.
+                            view.update(check_parts=job.get("check_parts"), check_parts_result=check_parts_view(job.get("check_parts_result")),
+                                        combined_test_build=job.get("combined_test_build"))
                     view["task_id"] = task_of(job)
                     summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
                     if job["operation"] in HOT_OPERATIONS:
@@ -7218,6 +7269,7 @@ class Broker:
         # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
         chain=self._install_owner()
         first=set(chain)
+        owners=self._install_owner_times()
         pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
         # An install commits after the installs below it in the chain: while a lower one's release is queued or running, wait.
         releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
@@ -7227,6 +7279,9 @@ class Broker:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
             # Checks keep starting while a broker install drains: a restart requeues a running one.
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
+                hold=self._install_hold()
+                if hold is not None and job.get("task_id")!=hold:
+                    job["waiting_reason"]="broker install pending (task "+str(hold)+"): new checks wait so the install finds a gap";continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
@@ -7242,6 +7297,9 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
+            reason=self._release_held(job,owners)
+            if reason:
+                self._waiting(job,reason);continue
             if job.get("bump_request"):self._bump_drop(job,"the job came back to the queue another way")
             below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
             if releasing.intersection(below):
@@ -11343,7 +11401,7 @@ class Broker:
         if action == "check":
             return call("v3_cargo_task", {"task_id": args.get("task_id"),
                 "task": args.get("check", "check"), "expected_inputs_sha256": args.get("expected_inputs_sha256"),
-                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})})
+                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{})})
         if action == "receipt":
             return call("v3_source_receipt", {"task_id": args.get("task_id"), "request_id": args.get("request_id")})
         if action == "review":
@@ -11519,7 +11577,7 @@ class Broker:
 
     def host_source_scope(self):
         """Broker modules and their docs/tests that the host-only lane may publish."""
-        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py",
+        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py","retention.py",
                         # 12-20: the sidekick program ships with the broker (installed beside it); a sidekick-only
                         # broker change was classified build_deploy and rebuilt app images (sidekick-checks-k).
                         "sidekick.py"}
@@ -11555,7 +11613,12 @@ class Broker:
         # An administrator session may use it too: the bytes it publishes were already
         # approved on Host Admin and health-tested by broker_install, so it adds no code.
         review_modules,allowed=self.host_source_scope()
-        if not self.administrator(trusted) or not changed or not all(self.in_host_scope(p) for p in changed):return False
+        # A broker change's own docs pages stay in this lane (12-21: group C's docs/host-administrator.md sent it to
+        # plugin_deploy, skipping the broker test gate and the helper-drift note); a docs-only change keeps its route.
+        broker_change=any(p.startswith("v3/build-service/") for p in changed)
+        def in_scope(p):
+            return self.in_host_scope(p) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md") and "/" not in p.removeprefix("v3/docs/"))
+        if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
         selected=sorted(n for n in review_modules if "v3/build-service/"+n in changed)+["host.py"]+[name for name in ("ownership.py","boot_host.py")if "v3/build-service/"+name in changed]
@@ -11915,13 +11978,13 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
         if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id):raise ValueError("Bounded task ID required")
-        if task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability"}:
-            raise ValueError("Unknown check kind: check is one of check, test, fmt, clippy, crate, ui_test or python_test")
+        if task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability","combined"}:
+            raise ValueError("Unknown check kind: check is one of check, test, fmt, clippy, crate, ui_test, python_test or combined")
         if not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected):
             raise ValueError("expected_inputs_sha256 "+("missing" if expected is None else "is not a 64-character lowercase hex digest")+
                 ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review, and edit nothing until the check ends")
@@ -11944,6 +12007,14 @@ class Broker:
         # An unfiltered test check covers the whole suite, so it gets the release suite's
         # time limit instead of the fixed 10-minute check timeout.
         if task=="test" and selected is None and timeout<=600:timeout=3600
+        parts=None
+        if task=="combined" or "parts" in args:
+            # README "Combined checks": one job, one test build, one verdict per part.
+            if task!="combined":raise ValueError("parts apply only to check=combined")
+            parts=executor_module.check_parts(args.get("parts"))
+            if not self.resources.enabled:raise PermissionError("Combined checks require enforced resource admission")
+            # Each part keeps the budget a single check of its kind gets; the dependency step is bounded on its own.
+            timeout=min(3600,timeout*max(1,sum(1 for part in parts if part!="dependencies")))
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
         if selected is not None and task!="test":raise ValueError("Test filters apply only to check=test; check="+task+" runs no filtered Rust tests"+(" (it compiles the changed packages' tests without running them)"if task=="crate"else""))
         selection=None
@@ -11967,6 +12038,7 @@ class Broker:
         if python_targets:signature+=[{"python_tests":python_targets}]
         if profile!="default":signature+=[{"feature_profile":profile}]
         if source!="draft":signature+=[{"source":source}]
+        if parts:signature+=[{"parts":parts}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
         with self.lock:
             self._incoming_lease(trusted)
@@ -12009,7 +12081,7 @@ class Broker:
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
-                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
+                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             superseded=self._take_check_place(job)
@@ -12095,7 +12167,7 @@ class Broker:
                     and other.get("feature_profile","default")==job.get("feature_profile","default")
                     and other.get("check_source","draft")==job.get("check_source","draft")
                     # Checks that cover different tests run side by side.
-                    and all(other.get(key)==job.get(key) for key in ("test_filter","python_test_selection","ui_test_selection")))
+                    and all(other.get(key)==job.get(key) for key in ("test_filter","python_test_selection","ui_test_selection","check_parts")))
         now=time.time();places=[];superseded=[]
         for other in list(self.jobs.values()):
             if not same(other):continue
@@ -12214,6 +12286,7 @@ class Broker:
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
             job["check_result"]={"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":job.get("feature_profile","default"),"status":status,"inputs_sha256":after,"log_excerpt":scrub(log)[-4096:],
                 **({"test_group_result":job["test_group_result"]}if "test_group_result"in job else{}),
+                **({"parts":job["check_parts_result"]}if "check_parts_result"in job else{}),
                 **({"source":job["check_source"],"probe":True}if job.get("check_source")=="published" else {})}
             job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
             self._save(job);self.job_cancellations.pop(job_id,None)
@@ -12970,16 +13043,19 @@ class Broker:
             return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})},trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":
-                if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume"}:raise PermissionError("Operator or administrator maintenance required")
+                if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume","hold"}:raise PermissionError("Operator or administrator maintenance required")
                 if args["action"]!="status":
-                    state={"drained":args["action"]=="drain","task_id":args.get("task_id") if args["action"]=="drain" else None}
+                    # hold (12-21): a broker install is pending - no new check or release starts (the installing task's
+                    # own work excepted) and running ones finish, so its gap comes within one job length; resume clears it.
+                    state={"drained":args["action"]=="drain","task_id":args.get("task_id") if args["action"]in("drain","hold") else None,
+                           **({"held":True,"since":time.time()}if args["action"]=="hold"else{})}
                     temporary=self.maintenance_file.with_suffix(".tmp")
                     fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                     with os.fdopen(fd,"w") as stream:json.dump(state,stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary,self.maintenance_file)
                     self.log_event("maintenance_drain"if state["drained"]else"maintenance_resume",detail={"task_id":state["task_id"],"local":bool(trusted.get("local_caller"))},
                                    session_name=session_name(trusted),session_id=trusted["session_id"])
-                    if not state["drained"]:
+                    if not state["drained"] and not state.get("held"):
                         self._start_next()
                 return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
@@ -14218,6 +14294,13 @@ class Broker:
                             if check_job.get("tests_compiled") is not True:
                                 refused("this compile check did not build test targets (it ran before compile checks did).",
                                         "Run check=check again on these inputs, then finish --if-checked.")
+                        elif task_kind == "combined":
+                            # README "Combined checks": a passed compile part that built test code gives the compile
+                            # route; test parts are filtered, so never release evidence (as a filtered check=test).
+                            if not any(row.get("part") in ("compile:default", "compile:live") and row.get("status") in ("passed", "reused")
+                                       and row.get("tests_compiled") is True for row in check_job.get("check_parts_result") or []):
+                                refused("this combined check has no passed compile part that built test code.",
+                                        "Add compile:default (or compile:live) to the parts, run it on these inputs, then finish --if-checked.")
                         elif task_kind == "ui_test":
                             ui = check_job.get("ui_test_result") or {}
                             if ui.get("partial") or ui.get("probe"):
@@ -14227,8 +14310,8 @@ class Broker:
                         else:
                             refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
-                                          "route": "compile" if task_kind == "check" else "test",
-                                          **({"tests_compiled": True} if task_kind == "check" else {}),
+                                          "route": "compile" if task_kind in ("check", "combined") else "test",
+                                          **({"tests_compiled": True} if task_kind in ("check", "combined") else {}),
                                           "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     base_blob = (folder / "baseline.tar").read_bytes()
@@ -14665,7 +14748,11 @@ class Broker:
         elif not all(hot_source_path(path)or release.is_live(path,patterns)or generic_package_path(path,blob)or generic_package_path(path,merged)for path in changed):
             # A broker release publishes only bytes broker_install already installed (host_source_only); other
             # releases moving live meanwhile change nothing it runs, so it rebases instead of failing (12-20 cf27852c).
-            if not(job.get("operation")=="host_service_deploy"and self.host_source_only(changed,merged,{"local_caller":True})):
+            # 12-21: also when those installed broker files ride in another kind of release (group C's plugin_deploy,
+            # sent there by its docs page, failed here on a page release that touched none of its files).
+            rest=[path for path in changed if not(hot_source_path(path)or release.is_live(path,patterns)
+                                                  or generic_package_path(path,blob)or generic_package_path(path,merged))]
+            if not self.host_source_only(rest,merged,{"local_caller":True}):
                 raise ValueError("parallel UI release changed runtime inputs")
         digest = context_digest(merged)[0]
         release_root = folder / ("release-rebased-" + digest[:16])

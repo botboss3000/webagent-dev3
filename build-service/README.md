@@ -184,6 +184,14 @@ the live checkout or containers by hand. All commands below run **on the server*
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
+   While it waits for the gap the install HOLDS new starts (`buildctl maintenance hold`, maintenance.json
+   `held`): queued checks and releases of other tasks wait ("broker install pending"), running ones finish,
+   so the gap comes within one job length; resume or the drain clears it, and it lapses by itself after the
+   gap wait plus five minutes. Once a broker install is live and uncommitted, other tasks' releases (page and
+   plugin releases too) wait for its own release while that release is queued or running, or for
+   `scheduler.install_release_grace_seconds` (300) after the install so its owner can finish (12-21: a page
+   release queued during group C's install published first and failed group C's release). The install owner's
+   release of any kind goes to the front of the queue.
    The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`): queued
    releases keep starting and it waits for those too, until nothing a restart would cut runs (seen twice 5 s
    apart); after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
@@ -1093,7 +1101,11 @@ per dependency key are kept; the cache is rebuildable and safe to delete.
 
 Before the snapshots, an engine job copies the private target of the newest
 compatible earlier execution (same compiler recipe; source digest, phase evidence
-and symlink checks as before; copy proven by file snapshots, below; skipped when free disk would
+and symlink checks as before (the source check compares the execution's
+source folder with what it compiled, `output/compiled-inputs.json` or else
+`verified.json`, and only without either with its job folder's `candidate.tar`,
+which a publication rebase rewrites and pruning removes after two hours: 12-21,
+every release from 05:54 seeded from one old release, 80 inputs behind); copy proven by file snapshots, below; skipped when free disk would
 fall below `disk_min_free_bytes` plus the target's size). Identical Rust inputs may
 seed from a failed or completed execution as before. A Rust (or embedded input)
 change seeds only from a completed execution of the same release mode whose
@@ -2195,6 +2207,23 @@ Each transaction opens its own connection, so the level never carries over. A co
 database must use SQLite's backup API, or take `ownership.sqlite` together with its `-wal` and
 `-shm` files.
 
+## Broker record retention
+
+`scheduler.retention_days` (default `0`, off; otherwise 7–365) trims old records of finished tasks:
+ownership receipts and events in `coordination/ownership.sqlite` and request records in
+`coordination/scheduler-requests/`. Kept always: every record of a task that is not complete or
+abandoned, of a task tied to a job receipt that is uncertain, failed, interrupted or
+needs_decision, every pending request record and its task, every record younger than the
+setting, and anything whose task or age cannot be read. Job receipts (`build-jobs/*.json`) are
+never touched. Housekeeping starts at most one run a day on its own thread, outside the broker
+lock; it deletes in SQLite transactions of 2,000 rows and unlinks 1,000 files per batch, so a
+stop between batches leaves a consistent state and the next run continues. The first run first
+writes a SQLite backup of the database and an archive of the request files it removes to
+`coordination/retention-backup/<date>/`; backups older than 14 days go with later runs, and each
+run's counts land in `retention-backup/last-run.json`. A read-only dry run prints the counts per
+category on the live data: `WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json
+python3 -B build-service/retention.py --days 14`.
+
 `abandon` accepts an open task or such a failed closed task and, in the same
 call, drops every claim and queued request (ownership `abandoned`). It reports
 `released_scopes` and `cleared_requests`. A task with a live job is refused or,
@@ -2444,6 +2473,38 @@ compiler ceilings and resource admission. They do not deploy, promote source or
 start documentation/index maintenance. They supplement applicable tests and
 optimized linked/live equivalence; release gates still apply.
 
+### Combined checks
+
+One request runs a change's checks as ONE job (planner-approved 12-21; measured on task root-split-p2a: 8 separate
+check jobs in 99 minutes, each filtered test check rebuilding the test executables from scratch in 316-811 s to run
+26-122 s of tests). `buildctl.py check TASK --expected SHA --request-id ID --part dependencies --part compile:default
+--part compile:live --part test:storage --part test:attachment` (`--part` implies `--check combined`), or build_work
+`check` with `check=combined` and `parts=[...]`. Parts: `dependencies`, `compile:default`, `compile:live`,
+`test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
+`check=test` (release-grade evidence, run the way a release runs it). Needs enforced resource admission; each compile
+or test part gets the budget a single check of its kind gets (`timeout_seconds` x parts, at most 3600 s).
+
+Inside the job (`Executor.combined_check`): the dependency step once; ONE `cargo test --locked --offline --no-run`
+(the build a filtered check uses: every test target of the workspace, so a test module no filter selects that does not
+compile fails the check); every filter run against that build, one after another, with the same rerun-alone rule as
+a filtered check; `compile:live` beside the build on the sidekick when checks may use it (`sidekick_compile_check`),
+else here after it. `compile:default` is passed by the test build only when that build covers every target a default
+compile check does (`test_build_covers_default`: the whole-workspace default-features build, never one narrowed by
+package, feature or target); then it records `covered_by: "test build"` and `tests_compiled: true`. Otherwise it runs
+its own `check_argv` command and `tests_compiled` says whether that command built test targets.
+
+Each part keeps the certificate binding of the single check of its kind (task, profile, filter, executor hash), so a
+part already passed on these inputs, by a single or a combined check, is skipped as `reused` (`reused_from`), and a
+combined job whose parts are all reused compiles nothing. A failed part names itself; a failed test build marks the
+test parts `not_run` (and a covered `compile:default` `failed`) while independent parts still finish, so one job
+reports everything wrong at once. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
+request's order of `{part, status: passed|failed|not_run|reused, seconds, reason?, failing_tests?, reused_from?,
+covered_by?, tests_compiled? (compile parts), where? (compile:live: sidekick|server), rerun_passed_alone?}`, plus
+`combined_test_build {status, seconds, covers_default}`; the log ends with one `Part <part>: <status> in <s> s` line
+per part. `finish --if-checked` takes a combined check as compile-route evidence when a `compile:default` or
+`compile:live` part passed (or was reused) with `tests_compiled: true`; test parts are filtered, so never release
+evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
+
 ### Edited-waiter acquisition reconciliation
 
 An edited task waiting for claims is rejected before a new acquisition commits.
@@ -2665,7 +2726,9 @@ This changes source editing reservations, not execution concurrency, resource
 ceilings, promotion freshness, source attestation, acceptance or deployment gates.
 Rust builds serialize through the `execution:rust-build` execution token. Checks
 reserve no module, path or token: each reads a captured snapshot and compiles in its
-own output folder (resource component `engine-check`). Rust checks (`check`, `test`,
+own output folder (resource component `engine-check`, which phases of different checks share side by side:
+`Resources.SHARED_COMPONENTS`, 12-21, after a 9 s dependency step waited 521 s behind another task's
+check compile). Rust checks (`check`, `test`,
 lint and crate checks, opt-in test groups) share a counted pool of
 `scheduler.max_rust_checks` slots (default 4) beside the release, and Python and UI
 checks take no slot, so a short Python check never waits behind Rust checks. All of

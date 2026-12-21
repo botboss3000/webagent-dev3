@@ -464,7 +464,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertIn(["systemctl", "start", "webagent-build-development.service"], self.commands)
         # Drained only once approved, resumed after the install.
         maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
-        self.assertEqual(["drain", "resume"], maintenance)
+        self.assertEqual(["hold", "drain", "resume"], maintenance)  # 12-21: new starts held during the gap wait
         self.assertEqual("runuser", self.commands[0][0])
 
     def with_trial(self):
@@ -730,6 +730,40 @@ class SupervisorTests(unittest.TestCase):
         # A failed install still resumes the broker.
         self.assertIn("resume", self.commands[-1])
 
+    def test_a_status_call_that_times_out_is_one_failed_attempt_not_a_refusal(self):
+        """12-21: dc5ec0ff was refused because its broker took 60 s to start and the first status call timed out."""
+        import subprocess
+        real, calls = self.fake, []
+        def fake(command, **kwargs):
+            if "status" in command:
+                calls.append(1)
+                if len(calls) == 1:
+                    raise subprocess.TimeoutExpired(command, 60)
+            return real(command, **kwargs)
+        self.helper.runner = fake
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            result = install()
+        self.assertEqual("new", result["installed_release"]); self.assertTrue(result["health"]["healthy"])
+        self.assertEqual(len(calls), 2)
+    def test_a_refused_install_restores_the_boot_pin_and_restarts_only_the_boot_host(self):
+        """12-21: the refused dc5ec0ff install left webagent-boot pinned to the refused release."""
+        folder = self.unit.parent / "webagent-boot-development.service.d"; folder.mkdir()
+        pin = folder / "50-reviewed-broker-release.conf"
+        pin.write_text("[Service]\nExecStart=\nExecStart=/usr/bin/python3 -B /releases/old/boot_host.py\n")
+        real = self.fake
+        def fake(command, **kwargs):
+            if "install" in command:  # the installer repoints the boot host too
+                pin.write_text(pin.read_text().replace("/releases/old", "/releases/new"))
+            return real(command, **kwargs)
+        self.helper.runner = fake; self.fake = fake
+        self.healthy = False
+        self.helper.profile["health_seconds"] = 0
+        request, install = self.install()
+        with self.assertRaisesRegex(RuntimeError, "restored release"):
+            install()
+        self.assertIn("/releases/old/boot_host.py", pin.read_text())
+        self.assertIn(["systemctl", "restart", "webagent-boot-development.service"], self.commands)
     def test_reverting_an_install_restores_the_previous_release_and_checks_health(self):
         request, install = self.install()
         target = self.helper.load(request["id"])
@@ -855,6 +889,35 @@ class SupervisorTests(unittest.TestCase):
         self.assertIn('"completed"', [text for action, text in drains if action == "drain"][0])
         wait = self.helper.load(request["id"]).get("install_wait") or {}
         self.assertEqual(("draining", True), (wait.get("phase"), wait.get("gap")))
+
+    def test_the_install_holds_new_starts_while_it_waits_for_the_gap(self):
+        """12-21: with checks starting non-stop no gap came (page-tests-faster waited 27 min): the install asks the broker
+        to hold new starts before it waits, drains at the gap, and resumes as before."""
+        actions = []
+        real = self.helper.maintenance
+        self.helper.maintenance = lambda action, task: (actions.append(action), real(action, task))[1]
+        request, install = self.install()
+        install()
+        self.assertEqual(actions[:2], ["hold", "drain"]); self.assertIn("resume", actions)
+    def test_a_broker_without_the_hold_still_installs(self):
+        real = self.helper.maintenance
+        def maintenance(action, task):
+            if action == "hold": raise RuntimeError("maintenance hold failed: invalid choice: 'hold'")
+            return real(action, task)
+        self.helper.maintenance = maintenance
+        request, install = self.install()
+        self.assertEqual("new", install()["installed_release"])
+    def test_a_gap_wait_that_fails_releases_the_hold(self):
+        actions = []
+        real = self.helper.maintenance
+        self.helper.maintenance = lambda action, task: (actions.append(action), real(action, task))[1]
+        resumed = []
+        self.helper.resume_when_answering = lambda task: resumed.append(task)
+        def broken(request_id, task_id): raise PermissionError("install request cancelled")
+        self.helper.wait_for_gap = broken
+        request, install = self.install()
+        with self.assertRaises(PermissionError): install()
+        self.assertEqual(actions, ["hold"]); self.assertEqual(len(resumed), 1)
 
     def test_a_check_past_its_compile_is_never_thrown_away(self):
         """12-20 check 4498366b was sent back to its start by three installs in a row. Past the check cap, a check whose
@@ -1034,7 +1097,7 @@ class SupervisorTests(unittest.TestCase):
             result = install()
         self.assertEqual("new", result["installed_release"])
         maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
-        self.assertEqual(["drain", "resume", "resume", "resume"], maintenance)
+        self.assertEqual(["hold", "drain", "resume", "resume", "resume"], maintenance)
 
     def test_a_failing_resume_never_hides_the_install_error(self):
         def fake(command, **kw):

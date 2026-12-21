@@ -908,6 +908,10 @@ class InstalledWorkspacePublicationTests(unittest.TestCase):
      self.assertTrue(broker.host_source_only(changed,blob,{"administrator":True}))
      self.assertFalse(broker.host_source_only(changed,blob,{"administrator":False}))
      self.assertFalse(broker.host_source_only(changed+["v3/sandbox.py"],blob,{"local_caller":True}))
+     # 12-21: a broker change's own docs page stays in the host lane; docs alone (or a nested docs path) do not.
+     self.assertTrue(broker.host_source_only(changed+["v3/docs/host-administrator.md"],blob,{"local_caller":True}))
+     self.assertFalse(broker.host_source_only(["v3/docs/host-administrator.md"],blob,{"local_caller":True}))
+     self.assertFalse(broker.host_source_only(changed+["v3/docs/roadmap/item.md"],blob,{"local_caller":True}))
      (root/"workspace.py").write_bytes(b"different")
      self.assertFalse(broker.host_source_only(changed,blob,{"local_caller":True}))
      self.assertFalse(broker.host_source_only(changed,blob,{"administrator":True}))
@@ -2584,19 +2588,26 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
    scheduler.enter("release",release,"compile_release","engine:rust1.90:release","engine",timeout=.2)
    scheduler.enter("check",check,"compile_test","engine:rust1.90:compile_test","engine",timeout=.2)
    try:
+    # Checks of different tasks run their phases side by side (README: engine-check is a shared component);
+    # the max_rust_checks pool and memory/CPU admission bound them, not one phase at a time.
     second={"job_id":"second-check","lease_until":time.time()+60,"artifact_component":"engine-check"}
-    with self.assertRaisesRegex(TimeoutError,"component_busy"):scheduler.enter("second",second,"compile_test","engine:rust1.90:compile_test","engine",timeout=.02)
-   finally:scheduler.finish("release",True);scheduler.finish("check",True)
+    scheduler.enter("second",second,"compile_test","engine:rust1.90:compile_test","engine",timeout=.2)
+    self.assertEqual("admitted",scheduler.rows["second"]["state"])
+    # A second release still waits for the release engine.
+    other={"job_id":"other-release","lease_until":time.time()+60,"artifact_component":"engine"}
+    with self.assertRaisesRegex(TimeoutError,"component_busy"):scheduler.enter("other",other,"compile_release","engine:rust1.90:release","engine",timeout=.02)
+   finally:scheduler.finish("release",True);scheduler.finish("check",True);scheduler.finish("second",True)
  def test_a_check_queued_behind_a_running_holder_keeps_waiting_and_names_its_task(self):
   import threading
   from test_scheduler_resources import Fake,G
   with tempfile.TemporaryDirectory()as folder:
    runner=Fake();scheduler=fixtures.host.resource_module.Resources(folder,runner,{"mode":"enforce"},sampler=lambda:{"available":20*G,"total":24*G,"pressure":{}})
    runner.resource_progress=lambda job:None
-   holder={"job_id":"holder-job","task_id":"holder-task","lease_until":time.time()+60,"artifact_component":"engine-check"}
+   # An exclusive component (the release engine); checks share engine-check side by side.
+   holder={"job_id":"holder-job","task_id":"holder-task","lease_until":time.time()+60,"artifact_component":"engine"}
    scheduler.enter("holder",holder,"compile_test","engine:rust1.90:compile_test","engine",timeout=.2)
    with scheduler.condition:scheduler.rows["holder"]["state"]="running"
-   queued={"job_id":"queued-job","task_id":"queued-task","lease_until":time.time()+60,"artifact_component":"engine-check"}
+   queued={"job_id":"queued-job","task_id":"queued-task","lease_until":time.time()+60,"artifact_component":"engine"}
    outcome=[]
    def run():
     try:scheduler.enter("queued",queued,"compile_test","engine:rust1.90:compile_test","engine",timeout=.05);outcome.append("admitted")
@@ -3260,10 +3271,16 @@ class BrokerReleaseRebaseTests(unittest.TestCase):
   entries,seen=self.attempt("host_service_deploy",True)
   self.assertEqual(entries["v3/build-service/host.py"][1],b"new host");self.assertEqual(entries["v3/ui/panel.js"][1],b"other release ui")
   self.assertEqual(seen,[(["v3/build-service/host.py"],{"local_caller":True})])
- def test_uninstalled_broker_bytes_or_other_operations_still_fail(self):
-  for operation,installed in (("host_service_deploy",False),("ui_deploy",True)):
-   with self.subTest(operation=operation,installed=installed),self.assertRaisesRegex(ValueError,"parallel UI release changed runtime inputs"):
-    self.attempt(operation,installed)
+ def test_uninstalled_broker_bytes_still_fail(self):
+  for operation in ("host_service_deploy","plugin_deploy","ui_deploy"):
+   with self.subTest(operation=operation),self.assertRaisesRegex(ValueError,"parallel UI release changed runtime inputs"):
+    self.attempt(operation,False)
+ def test_installed_broker_bytes_rebase_in_any_release_kind(self):
+  # 12-21: group C's plugin_deploy (sent there by its docs page) failed on a page release that touched none of its files.
+  for operation in ("plugin_deploy","ui_deploy"):
+   with self.subTest(operation=operation):
+    entries,seen=self.attempt(operation,True)
+    self.assertEqual(entries["v3/build-service/host.py"][1],b"new host");self.assertEqual(entries["v3/ui/panel.js"][1],b"other release ui")
 
 
 class RuntimeDocumentationRebaseTests(unittest.TestCase):

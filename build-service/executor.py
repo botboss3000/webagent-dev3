@@ -64,6 +64,29 @@ def check_argv(task,profile=None):
     return["cargo","check","--locked","--offline",*(["--tests"]if selected in CHECK_TESTS_PROFILES else[]),*FEATURE_PROFILES[selected]]
 CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test targets; their checks record tests_compiled
 
+COMBINED_PARTS_LIMIT=16
+COMBINED_COVERED="compile:default covered by the combined check's whole-workspace test build"
+def check_parts(value):
+    """A combined check's parts (README "Combined checks"): dependencies, compile:default, compile:live and test:<filter>
+    (a bounded filter as check=test takes it), 1-16, each once, in the caller's order. An unfiltered suite stays its own
+    check=test: release-grade evidence, run the way a release runs it."""
+    if not isinstance(value,list)or not 1<=len(value)<=COMBINED_PARTS_LIMIT or not all(isinstance(part,str)for part in value):
+        raise ValueError("parts is a list of 1-16 parts: dependencies, compile:default, compile:live or test:<filter>")
+    seen=[]
+    for part in value:
+        kind,_,arg=part.partition(":")
+        if part in("dependencies","compile:default","compile:live"):pass
+        elif kind=="test"and arg:test_filter(arg)
+        else:raise ValueError("Unknown check part "+part[:80]+": parts are dependencies, compile:default, compile:live or test:<filter>")
+        if part in seen:raise ValueError("Check part listed twice: "+part[:80])
+        seen.append(part)
+    return seen
+def test_build_covers_default(argv):
+    """Whether one test build type-checks every target a default compile check does: only the whole-workspace,
+    default-features `cargo test --no-run` (the same targets as `cargo check --tests`), never one narrowed by package,
+    feature or target. A narrowed build leaves compile:default to its own check_argv command."""
+    return list(argv)==check_argv("test")
+
 RUST="rust:1.99-bookworm@sha256:e9da6f6c3ed5095fd5d33bf7cdf309830a178a8147888f1b2f76d5769bd9306c"
 # Native ability plugins never compile incrementally: their receipts keep the shared recipe,
 # and their cache key does not include it, so it must not change with dev-only settings.
@@ -2043,6 +2066,7 @@ class Executor:
         return timeout-int(max(0,spent))
     def check(self,job,blob,task,timeout,extract):
         """Use the same attributable recipes for bounded foreground checks and release compilation."""
+        if task=="combined":return self.combined_check(job,blob,timeout,extract)
         profile=check_profile(job.get("feature_profile"));argv=None if task=="dependencies"or task in LINT_TASKS else check_argv(task,profile)
         # The executor's own hash is in every certificate binding, so a reused result was made with this same command.
         if task=="check"and profile in CHECK_TESTS_PROFILES:job["tests_compiled"]=True
@@ -2109,6 +2133,131 @@ class Executor:
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         self.record_check_result(job,binding,key,log)
         return log
+
+    def combined_check(self,job,blob,timeout,extract,build_argv=None):
+        """One job for a change's checks (README "Combined checks"): the dependency step once, ONE test build, every test
+        filter run against that build, compile:live beside it on the sidekick (else here after it), and compile:default
+        from the test build when test_build_covers_default holds, else its own command. Each part gets its own verdict,
+        seconds and certificate under the binding a single check of that kind uses, so either reuses the other's; a part
+        with a passed certificate on these inputs is skipped. A failed part names itself and independent parts still
+        finish. build_argv is fixed to check_argv("test"); tests pass a narrowed one to prove the fallback."""
+        parts=check_parts(job.get("check_parts"))
+        build_argv=list(build_argv or check_argv("test"))
+        job["artifact_component"]="engine-check"
+        root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
+        blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
+        application=source/"v3";before=self.runner.execution_source_digest(source);start=time.monotonic()
+        waited=job.get("admission_wait_seconds",0);left=lambda:max(1,Executor.budget_left(job,timeout,start,waited))
+        rows={part:{"part":part,"status":"pending"}for part in parts};job["check_parts_result"]=[rows[part]for part in parts]
+        progress=lambda:getattr(self.runner,"resource_progress",lambda _:None)(job)
+        def kind(part):
+            """The single check whose certificate binding this part shares: (task, profile, filter)."""
+            if part.startswith("compile:"):return "check",part[8:],None
+            if part.startswith("test:"):return "test","default",part[5:]
+            return "dependencies","default",None
+        def mark(part,status,started,**fields):
+            rows[part].update(status=status,seconds=round(time.monotonic()-started,1),**fields);progress()
+        bindings,part_logs={},{}
+        for part in parts:
+            if part=="dependencies":continue
+            task,profile,selected=kind(part)
+            binding=self.verification_binding({**job,"test_filter":selected,"lint_paths":None},blob,task,profile)
+            key,cached=self.cached_check_result(binding);bindings[part]=(binding,key)
+            if cached:
+                rows[part].update(status="reused",seconds=0,reused_from=cached["job_id"])
+                if task=="check":rows[part]["tests_compiled"]=COMBINED_COVERED in cached["log"]or"--tests"in check_argv("check",profile)
+        pending=lambda part:rows.get(part,{}).get("status")=="pending"
+        tests=[part for part in parts if part.startswith("test:")and pending(part)]
+        if not any(pending(part)for part in parts):
+            job["verification_cache"]={"decision":"hit","reason":"every part has a completed matching certificate"}
+            progress();return "Every part reused a completed verification; no compiler or tests executed for this receipt.\n"+self.parts_summary(job)
+        logs=[]
+        if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+left()+120)
+        started=time.monotonic()
+        try:logs.append(self.dependencies(job,application,output,prepare="dependencies"in rows or fetch_allowed(job),timeout=min(timeout,600)))
+        except PermissionError:raise
+        except Exception as error:
+            for part in parts:
+                if part=="dependencies":mark(part,"failed",started,reason=str(error)[:300])
+                elif pending(part):rows[part].update(status="not_run",reason="the dependency step failed")
+            raise
+        if "dependencies"in rows:mark("dependencies","passed",started)
+        live=None
+        if pending("compile:live"):
+            live_argv,live_recipe=check_argv("check","live"),"engine:rust1.90:check:live-context-v1";live_started=time.monotonic()
+            # Beside the test build on the sidekick when checks may use it; None means it runs here afterwards.
+            live=self.background(lambda:self.sidekick_compile_check(job,application,output,live_argv,live_recipe,left()),"combined-live")
+        build_ok=None
+        if tests:
+            started=time.monotonic()
+            try:
+                build_log=self.phase(job,"compile_test","engine",application,output,build_argv,"engine:rust1.90:compile_test",left());build_ok=True
+                logs.append(build_log)
+            except PermissionError:raise
+            except Exception as error:
+                build_ok=False;build_log=str(error);logs.append(build_log)
+            covers=test_build_covers_default(build_argv)
+            job["combined_test_build"]={"status":"passed"if build_ok else"failed","seconds":round(time.monotonic()-started,1),"covers_default":covers}
+            for part in tests:
+                if not build_ok:rows[part].update(status="not_run",reason="the test build failed")
+            if pending("compile:default")and covers:
+                # The whole-workspace test build type-checked every target a default compile check does.
+                mark("compile:default","passed"if build_ok else"failed",started,covered_by="test build",tests_compiled=bool(build_ok),
+                     **({}if build_ok else{"reason":"the test build failed"}))
+                part_logs["compile:default"]=COMBINED_COVERED+"\n"+build_log[-4000:]
+        for part in tests if build_ok else[]:
+            selected=part[5:];listed=selected.split(",");started=time.monotonic()
+            argv=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
+            try:
+                text=self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",left())
+            except PermissionError:raise
+            except RuntimeError as error:
+                failed=[name for name in(getattr(error,"failed_tests",None)or[])if any(item in name for item in listed)]
+                if len(listed)<2 or not failed:
+                    mark(part,"failed",started,failing_tests=list(getattr(error,"failed_tests",None)or[])[:20],reason=str(error)[-300:]);logs.append(str(error));continue
+                # As a single check: side-by-side names count as failed only if they also fail alone.
+                try:text=str(error)+self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",left())
+                except RuntimeError as again:
+                    mark(part,"failed",started,failing_tests=list(getattr(again,"failed_tests",None)or failed)[:20],reason=str(again)[-300:]);logs.append(str(again));continue
+                rows[part]["rerun_passed_alone"]=failed
+            summary=test_summary(text)
+            if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test");logs.append(text+summary);continue
+            mark(part,"passed",started);part_logs[part]=text+summary;logs.append(text+summary)
+        if pending("compile:default"):
+            # No test build ran, or it was narrowed: the compile check's own command decides.
+            argv=check_argv("check","default");started=time.monotonic()
+            try:text=self.phase(job,"compile_test","engine",application,output,argv,"engine:rust1.90:check",left())
+            except PermissionError:raise
+            except Exception as error:mark("compile:default","failed",started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error))
+            else:mark("compile:default","passed",started,tests_compiled="--tests"in argv);part_logs["compile:default"]=text;logs.append(text)
+        if live is not None:
+            try:remote=live.result()
+            except PermissionError:raise
+            except Exception as error:mark("compile:live","failed",live_started,reason=str(error)[-300:],tests_compiled=False,where="sidekick");logs.append(str(error))
+            else:
+                if remote is None:
+                    try:remote=self.phase(job,"compile_test","engine",application,output,live_argv,live_recipe,left())
+                    except PermissionError:raise
+                    except Exception as error:mark("compile:live","failed",live_started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error));remote=None
+                    else:rows["compile:live"]["where"]="server"
+                else:rows["compile:live"]["where"]="sidekick"
+                if remote is not None:mark("compile:live","passed",live_started,tests_compiled="--tests"in live_argv);part_logs["compile:live"]=remote;logs.append(remote)
+        if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
+        for part,(binding,key)in bindings.items():
+            if rows[part]["status"]=="passed":self.record_check_result(job,binding,key,part_logs.get(part,""))
+        log="\n".join(logs)+"\n"+self.parts_summary(job)
+        bad=[row for row in job["check_parts_result"]if row["status"]in("failed","not_run")]
+        if bad:
+            error=RuntimeError(log[-8000:]+"\nFailed parts: "+", ".join(row["part"]+" ("+row["status"]+")"for row in bad))
+            error.failed_tests=[name for row in bad for name in row.get("failing_tests",[])]
+            raise error
+        return log
+
+    @staticmethod
+    def parts_summary(job):
+        """One line per part, last in the log because a notice shows only its end."""
+        return "\n".join("Part %s: %s%s"%(row["part"],row["status"],(" in %s s"%row["seconds"])if row.get("seconds")else"")
+                         for row in job.get("check_parts_result")or[])+"\n"
 
     def sidekick_compile_check(self,job,application,output,argv,recipe,timeout=3600):
         """A compile check (check=check, any feature profile) on the sidekick's warm target when checks may use it
@@ -2874,6 +3023,17 @@ class Executor:
             record["error"]=type(error).__name__+": "+str(error)[:300]
         getattr(self.runner,"resource_progress",lambda _:None)(job)
         return record
+    @staticmethod
+    def compiled_inputs_sha256(execution):
+        """The hash of the application inputs an execution compiled: output/compiled-inputs.json (written by _engine
+        before compiling, never pruned), else verified.json (written after its tests passed); None when neither."""
+        for path,key in ((execution/"output/compiled-inputs.json","inputs_sha256"),(execution/"verified.json","inputs_sha256")):
+            try:
+                if path.is_file()and not path.is_symlink():
+                    value=json.loads(path.read_text()).get(key)
+                    if isinstance(value,str)and re.fullmatch(r"[a-f0-9]{64}",value):return value
+            except (OSError,ValueError):pass
+        return None
     def _seed_cargo_cache(self,job,blob,output):
         """Seed the private target from the newest compatible previous execution; Cargo fingerprints decide what rebuilds.
 
@@ -2897,9 +3057,15 @@ class Executor:
             if previous.name==job["job_id"]or not re.fullmatch(r"[a-f0-9-]{36}",previous.name):continue
             receipt=Path(self.config["state_root"])/(previous.name+".json")
             captured=Path(self.config["state_root"])/previous.name/"candidate.tar"
-            if any(path.is_symlink()for path in (previous,receipt,captured,previous/"source",previous/"output",previous/"output/cargo",previous/"output/target")):
+            if any(path.is_symlink()for path in (previous,receipt,captured,previous/"source",previous/"output",previous/"output/cargo",previous/"output/target",
+                    previous/"output/compiled-inputs.json",previous/"verified.json")):
                 raise ValueError("Compiler cache symlink")
-            if not receipt.is_file()or not captured.is_file():skip("no_receipt_or_captured_candidate");continue
+            # What that execution compiled: the hash its engine recorded (compiled-inputs.json, else verified.json),
+            # checked against its own source folder. candidate.tar is only the fallback: a publication rebase onto
+            # releases that landed meanwhile rewrites it (12-21: every release from 05:54 refused, seeds 80 inputs
+            # apart) and the job folder holding it is pruned after two hours.
+            recorded=self.compiled_inputs_sha256(previous)
+            if not receipt.is_file()or(recorded is None and not captured.is_file()):skip("no_receipt_or_captured_candidate");continue
             state=json.loads(receipt.read_text())
             if state["job_id"]!=previous.name:skip("receipt_names_other_job");continue
             if state["status"]not in {"failed","completed"}:skip("status_"+("not_terminal"if state["status"]in {"queued","running"}else"cancelled_or_other"));continue
@@ -2913,7 +3079,10 @@ class Executor:
             # A build from before a layout change (such as abilities leaving plugins/) fails today's
             # allowlist; it simply cannot seed this compile.
             try:
-                old_blob=self.runner.execution_application_blob(captured.read_bytes())
+                if recorded is not None:
+                    old_blob=self.runner.execution_source_blob(previous/"source")
+                    if self.runner.execution_source_digest_blob(old_blob)!=recorded:skip("previous_execution_source_differs_from_compiled_inputs");continue
+                else:old_blob=self.runner.execution_application_blob(captured.read_bytes())
                 old=self.runner.execution_entries(old_blob)
             except ValueError:skip("captured_candidate_unreadable");continue
             old_rust=self.rust_inputs(old)
@@ -2932,7 +3101,7 @@ class Executor:
                 except (OSError,ValueError,KeyError,TypeError):return "third_party_binding_unreadable"
             identical=old_rust==rust
             if not identical and (reason:=ineligible()):skip(reason);continue
-            if self.runner.execution_source_digest(previous/"source")!=self.runner.execution_source_digest_blob(old_blob):
+            if recorded is None and self.runner.execution_source_digest(previous/"source")!=self.runner.execution_source_digest_blob(old_blob):
                 # A final UI rebase can differ from the original compiler snapshot; never seed mismatching bytes.
                 skip("previous_execution_source_differs_from_candidate")
                 continue
@@ -4028,6 +4197,8 @@ exit 0
             return artifacts,(Executor.finished(logs)if defer_tests else logs)
         cargo=output/"cargo";cargo.mkdir(exist_ok=True)
         inputs=digest(blob);before=self.runner.execution_source_digest(source)
+        # What this execution compiles, for later seeds (compiled_inputs_sha256): candidate.tar may be rewritten.
+        temporary=output/"compiled-inputs.new";temporary.write_text(json.dumps({"inputs_sha256":inputs}));os.replace(temporary,output/"compiled-inputs.json")
         # RELEASE CRITICAL PATH item 3 (12-20): the dependency step comes first (it never writes output/target; the
         # sidekick needs its Cargo key and registry), so the sidekick's test half starts before the server's own
         # target is prepared (seed copy up to 2.37 GB, snapshots: 244 s in 7d7b1e05). The half writes nothing into

@@ -1,0 +1,234 @@
+"""One combined check per change (build-service/README.md "Combined checks", planner-approved 12-21): one job, the
+dependency step once, ONE whole-workspace test build, every test filter run against it, compile:live beside it and
+compile:default from it when the build covers every target, one verdict and certificate per part. Measured case:
+task root-split-p2a, 8 check jobs in 99 minutes, each test check rebuilding the test executables (316-811 s)."""
+import tempfile, time, types, unittest, uuid
+from pathlib import Path
+from unittest.mock import patch
+
+import test_scheduler_executor as base
+import test_scheduler_broker as broker_tests
+
+module = base.module
+FULL_BUILD = ["cargo", "test", "--locked", "--offline", "--no-run"]
+
+
+class Phases:
+    """Records every phase; fail= {phase name: error} raises for the first matching call."""
+    def __init__(self, fail=None):
+        self.calls, self.fail = [], dict(fail or {})
+
+    def __call__(self, job, phase, kind, source, output, argv, recipe, *args, **kwargs):
+        self.calls.append((phase, list(argv), recipe))
+        for name, error in list(self.fail.items()):
+            if name == phase or (phase == "test" and name.startswith("test:") and name[5:] in argv):
+                del self.fail[name]
+                raise error
+        if phase == "test":
+            names = [a for a in argv if not a.startswith("-") and a not in ("cargo", "test")]
+            return "".join("test tests::%s ... ok\n" % n for n in names[:1]) + "test result: ok. 1 passed; 0 failed; 0 ignored\n"
+        return phase + " ok\n"
+
+
+class CombinedCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        runner = types.SimpleNamespace(execution_application_blob=lambda b: b, execution_source_digest=lambda p: "fixed")
+        self.worker = module.Executor(runner, None, {"state_root": self.temp.name})
+        self.recorded, self.cached = [], {}
+        self.sidekick = None   # what sidekick_compile_check returns: None runs compile:live here
+
+    def run_parts(self, parts, phases=None, build_argv=None):
+        job = {"job_id": str(uuid.uuid4()), "check_parts": parts}
+        phases = phases or Phases()
+        def extract(source, blob):
+            source.mkdir(); (source / "v3").mkdir()
+        def cached(binding):
+            key = "%s|%s|%s" % (binding["task"], binding["feature_profile"], binding["test_filter"])
+            return key, self.cached.get(key)
+        with patch.object(self.worker, "verification_binding", side_effect=lambda job, blob, task, profile: {
+                    "task": task, "feature_profile": profile, "test_filter": job.get("test_filter")}), \
+                patch.object(self.worker, "cached_check_result", side_effect=cached), \
+                patch.object(self.worker, "record_check_result", side_effect=lambda job, binding, key, log: self.recorded.append(key)), \
+                patch.object(self.worker, "dependencies", return_value="dependencies ok\n"), \
+                patch.object(self.worker, "sidekick_compile_check", side_effect=lambda *a, **k: self.sidekick), \
+                patch.object(self.worker, "phase", side_effect=phases):
+            try:
+                log = self.worker.combined_check(job, b"snapshot", 600, extract, build_argv=build_argv)
+                error = None
+            except RuntimeError as raised:
+                log, error = None, raised
+        return job, phases, log, error
+
+    def rows(self, job):
+        return {row["part"]: row for row in job["check_parts_result"]}
+
+    def test_two_filters_share_one_test_build_and_the_build_covers_compile_default(self):
+        job, phases, log, error = self.run_parts(
+            ["dependencies", "compile:default", "compile:live", "test:storage", "test:attachment"])
+        self.assertIsNone(error)
+        builds = [c for c in phases.calls if c[0] == "compile_test" and c[1] == FULL_BUILD]
+        self.assertEqual(1, len(builds))                                    # one test build for both filters
+        self.assertEqual(2, len([c for c in phases.calls if c[0] == "test"]))
+        self.assertNotIn(module.check_argv("check", "default"), [c[1] for c in phases.calls])   # covered, not rerun
+        self.assertIn(module.check_argv("check", "live"), [c[1] for c in phases.calls])         # here: no sidekick
+        rows = self.rows(job)
+        self.assertEqual({"passed"}, {r["status"] for r in rows.values()})
+        self.assertEqual(("test build", True), (rows["compile:default"]["covered_by"], rows["compile:default"]["tests_compiled"]))
+        self.assertEqual("server", rows["compile:live"]["where"])
+        self.assertEqual(4, len(self.recorded))                             # one certificate per part (not dependencies)
+        self.assertTrue(job["combined_test_build"]["covers_default"])
+        self.assertTrue(log.rstrip().endswith("Part test:attachment: passed"))
+
+    def test_a_narrowed_test_build_leaves_compile_default_to_its_own_command(self):
+        # Condition (a): tests_compiled only for what was really built.
+        narrowed = FULL_BUILD + ["-p", "webagent-files-host-storage"]
+        self.assertFalse(module.test_build_covers_default(narrowed))
+        self.assertTrue(module.test_build_covers_default(module.check_argv("test")))
+        job, phases, _, error = self.run_parts(["compile:default", "test:storage"], build_argv=narrowed)
+        self.assertIsNone(error)
+        self.assertIn(module.check_argv("check", "default"), [c[1] for c in phases.calls])
+        row = self.rows(job)["compile:default"]
+        self.assertNotIn("covered_by", row)
+        self.assertEqual("--tests" in module.check_argv("check", "default"), row["tests_compiled"])
+        self.assertFalse(job["combined_test_build"]["covers_default"])
+
+    def test_a_test_target_outside_the_filters_that_does_not_compile_fails_the_check(self):
+        # Condition (b), FIRST MERGE 1148968f: a #[cfg(test)] module in a file no filter selects.
+        broken = RuntimeError("error[E0599]: no method named `register_agent` found\n --> src/storage/agent_encryption.rs:17:15")
+        job, phases, _, error = self.run_parts(["compile:default", "compile:live", "test:attachment"],
+                                               Phases({"compile_test": broken}))
+        self.assertIsNotNone(error)
+        build = [c for c in phases.calls if c[0] == "compile_test"][0]
+        self.assertEqual(FULL_BUILD, build[1])                   # the whole workspace, not the filter's crate
+        rows = self.rows(job)
+        self.assertEqual("not_run", rows["test:attachment"]["status"])
+        self.assertEqual(("failed", False), (rows["compile:default"]["status"], rows["compile:default"]["tests_compiled"]))
+        self.assertEqual("passed", rows["compile:live"]["status"])  # independent parts still finish
+        self.assertIn("test:attachment (not_run)", str(error))
+        self.assertIn("compile:default (failed)", str(error))
+        self.assertEqual([], self.recorded[:0] + [k for k in self.recorded if not k.startswith("check|live")])
+
+    def test_a_failed_filter_names_itself_and_the_others_still_pass(self):
+        failing = RuntimeError("test tests::storage_quota ... FAILED")
+        failing.failed_tests = ["tests::storage_quota"]
+        job, _, _, error = self.run_parts(["test:storage", "test:attachment"], Phases({"test:storage": failing}))
+        rows = self.rows(job)
+        self.assertEqual(("failed", "passed"), (rows["test:storage"]["status"], rows["test:attachment"]["status"]))
+        self.assertEqual(["tests::storage_quota"], rows["test:storage"]["failing_tests"])
+        self.assertEqual(["tests::storage_quota"], error.failed_tests)
+
+    def test_a_part_with_a_passed_certificate_is_skipped(self):
+        self.cached["test|default|storage"] = {"job_id": "c" * 36, "log": "ok"}
+        job, phases, _, error = self.run_parts(["test:storage", "test:attachment"])
+        self.assertIsNone(error)
+        self.assertEqual(("reused", "c" * 36), (self.rows(job)["test:storage"]["status"], self.rows(job)["test:storage"]["reused_from"]))
+        self.assertEqual(1, len([c for c in phases.calls if c[0] == "test"]))
+        # Every part reused: nothing compiles at all.
+        self.cached["test|default|attachment"] = {"job_id": "d" * 36, "log": "ok"}
+        job, phases, log, _ = self.run_parts(["test:storage", "test:attachment"])
+        self.assertEqual([], phases.calls)
+        self.assertIn("no compiler or tests executed", log)
+
+    def test_a_filter_that_matches_nothing_fails_its_part(self):
+        class Empty(Phases):
+            def __call__(self, job, phase, *args, **kwargs):
+                out = super().__call__(job, phase, *args, **kwargs)
+                return "test result: ok. 0 passed; 0 failed; 0 ignored\n" if phase == "test" else out
+        job, _, _, error = self.run_parts(["test:nothing_here"], Empty())
+        self.assertEqual("the filter matched no Rust test", self.rows(job)["test:nothing_here"]["reason"])
+        self.assertIsNotNone(error)
+
+    def test_live_on_the_sidekick_is_recorded_there(self):
+        self.sidekick = "remote live log\n"
+        job, phases, _, error = self.run_parts(["compile:live", "test:storage"])
+        self.assertIsNone(error)
+        self.assertEqual("sidekick", self.rows(job)["compile:live"]["where"])
+        self.assertNotIn(module.check_argv("check", "live"), [c[1] for c in phases.calls])
+
+    def test_parts_are_validated(self):
+        self.assertEqual(["dependencies", "test:a"], module.check_parts(["dependencies", "test:a"]))
+        for bad in ([], ["test:"], ["test"], ["compile:core"], ["compile:default", "compile:default"],
+                    ["test:a b"], ["test:x"] * 1 + ["test:%d" % i for i in range(16)], "compile:default"):
+            with self.assertRaises(ValueError):
+                module.check_parts(bad)
+
+
+class CombinedRequestTests(unittest.TestCase):
+    setUp = broker_tests.SchedulerBrokerTests.setUp
+    tearDown = broker_tests.SchedulerBrokerTests.tearDown
+    call = broker_tests.SchedulerBrokerTests.call
+    begin = broker_tests.SchedulerBrokerTests.begin
+
+    def request(self, label, **extra):
+        item = self.begin(label)
+        tree = Path(item["workspace_path"]).parent
+        digest = self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))
+        return item, {"task_id": item["task_id"], "expected_inputs_sha256": digest, "request_id": "combined-" + label, **extra}
+
+    def test_parts_need_check_combined_and_enforced_admission(self):
+        item, args = self.request("combined-refusals")
+        with self.assertRaisesRegex(ValueError, "parts apply only to check=combined"):
+            self.call("v3_cargo_task", {**args, "task": "check", "parts": ["compile:default"]})
+        with self.assertRaisesRegex(PermissionError, "Combined checks require enforced resource admission"):
+            self.call("v3_cargo_task", {**args, "task": "combined", "parts": ["compile:default"]})
+        with patch.object(self.broker.resources, "enabled", True):
+            with self.assertRaisesRegex(ValueError, "Unknown check part"):
+                self.call("v3_cargo_task", {**args, "task": "combined", "parts": ["compile:core"]})
+
+    def test_a_combined_request_records_its_parts_and_a_budget_per_part(self):
+        item, args = self.request("combined-queued")
+        with patch.object(self.broker.resources, "enabled", True), patch.object(self.broker, "_start_next"):
+            result = self.call("v3_cargo_task", {**args, "task": "combined", "timeout_seconds": 600,
+                                                 "parts": ["dependencies", "compile:default", "test:storage", "test:attachment"]})
+        job = self.broker.jobs[result["job_id"]]
+        self.assertEqual(("combined", ["dependencies", "compile:default", "test:storage", "test:attachment"]),
+                         (job["check_task"], job["check_parts"]))
+        self.assertEqual(1800, job["check_timeout"])                       # three compile/test parts x 600 s
+        self.assertEqual(job["job_id"], item["last_check_job_id"])
+
+
+class DashboardPartsTests(unittest.TestCase):
+    def test_part_rows_are_trimmed_for_the_card(self):
+        view = broker_tests.fixtures.host.check_parts_view([
+            {"part": "test:storage", "status": "failed", "seconds": 12.5, "failing_tests": ["t%d" % i for i in range(9)],
+             "reason": "first line of the panic\nsecond line\n" + "x" * 500},
+            {"part": "compile:live", "status": "passed", "seconds": 107, "where": "sidekick", "tests_compiled": True}])
+        self.assertEqual(["t0", "t1", "t2", "t3", "t4"], view[0]["failing_tests"])
+        self.assertEqual("first line of the panic", view[0]["reason"])
+        self.assertEqual({"part": "compile:live", "status": "passed", "seconds": 107, "where": "sidekick", "tests_compiled": True}, view[1])
+        self.assertEqual([], broker_tests.fixtures.host.check_parts_view(None))
+
+
+class CombinedFinishTests(unittest.TestCase):
+    from test_merge_light_route import FinishEvidenceTests as _evidence
+    setUp = _evidence.setUp
+    tearDown = _evidence.tearDown
+    call = _evidence.call
+    begin = _evidence.begin
+    action = _evidence.action
+    write = _evidence.write
+    checked = _evidence.checked
+
+    def finish(self, item, digest):
+        return self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
+                                        "if_checked": True})
+
+    def test_a_compile_part_that_built_test_code_gives_the_compile_route(self):
+        item, digest = self.checked("combined-finish", check_task="combined", check_parts_result=[
+            {"part": "compile:default", "status": "passed", "tests_compiled": True, "covered_by": "test build"},
+            {"part": "test:storage", "status": "passed"}])
+        result = self.finish(item, digest)
+        self.assertEqual("compile", result["check_route"])
+
+    def test_filtered_test_parts_alone_are_not_release_evidence(self):
+        item, digest = self.checked("combined-tests-only", check_task="combined", check_parts_result=[
+            {"part": "test:storage", "status": "passed"},
+            {"part": "compile:live", "status": "passed", "tests_compiled": False}])
+        with self.assertRaisesRegex(ValueError, "no passed compile part that built test code"):
+            self.finish(item, digest)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -324,6 +324,10 @@ def sibling(name):
     spec=importlib.util.spec_from_file_location("build_scheduler_"+name,Path(__file__).with_name(name+".py"))
     value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
 ownership=sibling("ownership")
+# A new broker module reaches a release only through the NEXT install (the running installer's file list copies the
+# files; 12-21 cc2b8b55 crashed at every start on this import): without it record retention is simply unavailable.
+try:retention=sibling("retention")
+except FileNotFoundError:retention=None
 # Kept for recovery (host.py PINNED_JOB); its task record is never trimmed.
 PINNED_JOB="4f605f3b-4444-4447-a511-3a9d4b9677df"
 # Blocker board: notes sessions leave on each other's broker tasks live in the standalone board
@@ -421,6 +425,8 @@ class Scheduler:
         self.registry_retention=policy.get("registry_retention_seconds",604800)
         self.registry_keep=policy.get("registry_keep_finished",200)
         self.registry_high_water=policy.get("registry_high_water",800)
+        # Record retention (retention.py), 0 = off: at most one run a day, on its own thread outside the lock.
+        self.retention_days=policy.get("retention_days",0);self.retention_last=0.;self.retention_thread=None
         self.last_trim=0.
         self.store=ownership.Ownership(broker.work_dir/"ownership.sqlite")
         # The board's socket sits beside the broker's runtime folder (board_host.paths).
@@ -583,6 +589,29 @@ class Scheduler:
         for key,value in rows.items():
             if value["state"]=="orphaned"and key not in items:
                 self.store.retire(key,"Orphaned claim row has no work record")
+    def maybe_retention(self,now=None):
+        """Start the daily record retention run when scheduler.retention_days is set; never under the broker lock:
+        housekeeping only starts the thread, which reads and deletes in short SQLite transactions of its own."""
+        now=time.time()if now is None else now
+        if not self.retention_days or now-self.retention_last<86400:return None
+        if retention is None:return None  # module not installed yet (it arrives with the next install)
+        if self.retention_thread is not None and self.retention_thread.is_alive():return None
+        self.retention_last=now
+        self.retention_thread=threading.Thread(target=self.run_retention,name="record-retention",daemon=True)
+        self.retention_thread.start();return self.retention_thread
+    def run_retention(self):
+        """One retention run; its result (counts, removed, first-run backup) is kept in coordination/retention-backup."""
+        work=self.broker.work_dir;journal=work/"scheduler-requests";backup=work/"retention-backup"
+        try:
+            result=retention.plan(work/"ownership.sqlite",journal,work.parent,self.retention_days)
+            cache=self.__dict__.setdefault("_journal_states",{})
+            done=retention.apply(result,work/"ownership.sqlite",journal,backup,forget=lambda p:cache.pop(p,None))
+            report={"at":time.time(),"days":self.retention_days,"counts":result["counts"],"removed":done}
+        except Exception as error:  # noqa: BLE001 - retention is housekeeping; a failure only leaves records in place
+            report={"at":time.time(),"error":str(error)[:500]}
+        try:backup.mkdir(mode=0o700,exist_ok=True);(backup/"last-run.json").write_text(json.dumps(report,indent=1))
+        except OSError:pass
+        return report
     def trim_registry(self):
         """Hourly, or at once above the high-water mark: forget finished tasks that nothing on disk still uses.
         Both registries refuse new tasks at 1,000 rows. A task goes only when its record holds no claim, its
@@ -1171,7 +1200,7 @@ class Scheduler:
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles()
+        self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles();self.maybe_retention()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())
                          if self.live(i.get("key"))or self.holds_queue(i)])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.

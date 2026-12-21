@@ -940,7 +940,7 @@ def main():
     prod.add_argument("--bump",choices=("patch","minor","major"),default="patch")
     prod.add_argument("--notes",default="")
     maintenance=commands.add_parser("maintenance")
-    maintenance.add_argument("action",choices=("status","drain","resume","stacks"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator)")
+    maintenance.add_argument("action",choices=("status","drain","resume","hold","stacks"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator)")
     maintenance.add_argument("--task-id")
     note=commands.add_parser("note",help="leave a note on a task (yours or a blocking one); it is archived when that task ends")
     note.add_argument("task_id",help="your own task, shown as the author");note.add_argument("text")
@@ -980,8 +980,9 @@ def main():
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
-    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
+    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies","combined"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
     check.add_argument("--test-filter",help="check=test only: run the tests whose names contain this text")
+    check.add_argument("--part",action="append",metavar="PART",help="check=combined (implied by --part), repeatable, 1-16: dependencies, compile:default, compile:live or test:<filter>; one job, one test build, one verdict per part (README \"Combined checks\")")
     check.add_argument("--feature-profile",choices=("default","live","core"))
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
@@ -1017,6 +1018,8 @@ def main():
         print(json.dumps(call("build_work",{"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}),sort_keys=True));return 0
     if args.command=="check":
         if not 1<=args.timeout<=600:parser.error("--timeout must be between 1 and 600 seconds")
+        if args.part and args.check not in("check","combined"):parser.error("--part goes with --check combined (or no --check)")
+        if args.part:args.check="combined"
         request={"action":"check","task_id":args.task_id,"check":args.check,"expected_inputs_sha256":args.expected,
             "request_id":args.request_id,"timeout_seconds":args.timeout}
         if args.test_filter is not None:request["test_filter"]=args.test_filter
@@ -1024,6 +1027,7 @@ def main():
         if args.compiler_memory_cap is not None:request["compiler_memory_cap"]=args.compiler_memory_cap
         if args.ui_test:request["ui_tests"]=args.ui_test
         if args.python_test:request["python_tests"]=args.python_test
+        if args.part:request["parts"]=args.part
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="ui-waive":
         if args.test and not args.reason:parser.error("--reason is required with --test")

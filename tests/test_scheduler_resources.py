@@ -277,6 +277,40 @@ class ResourceTests(unittest.TestCase):
             defaults["scheduler"]["release_priority"]={**good,"weight":99}
             with self.assertRaisesRegex(ValueError,"release_priority"):config.validate(defaults)
 
+    def test_checks_of_different_tasks_run_their_phases_side_by_side(self):
+        # 12-21: check 5d6eaf99 (task combined-check) waited 521 s for its 9 s dependency step, "component_busy" on
+        # engine-check, behind another task's check compiling for 497 s. Checks have their own output folders: only
+        # the job pool (max_rust_checks) and memory/CPU admission bound them; the release engine still serializes.
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.sample.update(available=40*G,total=64*G);self.scheduler.tick()
+            self.scheduler.profiles["engine:rust1.90:dependency"]=[176298394]*6
+            def check(job_id,task):
+                return {"job_id":job_id,"task_id":task,"operation":"check","artifact_component":"engine-check","lease_until":time.time()+60}
+            self.scheduler.enter("long",check("e8bfea3f","root-split-t31"),"dependency","engine:rust1.90:dependency","engine",timeout=1)
+            self.scheduler.attached("long","container")
+            import threading
+            probe=threading.Thread(target=self.scheduler.enter,args=("probe",check("5d6eaf99","combined-check"),"dependency",
+                                   "engine:rust1.90:dependency","engine"),kwargs={"timeout":5},daemon=True)
+            probe.start();probe.join(2)   # it used to wait for the other task's whole check (a stuck test, not a pass)
+            self.assertIn("probe",self.scheduler.rows,"a check phase waited for another task's check")
+            self.assertEqual(("engine-check","admitted"),(self.scheduler.rows["probe"]["component"],self.scheduler.rows["probe"]["state"]))
+            # Two releases still never run engine phases at once.
+            release=lambda job_id:{"job_id":job_id,"operation":"build_deploy","lease_until":time.time()+60}
+            self.scheduler.enter("r1",release("r1"),"dependency","engine:rust1.90:dependency","engine",timeout=1)
+            self.scheduler.attached("r1","container")
+            second=release("r2")
+            import threading
+            waiter=threading.Thread(target=self.scheduler.enter,args=("r2",second,"dependency","engine:rust1.90:dependency","engine"),
+                                    kwargs={"timeout":5},daemon=True)
+            waiter.start();time.sleep(.6)
+            self.assertNotIn("r2",self.scheduler.rows)
+            self.assertEqual(("engine","component_busy"),(second["resource_waiting"]["resource"],second["resource_waiting"]["reason"]))
+            with self.scheduler.condition:
+                self.scheduler.rows["r1"]["state"]="finished";self.scheduler.condition.notify_all()
+            waiter.join(5)
+            self.assertEqual("admitted",self.scheduler.rows["r2"]["state"])
+
     def test_rebalance_skips_a_phase_that_already_exited(self):
         from unittest.mock import patch
         with patch.object(m.os,"cpu_count",return_value=4):

@@ -473,8 +473,15 @@ class Helper:
         while self.clock() < deadline:
             active = self.runner(["systemctl", "is-active", self.broker_unit()], capture_output=True, text=True, timeout=30).stdout.strip()
             lifecycle = Path(self.build_config()["service_dir"]) / "lifecycle.py"
-            answer = self.runner(["python3", "-B", str(lifecycle), "status", "--config", config],
-                                 capture_output=True, text=True, timeout=60)
+            try:
+                answer = self.runner(["python3", "-B", str(lifecycle), "status", "--config", config],
+                                     capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                # 12-21: a broker still starting (60 s) made one call time out and refused the install (dc5ec0ff),
+                # though the test means to keep asking until health_seconds: a timed-out call is one failed attempt.
+                problem = "unit " + active + "; status did not answer within 60 s"
+                time.sleep(3)
+                continue
             if active == "active" and answer.returncode == 0:
                 after = self.jobs()
                 changed = [name for name, status in before.items() if name not in checks and (
@@ -507,8 +514,18 @@ class Helper:
         # lifecycle.py writes the config 0644; the broker and buildctl read it as non-root users.
         self.write(Path(meta["config"]), (folder / "build-service.json").read_bytes(), 0o644)
         self.write(Path(meta["unit"]), (folder / "unit").read_bytes(), 0o644)
+        pin = folder / "boot-pin.conf"
+        repinned = meta.get("boot_pin") and pin.is_file() and Path(meta["boot_pin"]).read_bytes() != pin.read_bytes()
+        if repinned:
+            self.write(Path(meta["boot_pin"]), pin.read_bytes(), 0o644)
         self.runner(["systemctl", "daemon-reload"], check=True, timeout=60)
         self.runner(["systemctl", "restart", meta["unit_name"]], check=True, timeout=120)
+        if repinned:
+            # Only the boot host, and only when it was pinned elsewhere; an operator-stopped one stays stopped.
+            state = self.runner(["systemctl", "is-active", meta["boot_unit"]], capture_output=True, text=True, timeout=30).stdout.strip()
+            if state != "inactive":
+                self.runner(["systemctl", "reset-failed", meta["boot_unit"]], timeout=30)
+                self.runner(["systemctl", "restart", meta["boot_unit"]], check=True, timeout=120)
 
     def maintenance(self, action, task_id):
         """Drain or resume the broker through its CLI as the operator; the broker socket admits only that uid."""
@@ -555,7 +572,21 @@ class Helper:
         trial = self.install_trial(args, request_id)
         # Wait for a gap without draining, so queued releases keep starting meanwhile (12-20 DRAIN IDLE: a drain that
         # only waited kept the Rust slot empty 21 min); then drain, and wait for whatever slipped in as before.
-        gap = self.wait_for_gap(request_id, args["task_id"])
+        # 12-21: hold new starts while waiting for the gap (queued checks and releases wait; running ones finish), or a
+        # broker that starts work non-stop gives no gap (page-tests-faster waited 27 min). A broker without the hold
+        # action refuses it: the wait then works as before.
+        try:
+            self.maintenance("hold", args["task_id"])
+        except Exception as error:  # noqa: BLE001 - optional; the gap wait and its cap still apply
+            self.log({"event": "broker_install_hold_unavailable", "id": request_id, "error": str(error)[-200:]})
+        try:
+            gap = self.wait_for_gap(request_id, args["task_id"])
+        except BaseException:
+            try:
+                self.resume_when_answering(args["task_id"])
+            except Exception:  # noqa: BLE001 - the wait's own error is the one to report
+                pass
+            raise
         self.maintenance("drain", args["task_id"])
         failure = None
         try:
@@ -648,8 +679,8 @@ class Helper:
                 self.note_install_wait(request_id, {"phase": "gap", "waiting_on": busy, "since": started})
                 if not noted:
                     noted = True
-                    self.board_note(task_id, "Automatic: your broker install waits for a gap (nothing is drained, queued "
-                                    "releases keep starting): running " + ", ".join(n[:8] for n in busy[:4])
+                    self.board_note(task_id, "Automatic: your broker install waits for a gap (nothing is drained; new checks "
+                                    "and releases are held and wait, running ones finish): running " + ", ".join(n[:8] for n in busy[:4])
                                     + ". After %d min it drains and waits as before." % (cap // 60))
             time.sleep(5)
         found = self.clock() - started < cap
@@ -726,8 +757,16 @@ class Helper:
         folder.mkdir(parents=True, mode=0o700)
         shutil.copyfile(config_path, folder / "build-service.json")
         shutil.copyfile(unit, folder / "unit")
+        # The boot host's release pin too: lifecycle.py install repoints it, and a refused install must put it back
+        # (12-21: dc5ec0ff's refused install left webagent-boot pinned to the refused release folder).
+        boot_unit = "webagent-boot-" + self.build_config()["instance"] + ".service"
+        boot_pin = Path(self.profile["unit_dir"]) / (boot_unit + ".d") / "50-reviewed-broker-release.conf"
+        if boot_pin.is_file() and not boot_pin.is_symlink():
+            shutil.copyfile(boot_pin, folder / "boot-pin.conf")
         (folder / "broker.json").write_text(json.dumps({"config": str(config_path), "unit": str(unit), "unit_name": unit_name,
-                                                         "release": previous}))
+                                                         "release": previous,
+                                                         **({"boot_pin": str(boot_pin), "boot_unit": boot_unit}
+                                                            if (folder / "boot-pin.conf").is_file() else {})}))
         before, checks = self.jobs(), self.unsettled_checks()
         lifecycle = Path(previous) / "lifecycle.py"
         command = ["python3", "-B", str(lifecycle), "install", "--config", str(config_path), "--install-tree", args["tree_hash"]]

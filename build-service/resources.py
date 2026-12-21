@@ -8,6 +8,10 @@ from pathlib import Path
 # Release ranks while they run (README "Release priority"): a Rust release first (merged groups are build_deploy
 # too), then any other release; everything else (checks, the ahead-of-time check) last.
 RELEASE_OPERATIONS=frozenset({"build_deploy","build"})
+# Components whose phases of different jobs may run side by side (README "Release priority"): every Rust check compiles
+# in its own output folder, so checks are bounded by the job-level pool (scheduler.max_rust_checks) and by memory and
+# CPU admission, not by one phase at a time. Only the build slot and the Rust compile token serialize.
+SHARED_COMPONENTS=frozenset({"engine-check"})
 OTHER_RELEASE_OPERATIONS=frozenset({"ui_deploy","plugin_deploy","host_service_deploy","deploy"})
 PRIORITY_OFF={"weight":1,"other_release_weight":1,"check_shares":1024,"check_floor_millis":100,"preempt_checks":False,
               "compiler_margin_percent":0}
@@ -277,7 +281,7 @@ class Resources:
             def eligible():
                 """Require an available component and sufficient measured global headroom."""
                 # Phases of one job may overlap deliberately; other jobs still serialize per component.
-                conflict=any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
+                conflict=component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
                 task_id=job.get("task_id")
                 task_conflict=any(r.get("task_id")==task_id and task_id is not None and(ram_packaging or r.get("ram_packaging"))and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
                 nonlocal disk_wait,cpu_wait
@@ -299,7 +303,7 @@ class Resources:
                 if busy+1>self.policy.get("max_phases",4)-2 or not eligible():raise EarlyDeferred("Early phase deferred to its usual step")
             while self.enabled and not eligible():
                 # A running job on the same component will free it, so a job queued for that component keeps its place; any other wait times out on its own deadline.
-                if deadline is not None and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
+                if deadline is not None and component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
                     deadline=time.monotonic()+timeout;deadline_at=time.time()+timeout
                 if deadline is not None and time.monotonic()>=deadline:
                     value=job.pop("resource_waiting",None)
@@ -310,7 +314,7 @@ class Resources:
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"cancelled","elapsed_seconds":round(time.monotonic()-wait_started,3)}
                     report();raise PermissionError("Build admission cancelled or authorization expired")
-                blockers=[{"job_id":r["job_id"],"task_id":r.get("task_id"),"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r.get("component")==component and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16]
+                blockers=[]if component in SHARED_COMPONENTS else[{"job_id":r["job_id"],"task_id":r.get("task_id"),"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r.get("component")==component and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16]
                 waiting={"phase":phase,"resource":component if blockers else"host_headroom","reason":"component_busy"if blockers else"headroom","owners":blockers,"since":wait_since,"elapsed_seconds":round(time.monotonic()-wait_started,1),"estimate_bytes":estimate,"available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"deadline_at":deadline_at,"state":"waiting"}
                 # Unresolved records block every admission (can_admit); name them instead of a bare headroom wait.
                 stuck=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r["state"]in {"recovery_required","waiting_intervention","memory_recovery_required"}][:16]

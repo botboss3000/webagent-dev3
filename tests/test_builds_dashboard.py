@@ -117,6 +117,27 @@ class BrokerTests(unittest.TestCase):
         self.assertIn("live output", rows[live["job_id"]]["log"])
         self.assertNotIn("check_task", rows[live["job_id"]])
 
+    def test_a_combined_check_row_carries_its_parts_for_the_card(self):
+        # README "Combined checks": one item per part on the card, without an extra read per check.
+        parts = [{"part": "dependencies", "status": "passed", "seconds": 12},
+                 {"part": "test:storage", "status": "failed", "seconds": 122, "failing_tests": ["t%d" % i for i in range(8)],
+                  "reason": "panicked at storage\nmore"},
+                 {"part": "compile:live", "status": "passed", "seconds": 107, "where": "sidekick", "tests_compiled": True}]
+        check = job("t", "failed", time.time() - 50, "check", check_task="combined", check_parts=[p["part"] for p in parts],
+                    check_parts_result=parts, combined_test_build={"status": "passed", "seconds": 450, "covers_default": True},
+                    phase="finished", user_id="codex-local", workspace=self.fixture.workspace, access_fingerprint="f" * 64)
+        live = job("t", "running", time.time() - 10, phase="building_api", user_id="codex-local",
+                   workspace=self.fixture.workspace, access_fingerprint="f" * 64)   # a check shows beside its task's live job
+        self.broker.jobs[check["job_id"]] = check
+        self.broker.jobs[live["job_id"]] = live
+        self.broker._dashboard_cache = None
+        row = {r["job_id"]: r for r in self.call("v3_build_dashboard")["jobs"]}[check["job_id"]]
+        self.assertEqual(("combined", ["dependencies", "test:storage", "compile:live"]), (row["check_task"], row["check_parts"]))
+        self.assertEqual(5, len(row["check_parts_result"][1]["failing_tests"]))
+        self.assertEqual("panicked at storage", row["check_parts_result"][1]["reason"])
+        self.assertEqual(450, row["combined_test_build"]["seconds"])
+        self.assertEqual(8, len(check["check_parts_result"][1]["failing_tests"]))   # the job record is untouched
+
     def test_a_finished_jobs_progress_is_answered_without_the_broker_lock(self):
         done = self.fixture.build()["job_id"]
         self.assertEqual("completed", self.fixture.wait({"job_id": done})["status"])
