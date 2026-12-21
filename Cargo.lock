@@ -2497,13 +2497,18 @@ name = "webagent-app-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
+ "webagent-abilities",
  "webagent-access",
  "webagent-accounts",
  "webagent-chat",
+ "webagent-configuration",
  "webagent-engine",
  "webagent-gate",
  "webagent-host-core",

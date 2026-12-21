@@ -9,14 +9,18 @@ pub(crate) mod chat_sessions;
 #[path = "../../crates/modules/chat/host/api/conversation_history.rs"]
 pub(crate) mod conversation_history;
 pub(crate) mod credential_routes;
+pub(crate) mod embed;
+pub(crate) mod loop_stall;
+mod optional_auth;
+#[cfg(test)]
+mod request_state_tests;
 #[cfg(test)]
 mod route_guard_table;
 #[cfg(test)]
 mod route_guard_tests;
-pub(crate) mod embed;
-pub(crate) mod loop_stall;
-mod optional_auth;
 pub(crate) mod sessions;
+#[cfg(test)]
+mod state_extractor_guard_tests;
 use crate::store::StoreRootExt;
 pub(crate) use conversation_history::*;
 pub(crate) mod ability_admin;

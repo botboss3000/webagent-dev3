@@ -1,4 +1,6 @@
 //! Application state shared by the HTTP handlers and the loop, outside the root package.
+mod request_state;
+pub use request_state::{published_root, record_adoption, State};
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};

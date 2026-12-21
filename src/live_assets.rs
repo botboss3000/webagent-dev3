@@ -2,59 +2,12 @@
 use crate::*;
 // The catalog cache and the catalog's Administrator schemas live with the native catalog.
 pub(crate) use webagent_native_catalog::abilities::{catalog, native_schemas_for_catalog};
-pub(crate) fn published_root() -> Option<PathBuf> {
-    published_root_at(&PathBuf::from(std::env::var_os("V3_UI_ROOT")?)).ok()
-}
-fn published_root_at(ui: &std::path::Path) -> Result<PathBuf> {
-    webagent_configuration::prompts::published_root_at(ui)
-}
+// The selected published release and the adoption record are the app state's (request extractor).
+pub(crate) use webagent_app_state::{published_root, record_adoption};
 
 /// Main Chat guidance semantics are Chat-owned; the host supplies the installed defaults directory.
 pub(crate) fn main_chat_prompts(root: &std::path::Path) -> Result<Value> {
     webagent_chat::configuration::main_chat_prompts_at(root, None, &fallback_directory())
-}
-/// Atomically acknowledge the revision actually held by an API or loop catalog.
-pub(crate) fn record_adoption(
-    root: &std::path::Path,
-    role: &str,
-    catalog: &abilities::Catalog,
-) -> Result<()> {
-    let Some(selected) = published_root() else {
-        return Ok(());
-    };
-    // A catalog holds the selected release either directly or as the live snapshot of
-    // checkout ability edits laid over it (checked against that release before use).
-    let loaded = catalog.snapshot_root();
-    let holds_selected = loaded == selected.join("abilities")
-        || loaded
-            .parent()
-            .and_then(webagent_abilities::live::built_on)
-            .is_some_and(|base| base == selected);
-    if !holds_selected {
-        anyhow::bail!("Catalog adoption not confirmed");
-    }
-    let revision = selected
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| anyhow!("Invalid revision"))?;
-    let engine = crate::engine_components::catalog()?;
-    let value = json!({"revision":revision,"catalog_version":catalog.version(),"engine_revision":engine.revision});
-    let dir = root.join("publication");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{role}.json"));
-    if std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        == Some(value.clone())
-    {
-        return Ok(());
-    }
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    file.write_all(&serde_json::to_vec(&value)?)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(anyhow::Error::from)?;
-    Ok(())
 }
 /// Read authoritative published defaults from `source`, or immutable packaged defaults when
 /// publication is not configured.
