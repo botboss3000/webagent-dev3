@@ -122,6 +122,12 @@ RUN groupmod -n webagent v3 && usermod -l webagent v3app && usermod -l webagent-
 # Refresh inherited security packages even when the prepared runtime base is reused.
 RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade libpcre2-8-0 \
     && rm -rf /var/lib/apt/lists/*
+# Agent voice output and composer dictation (crates/modules/media/host/voice.rs): the
+# sherpa-onnx and espeak-ng libraries and checked models come from the `voice` stage, prepared
+# once as a dependency base. This 821 MB layer comes before every copy of build outputs, which
+# change between releases (optimization-cargo did in 4 of 14 on 12-21), so BuildKit reuses it;
+# no path the copies below write lies under /opt/inference.
+COPY --from=voice /opt/inference /opt/inference
 # Layers that rarely change go before the per-release programs, so packaging reuses them.
 COPY --from=tested_builder /out/compiler/mold /usr/bin/mold
 COPY --from=tested_builder /out/compiler/mold /usr/bin/ld.mold
@@ -129,10 +135,6 @@ COPY --from=tested_builder /out/compiler/copyright /usr/share/doc/mold/copyright
 COPY --from=tested_builder /out/compiler/LICENSE.gz /usr/share/doc/mold/LICENSE.gz
 RUN install -d -m 0755 /usr/local/share/webagent && printf 'mold\n' > /usr/local/share/webagent/compiler-linker
 COPY --from=tested_builder /out/optimization-cargo /opt/optimization-cargo
-# Agent voice output and composer dictation (crates/modules/media/host/voice.rs): the
-# sherpa-onnx and espeak-ng libraries and checked models come from the `voice` stage, prepared
-# once as a dependency base.
-COPY --from=voice /opt/inference /opt/inference
 COPY --from=tested_builder /out/webagent-v3 /usr/local/bin/webagent-v3
 COPY --from=tested_builder /out/core-inputs.txt /usr/local/lib/webagent/core-inputs.txt
 # Distribution artifacts are installed only by explicit module administration.
