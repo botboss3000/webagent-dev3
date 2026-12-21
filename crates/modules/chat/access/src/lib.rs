@@ -1,6 +1,9 @@
-//! Shared conversation access keeps actor and storage-owner identities separate.
-use crate::store::participation::ParticipationStoreExt;
-use crate::{key, store::Store, App};
+//! Shared conversation access keeps actor and storage-owner identities separate (root split T3.1:
+//! moved out of the root package; the root names it `shared_chat`).
+use webagent_store_host::participation::ParticipationStoreExt;
+use webagent_app_state::App;
+use webagent_host_core::key;
+use webagent_store_host::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::time::Duration;
@@ -63,9 +66,9 @@ pub async fn live_access(
     user: &str,
     sid: &str,
     agent: &str,
-) -> Result<crate::access_policy::LiveAccess> {
+) -> Result<webagent_access::authority::LiveAccess> {
     let mut access = store.live_access(user, agent).await?;
-    if access.relationship == crate::access::Relationship::Revoked
+    if access.relationship == webagent_access::Relationship::Revoked
         && store.agent_membership(user, agent).await?.is_none()
         && store.shared_is_participant(sid, user).await?
     {
@@ -76,7 +79,7 @@ pub async fn live_access(
         if directory["agent_id"] != agent {
             bail!("Session agent conflict");
         }
-        access.relationship = crate::access::Relationship::Caller;
+        access.relationship = webagent_access::Relationship::Caller;
     }
     Ok(access)
 }
@@ -107,7 +110,7 @@ async fn scope_lifecycle_receipt(app: App, sid: &str, deleted_receipt: bool) -> 
 }
 
 // Shared conversations retain each incoming message as a separate requester-bound follow-up.
-pub(crate) async fn uses_shared_queue(app: &App, sid: &str) -> Result<bool> {
+pub async fn uses_shared_queue(app: &App, sid: &str) -> Result<bool> {
     if actor(app) != app.store.current_user_id() {
         return Ok(true);
     }
@@ -134,7 +137,7 @@ async fn resolve_store_internal(
     store: &Store,
     sid: &str,
     user: &str,
-    caller: Option<&crate::access::identity::Identity>,
+    caller: Option<&webagent_access::identity::Identity>,
     lifecycle: bool,
     deleted_receipt: bool,
 ) -> Result<SessionAccess> {
@@ -153,7 +156,7 @@ async fn resolve_store_internal(
             .account_by_id(user)
             .await?
             .ok_or_else(|| anyhow!("Account not found"))?;
-        if !crate::access::Principal::from_account(&account)?.active()
+        if !webagent_access::Principal::from_account(&account)?.active()
             || account["is_approved"] != true
         {
             bail!("Account unavailable");
@@ -221,11 +224,11 @@ async fn resolve_store_internal(
         kind,
     })
 }
-pub(crate) async fn resolve_store(store: &Store, sid: &str, user: &str) -> Result<SessionAccess> {
+pub async fn resolve_store(store: &Store, sid: &str, user: &str) -> Result<SessionAccess> {
     resolve_store_internal(store, sid, user, None, false, false).await
 }
 
-pub(crate) async fn guard_operation<T>(
+pub async fn guard_operation<T>(
     store: &Store,
     sid: &str,
     cancel: CancellationToken,
@@ -235,7 +238,7 @@ pub(crate) async fn guard_operation<T>(
         .get(&key("session", sid))
         .await?
         .filter(|session| session["status"] == "active")
-        .ok_or_else(|| anyhow::Error::from(crate::store::session::ArchivedSession))?;
+        .ok_or_else(|| anyhow::Error::from(webagent_store_host::session::ArchivedSession))?;
     let epoch = initial["execution_epoch"].as_u64().unwrap_or(0);
     // A failed read (for example a busy pool) proves nothing about the session;
     // only a read that shows it gone, inactive or re-epoched stops the operation.
@@ -245,7 +248,7 @@ pub(crate) async fn guard_operation<T>(
         tokio::select! {
             result=&mut operation=>{
                 let available=still_available(store.get(&key("session",sid)).await,epoch);
-                if !available {cancel.cancel();return Err(crate::store::session::ArchivedSession.into());}
+                if !available {cancel.cancel();return Err(webagent_store_host::session::ArchivedSession.into());}
                 return result;
             },
             _=poll.tick()=>{
@@ -254,7 +257,7 @@ pub(crate) async fn guard_operation<T>(
                     cancel.cancel();
                     // Poll cancellation cleanup before dropping a worker socket.
                     let _=tokio::time::timeout(Duration::from_secs(5),&mut operation).await;
-                    return Err(crate::store::session::ArchivedSession.into());
+                    return Err(webagent_store_host::session::ArchivedSession.into());
                 }
             }
         }
@@ -289,12 +292,12 @@ mod guard_tests {
 }
 
 #[derive(Clone)]
-pub(crate) struct EngineChat;
-impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for EngineChat {
+pub struct EngineChat;
+impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
     type Binding = SessionAccess;
     fn resolve<'a>(
         &'a self,
-        store: &'a crate::store::Store,
+        store: &'a Store,
         sid: &'a str,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Self::Binding>> + Send + 'a {
@@ -302,7 +305,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for Eng
     }
     fn live_access<'a>(
         &'a self,
-        store: &'a crate::store::Store,
+        store: &'a Store,
         user: &'a str,
         sid: &'a str,
         agent: &'a str,
@@ -312,7 +315,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for Eng
     }
     fn operation<'a, T: Send + 'a, F: std::future::Future<Output = Result<T>> + Send + 'a>(
         &'a self,
-        store: &'a crate::store::Store,
+        store: &'a Store,
         sid: &'a str,
         cancel: CancellationToken,
         operation: F,
@@ -321,7 +324,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for Eng
     }
     fn agent_id<'a>(
         &'a self,
-        store: &'a crate::store::Store,
+        store: &'a Store,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<String>> + Send + 'a {
         async move {
@@ -330,7 +333,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for Eng
                 .await?
                 .ok_or_else(|| anyhow!("Session not found"))?;
             if session["status"] != "active" {
-                return Err(crate::store::session::ArchivedSession.into());
+                return Err(webagent_store_host::session::ArchivedSession.into());
             }
             Ok(session["agent_id"]
                 .as_str()
@@ -339,12 +342,12 @@ impl webagent_engine::runtime::ports::ChatAuthority<crate::store::Store> for Eng
         }
     }
     fn messaging_owns(name: &str) -> bool {
-        crate::session_messaging::owns(name)
+        webagent_chat::messaging::owns(name)
     }
 
     fn participation_allows_run<'a>(
         &'a self,
-        store: &'a crate::store::Store,
+        store: &'a Store,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         store.participation_allows_run(run)

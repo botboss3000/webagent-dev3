@@ -1,0 +1,21 @@
+[package]
+name = "webagent-app-runs"
+version = "0.1.0"
+edition = "2021"
+
+# Session resource shutdown and the administrator check, below the root (root split T3.1).
+[dependencies]
+axum = "0.8"
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+uuid = "1"
+webagent-access = { path = "../modules/access" }
+webagent-accounts-host = { path = "../modules/accounts/host" }
+webagent-app-state = { path = "../app-state" }
+webagent-engine = { path = "../modules/engine", default-features = false }
+webagent-host-core = { path = "../host-core" }
+
+[lints]
+workspace = true

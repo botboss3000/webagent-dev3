@@ -1,0 +1,25 @@
+[package]
+name = "webagent-app-chat-access"
+version = "0.1.0"
+edition = "2021"
+
+# Shared conversation access (who acts, whose storage, may they write), below the root package
+# (root split T3.1). The root names it `shared_chat`.
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+tokio-util = "0.7"
+webagent-access = { path = "../../access" }
+webagent-access-host-storage = { path = "../../access/host-storage" }
+webagent-accounts-host = { path = "../../accounts/host" }
+webagent-app-state = { path = "../../../app-state" }
+webagent-chat = { path = ".." }
+webagent-chat-host-storage = { path = "../host-storage" }
+webagent-engine = { path = "../../engine", default-features = false }
+webagent-host-core = { path = "../../../host-core" }
+webagent-storage-host = { path = "../../storage/host" }
+webagent-store-host = { path = "../../../store-host" }
+
+[lints]
+workspace = true

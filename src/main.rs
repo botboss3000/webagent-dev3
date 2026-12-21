@@ -98,8 +98,8 @@ mod services;
 mod session_messaging;
 #[path = "../crates/modules/chat/host/session_naming/mod.rs"]
 mod session_naming;
-#[path = "../crates/modules/chat/host/shared_chat.rs"]
-mod shared_chat;
+// Shared conversation access is the `webagent-app-chat-access` crate (root split T3.1).
+use webagent_app_chat_access as shared_chat;
 #[path = "../crates/modules/chat/host/shared_projection.rs"]
 mod shared_projection;
 mod source_control;

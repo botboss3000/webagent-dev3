@@ -2432,6 +2432,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-app-chat-access"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts-host",
+ "webagent-app-state",
+ "webagent-chat",
+ "webagent-chat-host-storage",
+ "webagent-engine",
+ "webagent-host-core",
+ "webagent-storage-host",
+ "webagent-store-host",
+]
+
+[[package]]
+name = "webagent-app-runs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "webagent-access",
+ "webagent-accounts-host",
+ "webagent-app-state",
+ "webagent-engine",
+ "webagent-host-core",
+]
+
+[[package]]
 name = "webagent-app-state"
 version = "0.1.0"
 dependencies = [
@@ -3385,6 +3422,8 @@ dependencies = [
  "webagent-administration-host",
  "webagent-agent-management",
  "webagent-agents",
+ "webagent-app-chat-access",
+ "webagent-app-runs",
  "webagent-app-state",
  "webagent-assets-contracts",
  "webagent-background-contracts",
