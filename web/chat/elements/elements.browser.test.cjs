@@ -262,12 +262,15 @@ test('scrolling past a mini transcript end continues in the transcript behind it
  // Down: the panel is already at its end, so the wheel moves the transcript behind it.
  const down=await p.evaluate(()=>{stage.scrollTop=0;panel.element.scrollTop=panel.element.scrollHeight;return aim();});
  assert.ok(down.visible>200,'the whole panel is on screen');
- await p.mouse.move(down.x,down.y);await p.mouse.wheel(0,300);await p.waitForTimeout(300);
+ await p.mouse.move(down.x,down.y);await p.mouse.wheel(0,300);
+ // The wheel lands asynchronously: wait for the transcript to move (a fixed 300 ms ran short under load).
+ await p.waitForFunction(()=>settled().stage>0,null,{timeout:5000}).catch(()=>{});
  assert.ok((await p.evaluate(()=>settled())).stage>0,'wheel past the panel end scrolls the transcript behind it');
  // Up: same the other way, with room left above so the panel stays on screen.
  const up=await p.evaluate(()=>{stage.scrollTop=60;panel.element.scrollTop=0;return {...aim(),stage:stage.scrollTop};});
  assert.ok(up.visible>100,'the panel start is on screen');
- await p.mouse.move(up.x,up.y);await p.mouse.wheel(0,-300);await p.waitForTimeout(300);
+ await p.mouse.move(up.x,up.y);await p.mouse.wheel(0,-300);
+ await p.waitForFunction(stage=>settled().stage<stage,up.stage,{timeout:5000}).catch(()=>{});
  const end=await p.evaluate(()=>settled());
  assert.ok(end.stage<up.stage,'wheel past the panel start scrolls the transcript behind it');
  assert.equal(end.panel,0,'the panel stays at its own start');

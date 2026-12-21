@@ -108,7 +108,14 @@ try{
     for(let i=0;i<30;i++){const row=document.createElement('div');row.className='ac-model-item';row.textContent='Model '+i;full.append(row);}
    });
    const box=async id=>page.locator('#'+id).boundingBox();
-   const wheelOver=async(id,dy)=>{await page.evaluate(()=>window.scrollTo(0,0));await wait(50);const b=await box(id);await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.wheel(0,dy);await wait(400);};
+   // A wheel scroll lands asynchronously (smoothly): wait until the list or the page has moved, then
+   // a little longer for the motion to finish, instead of a fixed 400 ms that ran short under load.
+   const moved=()=>page.evaluate(()=>({list:[...document.querySelectorAll('.ac-model-results-panel')].map(n=>n.scrollTop).join(),page:scrollY}));
+   const wheelOver=async(id,dy)=>{await page.evaluate(()=>window.scrollTo(0,0));await page.waitForFunction(()=>scrollY===0);
+    const b=await box(id);const before=JSON.stringify(await moved());
+    await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.wheel(0,dy);
+    const end=Date.now()+5000;while(JSON.stringify(await moved())===before&&Date.now()<end)await wait(25);
+    for(let last='';;){const now=JSON.stringify(await moved());if(now===last)break;last=now;await wait(100);}};
    await wheelOver('full',120);
    let state=await page.evaluate(()=>({list:document.getElementById('full').scrollTop,page:scrollY}));
    assert.ok(state.list>0&&state.page===0,'a list with rows scrolls itself first');
