@@ -132,8 +132,8 @@ use webagent_git_hosts_host as git_hosts;
 mod harness_bridge;
 #[path = "engine/context/memory.rs"]
 mod memory;
-#[path = "../crates/modules/models/host/selection.rs"]
-mod model_selection;
+// Model selection storage is the `webagent-models-host-storage` crate (root split M0).
+use webagent_models_host_storage as model_selection;
 #[path = "../crates/modules/models/host/api/selection.rs"]
 mod model_selection_api;
 #[cfg(test)]

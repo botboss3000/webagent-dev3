@@ -1,0 +1,24 @@
+[package]
+name = "webagent-models-host-storage"
+version = "0.1.0"
+edition = "2021"
+
+# Model selection storage on the root store (root split M0). The root names it `model_selection`.
+[features]
+# Test-only store methods for other crates' tests; never in an optimized build.
+test-support = []
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+webagent-agents-host-storage = { path = "../../agents/host-storage" }
+webagent-models = { path = ".." }
+webagent-store-host = { path = "../../../store-host" }
+
+[dev-dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

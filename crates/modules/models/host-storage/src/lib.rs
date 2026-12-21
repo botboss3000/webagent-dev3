@@ -1,25 +1,29 @@
-//! Root composition delegates Models domain and persistence to its independently compiled package.
-use crate::store::Store;
-use crate::store::StoreRootExt;
+//! Model selection storage on the root's store, below the root package (root split M0; the root names
+//! it `model_selection`). Test-only methods are behind `test-support` (the root's dev-dependency).
+#[cfg(all(feature = "test-support", not(debug_assertions)))]
+compile_error!("webagent-models-host-storage: test-support must not be enabled in an optimized build");
+use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 use anyhow::Result;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use serde_json::json;
 use serde_json::Value;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::{BTreeMap, BTreeSet};
 pub use webagent_models::model_selection::*;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait ModelSelectionStoreExt {
-    #[cfg(test)]
+#[allow(async_fn_in_trait)]
+pub trait ModelSelectionStoreExt {
+    #[cfg(any(test, feature = "test-support"))]
     async fn save_model_catalog(
         &self,
         catalog: &Catalog,
         expected_revision: u64,
     ) -> Result<Catalog>;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     async fn model_catalog_of(&self, owner: &str) -> Result<Catalog>;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     async fn put_model_credential(&self, owner: &str, reference: &str, value: &Value)
         -> Result<()>;
     async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>>;
@@ -30,7 +34,7 @@ pub(crate) trait ModelSelectionStoreExt {
     async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog>;
 }
 impl ModelSelectionStoreExt for Store {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     async fn save_model_catalog(
         &self,
         catalog: &Catalog,
@@ -40,13 +44,13 @@ impl ModelSelectionStoreExt for Store {
             .save_model_catalog(catalog, expected_revision)
             .await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// `owner`'s own models: their partition and the rosters of every agent they own.
     async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
         self.models_repository().model_catalog_of(owner).await
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// Write credential `reference` into `owner`'s own model database.
     async fn put_model_credential(
         &self,
@@ -84,7 +88,7 @@ impl ModelSelectionStoreExt for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_selection::ModelSelectionStoreExt;
+    use ModelSelectionStoreExt;
     const CATALOG_KEY: &str = "model_selection:catalog:v1";
     async fn prepared(store: &Store) -> &Store {
         let owner: Option<String> =
@@ -93,7 +97,7 @@ mod tests {
                 .await
                 .unwrap();
         let owner = owner.unwrap_or_else(|| "owner".into());
-        let pool = crate::agent_storage::open_agent_pool(&store.root, "agent-a")
+        let pool = webagent_agents_host_storage::open_agent_pool(&store.root, "agent-a")
             .await
             .unwrap();
         sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent-a','Agent','','openai_subscription','','active',?,1,1,1)")
@@ -165,7 +169,7 @@ mod tests {
     #[tokio::test]
     async fn role_edits_are_atomic_revisioned_and_revocation_does_not_block_clearing() {
         let root = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::open(root.path()).await.unwrap();
+        let store = Store::open(root.path()).await.unwrap();
         let mut catalog = prepared(&store)
             .await
             .save_model_catalog(&catalog_fixture(), 0)
@@ -238,7 +242,7 @@ mod tests {
     #[tokio::test]
     async fn saved_aliases_follow_the_roster() {
         let root = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::open(root.path()).await.unwrap();
+        let store = Store::open(root.path()).await.unwrap();
         let mut catalog = prepared(&store)
             .await
             .save_model_catalog(&catalog_fixture(), 0)
@@ -288,7 +292,7 @@ mod tests {
     #[tokio::test]
     async fn encrypted_catalog_round_trip_and_revision_conflict() {
         let root = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::open(root.path()).await.unwrap();
+        let store = Store::open(root.path()).await.unwrap();
         assert_eq!(
             prepared(&store)
                 .await
@@ -341,7 +345,7 @@ mod tests {
         store.models_pool.close().await;
         store.pool.close().await;
         store.agent_pool.close().await;
-        let reopened = crate::store::Store::open(root.path()).await.unwrap();
+        let reopened = Store::open(root.path()).await.unwrap();
         assert_eq!(
             prepared(&reopened)
                 .await
@@ -354,7 +358,7 @@ mod tests {
     #[tokio::test]
     async fn revocation_allowed_but_new_assignment_and_owner_transfer_rejected() {
         let root = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::open(root.path()).await.unwrap();
+        let store = Store::open(root.path()).await.unwrap();
         let mut catalog = prepared(&store)
             .await
             .save_model_catalog(&catalog_fixture(), 0)

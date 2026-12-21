@@ -3090,6 +3090,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-models-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-agents-host-storage",
+ "webagent-models",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-models-service"
 version = "0.1.0"
 dependencies = [
@@ -3484,6 +3498,7 @@ dependencies = [
  "webagent-media",
  "webagent-model-discovery",
  "webagent-models",
+ "webagent-models-host-storage",
  "webagent-module-service",
  "webagent-native-catalog",
  "webagent-native-tools",
