@@ -108,6 +108,23 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"beat-after-restart"})
         # The claim's record still needs its recovery.
         self.assertEqual(json.loads(claim.read_text())["state"],"pending");self.assertTrue(scheduler.pending(other["key"]))
+    def test_startup_reads_only_recent_journal_records(self):
+        """12-21: parsing all ~207,000 records at startup took 47 s and failed an install's health test (dc5ec0ff)."""
+        import os
+        from unittest.mock import patch
+        scheduler=self.broker.scheduler;item=self.begin("heartbeat-old-record")
+        owner=scheduler.owner(self.trusted,self.workspace)
+        value=scheduler.store.get(item["key"])
+        path=scheduler.journal_path(owner,"beat-long-ago",item["key"])
+        scheduler.write_record(path,{"digest":"x","state":"pending","request_id":"beat-long-ago","task_key":item["key"],"value":value,"action":"heartbeat"})
+        old=time.time()-scheduler.INTERRUPTED_BEAT_SECONDS-60;os.utime(path,(old,old))
+        reads=[]
+        real=Path.read_text
+        def counted(self,*args,**kwargs):
+            reads.append(self.name);return real(self,*args,**kwargs)
+        with patch.object(Path,"read_text",counted):
+            self.assertEqual(scheduler.close_interrupted_heartbeats(),[])
+        self.assertNotIn(path.name,reads)  # an old record is not even read at startup
     def test_ownership_uses_wal_and_a_heartbeat_never_leaves_normal_sync_for_a_claim_write(self):
         store=self.broker.scheduler.store
         with store.connect()as db:self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0],"wal")

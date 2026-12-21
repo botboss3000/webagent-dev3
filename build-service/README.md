@@ -1162,6 +1162,98 @@ anywhere is refused as before. None of the release's proofs read those hashes:
 compiled inputs come from dep-info after the compile and the deployed binaries are
 hashed after it.
 
+## Warm compile target (off by default)
+
+`scheduler.warm_target_in_place` (default `false`) keeps one Cargo target per
+compiler recipe for dev releases under `<state_root>/warm-targets/<key>/` and
+compiles in it instead of in a seeded copy. Off, nothing below runs: every
+release seeds a private copy exactly as in the section above. Stable releases
+never use it (`warm_target.decision: unavailable, reason: stable_mode`): they are
+rare and stay compiled exactly as before. The setting
+changes where the target folder lives between jobs, never how the app is built:
+the compile commands, profiles, features, flags and environment are the same
+recipes (`live_recipe`, `COMPILE_TEST_ARGV`, `CORE_CHECK`), so the deployed
+binaries are built exactly as before.
+
+- **Take** (where seeding runs): the slot's `target/` is renamed into the job's
+  `output/target` (no copy, no hash passes; `warm_target.decision: used`). Every
+  source file whose bytes equal the slot's `sources.json` record takes the mtime
+  recorded there; changed and new files become newer than every object (the
+  seeding rule), so Cargo rebuilds only changed crates and their dependents.
+  `drop_stale_units` then runs as for a changed-input seed.
+- **Crash marker**: `in-use.json` names the job that owns the slot; it is written
+  (fsynced) before the target moves and removed last. A marker naming a job this
+  broker process is still running means the slot is busy: that job seeds a copy as
+  usual (`unavailable`, `in_use_by_other_job`). A marker naming anything else is a
+  build that never finished (crash, power loss, broker restart): the slot's target
+  is deleted and the job starts cold (`cold`, `interrupted_previous_build`).
+- **Periodic cold rebuild**: a slot older than
+  `scheduler.warm_target_cold_rebuild_days` (default 7, 1–90) is deleted and the
+  job starts cold (`periodic_cold_rebuild`). A cold job seeds as usual; its target
+  becomes the new slot. Slots of other compiler recipes are deleted at take.
+- **Proof of compiled inputs**: the warm job's release compile (and the rare
+  linked fallback build) also write Cargo's JSON messages to
+  `output/cargo-messages/<phase>.json` (`--message-format=json-render-diagnostics`,
+  stdout only; reporting, like `--timings`: Cargo passes rustc the same arguments for
+  every message format). `compiler_dependencies` and `core_dependencies` then read
+  only the dep-info of the units those messages name (built or fresh; an uplifted
+  release/stable file maps to its `deps/` unit by inode, while an uplifted debug
+  file or a name listed twice, whose link a later build may have replaced, reads
+  every dep-info of that crate in the profile), of the local test compile's
+  `test-artifacts.json` (not one fetched from the sidekick), and every `deps/*.d`
+  written during the job (units a command without JSON rebuilt, such as the core
+  check). Units older builds left in the folder never reach the proof
+  (`warm_target.proof: cargo_messages`, `proof_units`). A message that cannot be
+  mapped reads every dep-info instead (`fallback_all_dep_info`): after
+  `drop_stale_units` each names an existing file, so the proof is stricter, never
+  missing an input.
+- **Backup and damage** (fallback order: warm target, backup, today's seed copy):
+  when a target is handed back, the incremental folders its compile replaced are
+  deleted (`stale_incremental`, as in seeding) and a (path, size) `inventory.json`
+  is written. A background copy (`warm_backup_start`: `ionice -c3 nice -n 19 cp
+  -a`, written aside, checked against that inventory, renamed to `slot/backup`
+  with the slot's state and sources) runs after the hand-back; the next take
+  cancels a copy still running and keeps the previous complete backup, so it never
+  delays a release. At take, before any compile, damage is: a leftover marker
+  (crash, power loss, restart), no target (the last job discarded it) or files
+  that no longer match the inventory (missing, short or empty, as after the 11-02
+  power cut). Then a complete backup (its own inventory checked, not older than
+  `warm_target_cold_rebuild_days`) is renamed in (`decision: used_backup`) and
+  remade after the next success; otherwise the job starts cold. The periodic cold
+  rebuild drops the backup too. A release never fails because of the warm target:
+  any error in take or prepare gives up the slot and the job seeds a copy as
+  before, recording why. Damage that only shows during the compile fails that one
+  release; its target is discarded and the retry starts from the backup. Disk:
+  target plus backup (about 7 GB each without stale incremental folders).
+- **Return**: after the tests settle (or the job fails), the target goes back to
+  the slot (`returned: adopted`) only after success, failed tests, or a Rust code
+  error (Cargo exit 101 "could not compile"), with no engine phase still running.
+  A 101 whose log also shows a killed, crashed or starved compiler or linker
+  (`WARM_UNTRUSTED_COMPILE`: `signal:`, `SIGKILL`, `SIGSEGV`, `internal compiler
+  error`, `No space left`, `Cannot allocate memory`, `error: linking with`) is not
+  a code error and discards the target.
+  Files are synced to disk, `sources.json` and `state.json` (created_at, builds,
+  last_job_id) written, the folder renamed, then the marker removed. Any other end
+  (cancellation, out of memory, a timeout, an attestation or broker error) deletes
+  the target (`discarded`, `return_reason`) and the next job starts cold.
+- Binaries and test executables still leave the folder as before (copied into the
+  job's `artifacts/` and hashed), so packaging and images never point into the slot.
+  Completed executions no longer keep `output/target` while the setting is on, so
+  turning it off seeds cold once; `warm-targets/` is then unused and may be deleted
+  while no engine job runs.
+- **Timings**: `warm_target` records `take_seconds`, `prepare_seconds` (source
+  hashing, the target walk for the newest object and `drop_stale_units`),
+  `sync_seconds` (the system-wide `os.sync()` before the folder goes back) and
+  `return_seconds`, against the roughly 80 s the seeded copy costs.
+- **Manifest changes**: unlike a changed-input seed, the slot is not keyed on the
+  dependency binding and allows deleted Rust inputs. Cargo itself decides: a
+  changed `Cargo.toml`, lock entry or feature set gives the affected units new
+  hashes or stale fingerprints and they rebuild, as in any long-lived target;
+  units whose sources are gone lose their dep-info and fingerprint to
+  `drop_stale_units`; and the proof reads only this job's units, so leftovers of
+  older dependency sets never reach it. A third-party change only leaves unused
+  objects behind until the periodic cold rebuild.
+
 ## Execution output pruning
 
 After an engine build passes its compile, suite and smokes (right after its cache
@@ -1434,6 +1526,87 @@ command: `restrict,from="<server>",command="/usr/bin/python3 -I
 `cargo_keep`, `pids_limit`: the compile and test containers' task cap, default 1024 like the server's
 `phase_pids_limit`, 256-16384), the `broker-sidekick-prune` timer (`sidekick_bootstrap.py prune`: compile
 cache cap, old crate stores and images), and the NUC's console dashboard.
+
+## Compile ahead (off by default)
+
+`scheduler.sidekick.compile_ahead` is `"off"` (default), `"observe"` or `"on"`
+(read at broker start by both the watcher and the adoption step, so they always agree;
+needs the sidekick on and its program at VERSION 6). It compiles the
+release that would start next, optimised, on the sidekick while the current build
+is still running. `"off"`: no watcher thread exists and no release looks for a
+result; every release compiles on this server as before. `"observe"`: the sidekick
+compiles ahead, the release still compiles here exactly as today, and the two
+results are compared and recorded; nothing built on the sidekick is deployed.
+`"on"`: a release whose inputs match adopts the sidekick's binaries and skips its
+own compile. Switch by editing the installed `/etc/webagent/development/build-service.json`
+(`scheduler.sidekick.compile_ahead`) with sudo and restarting the broker while it is
+idle (`sudo systemctl restart webagent-build-development.service`); switching back
+to `"off"` the same way stops the watcher and adoption together, and stored results
+are then simply never read.
+
+- **When**: a watcher (`_ahead_tick`, every 30 s) acts only while a `build_deploy`
+  holds the slot and that build's own test half has left the sidekick (its claim
+  ended, or it never used one). A stable release is never compiled ahead and never
+  adopts. The next queued Rust release, or the set the merge selection would start,
+  is composed exactly as the merged precheck does: each member's draft onto the
+  running build's `candidate.tar`. A merged group is compiled as its merged
+  candidate; if the group splits after a failure, its members' sources differ from
+  that candidate and nothing is adopted.
+- **Rank** on the sidekick (`Executor.sidekick_rank`): a release's test half 0,
+  compile ahead 0.5, checks 1, the ahead-of-time merged check 2. A release's test
+  half pre-empts compile ahead through the usual cancel; the pre-empted job is
+  `cancelled` and a later tick compiles again on the sidekick's warm ahead target.
+- **Compile** (`Executor.compile_ahead`, a check-type job `check_task:
+  compile_ahead`): the application blob as `_engine` makes it, the dependency step
+  (a cache miss skips it), then phase `compile_release` on the sidekick with the
+  exact deployed recipe (`live_recipe` dev, incremental, dev boundaries), the same
+  image by id, in the sidekick's own warm target `output/ahead` (so the main binary
+  keeps its own incremental history there). It runs only when the sidekick reports
+  the very program this broker ships (`code_sha256`). `ahead_script` adds only
+  Cargo's JSON messages (stdout) and lists the build's own files and units
+  (uplifted files map to their `deps/` unit by hard link). The binaries and the
+  dep-info of those units come back in one tar stream (measured 12-20: 215 MB, 15
+  binaries and 600 dep-info files, 9-10 s between the machines) and are stored with
+  their sha256 under `<state_root>/compile-ahead/<key>/` (the newest 4 kept).
+- **Binding** (`ahead_key`): sha256 of the application source digest (the root
+  `Cargo.toml` profiles included), the compiler recipe (the image id: rustc, the
+  target triple, Mold), the release mode, the recipe argv (packages, profile,
+  `--no-default-features`, the root's feature set incl. `dev-boundaries`), the
+  offline dependency key, `AHEAD_ENVIRONMENT` (`RUSTFLAGS`, `CARGO_INCREMENTAL`,
+  `CARGO_PROFILE_{DEV,TEST,RELEASE}_DEBUG`, `CARGO_HOME`, `CARGO_TARGET_DIR`, work
+  dir `/build`; tests hold it equal to what `_phase_workload` and `sidekick.py` set)
+  and the sidekick program's sha256. Left out because they cannot change the
+  output: `CARGO_BUILD_JOBS` (the server uses 10, the sidekick 12; codegen units are
+  fixed by the profile) and the memory cap. No path remapping is used; both machines
+  compile at `/build` into `/output`.
+- **Adoption** (`"on"`, `Executor.ahead_adopt`, at a dev release's compile step):
+  the same key from the release's own captured source; a stored result whose receipt
+  binds the same inputs and whose every file still has its recorded hash is copied
+  into `output/target/release` (each file to a temporary name, hash-checked, then
+  renamed) and the server compile is skipped. If any copy fails, every file it
+  replaced is removed, so Cargo finds those outputs missing and rebuilds them as
+  for any missing output, and the release compiles here as usual. Everything after
+  the compile runs unchanged on those files: the live smoke, artifact collection,
+  the dep-info input proof, the Mold and linker proof, metadata. One byte of
+  different source (a running build that failed, another release landing first, a
+  re-applied draft, a changed set), another recipe, environment, program or
+  dependency key, or a changed stored byte: no adoption. The job records
+  `compile_ahead` (`decision`, `reason`, `key`, `reused_from`, `sidekick_seconds`,
+  `copy_seconds`, `compile_seconds_saved_estimate`) and a `compile_release` stage
+  row with `where: "sidekick (compiled ahead)"`.
+- **Observe** (`"observe"`, `Executor.ahead_observe`, after the release's own
+  compile): each stored binary against the one compiled here: `identical` (same
+  bytes), `expected_difference` (every loaded section identical: only the root's
+  local symbol suffixes and the build-id differ, as measured) or `different`. The job
+  records `compile_ahead` (`decision: observed`, `identical`, `binaries`,
+  `sidekick_seconds`, `server_seconds`, `would_have_saved`). Never adopts, never fails
+  the release.
+- A failed compile ahead (a code error on top of the running build) is recorded on
+  its job and never repeated for the same running build and set; the release then
+  compiles on the server as usual and reports its own errors.
+- Measured (work notes 12-20): sidekick cold 334 s, root-only change 63 s, medium
+  change ~190 s; binaries byte-identical to the server's except the root's local
+  symbol suffixes and build-id (all loaded sections identical).
 
 ## Audit gate and progress notes
 

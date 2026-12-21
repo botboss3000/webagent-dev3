@@ -7193,6 +7193,7 @@ class Broker:
     def _start_next(self):
         self.scheduler.housekeeping()
         self._precheck_ensure_watch()
+        self._ahead_ensure_watch()
         with self.lock:
             self._merge_sweep()
             try:
@@ -8790,6 +8791,194 @@ class Broker:
                    **({"precheck_verdict": {k: verdict[k] for k in ("status", "pinned", "pending") if k in verdict},
                        "precheck_pinned": pinned} if verdict else {}), **fields)
         self._save(job)
+
+    # Compile ahead on the sidekick (scheduler.sidekick.compile_ahead: off | observe | on; README "Compile ahead"): while a
+    # build holds the slot and its own test half has left the sidekick, the release (or merged set) that would start
+    # next is compiled there, optimised, on top of the running build's candidate. The result is stored under a key
+    # bound to the exact source, recipe, environment and dependencies (Executor.ahead_key). "on": the release adopts it
+    # at its own compile step only when its captured source gives the same key, so a running build that fails, a
+    # merged group that splits, or any other change of what lands first leaves the result unused. "observe": the
+    # release compiles here as today and the two results are compared. Nothing here changes which release starts,
+    # what it tests or when. Outcomes are kept in memory per (running build, next set) so one is never compiled twice.
+    AHEAD_SECONDS = 30
+    AHEAD_DONE = 32
+
+    def _ahead_on(self, settings=None):
+        """The switch exactly as the executor reads it (Executor.ahead_mode): from the configuration loaded at broker
+        start, never the live file, so the watcher and the adoption step can never disagree. A change of
+        scheduler.sidekick.compile_ahead takes effect with the next broker restart (README "Compile ahead")."""
+        side = (CONFIG.get("scheduler") or {}).get("sidekick") or {}
+        return side.get("enabled") is True and side.get("compile_ahead") in ("observe", "on")
+
+    def _ahead_ensure_watch(self):
+        """Start the watcher only while the setting is on (read live, at most every AHEAD_SECONDS from _start_next);
+        it stops itself once the setting is off. No thread exists while it is off."""
+        if self.stopping:
+            return
+        thread = self.__dict__.get("_ahead_thread")
+        if thread is not None and thread.is_alive():
+            return
+        now = time.monotonic()
+        if now - self.__dict__.get("_ahead_checked_at", -self.AHEAD_SECONDS) < self.AHEAD_SECONDS:
+            return
+        self._ahead_checked_at = now
+        if not self._ahead_on():
+            self._ahead_watching = False
+            return
+        self._ahead_watching = True
+        self._ahead_thread = threading.Thread(target=self._ahead_watch, name="compile-ahead-watch", daemon=True)
+        self._ahead_thread.start()
+
+    def _ahead_watch(self):
+        pause = threading.Event()
+        while not self.stopping:
+            try:
+                self._ahead_tick()
+            except Exception as error:  # noqa: BLE001 - an optional speed-up never stops the broker
+                broker_log("compile ahead tick failed: " + type(error).__name__ + ": " + str(error)[:200])
+            for _ in range(self.AHEAD_SECONDS):
+                if self.stopping or not self.__dict__.get("_ahead_watching"):
+                    return
+                pause.wait(1)
+
+    def _ahead_cancel(self, reason):
+        running = self.__dict__.get("_ahead_running")
+        if running and not running["event"].is_set():
+            if running.get("job") is not None:
+                running["job"]["ahead_cancel_reason"] = reason
+            running["event"].set()
+
+    def _ahead_tick(self):
+        """Start (or replace) the compile ahead of what would start next. Returns its identity, or None."""
+        settings = self._merge_settings() or {}
+        executor = getattr(self.runner, "executor", None)
+        with self.lock:
+            if not self._ahead_on(settings) or self.stopping or executor is None or self.scheduler.mode != "enforce":
+                self._ahead_cancel("compile_ahead is off")
+                if not self._ahead_on(settings):
+                    self._ahead_watching = False
+                return None
+            build = next((self.jobs[key] for key in self.active_jobs
+                          if (self.jobs.get(key) or {}).get("operation") == "build_deploy"), None)
+            if build is None:
+                return None  # the slot is free: the next release compiles as it always does
+            # The running build's own test half has the sidekick first; until it is over (or never claimed), wait.
+            claim = (build.get("sidekick") or {}).get("decision")
+            if claim == "started" or (claim is None and executor.sidekick(build) is not None):
+                return None
+            first = set(self._install_owner())
+            pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
+            head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
+                         and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
+            if head is None or head.get("release_mode") == "stable":
+                return None
+            signature = (build["job_id"], build.get("inputs_sha256"),
+                         tuple((job["job_id"], job.get("inputs_sha256"), job.get("status")) for job in pending
+                               if job.get("operation") == "build_deploy" and job.get("status") == "queued"))
+            cached = self.__dict__.get("_ahead_cache")
+            target = cached[1] if cached and cached[0] == signature else None
+        if target is None:
+            if self.task_ui_waivers(head):
+                return None
+            base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
+            on, size = scheduler_module.merge_policy(settings)
+            members = [head]
+            if on and scheduler_module.merge_eligible(head):
+                members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings))
+            if not members:
+                return None
+            identity = hashlib.sha256(canonical([build["job_id"], build.get("inputs_sha256") or "",
+                                                 [[m["job_id"], m.get("inputs_sha256") or ""] for m in members]])).hexdigest()
+            target = ([m["job_id"] for m in members], identity, build["job_id"])
+            with self.lock:
+                self._ahead_cache = (signature, target)
+        member_ids, identity, build_id = target
+        with self.lock:
+            if identity in (self.__dict__.get("_ahead_done") or {}):
+                return None
+            running = self.__dict__.get("_ahead_running")
+            if running and running["key"] == identity and not running["event"].is_set():
+                return None
+            self._ahead_cancel("the release that would start next changed")
+            event = threading.Event()
+            self._ahead_running = {"key": identity, "job": None, "event": event}
+        threading.Thread(target=self._ahead_run, args=(member_ids, identity, build_id, event),
+                         name="compile-ahead", daemon=True).start()
+        return identity
+
+    def _ahead_run(self, member_ids, identity, build_id, event):
+        """Claim the sidekick first (ranked as compile ahead: a release's test half pre-empts it, it pre-empts checks);
+        only then record the job and compile. Pre-emption or cancellation leaves no outcome, so a later tick retries
+        on the sidekick's warm ahead target."""
+        job_id = str(uuid.uuid4())
+        executor = self.runner.executor
+        job = {"job_id": job_id, "operation": "check", "check_task": "compile_ahead"}
+        settings, state, claimed, outcome, error, key = None, {}, False, "cancelled", None, None
+        try:
+            settings = executor.sidekick(job)
+            if not settings:
+                raise executor_module.SidekickDeclined("sidekick off or not configured")
+            executor.sidekick_claim(job, settings, state)
+            claimed = True
+            with self.lock:
+                running = self.__dict__.get("_ahead_running")
+                build = self.jobs.get(build_id) or {}
+                if (event.is_set() or not running or running["event"] is not event
+                        or build.get("status") != "running" or build_id not in self.active_jobs):
+                    raise PermissionError("the next release or the running build changed while the sidekick was claimed")
+                members = [self.jobs[member_id] for member_id in member_ids]
+                now = time.time()
+                job.update({"request_key": "compile-ahead-" + job_id, "status": "running", "phase": "compile_ahead",
+                            "created_at": now, "started_at": now, "user_id": scheduler_module.MERGE_GROUP_OWNER,
+                            "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None, "isolated": False,
+                            "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64,
+                            "revoked": False,
+                            "summary": "Compile ahead of the next build (%d release%s) on top of build %s"
+                                       % (len(members), "s" * (len(members) > 1), build_id[:8]),
+                            "compile_ahead": {"identity": identity, "members": member_ids, "base_job": build_id}})
+                self.jobs[job_id] = job
+                self.requests[job["request_key"]] = job_id
+                self.job_cancellations[job_id] = event
+                running["job"] = job
+                self._save(job)
+            base = (self.state / build_id / "candidate.tar").read_bytes()
+            merged, _, _ = self._merge_candidate(members, base, self._checkout_live())
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job, self.runner.job_context.event = job, event
+            claimed = False  # the executor releases the sidekick from here on
+            key, log = executor.compile_ahead(job, merged, lambda path, blob: release.extract(path, blob, context_digest),
+                                              settings, state)
+            job["log"] = scrub(log, self.runner.secrets)[-MAX_LOG:]
+            outcome = "passed"
+        except PermissionError as caught:
+            outcome, error = "cancelled", caught
+        except executor_module.SidekickDeclined as caught:
+            outcome, error = "skipped", caught
+        except Exception as caught:  # noqa: BLE001 - the next release then compiles on the server as always
+            outcome, error = "failed", caught
+        finally:
+            if claimed:
+                executor.sidekick_release(settings, job, "cancelled")
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job = self.runner.job_context.event = None
+        with self.lock:
+            running = self.__dict__.get("_ahead_running")
+            if running and running["event"] is event:
+                self._ahead_running = None
+            if outcome in ("passed", "failed") or (outcome == "skipped" and "status" in job):
+                done = self.__dict__.setdefault("_ahead_done", {})
+                done[identity] = {"outcome": outcome, "key": key, "job_id": job_id}
+                while len(done) > self.AHEAD_DONE:
+                    done.pop(next(iter(done)))
+            if "status" not in job:
+                return  # never recorded: the sidekick could not take it, or the next release changed first
+            self.job_cancellations.pop(job_id, None)
+            reason = scrub(str(error or ""), self.runner.secrets)[:2000]
+            job.update(status="completed" if outcome == "passed" else "failed" if outcome == "failed" else "cancelled",
+                       phase="finished", finished_at=time.time(),
+                       reason="stored for the next build; adopted only if its own source matches" if outcome == "passed"
+                       else outcome + (": " + reason if reason else "") + "; the next build compiles on the server as usual")
+            self._save(job)
 
     def _merge_fail_member(self, member, reason, fields, excerpt, **extra):
         """One member's own failure, from a merged build or its ahead-of-time check: only its own reason, failing tests

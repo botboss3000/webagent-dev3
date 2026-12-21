@@ -46,6 +46,8 @@
   "suite_side_threads": 3,
   "ui_test_concurrency": 1,
   "test_skip_shadow": false,
+  "warm_target_in_place": false,
+  "warm_target_cold_rebuild_days": 7,
   "release_cpu_shares": 2,
   "early_confined": false,
   "early_confined_jobs": 4,
@@ -81,7 +83,8 @@
     "enabled": false,
     "pause_seconds": 1800,
     "max_failures": 3,
-    "trust_test_failures": true
+    "trust_test_failures": true,
+    "compile_ahead": "off"
   },
   "production": {
     "sidekick": true,

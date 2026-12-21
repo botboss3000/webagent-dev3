@@ -12,7 +12,9 @@ local switch (`accepting`, set from the NUC's console dashboard) refuses new job
 The `installers` phase is the one exception to the offline phases: it builds the Linux, Windows
 and Android installers of an exported production tree (public source the broker has already
 checked) in the installer image, with network for Gradle and the Tauri bundlers, in its own
-source folder and caches so the test half's warm cache is untouched. The server trusts passing results, rechecks binary hashes, keeps
+source folder and caches so the test half's warm cache is untouched. The `compile_release` phase (compile ahead,
+VERSION 6) builds the next release's optimised binaries into OUTPUT/ahead: its own warm target, so neither the test
+half's target nor its per-job outputs are touched, and the main binary keeps its own incremental history here. The server trusts passing results, rechecks binary hashes, keeps
 each test binary's pass as it streams in, and confirms any failure itself.
 """
 import fcntl,hashlib,json,os,re,shutil,subprocess,sys,tarfile,time
@@ -21,14 +23,15 @@ from pathlib import Path
 STATE=Path(os.environ.get("BROKER_SIDEKICK_STATE","/var/lib/broker-sidekick"))
 SETTINGS=Path("/etc/broker-sidekick.json")
 WORK=STATE/"work";SOURCE=WORK/"source";OUTPUT=WORK/"output";REPLAY=WORK/"replay";CARGO=STATE/"cargo"
+AHEAD=OUTPUT/"ahead"  # compile ahead's own warm release target and lists (fetched as ahead/...)
 # Test executables by sha256, so a replay of retained tests needs no transfer when the sidekick already ran them.
 BINARIES=STATE/"binaries"
 INSTALLER_SOURCE=WORK/"installer-source";INSTALLER_CACHE=STATE/"installer-cache"
 LOCK=STATE/"job.lock";STATUS=STATE/"status.json";PRUNE=STATE/"prune.json";ACCEPTING=STATE/"accepting.json"
-VERSION=5
+VERSION=6
 TAG="broker-sidekick-compiler";INSTALLER_TAG="broker-sidekick-installer";LABEL="broker-sidekick.job"
 JOB=re.compile(r"[a-f0-9-]{36}");IMAGE=re.compile(r"sha256:[a-f0-9]{64}");KEY=re.compile(r"[a-f0-9]{64}")
-PHASES={"compile_test","test","installers"}
+PHASES={"compile_test","test","installers","compile_release"}
 DEFAULTS={"uid":1000,"gid":1000,"cargo_build_jobs":12,"memory_bytes":13*1024**3,"min_free_bytes":15*1024**3,
     "target_max_bytes":100*1024**3,"cargo_keep":3,"stale_lock_seconds":7200,"binaries_max_bytes":20*1024**3,
     "installer_cache_max_bytes":60*1024**3,"production_build_jobs":0,"production_memory_bytes":0,"pids_limit":1024}
@@ -319,12 +322,13 @@ def kill_containers():
 
 def cmd_run(args):
     """One phase container. stdin: {"argv": [...], "image": ID, "cargo_key": KEY or null, "incremental": "0"|"1",
-    "output": "compile" (the warm target) or "replay" (a per-job folder: retained tests never touch that target)}."""
+    "output": "compile" (the warm target), "replay" (a per-job folder: retained tests never touch that target) or
+    "ahead" (compile ahead's own warm release target)}."""
     job,phase,timeout=args;require(job)
     if phase not in PHASES or not timeout.isdigit():fail("phase")
     request=json.loads(sys.stdin.buffer.read(1024*1024))
     argv,image,key,incremental=request["argv"],request["image"],request.get("cargo_key"),request["incremental"]
-    folder=REPLAY if request.get("output")=="replay"else OUTPUT
+    folder={"replay":REPLAY,"ahead":AHEAD}.get(request.get("output"),OUTPUT)
     if not(isinstance(argv,list)and argv and all(isinstance(a,str)for a in argv))or not IMAGE.fullmatch(image)or(key is not None and not KEY.fullmatch(key))or incremental not in {"0","1"}:fail("request")
     if not image_present(image):fail("compiler image missing",3)
     if phase=="installers":return run_installers(job,request,int(timeout))
@@ -490,6 +494,7 @@ def cmd_prune(args):
     before=free_bytes();removed=[]
     kill_containers()
     if size(OUTPUT/"target")>cfg["target_max_bytes"]:shutil.rmtree(OUTPUT/"target");removed.append("target")
+    if size(AHEAD/"target")>cfg["target_max_bytes"]:shutil.rmtree(AHEAD/"target");removed.append("ahead-target")
     if size(INSTALLER_CACHE)>cfg["installer_cache_max_bytes"]:shutil.rmtree(INSTALLER_CACHE);removed.append("installer-cache")
     if BINARIES.is_dir():
         held=sorted((p for p in BINARIES.iterdir()if p.is_file()),key=lambda p:p.stat().st_mtime)

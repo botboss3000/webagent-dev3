@@ -215,6 +215,28 @@ def with_timings(argv,name):
         lines.append(command+"--timings "+line[len(command):]if command else line)
     count=sum(line.startswith(commands)for line in argv[2].split("\n"))
     return ["sh","-c","\n".join(lines)],["timings/%s-%d.html"%(name,n)for n in range(1,count+1)]
+# Compile ahead (Executor.compile_ahead): the token in its key, its sidekick program version, its compile time limit
+# and how many stored results are kept.
+AHEAD_RECIPE="compile-ahead-v1"
+AHEAD_SIDEKICK_VERSION=6
+AHEAD_COMPILE_SECONDS=3600
+AHEAD_KEEP=4
+# Everything outside the source, the image and the recipe argv that decides the generated code, exactly as both the
+# server's phases (_phase_workload) and the sidekick program (sidekick.py cmd_run) set it; tests hold all three
+# equal. Not listed because it cannot change the output: CARGO_BUILD_JOBS (parallelism; the codegen units are fixed by
+# the profile) and the memory cap. No --remap-path-prefix is used: both machines compile at /build into /output.
+AHEAD_ENVIRONMENT={"RUSTFLAGS":RUSTFLAGS,"CARGO_INCREMENTAL":"1","CARGO_PROFILE_DEV_DEBUG":"0","CARGO_PROFILE_TEST_DEBUG":"0",
+    "CARGO_PROFILE_RELEASE_DEBUG":"0","CARGO_HOME":"/output/cargo","CARGO_TARGET_DIR":"/output/target","workdir":"/build"}
+def ahead_script(argv):
+    """The live recipe (an sh -c argv) for compile ahead: the cargo build line also writes Cargo's JSON messages
+    (stdout only; the compiler arguments, profile, features and environment are the recipe's), then the build's own
+    files and units are listed: every /output/target/release path the messages name (build scripts left out) and,
+    for each uplifted file, the deps/ unit it is a hard link of. Reporting only; nothing else changes."""
+    lines=[line+" --message-format=json-render-diagnostics > /output/ahead-messages.json"if line.startswith("cargo build ")else line
+        for line in argv[2].split("\n")]
+    return ["sh","-c","\n".join(lines+[
+        "grep -o '\"/output/target/release/[^\"]*\"' /output/ahead-messages.json | tr -d '\"' | grep -v '^/output/target/release/build/' | sort -u > /output/ahead-files.txt",
+        "while read f; do case \"$f\" in */deps/*) echo \"$f\";; *) find /output/target/release/deps -maxdepth 1 -samefile \"$f\" || true;; esac; done < /output/ahead-files.txt > /output/ahead-units.txt"])]
 # Compiled-dependency snapshots: stub compiles mirror the engine profiles exactly.
 SNAPSHOT_RECIPE="compiled-dependencies-v3"  # v3 (12-20): keyed by third_party_binding, not every manifest
 SNAPSHOT_COMPILES="set -e\ncargo test --workspace --locked --offline --no-run\ncargo build --workspace --locked --offline --bins\ncargo build --workspace --release --locked --offline --no-default-features --features webagent-v3/live-context"
@@ -232,6 +254,9 @@ STABLE_FEATURE="stable-abilities"  # root feature a stable release adds to link 
 # tests and checks have it and --no-default-features builds do not: a DEV live compile adds it when the captured root
 # Cargo.toml declares it; a stable release never does, and the core-features check stays without it.
 DEV_BOUNDARY_FEATURE="dev-boundaries"
+# Log text that makes a Cargo exit 101 a killed, crashed or starved compiler rather than a code error: the warm target
+# is then never handed on (warm_trusted_failure), since a unit may have been cut off mid-write.
+WARM_UNTRUSTED_COMPILE=("signal:","SIGKILL","SIGSEGV","internal compiler error","No space left","Cannot allocate memory","error: linking with")
 def declared_feature(source,name):
     """Whether the root Cargo.toml under source declares feature name (the stable release's guard style)."""
     try:return name in tomllib.loads((Path(source)/"Cargo.toml").read_text()).get("features",{})
@@ -751,10 +776,12 @@ class Executor:
         return value if isinstance(value,dict)else{}
     @staticmethod
     def sidekick_rank(job):
-        """Priority on the sidekick, lower first: 0 a release's test half, 1 a check, 2 the ahead-of-time merged check
-        (item A marks its job sidekick_priority 2). An unknown holder ranks first, so it is never pre-empted."""
+        """Priority on the sidekick, lower first: 0 a release's test half, 0.5 compile ahead, 1 a check, 2 the
+        ahead-of-time merged check (item A marks its job sidekick_priority 2). An unknown holder ranks first, so it is
+        never pre-empted."""
         if not job:return -1
         if job.get("operation")!="check":return 0
+        if job.get("check_task")=="compile_ahead":return 0.5
         return 2 if job.get("sidekick_priority")==2 else 1
     @staticmethod
     def suite_started(record):
@@ -1290,7 +1317,7 @@ class Executor:
         logs=self.phase(job,"linked_smoke","test",application,output,self.smoke_recipe("linked",linked),"engine:rust1.90:linked-smoke",60)
         if not (stable/"linked-smoke-result.json").exists():
             # Sources without the hook run nothing; build the debug app once, as before.
-            logs+=self.phase(job,"linked_smoke","engine",application,output,["cargo","build","--locked","--offline","-p","webagent-v3","--bin","webagent-v3"],"engine:rust1.90:compile_test")
+            logs+=self.phase(job,"linked_smoke","engine",application,output,self.warm_argv(job,["cargo","build","--locked","--offline","-p","webagent-v3","--bin","webagent-v3"],"linked_smoke"),"engine:rust1.90:compile_test")
             linked="/output/target/debug/webagent-v3"
             logs+=self.phase(job,"linked_smoke","test",application,output,self.smoke_recipe("linked",linked),"engine:rust1.90:linked-smoke",60)
         state["linked"]=linked;state["proof"]=self.linked_smoke(self.smoke_artifact(stable/"linked-smoke-result.json"))
@@ -2247,6 +2274,210 @@ class Executor:
         finally:
             self.sidekick_release(settings,job,result)
 
+    # --- Compile ahead on the sidekick (scheduler.sidekick.compile_ahead: off | observe | on; README "Compile ahead") ---
+    # The release that would start next is compiled optimised on the sidekick, on top of the running build's
+    # candidate, by the exact live recipe; its binaries and the dep-info of the units its Cargo messages name are
+    # stored under ahead_key. "on": a release adopts them at its release compile only when its own captured source
+    # gives the same key (ahead_adopt); everything after the compile (live smoke, artifacts, dep-info proof, Mold/linker
+    # proof, metadata) runs unchanged on those files. "observe": the release compiles here exactly as today and the
+    # two results are compared afterwards (ahead_observe); nothing is adopted. "off": nothing here runs.
+    def ahead_mode(self):
+        settings=self.sidekick_settings()or{}
+        mode=settings.get("compile_ahead","off")
+        return mode if settings.get("enabled")is True and mode in("observe","on")else"off"
+    def ahead_on(self):
+        return self.ahead_mode()!="off"
+    def ahead_argv(self,application):
+        """The deployed dev release recipe exactly as _engine runs it (live_recipe, incremental, dev boundaries)."""
+        return self.live_recipe(False,True,boundaries=declared_feature(application,DEV_BOUNDARY_FEATURE))
+    def ahead_program_sha256(self):
+        """The sidekick program this broker ships (its container flags and environment, sidekick.py)."""
+        program=self.sidekick_program()
+        return hashlib.sha256(program).hexdigest()if program is not None else None
+    def ahead_key(self,source_sha256,argv,dependency_key):
+        """Binds a stored result to everything that decides the generated code (README "Compile ahead": binding):
+        the application source (its Cargo.toml profiles included), the compiler recipe (image id: rustc, target
+        triple, Mold), the release mode, the recipe argv (package set, profile, features), the offline dependency key,
+        the compile environment (AHEAD_ENVIRONMENT) and the sidekick program that sets it there."""
+        return hashlib.sha256(json.dumps([AHEAD_RECIPE,source_sha256,self.compiler_recipe(),"dev",argv,dependency_key,
+            AHEAD_ENVIRONMENT,self.ahead_program_sha256()],sort_keys=True).encode()).hexdigest()
+    def ahead_store_root(self):
+        return Path(self.config["state_root"])/"compile-ahead"
+    @staticmethod
+    def ahead_dep_info(unit):
+        """deps/<unit>.d of a unit file under release/deps (libfoo-HASH.rlib -> foo-HASH.d, an executable as is)."""
+        stem=unit
+        for suffix in (".rlib",".rmeta",".so",".a"):
+            if stem.endswith(suffix):stem=stem[:-len(suffix)].removeprefix("lib");break
+        return stem+".d"
+    def compile_ahead(self,job,blob,extract,settings,state):
+        """Compile the given candidate (the next release on top of the running build) on the sidekick and store the
+        result under its key; returns (key, log). The caller has claimed the sidekick; this releases it. A release's
+        test half pre-empts it through the usual cancel (raised here as PermissionError, so the caller retries later
+        on the sidekick's warm ahead target); anything else is the caller's to record, and the release that starts
+        next then simply compiles on the server."""
+        job["artifact_component"]="engine-check";job["cargo_incremental"]=True;result="cancelled"
+        try:
+            status=self.sidekick_json(settings,"status")
+            if status.get("version",0)<AHEAD_SIDEKICK_VERSION:raise SidekickDeclined("the sidekick program predates compile ahead")
+            if status.get("code_sha256")!=self.ahead_program_sha256():raise SidekickDeclined("the sidekick runs another program than this broker ships")
+            root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
+            blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
+            application=source/"v3";before=self.runner.execution_source_digest(source)
+            try:log=self.dependencies(job,application,output,prepare=False,timeout=600)
+            except ValueError as error:
+                if str(error).startswith(DEPENDENCY_MISS):raise SidekickDeclined("no verified offline dependencies for this source yet")from error
+                raise
+            argv=self.ahead_argv(application);dependency=job["dependency_cache"]["key"]
+            key=self.ahead_key(before,argv,dependency)
+            remote=dict(self.sidekick_remote(job,application,output,settings),output="ahead")
+            started=time.time()
+            try:log+=self.phase(job,"compile_release","engine",application,output,ahead_script(argv),"engine:rust1.90:release",AHEAD_COMPILE_SECONDS,sidekick=remote)
+            except PermissionError:raise
+            except Exception as error:
+                if self.preempted.get(job["job_id"]):raise PermissionError("pre-empted by release "+self.preempted[job["job_id"]])from error
+                raise
+            seconds=round(time.time()-started,3)
+            self.ahead_store(job,settings,output,key,before,argv,dependency,seconds)
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Compile ahead changed its captured inputs")
+            result="passed"
+            return key,log+"Compiled ahead on the broker sidekick in %d s; stored for key %s.\n"%(seconds,key[:16])
+        finally:
+            self.preempted.pop(job["job_id"],None)
+            self.sidekick_release(settings,job,result)
+    def ahead_store(self,job,settings,output,key,before,argv,dependency,seconds):
+        """Fetch the build's binaries and its units' dep-info from the sidekick's ahead target (one tar stream) and
+        store them with their sha256 under <state_root>/compile-ahead/<key>/ (written aside, then renamed); keeps
+        AHEAD_KEEP results. Measured 12-20: 15 binaries + 600 dep-info files (215 MB) in 9-10 s between the machines."""
+        self.sidekick_fetch(settings,job,output,["ahead/ahead-files.txt","ahead/ahead-units.txt"])
+        prefix="/output/target/release/"
+        files=[line for line in (output/"ahead/ahead-files.txt").read_text().split("\n")if line.startswith(prefix)]
+        units=[line for line in (output/"ahead/ahead-units.txt").read_text().split("\n")if line.startswith(prefix+"deps/")]
+        binaries=sorted({line[len(prefix):]for line in files if "/"not in line[len(prefix):]and "."not in line[len(prefix):]
+            and not line[len(prefix):].startswith("lib")})
+        infos=sorted({self.ahead_dep_info(line[len(prefix+"deps/"):])for line in units})
+        if not set(BINARIES)<=set(binaries):raise ValueError("Compile ahead built fewer binaries than a release packages")
+        names=["ahead/target/release/"+name for name in binaries]+["ahead/target/release/deps/"+name for name in infos]
+        for name in names:
+            if not re.fullmatch(r"ahead/target/release/(deps/)?[A-Za-z0-9_.+-]+",name):raise ValueError("Compile ahead output name")
+        self.sidekick_fetch(settings,job,output,names)
+        store=self.ahead_store_root();store.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if store.is_symlink():raise ValueError("Compile ahead store symlink")
+        temporary=store/(key+".new-"+uuid.uuid4().hex);temporary.mkdir(mode=0o700)
+        hashes={}
+        for name in names:
+            relative=name[len("ahead/target/"):];destination=temporary/relative;destination.parent.mkdir(parents=True,exist_ok=True)
+            fetched=output/name
+            if fetched.is_symlink()or not fetched.is_file():raise ValueError("Compile ahead output missing: "+relative)
+            shutil.move(fetched,destination);hashes[relative]=hashlib.sha256(destination.read_bytes()).hexdigest()
+        receipt={"key":key,"job_id":job["job_id"],"source_sha256":before,"argv":argv,"dependency_key":dependency,
+            "compiler_recipe":self.compiler_recipe(),"environment":AHEAD_ENVIRONMENT,"sidekick_program_sha256":self.ahead_program_sha256(),
+            "files":hashes,"sidekick_seconds":seconds,"created_at":time.time(),
+            "base_job":(job.get("compile_ahead")or{}).get("base_job"),"members":(job.get("compile_ahead")or{}).get("members")}
+        (temporary/"receipt.json").write_text(json.dumps(receipt,sort_keys=True))
+        final=store/key
+        if final.exists():shutil.rmtree(final)
+        os.replace(temporary,final)
+        for old in sorted((p for p in store.iterdir()if p.is_dir()and not p.is_symlink()and p!=final),key=lambda p:p.stat().st_mtime,reverse=True)[AHEAD_KEEP-1:]:
+            shutil.rmtree(old,ignore_errors=True)
+        job.setdefault("compile_ahead",{}).update(key=key,binaries=len(binaries),dep_info=len(infos),sidekick_seconds=seconds)
+    def ahead_result(self,job,before,application,legacy_automation,record):
+        """(folder, receipt, files) of the stored result for exactly this job's key, every stored hash re-checked;
+        None with record["reason"] saying why not."""
+        dependency=(job.get("dependency_cache")or{}).get("key");argv=self.ahead_argv(application)
+        key=self.ahead_key(before,argv,dependency);folder=self.ahead_store_root()/key;record["key"]=key
+        if folder.is_symlink()or not(folder/"receipt.json").is_file():record["reason"]="no_result_for_these_inputs";return None
+        receipt=json.loads((folder/"receipt.json").read_text())
+        if((receipt.get("key"),receipt.get("source_sha256"),receipt.get("argv"),receipt.get("dependency_key"),receipt.get("compiler_recipe"),
+                receipt.get("environment"),receipt.get("sidekick_program_sha256"))
+                !=(key,before,argv,dependency,self.compiler_recipe(),AHEAD_ENVIRONMENT,self.ahead_program_sha256())):
+            record["reason"]="binding_differs";return None
+        files=receipt.get("files")or{}
+        needed={"release/"+name for name in BINARIES}|({"release/webagent-automation"}if legacy_automation else set())
+        if not needed<=set(files):record["reason"]="binaries_missing";return None
+        for relative,sha in files.items():
+            if not re.fullmatch(r"release/(deps/[A-Za-z0-9_.+-]+\.d|[A-Za-z0-9_.+-]+)",relative):raise ValueError("Stored compile ahead name")
+            path=folder/relative
+            if path.is_symlink()or not path.is_file()or hashlib.sha256(path.read_bytes()).hexdigest()!=sha:
+                record["reason"]="stored_bytes_changed";return None
+        return folder,receipt,files
+    def ahead_adopt(self,job,before,application,output,legacy_automation):
+        """At a dev release's compile step with compile_ahead "on": the stored result for exactly this job's key,
+        copied into output/target/release; returns the log line, or None (record says why) and the release compiles
+        here as before. Each file is copied to a temporary name, hash-checked, then renamed into place; if anything
+        fails, every file this touched is removed, so Cargo finds those outputs missing and rebuilds them (never a
+        truncated or foreign file under a fresh fingerprint). Nothing happens in "observe" or "off" or a stable release."""
+        if job.get("release_mode")=="stable"or self.ahead_mode()!="on":return None
+        record=job["compile_ahead"]={"decision":"not_used"};touched=[]
+        try:
+            found=self.ahead_result(job,before,application,legacy_automation,record)
+            if found is None:return None
+            folder,receipt,files=found
+            started=time.time();target=output/"target"
+            try:
+                for relative,sha in sorted(files.items()):
+                    destination=target/relative;destination.parent.mkdir(parents=True,exist_ok=True)
+                    if destination.is_symlink():raise ValueError("Compiler target symlink")
+                    temporary=destination.with_name(destination.name+".ahead-"+uuid.uuid4().hex[:8]);touched.append(temporary)
+                    shutil.copyfile(folder/relative,temporary)
+                    if hashlib.sha256(temporary.read_bytes()).hexdigest()!=sha:raise ValueError("Compile ahead copy differs from its hash: "+relative)
+                    if not relative.endswith(".d"):temporary.chmod(0o755)
+                    touched.append(destination);os.replace(temporary,destination)
+            except BaseException:
+                for path in touched:path.unlink(missing_ok=True)
+                raise
+            seconds=round(time.time()-started,3)
+            record.update(decision="adopted",reused_from=receipt["job_id"],sidekick_seconds=receipt.get("sidekick_seconds"),
+                copy_seconds=seconds,compile_seconds_saved_estimate=receipt.get("sidekick_seconds"))
+            with self.job_lock():
+                job.setdefault("phase_timings",[]).append({"phase":"compile_release","recipe":"engine:rust1.90:release","seconds":seconds,
+                    "outcome":"completed","where":"sidekick (compiled ahead)","started_at":started})
+                job["phase_timings"]=job["phase_timings"][-128:]
+            return ("Release binaries were compiled ahead on the broker sidekick by job %s (%s s there) on exactly these inputs "
+                "(key %s); copied in %s s, server compile skipped.\n"%(receipt["job_id"],receipt.get("sidekick_seconds"),record["key"][:16],seconds))
+        except (OSError,ValueError,KeyError,TypeError)as error:
+            record.update(decision="not_used",reason="error: "+type(error).__name__+": "+str(error)[:200]);return None
+    @staticmethod
+    def elf_loaded_sections(path):
+        """{section name: (address, size, sha256 or "nobits")} of an ELF64 little-endian file's loaded (SHF_ALLOC)
+        sections, the build-id note left out: the code and data a process maps. Raises ValueError on anything else."""
+        body=Path(path).read_bytes()
+        if body[:4]!=b"\x7fELF"or body[4]!=2 or body[5]!=1:raise ValueError("Not an ELF64 little-endian file")
+        shoff=int.from_bytes(body[0x28:0x30],"little");size=int.from_bytes(body[0x3A:0x3C],"little")
+        count=int.from_bytes(body[0x3C:0x3E],"little");names=int.from_bytes(body[0x3E:0x40],"little")
+        headers=[body[shoff+i*size:shoff+(i+1)*size]for i in range(count)]
+        def field(header,at,width):return int.from_bytes(header[at:at+width],"little")
+        strings=headers[names];table=body[field(strings,0x18,8):field(strings,0x18,8)+field(strings,0x20,8)]
+        sections={}
+        for header in headers:
+            name=table[field(header,0,4):table.index(b"\0",field(header,0,4))].decode()
+            flags,kind,address,offset,length=field(header,8,8),field(header,4,4),field(header,0x10,8),field(header,0x18,8),field(header,0x20,8)
+            if not flags&0x2 or name==".note.gnu.build-id":continue
+            sections[name]=(address,length,"nobits"if kind==8 else hashlib.sha256(body[offset:offset+length]).hexdigest())
+        return sections
+    def ahead_observe(self,job,before,application,output,legacy_automation,server_seconds):
+        """compile_ahead "observe": after this release's own compile, compare each stored binary with the one compiled
+        here: "identical" (same bytes), "expected_difference" (every loaded section identical; only the root's local
+        symbol suffixes and the build-id differ, as measured) or "different". Records, never adopts, never fails."""
+        if job.get("release_mode")=="stable"or self.ahead_mode()!="observe":return
+        record=job["compile_ahead"]={"decision":"not_observed"}
+        try:
+            found=self.ahead_result(job,before,application,legacy_automation,record)
+            if found is None:return
+            folder,receipt,files=found;binaries={}
+            for relative in sorted(r for r in files if not r.endswith(".d")):
+                ours=output/"target"/relative
+                if not ours.is_file():continue
+                if(folder/relative).read_bytes()==ours.read_bytes():binaries[relative[len("release/"):]]="identical"
+                else:
+                    same=self.elf_loaded_sections(folder/relative)==self.elf_loaded_sections(ours)
+                    binaries[relative[len("release/"):]]="expected_difference"if same else"different"
+            record.update(decision="observed",identical=bool(binaries)and"different"not in binaries.values(),binaries=binaries,
+                reused_from=receipt["job_id"],sidekick_seconds=receipt.get("sidekick_seconds"),server_seconds=round(server_seconds,3),
+                would_have_saved=round(server_seconds,3))
+        except Exception as error:  # noqa: BLE001 - observing never changes the release
+            record.update(decision="not_observed",reason="error: "+type(error).__name__+": "+str(error)[:200])
+
     def test_group(self,job,blob,extract):
         """Run one listed opt-in test group repeat times on captured source; deploys and promotes nothing.
 
@@ -2413,11 +2644,13 @@ class Executor:
         if name in {"",".",".."}or name.startswith("../"):raise ValueError("Compiler dependency escapes source")
         return "v3/"+name
     @staticmethod
-    def compiler_dependencies(target):
-        """Read Cargo make-style dependencies, excluding its environment/comment metadata."""
+    def compiler_dependencies(target,units=None):
+        """Read Cargo make-style dependencies, excluding its environment/comment metadata.
+        units (warm_units) limits the read to those dep-info files; None reads every one, as before."""
         dependencies=set()
         for profile in ("debug","release","stable"):
             for path in(target/profile/"deps").glob("*.d"):
+                if units is not None and path not in units:continue
                 for line in path.read_text().replace(chr(92)+chr(10)," ").splitlines():
                     if not line.lstrip().startswith("#")and ":"in line:
                         dependencies.update(shlex.split(line.split(":",1)[1]))
@@ -2501,8 +2734,9 @@ class Executor:
         return json.loads(path.read_bytes())
 
     @staticmethod
-    def core_dependencies(metadata,target,profile="release"):
-        """Attest only the live root's resolved local dependency closure, excluding service-only crates."""
+    def core_dependencies(metadata,target,profile="release",units=None):
+        """Attest only the live root's resolved local dependency closure, excluding service-only crates.
+        units (warm_units) limits the read to those dep-info files; None reads every one, as before."""
         packages={p["id"]:p for p in metadata["packages"]};nodes={n["id"]:n for n in metadata["resolve"]["nodes"]}
         roots=[p["id"]for p in metadata["packages"]if p["name"]=="webagent-v3"]
         if len(roots)!=1:raise ValueError("Main package metadata missing")
@@ -2516,6 +2750,7 @@ class Executor:
             for item in package["targets"]:
                 if not any(kind in {"bin","lib","rlib","proc-macro"}for kind in item["kind"]):continue
                 for path in(target/profile/"deps").glob(item["name"].replace("-","_")+"-*.d"):
+                    if units is not None and path not in units:continue
                     for line in path.read_text().replace(chr(92)+chr(10)," ").splitlines():
                         if not line.lstrip().startswith("#")and ":"in line:dependencies.update(shlex.split(line.split(":",1)[1]))
         if not any(name in {"src/main.rs","/build/src/main.rs"}for name in dependencies):raise ValueError("Live root dependency attestation missing")
@@ -2823,6 +3058,345 @@ class Executor:
                     if stale.is_symlink():raise ValueError("Compiler cache symlink")
                     shutil.rmtree(stale)if stale.is_dir()else stale.unlink()
         return removed
+    # --- Warm compile target kept in place (scheduler.warm_target_in_place, default off; README "Warm compile target") ---
+    # One target per (compiler recipe, release mode) under <state_root>/warm-targets/<key>/: target/, state.json
+    # (recipe, mode, created_at, builds, last_job_id), sources.json (path -> [sha256, mtime_ns] of the source the last
+    # build compiled) and in-use.json, the crash marker naming the job that owns the slot. An engine job renames the
+    # target into its output/target (no copy, no hash passes), compiles with the unchanged recipes, and renames it
+    # back only after a sound end. Nothing here runs unless the setting is on.
+    def warm_enabled(self,job):
+        """Whether engine compiles may use the warm target (scheduler.warm_target_in_place, default off)."""
+        return self.tuning("warm_target_in_place",False)is True
+    def warm_slot(self,job):
+        key=hashlib.sha256(json.dumps([self.compiler_recipe(),job.get("release_mode","dev")]).encode()).hexdigest()[:24]
+        return Path(self.config["state_root"])/"warm-targets"/key
+    @staticmethod
+    def warm_read(path):
+        """A small JSON record of the slot, or {} when absent or unreadable (an unreadable marker still counts)."""
+        try:
+            if path.is_symlink():raise ValueError("Warm target symlink")
+            value=json.loads(path.read_text())if path.is_file()else{}
+        except (OSError,UnicodeError,json.JSONDecodeError):value={}
+        return value if isinstance(value,dict)else{}
+    @staticmethod
+    def warm_write(path,value):
+        """Durable atomic replace (write, fsync, rename, fsync the folder)."""
+        temporary=path.with_name(path.name+".new-"+uuid.uuid4().hex)
+        with temporary.open("x")as stream:json.dump(value,stream,sort_keys=True);stream.flush();os.fsync(stream.fileno())
+        os.replace(temporary,path);Executor.warm_sync_folder(path.parent)
+    @staticmethod
+    def warm_sync_folder(folder):
+        fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    @staticmethod
+    def warm_inventory(target):
+        """{relative path: size} of every file under target (stat only, about 0.4 s for a release target); a link
+        anywhere raises ValueError. Written when a target is handed back; a mismatch at take is damage."""
+        value={};target=Path(target)
+        for folder,folders,names in os.walk(target):
+            if any(os.path.islink(os.path.join(folder,n))for n in folders+names):raise ValueError("Warm target symlink")
+            parent=Path(folder).relative_to(target)
+            for name in names:value[(parent/name).as_posix()]=os.lstat(os.path.join(folder,name)).st_size
+        return value
+    def warm_backup_start(self,slot,record):
+        """Copy the slot's target to slot/backup in the background, at idle IO and CPU priority, never on a release's
+        critical path: the copy runs after the target was handed back and the next take cancels it (warm_backup_cancel),
+        keeping the previous complete backup. Written aside (backup.new-*), checked against the target's inventory,
+        then renamed in with the slot's state, sources and inventory."""
+        cancel=threading.Event();handle={"cancel":cancel,"process":None}
+        self.__dict__.setdefault("warm_backups",{})[slot.name]=handle
+        def work():
+            started=time.monotonic();temporary=slot/("backup.new-"+uuid.uuid4().hex[:8])
+            try:
+                with self.target_lock():
+                    if cancel.is_set()or not(slot/"target").is_dir():return
+                    files=self.warm_read(slot/"inventory.json").get("files");state=self.warm_read(slot/"state.json")
+                    sources=self.warm_read(slot/"sources.json")
+                    temporary.mkdir(mode=0o700)
+                    handle["process"]=subprocess.Popen(["ionice","-c3","nice","-n","19","cp","-a","--",str(slot/"target"),str(temporary/"target")],
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                code=handle["process"].wait()
+                with self.target_lock():
+                    if cancel.is_set()or code!=0 or self.warm_inventory(temporary/"target")!=files:
+                        record["backup"]="cancelled"if cancel.is_set()else"failed";return
+                    for name,value in (("state.json",state),("sources.json",sources),("inventory.json",{"files":files})):
+                        self.warm_write(temporary/name,value)
+                    old=slot/("backup.old-"+uuid.uuid4().hex[:8])
+                    if(slot/"backup").exists():os.rename(slot/"backup",old)
+                    os.rename(temporary,slot/"backup");self.warm_sync_folder(slot)
+                    shutil.rmtree(old,ignore_errors=True)
+                    record.update(backup="made",backup_seconds=round(time.monotonic()-started,3))
+            except (OSError,ValueError,subprocess.SubprocessError)as error:
+                record["backup"]="failed: "+type(error).__name__
+            finally:
+                shutil.rmtree(temporary,ignore_errors=True)
+                if self.warm_backups.get(slot.name)is handle:self.warm_backups.pop(slot.name,None)
+        handle["thread"]=threading.Thread(target=work,name="warm-target-backup",daemon=True);handle["thread"].start()
+    def warm_backup_cancel(self,slot):
+        """Stop a backup copy still running for this slot (caller holds the execution-targets lock): its partial
+        folder is deleted by its own thread and the previous complete backup stays."""
+        handle=self.__dict__.get("warm_backups",{}).get(slot.name)
+        if handle is None:return
+        handle["cancel"].set()
+        process=handle.get("process")
+        if process is not None and process.poll()is None:
+            try:process.kill()
+            except OSError:pass
+    def warm_target_take(self,job,output):
+        """_warm_target_take, timed into warm_target.take_seconds. A release never fails because of the warm target:
+        any error here gives up the slot (the marker this job wrote, its ownership) and the job seeds as before."""
+        started=time.monotonic()
+        try:return self._warm_target_take(job,output)
+        except (OSError,ValueError)as error:
+            own=self.__dict__.get("warm_owners",{}).pop(job["job_id"],None)
+            if own is not None and self.warm_read(own["slot"]/"in-use.json").get("job_id")==job["job_id"]:
+                (own["slot"]/"in-use.json").unlink(missing_ok=True)
+            job.setdefault("warm_target",{}).update(decision="unavailable",reason="error: "+type(error).__name__+": "+str(error)[:200])
+            return False
+        finally:
+            if "warm_target"in job:job["warm_target"]["take_seconds"]=round(time.monotonic()-started,3)
+    def _warm_target_take(self,job,output):
+        """Move the warm target into output/target when it can be trusted; True when it is in place.
+
+        A marker naming a job this broker process still runs means the slot is busy: today's seed path, slot
+        untouched. Damage, found before any compile: a marker naming any other job (a build the broker never finished:
+        crash, power loss, broker restart), no target (the last job discarded it) or a target whose files no longer
+        match the (path, size) inventory written when it was handed back (missing, short or empty files). Then the
+        backup (warm_backup) is renamed in instead, when it is complete; otherwise the job starts cold. Fallback order:
+        warm target, backup, today's seed copy. A slot older than scheduler.warm_target_cold_rebuild_days starts cold
+        and drops its backup too. Except when busy, this job writes the marker first and owns the slot until
+        warm_target_return; slots of other compiler recipes are deleted."""
+        if not self.warm_enabled(job):return False
+        # Stable releases (rare) are always compiled exactly as before: today's seed path, no slot is touched.
+        if job.get("release_mode")=="stable":job["warm_target"]={"decision":"unavailable","reason":"stable_mode"};return False
+        slot=self.warm_slot(job);target=slot/"target";marker=slot/"in-use.json"
+        record=job["warm_target"]={"slot":slot.name}
+        if (output/"target").exists():record.update(decision="unavailable",reason="private_target_present");return False
+        owners=self.__dict__.setdefault("warm_owners",{})
+        with self.target_lock():
+            for path in (slot.parent,slot,target,marker,slot/"state.json",slot/"sources.json"):
+                if path.is_symlink():raise ValueError("Warm target symlink")
+            slot.parent.mkdir(mode=0o700,exist_ok=True);slot.mkdir(mode=0o700,exist_ok=True)
+            for other in slot.parent.iterdir():
+                if other!=slot and not other.is_symlink()and other.is_dir()and self.warm_read(other/"state.json").get("recipe")!=self.compiler_recipe()and self.warm_read(other/"in-use.json").get("job_id")not in owners:
+                    shutil.rmtree(other);record.setdefault("other_recipe_slots_removed",[]).append(other.name)
+            owner=self.warm_read(marker).get("job_id")if marker.exists()else None
+            if owner in owners:record.update(decision="unavailable",reason="in_use_by_other_job",owner=owner);return False
+            # The next job owns the slot from here: a backup copy still running is stopped and discarded.
+            self.warm_backup_cancel(slot)
+            state=self.warm_read(slot/"state.json");days=self.tuning("warm_target_cold_rebuild_days",7)
+            if marker.exists():reason="interrupted_previous_build"
+            elif not target.is_dir():reason="no_warm_target"
+            elif not isinstance(state.get("created_at"),(int,float))or time.time()-state["created_at"]>days*86400:reason="periodic_cold_rebuild"
+            elif self.warm_inventory(target)!=self.warm_read(slot/"inventory.json").get("files"):reason="target_damaged"
+            else:reason=None
+            backup=slot/"backup"
+            if reason=="periodic_cold_rebuild"and backup.exists():shutil.rmtree(backup)
+            usable=None
+            if reason in("interrupted_previous_build","no_warm_target","target_damaged")and backup.is_dir()and not backup.is_symlink():
+                saved=self.warm_read(backup/"state.json")
+                if(isinstance(saved.get("created_at"),(int,float))and time.time()-saved["created_at"]<=days*86400
+                        and self.warm_inventory(backup/"target")==self.warm_read(backup/"inventory.json").get("files")):usable=saved
+                else:shutil.rmtree(backup);record["backup_discarded"]="incomplete_or_too_old"
+            # The marker is durable before the target moves: a crash from here on leaves it, so the next job starts cold.
+            self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
+            if usable is not None:
+                # The damaged target goes; the backup is renamed in (no copy) and is remade after the next success.
+                for stale in (target,slot/"sources.json",slot/"state.json",slot/"inventory.json"):
+                    if stale.is_dir():shutil.rmtree(stale)
+                    elif stale.exists():stale.unlink()
+                os.rename(backup/"target",output/"target")
+                owners[job["job_id"]]={"slot":slot,"output":output,"taken":True,"sources_file":backup/"sources.json",
+                    "created_at":usable["created_at"],"builds":usable.get("builds",0)}
+                record.update(decision="used_backup",reason=reason,builds=usable.get("builds",0),backup_of_job=usable.get("last_job_id"))
+                return True
+            owners[job["job_id"]]={"slot":slot,"output":output,"taken":reason is None,
+                "created_at":state["created_at"]if reason is None else time.time(),"builds":state.get("builds",0)if reason is None else 0}
+            if reason is None:
+                try:os.rename(target,output/"target")
+                except OSError as error:
+                    # Nothing moved (another filesystem, say): the slot stays as it was and this job seeds a copy.
+                    owners.pop(job["job_id"],None);marker.unlink(missing_ok=True)
+                    record.update(decision="unavailable",reason="rename_failed",error=type(error).__name__);return False
+                record.update(decision="used",builds=state.get("builds",0),age_seconds=round(time.time()-state["created_at"]),last_job_id=state.get("last_job_id"))
+                return True
+            for stale in (target,slot/"sources.json",slot/"state.json",slot/"inventory.json"):
+                if stale.is_dir():shutil.rmtree(stale)
+                elif stale.exists():stale.unlink()
+            record.update(decision="cold",reason=reason)
+            return False
+    def warm_target_prepare(self,job,blob,source,output,seeded):
+        """After seeding, before any compile: restore source mtimes against the slot's (or the backup's) record when
+        the target was taken, drop units whose sources are gone, and remember this job's source state and start time.
+        Returns whether output/target is seeded. An error here never fails the release: the taken target is deleted,
+        the slot is given up and the job seeds a copy as before."""
+        own=self.__dict__.get("warm_owners",{}).get(job["job_id"])
+        if own is None:return seeded
+        started=time.monotonic();taken=own["taken"]
+        try:
+            recorded=self.warm_read(own.get("sources_file")or own["slot"]/"sources.json")if taken else{}
+            restored,newer,own["sources"]=self.warm_sources(source,recorded,output/"target"if taken else None)
+            stale=self.drop_stale_units(output/"target",self.runner.execution_entries(blob))if taken else 0
+        except (OSError,ValueError)as error:
+            self.warm_owners.pop(job["job_id"],None)
+            if self.warm_read(own["slot"]/"in-use.json").get("job_id")==job["job_id"]:(own["slot"]/"in-use.json").unlink(missing_ok=True)
+            if taken:shutil.rmtree(output/"target",ignore_errors=True)
+            job["warm_target"].update(decision="unavailable",reason="prepare error: "+type(error).__name__+": "+str(error)[:200])
+            return self.seed_cargo_cache(job,blob,output)if taken else seeded
+        # Dep-info written from here on belongs to this job (one second of margin for coarse file times).
+        own["since_ns"]=time.time_ns()-10**9
+        job["warm_target"].update(mtimes_restored=restored,files_newer=newer,stale_units_removed=stale,prepare_seconds=round(time.monotonic()-started,3))
+        return seeded
+    @staticmethod
+    def warm_sources(source,recorded,target):
+        """Each regular file under source: bytes equal to recorded keep the recorded mtime (the time the target last
+        saw them); others are made newer than every object in target (restore_mtimes' rule). With target None nothing
+        changes. Returns (restored, newer, {path: [sha256, mtime_ns]})."""
+        newest=max((p.lstat().st_mtime_ns for p in target.rglob("*")if p.is_file()and not p.is_symlink()),default=0)if target is not None else None
+        restored=newer=0;table={}
+        for path in sorted(source.rglob("*")):
+            if path.is_symlink()or not path.is_file():continue
+            relative=path.relative_to(source).as_posix();digest=hashlib.sha256(path.read_bytes()).hexdigest();old=recorded.get(relative)
+            if target is not None:
+                if isinstance(old,list)and len(old)==2 and old[0]==digest and type(old[1])is int:
+                    os.utime(path,ns=(old[1],old[1]),follow_symlinks=False);restored+=1
+                else:
+                    newer+=1
+                    if path.stat().st_mtime_ns<=newest:os.utime(path,ns=(newest+10**9,newest+10**9),follow_symlinks=False)
+            table[relative]=[digest,path.stat().st_mtime_ns]
+        return restored,newer,table
+    def warm_argv(self,job,argv,name):
+        """argv unchanged unless this job owns the warm target; then each cargo build/test line without a message
+        format also writes Cargo's JSON messages to /output/cargo-messages/<name>.json for the input proof.
+        Reporting only, like --timings: the compiler arguments, profile, features, environment and output are those
+        of argv (Cargo passes rustc the same flags for every message format), and JSON goes to stdout, which these
+        lines never used, while rendered diagnostics stay on stderr as before."""
+        if job["job_id"]not in self.__dict__.get("warm_owners",{}):return argv
+        if argv[:2]!=["sh","-c"]:argv=["sh","-c",shlex.join(argv)]
+        lines=["mkdir -p /output/cargo-messages","rm -f /output/cargo-messages/"+name+".json"]
+        for line in argv[2].split("\n"):
+            if line.startswith(("cargo build ","cargo test "))and "--message-format"not in line and ">"not in line:
+                line+=" --message-format=json-render-diagnostics >> /output/cargo-messages/"+name+".json"
+            lines.append(line)
+        return ["sh","-c","\n".join(lines)]
+    def warm_messages(self,job,path):
+        """Name a Cargo JSON message file a compile of this job wrote here (not one fetched from the sidekick)."""
+        own=self.__dict__.get("warm_owners",{}).get(job["job_id"])
+        if own is not None:own.setdefault("messages",[]).append(path)
+    def warm_units(self,job,output):
+        """The dep-info files the input proof reads, or None to read every one (warm target off, or not owned).
+
+        Option 2 of the design: every unit this job's local Cargo JSON messages name (built or fresh), plus every
+        deps/*.d written since warm_target_prepare (units rebuilt by a command without JSON, such as the core check
+        or a focused cargo test). Units older builds left in the shared folder are not read. When a message cannot be
+        mapped to its dep-info, every dep-info is read instead (after drop_stale_units each names an existing file:
+        strict, never missing) and the job records proof fallback_all_dep_info."""
+        own=self.__dict__.get("warm_owners",{}).get(job["job_id"])
+        if own is None:return None
+        target=output/"target";messages=list(own.get("messages",[]))
+        folder=output/"cargo-messages"
+        if folder.is_dir()and not folder.is_symlink():messages+=sorted(folder.glob("*.json"))
+        units=self.message_units(target,messages)
+        record=job["warm_target"]
+        if units is None:record.update(proof="fallback_all_dep_info");return None
+        for profile in ("debug","release","stable"):
+            for info in (target/profile/"deps").glob("*.d"):
+                if not info.is_symlink()and info.stat().st_mtime_ns>=own["since_ns"]:units.add(info)
+        record.update(proof="cargo_messages",proof_units=len(units),message_files=len(messages))
+        return units
+    @staticmethod
+    def message_units(target,paths):
+        """deps/<unit>.d of every compiler-artifact in Cargo JSON message files; None when one cannot be mapped.
+
+        Build scripts are skipped (their dep-info is not under deps/, so the proof never read it). A file Cargo uplifted
+        (target/<profile>/<name>, a hard link of its deps/ unit) maps by inode in release and stable, which only the
+        one release compile writes. Where a later build may have replaced that link (the debug profile, where the test
+        compile and its bins build share names, or a name listed twice), every dep-info of the crate in that profile
+        is read instead: strict, never missing the unit that was linked first."""
+        units=set();inodes={};uplifted=set()
+        def unit(file,crate):
+            deps=file.parent if file.parent.name=="deps"else file.parent/"deps"
+            if file.parent.name=="deps":
+                stem=file.name
+                for suffix in (".rlib",".rmeta",".so",".a"):
+                    if stem.endswith(suffix):stem=stem[:-len(suffix)].removeprefix("lib");break
+                info=deps/(stem+".d")
+                return {info}if info.is_file()and not info.is_symlink()else None
+            exact=None
+            if file.parent.name!="debug"and file not in uplifted and file.is_file()and not file.is_symlink():
+                if deps not in inodes:
+                    inodes[deps]={(p.lstat().st_dev,p.lstat().st_ino):p for p in deps.iterdir()if p.suffix!=".d"and p.is_file()and not p.is_symlink()}if deps.is_dir()else{}
+                linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))
+                if linked is not None:exact=unit(linked,crate)
+            uplifted.add(file)
+            if exact is not None:return exact
+            variants={p for p in deps.glob(crate+"-*.d")if p.is_file()and not p.is_symlink()}if isinstance(crate,str)and crate else set()
+            return variants or None
+        for path in paths:
+            if path.is_symlink()or not path.is_file():return None
+            for line in path.read_text(errors="replace").splitlines():
+                if not line.startswith("{"):continue
+                try:value=json.loads(line)
+                except ValueError:return None
+                if not isinstance(value,dict)or value.get("reason")!="compiler-artifact":continue
+                kind=value.get("target")or{}
+                if "custom-build"in(kind.get("kind")or[]):continue
+                crate=kind.get("name").replace("-","_")if isinstance(kind.get("name"),str)else None
+                for name in value.get("filenames")or[]:
+                    if not isinstance(name,str)or not name.startswith("/output/target/")or ".."in name.split("/"):return None
+                    found=unit(target/name.removeprefix("/output/target/"),crate)
+                    if found is None:return None
+                    units|=found
+        return units
+    @staticmethod
+    def warm_trusted_failure(error):
+        """Failures after which the target is still sound: tests that ran and failed (every compile had finished)
+        and a Rust code error (Cargo exit 101 'could not compile', which never leaves a half-recorded unit).
+        Anything else (cancellation, out of memory, a timeout, an attestation or broker error) starts cold, and so does
+        a 101 whose log shows rustc or the linker killed, crashed or out of resources (WARM_UNTRUSTED_COMPILE)."""
+        if isinstance(error,PermissionError):return False
+        if Executor.suite_test_failure(error)or getattr(error,"failed_tests",None):return True
+        text=getattr(error,"log",None)or str(error)
+        return (isinstance(error,RuntimeError)and getattr(error,"exit_code",None)==101 and "could not compile"in text
+            and not any(marker in text for marker in WARM_UNTRUSTED_COMPILE))
+    def warm_target_return(self,job,error=None):
+        """Give the target back to the slot after a sound end, or delete it; then clear the marker. No-op unless this
+        job owns the slot; runs once. Order: compiled files synced to disk, state written, target renamed into the
+        slot, marker removed last, so a crash at any point leaves the marker and the next job starts cold."""
+        own=self.__dict__.get("warm_owners",{}).get(job["job_id"])
+        if own is None:return
+        slot=own["slot"];target=own["output"]/"target";record=job["warm_target"];reason=None;started=time.monotonic()
+        try:
+            if error is not None and not self.warm_trusted_failure(error):reason="failure_not_trusted"
+            elif any(str(a.get("recipe","")).startswith("engine:")for a in job.get("active_phases",[])):reason="compile_still_running"
+            elif "sources"not in own:reason="not_prepared"
+            elif target.is_symlink()or not target.is_dir():reason="target_missing"
+            # Everything the compiles wrote reaches the disk before the slot can hand it to the next job.
+            if reason is None:
+                synced=time.monotonic();os.sync();record["sync_seconds"]=round(time.monotonic()-synced,3)
+            with self.target_lock():
+                if self.warm_read(slot/"in-use.json").get("job_id")!=job["job_id"]:reason="marker_changed"
+                elif reason is None and (slot/"target").exists():reason="slot_occupied"
+                if reason is None:
+                    # Incremental folders this job's compile replaced are never read again (stale_incremental).
+                    dropped=self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json"))
+                    for folder in dropped:shutil.rmtree(folder)
+                    self.warm_write(slot/"sources.json",own["sources"])
+                    self.warm_write(slot/"state.json",{"recipe":self.compiler_recipe(),"mode":job.get("release_mode","dev"),
+                        "created_at":own["created_at"],"builds":own["builds"]+1,"last_job_id":job["job_id"]})
+                    self.warm_write(slot/"inventory.json",{"files":self.warm_inventory(target)})
+                    os.rename(target,slot/"target");self.warm_sync_folder(slot)
+                    record.update(returned="adopted",builds=own["builds"]+1,stale_incremental_removed=len(dropped))
+                if reason!="marker_changed":(slot/"in-use.json").unlink(missing_ok=True);self.warm_sync_folder(slot)
+            if reason is None:self.warm_backup_start(slot,record)
+            if reason is not None:
+                record.update(returned="discarded",return_reason=reason)
+                if not target.is_symlink()and target.is_dir():shutil.rmtree(target,ignore_errors=True)
+        except (OSError,ValueError)as failure:
+            record.update(returned="error",return_error=(type(failure).__name__+": "+str(failure))[:300])
+        finally:
+            self.warm_owners.pop(job["job_id"],None);record["return_seconds"]=round(time.monotonic()-started,3)
     def retain_engine(self,job,blob,dependencies,hashes,log=None):
         """Publish a content-addressed cache receipt only after tests, source and every output are verified."""
         files=self.runner.execution_entries(blob);inputs={}
@@ -3367,6 +3941,11 @@ exit 0
         finally:
             shutil.rmtree(temporary,ignore_errors=True)
     def engine(self,job,blob,extract,digest,defer_tests=False):
+        """_engine; a failure before its tests settle gives the warm target back or discards it (warm_target_return)."""
+        try:return self._engine(job,blob,extract,digest,defer_tests)
+        except BaseException as error:
+            self.warm_target_return(job,error);raise
+    def _engine(self,job,blob,extract,digest,defer_tests=False):
         """Compile/test once, retain input attestations and produce the complete existing image artifact set.
 
         With defer_tests the second value is a handle whose result() returns the log: a replay of
@@ -3460,7 +4039,9 @@ exit 0
         def prepare_target():
             """The server's own compile target: the seed copy, then the snapshots (or the stable clean)."""
             nonlocal logs
-            seeded=self.seed_cargo_cache(job,blob,output)
+            # With scheduler.warm_target_in_place the warm target moves in instead of a seeded copy (off: today's seed).
+            seeded=self.warm_target_take(job,output)or self.seed_cargo_cache(job,blob,output)
+            seeded=self.warm_target_prepare(job,blob,source,output,seeded)
             if seeded and stable_release:logs+=self.phase(job,"dependency","dependency",application,output,["cargo","clean","--package","webagent-v3"],"engine:rust1.90:clean-root",600)
             else:logs+=self.dependency_snapshot(job,application,output);logs+=self.workspace_snapshot(job,application,output)
             self.attest_release_base(job,context_blob)
@@ -3487,10 +4068,18 @@ exit 0
             # live_recipe() stays byte-identical (snapshot keys bind it); --timings is added only to the run here.
             argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"],
                 boundaries=not stable_release and declared_feature(application,DEV_BOUNDARY_FEATURE)),"compile_release")
+            argv=self.warm_argv(job,argv,"compile_release")
             compiled=False
             try:
+                # Compiled ahead on the sidekick for exactly these inputs (scheduler.sidekick.compile_ahead "on"): adopt it.
+                adopted=self.ahead_adopt(job,before,application,output,legacy_automation)
+                if adopted is not None:compiled=True;return adopted
+                started=time.monotonic()
                 result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
-                compiled=True;return result
+                compiled=True
+                # "observe": compare the sidekick's result with this compile's; records only.
+                self.ahead_observe(job,before,application,output,legacy_automation,time.monotonic()-started)
+                return result
             finally:
                 self.record_timings(job,output,"compile_release")
                 # A finished compile keeps both copies for the early finish, which removes them.
@@ -3515,6 +4104,7 @@ exit 0
             compile_argv,_=with_timings(COMPILE_TEST_ARGV if stable_release else DEV_COMPILE_TEST_ARGV,"compile_test")
             try:state["logs"]=state.get("logs","")+self.phase(job,"compile_test","engine",application,output,compile_argv,"engine:rust1.90:compile_test")
             finally:self.record_timings(job,output,"compile_test")
+            self.warm_messages(job,output/"test-artifacts.json")
             artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
             state["manifest"]=self.retain_test_manifest(output,artifacts)
             state["logs"]+=self.focused_tests(job,application,output,fresh_tests=artifacts)
@@ -3647,9 +4237,10 @@ exit 0
             # Preserve the offline optimization registry independently of optional abilities.
             target=artifacts/"optimization-cargo/registry";target.parent.mkdir()
             shutil.copytree(registry,target)
-            dependencies=self.compiler_dependencies(output/"target")
+            units=self.warm_units(job,output)
+            dependencies=self.compiler_dependencies(output/"target",units)
             metadata=self.metadata_receipt(output/"core-metadata.json")
-            core=self.core_dependencies(metadata,output/"target",live_profile(stable_release))
+            core=self.core_dependencies(metadata,output/"target",live_profile(stable_release),units)
             (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
             files=self.runner.execution_entries(blob);compiled_inputs={}
             for name in core:
@@ -3704,6 +4295,12 @@ exit 0
             logs+=text
             return artifacts,dependencies,hashes
         def settle():
+            """settle_work, then the warm target goes back to its slot or is discarded (no-op when not owned)."""
+            try:value=settle_work()
+            except BaseException as error:
+                self.warm_target_return(job,error);raise
+            self.warm_target_return(job);return value
+        def settle_work():
             """Join the tests, then attest, retain and record; nothing is kept with a test proof before they pass."""
             nonlocal logs
             join_tests()

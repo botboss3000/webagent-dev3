@@ -1436,14 +1436,20 @@ class Scheduler:
         if JOURNAL_INDEX.fresh(folder):return JOURNAL_INDEX.first_pending(key,except_path)
         found=self._pending_scan(folder,key,except_path)
         return found
+    INTERRUPTED_BEAT_SECONDS=6*3600
+
     def close_interrupted_heartbeats(self):
         """At startup, close heartbeat records a broker stop left pending (12-21: one interrupted beat refused every
         later request of its task). A heartbeat changes only the lease, so there is nothing to recover: the
         record becomes abandoned and stops fencing the task. Other actions keep the recovery rule."""
         folder=self.broker.work_dir/"scheduler-requests"
         if not folder.exists():return []
-        self._pending_scan(folder,None)  # refills JOURNAL_INDEX with every pending record
-        with JOURNAL_INDEX.lock:paths=sorted(JOURNAL_INDEX.pending)
+        # Only records written lately: a beat a restart interrupted is minutes old. 12-21: the full scan (stat, read and
+        # parse of all ~207,000 records, 47 s) ran inside startup and the install health test timed out (dc5ec0ff).
+        # A stat pass is 0.5 s; the full JOURNAL_INDEX refill stays lazy (first pending(), as before).
+        since=time.time()-self.INTERRUPTED_BEAT_SECONDS
+        try:paths=sorted(e.path for e in os.scandir(folder)if e.name.endswith(".json")and e.stat().st_mtime>=since)
+        except OSError:return []
         closed=[]
         for name in paths:
             path=Path(name)
