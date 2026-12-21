@@ -7,11 +7,16 @@ edition = "2021"
 [dependencies]
 webagent-boundary = { path = "../../../boundary" }
 anyhow = "1"
+base64 = "=0.22.1"
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = ["rt", "time"] }
 webagent-storage = { path = "../../storage" }
 webagent-storage-host = { path = "../../storage/host" }
+webagent-configuration = { path = "../../configuration" }
+webagent-files = { path = ".." }
+webagent-native-tools = { path = "../../abilities/native" }
+webagent-platform = { path = "../../../platform" }
 
 [lints]
 workspace = true

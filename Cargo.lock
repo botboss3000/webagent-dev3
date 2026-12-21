@@ -2849,10 +2849,15 @@ name = "webagent-files-host-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "serde_json",
  "sqlx",
  "tokio",
  "webagent-boundary",
+ "webagent-configuration",
+ "webagent-files",
+ "webagent-native-tools",
+ "webagent-platform",
  "webagent-storage",
  "webagent-storage-host",
 ]
