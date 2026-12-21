@@ -6,21 +6,30 @@ use webagent_access_host_storage::AccountsInit;
 pub(crate) use webagent_accounts::api::{NewAccount, ProfileChange};
 /// The accounts module's host view of the app. `App` lives in `webagent-app-state`, so the root
 /// implements `webagent_accounts::api::Host` on this transparent wrapper (orphan rule).
+///
+/// EXIT: the wrapper goes once the `Host` impl's two root calls (`phase3_api::administrator` and
+/// `guest_retention::guest_created`) live below the root; `impl Host for App` then moves to the
+/// crate that owns those calls, and the 37 call sites pass `&app` again.
 #[repr(transparent)]
 pub(crate) struct AccountsHost(pub(crate) App);
 
-// A second field or another representation would make the cast in `of` unsound: fail the build.
+// A second field or another representation would make the cast in `host` unsound: fail the build.
 const _: () = assert!(std::mem::size_of::<AccountsHost>() == std::mem::size_of::<App>());
 const _: () = assert!(std::mem::align_of::<AccountsHost>() == std::mem::align_of::<App>());
 
+/// View a borrowed app as the accounts host, without copying it.
+fn host(app: &App) -> &AccountsHost {
+    // SAFETY: `AccountsHost` is `#[repr(transparent)]` over exactly one field of type `App`
+    // (guarded by the size and alignment assertions above), so it has the same layout and
+    // validity as `App`, and the returned shared reference borrows `app` for the same lifetime.
+    // Only shared references are cast; there is no `&mut` cast.
+    unsafe { &*(app as *const App as *const AccountsHost) }
+}
+
 impl AccountsHost {
-    /// The host view of a borrowed app, without copying it.
+    /// The host view of a borrowed app (see `host`).
     pub(crate) fn of(app: &App) -> &AccountsHost {
-        // SAFETY: `AccountsHost` is `#[repr(transparent)]` over exactly one field of type `App`
-        // (guarded by the size and alignment assertions above), so it has the same layout and
-        // validity as `App`, and the returned shared reference borrows `app` for the same
-        // lifetime. Only shared references are cast.
-        unsafe { &*(app as *const App as *const AccountsHost) }
+        host(app)
     }
 }
 
@@ -255,4 +264,20 @@ pub(crate) async fn remove_account_second_factors(
     )
     .await
     .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod accounts_host_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_accounts_host_is_the_same_app() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let view = AccountsHost::of(&app);
+        assert!(std::ptr::eq(&view.0, &app));
+        assert!(std::ptr::eq(&**view, &app));
+        // One real call through the Host trait reads the same store.
+        let policy = webagent_accounts::api::Host::registration_policy(view).unwrap();
+        assert_eq!(policy, app.store.read_access_policy().unwrap());
+    }
 }
