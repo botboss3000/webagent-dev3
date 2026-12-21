@@ -123,9 +123,14 @@ def ignored_keys(value):
  """The accepted but unread keys an installation config sets, as dotted names, for a startup warning (no removal)."""
  scheduler=value.get("scheduler")if isinstance(value,dict)and isinstance(value.get("scheduler"),dict)else{}
  return [k for k in IGNORED_KEYS if isinstance(value,dict)and k in value]+["scheduler."+k for k in IGNORED_SCHEDULER_KEYS if k in scheduler]
+# Computed by validate() from the service and source accounts, never read from the file.
+DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 def validate(value):
  """Validate installation authority, topology and the bounded API process/thread budget."""
  if not isinstance(value,dict):raise ValueError("Configuration must be an object")
+ # Keys validate() itself derives from the accounts are recomputed below: a config that already carries them (a
+ # validated copy, or one an installer wrote back) must validate the same, or every later install refuses it (12-21).
+ value={k:x for k,x in value.items() if k not in DERIVED_KEYS}
  allowed={"instance","checkout_root","service_account","source_owner","state_root","workspace_root","runtime_root","app_state_root","install_root","service_dir","app_uid","app_gid","worker_uid","worker_gid","api_container","loop_container","gate_container","bind_address","port","public_origin","worker_control","api_pids_limit","scheduler","code_index_ledger_max_bytes"}
  if set(value)-allowed:raise ValueError("Unknown installation field")
  v=dict(value)

@@ -893,6 +893,34 @@ class FailedTestReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory()as folder:
             worker._phase_workload({"job_id":str(uuid.uuid4())},"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
         self.assertEqual(timeouts,[5])
+    def test_a_phase_records_where_its_seconds_go_outside_the_container(self):
+        # RELEASE CRITICAL PATH items 5-7 (12-20): 25-100 s per server step went outside the container, unexplained.
+        import time,types,uuid
+        from unittest.mock import MagicMock
+        worker=module.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
+        context=types.SimpleNamespace()
+        def command(argv,timeout=None,**kwargs):
+            if argv[:2]==["docker","create"]:time.sleep(.2)
+            if argv[:2]==["docker","exec"]:context.last_observation={"verification_id":context.verification_id,"phase":"test"}
+            return ""
+        worker.runner=MagicMock(command=MagicMock(side_effect=command),job_context=context,resource_progress=lambda job:None,
+            compiler_runtime=MagicMock(return_value={"image":"img"}),
+            resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
+        worker.resources=MagicMock(enter=MagicMock(side_effect=lambda *a,**k:time.sleep(.3)))
+        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
+        worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
+        worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock()
+        job={"job_id":str(uuid.uuid4())}
+        with tempfile.TemporaryDirectory()as folder:
+            worker.phase(job,"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
+        marks=job["phase_timings"][-1]["marks"]
+        steps=["runtime","admitted","created","identified","started","exec","exited","cleaned"]
+        self.assertEqual([k for k in marks if k!="at"],steps)
+        self.assertEqual([marks[k] for k in steps],sorted(marks[k] for k in steps))
+        self.assertGreaterEqual(marks["admitted"],0.3);self.assertGreaterEqual(marks["created"]-marks["admitted"],0.2)
+        self.assertEqual(job["execution_history"][-1]["marks"],marks)
+        self.assertIsNone(context.phase_marks)  # never carried into a later phase on this thread
     def test_published_base_verdict_phrases(self):
         host=fixtures.host
         self.assertEqual(host.rust_base_verdict_line({"status":"compared","published":{"commit":"abcdef123456"},"failed":["a::one"],"passed":[],"unknown":[]}),

@@ -544,16 +544,30 @@ class Executor:
         finally:
             with self.job_lock():
                 # A sidekick phase has no local container record, so its timing carries its start and place for the stage table.
-                job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,
+                context=getattr(self.runner,"job_context",None)
+                marks=getattr(context,"phase_marks",None)if context is not None and not sidekick else None
+                if context is not None:context.phase_marks=None
+                job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,**({"marks":marks}if marks else{}),
                     **({"where":"sidekick","started_at":wall}if sidekick else{}),**report})
                 job["phase_timings"]=job["phase_timings"][-128:]
                 job["active_phases"]=[a for a in job.get("active_phases",[])if a.get("id")!=token]
             if job.get("active_verification",{}).get("id")==token:job.pop("active_verification",None)
             getattr(self.runner,"resource_progress",lambda _:None)(job)
 
+    def phase_marks_recorded(self,job,marks):
+        """Attach a finished phase's step marks to its execution record (same verification id)."""
+        token=getattr(self.runner.job_context,"verification_id",None)
+        with self.job_lock():
+            for entry in reversed(job.get("execution_history")or[]):
+                if token and entry.get("verification_id")==token:entry["marks"]=dict(marks);break
     def _phase_workload(self,job,phase,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
         """Launch one identified container and preserve counters before removing a terminal container."""
-        image=self.runner.compiler_runtime(job)["image"]
+        # Where a phase's seconds go outside its container (RELEASE CRITICAL PATH items 5-7, 12-20: 25-100 s per
+        # server step): seconds after entry for each step, kept on the phase timing and its execution record.
+        entered=time.monotonic();marks={"at":round(time.time(),3)}
+        def mark(name):marks[name]=round(time.monotonic()-entered,2)
+        self.runner.job_context.phase_marks=marks
+        image=self.runner.compiler_runtime(job)["image"];mark("runtime")
         jobhex=uuid.UUID(job["job_id"]).hex
         name="webagent-build-"+self.config["instance"]+"-"+jobhex+"-"+phase+"-"+uuid.uuid4().hex[:8]
         output.mkdir(parents=True,exist_ok=True)
@@ -561,7 +575,7 @@ class Executor:
         if cap is not None and not self.resources.enabled:raise ValueError("Compiler cap requires enforced resource admission")
         admission_started=time.monotonic()
         self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap)
-        admission_seconds=time.monotonic()-admission_started
+        admission_seconds=time.monotonic()-admission_started;mark("admitted")
         # Checks budget only execution: queued time for a slot is added to the job's wait total.
         with self.job_lock():job["admission_wait_seconds"]=round(job.get("admission_wait_seconds",0)+admission_seconds,3)
         # The phase's time limit starts at admission: time queued for a slot is recorded, not charged.
@@ -575,15 +589,15 @@ class Executor:
             "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]
         if cap is not None:create[create.index(image):create.index(image)]=["--memory",str(cap),"--memory-swap",str(cap)]
         try:
-            self.runner.command(create,timeout=30,private_raw=True)
+            self.runner.command(create,timeout=30,private_raw=True);mark("created")
             # Only the protected helper binds exact name, labels and cgroup parent;
             # Docker's merged diagnostic stream is not a machine identity channel.
             created=self.runner.resource_request({"operation":"identity","container":name})
             candidate=created.get("container_id")
             if not isinstance(candidate,str)or not re.fullmatch(r"[a-f0-9]{64}",candidate)or created.get("state")!="created"or created.get("phase")!=phase:raise ValueError("Compiler container identity invalid")
-            identity=candidate
+            identity=candidate;mark("identified")
             with self.resources.lock:self.resources.rows[name]["container_id"]=identity
-            self.runner.command(["docker","start",name],timeout=30)
+            self.runner.command(["docker","start",name],timeout=30);mark("started")
             if cap is not None:self.runner.resource_request({"operation":"seal","container":name,"expected_id":identity})
             self.resources.attached(name,identity)
             self.runner.job_context.phase_container=name
@@ -598,9 +612,9 @@ class Executor:
                 "verification_id":getattr(self.runner.job_context,"verification_id",None),"admission_seconds":round(admission_seconds,3)}
             self.runner.job_context.last_observation=None
             try:
-                logs=self.runner.command(["docker","exec",name,*argv],timeout=timeout)
+                mark("exec");logs=self.runner.command(["docker","exec",name,*argv],timeout=timeout)
             finally:
-                self.runner.job_context.observation_scope=None
+                mark("exited");self.runner.job_context.observation_scope=None
                 # This thread's own observation: a concurrent phase of the job may own the shared one.
                 observed=getattr(self.runner.job_context,"last_observation",None)
                 if observed:
@@ -640,7 +654,9 @@ class Executor:
                     try:
                         measure=getattr(self.runner,"measure_disk_output",None)
                         if callable(measure)and success and not oom and proof_error is None:measure(name,output)
-                    finally:self.finish_phase(name,identity,success and not oom and proof_error is None,diagnostic_complete and not oom and proof_error is None)
+                    finally:
+                        self.finish_phase(name,identity,success and not oom and proof_error is None,diagnostic_complete and not oom and proof_error is None)
+                        mark("cleaned");self.phase_marks_recorded(job,marks)
                 except BaseException:
                     if not primary:raise
             if not primary:

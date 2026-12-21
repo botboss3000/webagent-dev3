@@ -480,7 +480,10 @@ def carry_live_keys(value,reviewed_config,config_path):
  key it keeps that the installer's view lacks is carried over; the installer's own values stay as they are."""
  if not config_path or not Path(config_path).exists():return dict(value)
  live=reviewed_config.load(str(config_path))
- return {**{k:v for k,v in live.items() if k not in value},**value}
+ # load() returns validate()'s output, which adds keys derived from the accounts; those are not settings, so they
+ # are never carried (carrying them made every install after 283f1747 refuse the config, 12-21).
+ derived=set(getattr(reviewed_config,"DERIVED_KEYS",("service_uid","service_gid","service_home","source_uid")))
+ return {**{k:v for k,v in live.items() if k not in value and k not in derived},**value}
 def ensure_trial(value,code,tree_dir,settings,config_path):
  """Run the trial for this exact broker code unless a passing receipt for the same bytes is under 6 h old.
  Starts as root, runs the stages as the service account, keeps a root-owned receipt; refuses the install on failure,
