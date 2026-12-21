@@ -5,10 +5,10 @@
 //!
 //! Actions never touch pinned sessions or main chats. Deleting is permanent: an active
 //! session is archived first, then deleted with its sub agents, as the Sessions page does.
-use crate::store::storage_limits::AttachmentStoreExt;
-use crate::store::storage_limits::StorageLimitsStoreExt;
 use super::*;
 use crate::api::uploads::{live_policy, owner_tier};
+use crate::store::storage_limits::AttachmentStoreExt;
+use crate::store::storage_limits::StorageLimitsStoreExt;
 use crate::store::storage_limits::{POLICY_KEY, STATE_KEY};
 use crate::store::StoreRootExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -518,7 +518,7 @@ async fn still_below(app: &App, user: &str, quiet: &Quiet) -> Option<bool> {
     let Some(limit) = policy.user_limit(&tier) else {
         return Some(true);
     };
-    let used = <Store as crate::store::storage_limits::AttachmentStoreExt>::storage_used_from(
+    let used = <crate::store::StorageStore as webagent_files_host_storage::AttachmentStoreExt>::storage_used_from(
         &app.store.root,
         user,
         quiet.files,

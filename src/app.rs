@@ -3,10 +3,10 @@ const DEFAULT_AGENT_MODEL: &str = "gpt-6-luna";
 
 // The application state is `webagent_app_state::App` (root split T3.0); its methods that
 // need root code are `AppExt` below.
-use webagent_app_state::App;
 use crate::agent_storage::AgentStorageStoreExt;
 use crate::store::shared_chat::SharedSessionStoreExt;
 use crate::store::StoreRootExt;
+use webagent_app_state::App;
 use webagent_configuration::digest;
 use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
@@ -546,11 +546,8 @@ pub(crate) trait AppExt {
         run: &Value,
     ) -> Result<Value>;
     /// An agent's effective model backup policy (app file with the agent's overlay).
-    async fn backup_policy(
-        &self,
-        agent: &str,
-    ) -> webagent_models::backup_policy::BackupPolicy;
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore>;
+    async fn backup_policy(&self, agent: &str) -> webagent_models::backup_policy::BackupPolicy;
+    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::Store>;
 }
 impl AppExt for App {
     /// Deletion is durable across API/loop processes. The epoch also catches a
@@ -634,13 +631,10 @@ impl AppExt for App {
             .await
     }
     /// An agent's effective model backup policy (app file with the agent's overlay).
-    async fn backup_policy(
-        &self,
-        agent: &str,
-    ) -> webagent_models::backup_policy::BackupPolicy {
+    async fn backup_policy(&self, agent: &str) -> webagent_models::backup_policy::BackupPolicy {
         self.models_runtime().backup_policy(agent).await
     }
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore> {
+    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::Store> {
         webagent_models::runtime::Runtime::new(
             self.store.models_repository(),
             self.provider.transport(),
@@ -1329,14 +1323,14 @@ impl EngineHostState {
         &self,
         view: webagent_engine::runtime::native::View<
             '_,
-            crate::store::PortStore,
+            crate::store::Store,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
         >,
     ) -> App {
         App {
-            store: view.store.0.clone(),
+            store: view.store.clone(),
             abilities: view.catalog.clone(),
             chat_actor: view.actor.map(str::to_owned),
             chat_access: view.binding.cloned(),
@@ -1385,7 +1379,7 @@ mod engine_host_tests {
             stop: current.stop.clone(),
         };
         let reconstructed = host.app(webagent_engine::runtime::native::View {
-            store: crate::store::PortStore::of(&current.store),
+            store: (&current.store),
             catalog: &current.abilities,
             actor: Some("current-actor"),
             binding: None,

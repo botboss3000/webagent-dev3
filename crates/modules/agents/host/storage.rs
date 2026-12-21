@@ -299,7 +299,6 @@ pub(crate) trait AgentStorageStoreExt {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()>;
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
-    async fn ensure_default_agent_directory(&self) -> Result<()>;
 }
 impl AgentStorageStoreExt for Store {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()> {
@@ -469,27 +468,6 @@ impl AgentStorageStoreExt for Store {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
-    }
-    async fn ensure_default_agent_directory(&self) -> Result<()> {
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS agent_directory(
-            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)",
-        )
-        .execute(&self.app_pool)
-        .await?;
-        let owner: Option<String> =
-            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")
-                .fetch_optional(&self.app_pool)
-                .await?;
-        if owner.as_deref().is_some_and(|owner| owner != "admin") {
-            bail!("Default agent directory conflicts");
-        }
-        sqlx::query(
-            "INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES('shared_default','admin')",
-        )
-        .execute(&self.app_pool)
-        .await?;
-        Ok(())
     }
 }
 

@@ -4,7 +4,7 @@ mod modules;
 mod native;
 pub(crate) mod policy;
 pub(crate) type Engine = webagent_engine::runtime::Runtime<
-    crate::store::PortStore,
+    crate::store::Store,
     loop_runtime::NativeSchemas,
     abilities::Catalog,
     tool_execution::NativeActions,
@@ -31,7 +31,7 @@ impl EngineAppExt for App {
                 ready: self.ready.clone(),
                 stop: self.stop.clone(),
             },
-            crate::store::PortStore(self.store.clone()),
+            self.store.clone(),
             self.abilities.clone(),
             self.provider.clone(),
             self.refresh.clone(),

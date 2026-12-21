@@ -133,19 +133,12 @@ mod tests {
     async fn a_chats_accounts_are_named_by_its_run_slots() {
         use webagent_engine::runtime::ports::ScopedStorage as _;
         let (_root, one, two, actor) = setup().await;
-        assert!(crate::store::PortStore::of(&one)
-            .session_accounts("s")
-            .await
-            .unwrap()
-            .is_empty());
+        assert!((&one).session_accounts("s").await.unwrap().is_empty());
         one.reserve_requester_run(&run("first", &actor))
             .await
             .unwrap();
         assert_eq!(
-            crate::store::PortStore::of(&two)
-                .session_accounts("s")
-                .await
-                .unwrap(),
+            (&two).session_accounts("s").await.unwrap(),
             [one.current_user_id()]
         );
         // A second run of the chat stored in another account names that account too.
@@ -154,18 +147,8 @@ mod tests {
             .unwrap();
         let mut both = vec![one.current_user_id(), two.current_user_id()];
         both.sort_unstable();
-        assert_eq!(
-            crate::store::PortStore::of(&one)
-                .session_accounts("s")
-                .await
-                .unwrap(),
-            both
-        );
-        assert!(crate::store::PortStore::of(&one)
-            .session_accounts("other")
-            .await
-            .unwrap()
-            .is_empty());
+        assert_eq!((&one).session_accounts("s").await.unwrap(), both);
+        assert!((&one).session_accounts("other").await.unwrap().is_empty());
     }
     #[tokio::test]
     async fn concurrent_cross_owner_reservations_enforce_requester_cap_and_retry_after_reopen() {

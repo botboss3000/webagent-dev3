@@ -17,7 +17,40 @@ pub(super) struct Bridge<'a> {
     pub app: &'a App,
     pub identity: &'a Value,
 }
-impl webagent_agents::service::Storage for crate::store::PortStore {
+/// The agents service's storage port over a borrowed store: the trait and `Store` are both
+/// foreign to the root, so the root implements it on this local by-reference wrapper.
+#[derive(Clone, Copy)]
+pub(crate) struct AgentsPort<'a>(pub(crate) &'a crate::store::Store);
+impl std::ops::Deref for AgentsPort<'_> {
+    type Target = crate::store::Store;
+    fn deref(&self) -> &crate::store::Store {
+        self.0
+    }
+}
+impl webagent_access::storage::RecordCodec for AgentsPort<'_> {
+    fn seal(&self, value: &Value) -> Result<Vec<u8>> {
+        webagent_access::storage::RecordCodec::seal(self.0, value)
+    }
+    fn unseal(&self, value: &[u8]) -> Result<Value> {
+        webagent_access::storage::RecordCodec::unseal(self.0, value)
+    }
+    fn encode_application(&self, value: &Value) -> Result<Vec<u8>> {
+        webagent_access::storage::RecordCodec::encode_application(self.0, value)
+    }
+    fn seal_agent(&self, value: &Value) -> Result<Vec<u8>> {
+        webagent_access::storage::RecordCodec::seal_agent(self.0, value)
+    }
+    fn unseal_agent(&self, value: &[u8]) -> Result<Value> {
+        webagent_access::storage::RecordCodec::unseal_agent(self.0, value)
+    }
+    fn seal_agent_for(&self, agent: &str, value: &Value) -> Result<Vec<u8>> {
+        webagent_access::storage::RecordCodec::seal_agent_for(self.0, agent, value)
+    }
+    fn unseal_agent_for(&self, agent: &str, value: &[u8]) -> Result<Value> {
+        webagent_access::storage::RecordCodec::unseal_agent_for(self.0, agent, value)
+    }
+}
+impl webagent_agents::service::Storage for AgentsPort<'_> {
     async fn agent_ids(&self) -> Result<Vec<String>> {
         crate::store::StorageStore::agent_ids(self).await
     }
@@ -114,7 +147,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             "INSERT INTO events(session_id,kind,payload) VALUES('','agent_status_changed',?)",
         )
         .bind(webagent_access::storage::RecordCodec::encode_application(
-            crate::store::PortStore::of(&self.app.store),
+            (&self.app.store),
             &payload,
         )?)
         .execute(&self.app.store.app_pool)

@@ -7,7 +7,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 fn successor_id(app: &App, sid: &str, entry: &Value) -> Result<String> {
     webagent_engine::runtime::followup::successor_id(app.store.current_user_id(), sid, entry)
 }
-pub(crate) use webagent_chat::followup::{public, public_entry};
+pub(crate) use webagent_chat::followup::{idle_ledger, public, public_entry};
 /// Why a chat's queue waits while one of its runs has an uncertain write to review.
 pub(crate) const RECOVERY_HOLD: &str = "Existing write outcome requires recovery";
 const SHUTOFF_HOLD: &str = "Global shutoff is active";
@@ -191,19 +191,6 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     }
     app.store.reconcile_requester_slots().await?;
     Ok(())
-}
-/// An unheld ledger whose entries are all finished (ledgers keep delivered, cancelled
-/// and rejected entries) has nothing to review, release or deliver. Skipping it saves
-/// rereading its session every pass; a hold it would get (a failed last run, shutoff)
-/// is applied on the first pass after a live entry arrives, before anything dispatches.
-pub(crate) fn idle_ledger(q: &Value) -> bool {
-    q["held"] != true
-        && q["entries"].as_array().into_iter().flatten().all(|e| {
-            matches!(
-                e["status"].as_str(),
-                Some("delivered" | "cancelled" | "rejected")
-            )
-        })
 }
 /// Returns what it found to act on: (a staged notice, or a failed delivery read; a ledger that
 /// is not idle).

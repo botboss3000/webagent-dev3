@@ -1,13 +1,14 @@
 //! Atomic cross-session queue admission and owner-controlled route revocation.
 use super::*;
-use crate::store::participation::ParticipationStoreExt;
-use crate::store::session::ChatSessionStoreExt;
-use crate::store::session::FollowupQueueStoreExt;
+use crate::participation::ParticipationStoreExt;
+use crate::session::ChatSessionStoreExt;
+use crate::session::FollowupQueueStoreExt;
 use anyhow::bail;
 use webagent_access_host_storage::AccessPolicyStore;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait SessionMessagingStoreExt {
+#[allow(async_fn_in_trait)]
+pub trait SessionMessagingStoreExt {
     async fn live_session_count_on(&self, connection: &mut sqlx::SqliteConnection)
         -> Result<usize>;
     async fn messaging_commit(
@@ -528,90 +529,5 @@ fn end_reason(run: &Value) -> Value {
     match (run["status"].as_str(), run["error"].as_str()) {
         (Some("completed" | "waiting_approval"), _) | (_, None) => Value::Null,
         (_, Some(error)) => Value::from(error.chars().take(300).collect::<String>()),
-    }
-}
-
-#[cfg(test)]
-mod core_spawn_tests {
-    use super::*;
-    use crate::store::session::SessionMessagingStoreExt;
-    #[tokio::test]
-    async fn transaction_capacity_counts_queued_children_and_frees_settled_slots() {
-        let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
-        app.store
-            .put(
-                "receipt:agent_message:parent:first",
-                &json!({"result":{"session_created":true,"session_id":"child"}}),
-            )
-            .await
-            .unwrap();
-        app.store.put("followup_queue:child",&json!({"schema_version":1,"session_id":"child","revision":0,"held":false,"entries":[{"status":"pending"}]})).await.unwrap();
-        let limits = json!({"depth":0,"max_depth":2,"max_children":1,"max_active":1});
-        {
-            let mut tx = app.store.pool.begin().await.unwrap();
-            assert!(app
-                .store
-                .require_spawn_capacity(&mut tx, "parent", &limits)
-                .await
-                .is_err());
-        }
-        app.store.put("followup_queue:child",&json!({"schema_version":1,"session_id":"child","revision":1,"held":false,"entries":[]})).await.unwrap();
-        {
-            let mut tx = app.store.pool.begin().await.unwrap();
-            assert!(app
-                .store
-                .require_spawn_capacity(&mut tx, "parent", &limits)
-                .await
-                .is_ok());
-        }
-        let mut nested = limits.clone();
-        nested["depth"] = json!(1);
-        {
-            let mut tx = app.store.pool.begin().await.unwrap();
-            assert!(app
-                .store
-                .require_spawn_capacity(&mut tx, "parent", &nested)
-                .await
-                .is_err());
-        }
-        nested["depth"] = json!(3);
-        {
-            let mut tx = app.store.pool.begin().await.unwrap();
-            assert!(app
-                .store
-                .require_spawn_capacity(&mut tx, "parent", &nested)
-                .await
-                .is_err());
-        }
-    }
-}
-
-#[cfg(test)]
-mod notice_tests {
-    use super::*;
-
-    /// A notice carries the reply's image captures, bounded, and nothing that is not one.
-    #[test]
-    fn a_notice_carries_bounded_image_captures() {
-        let link = json!({"files":[
-            {"id":"a","name":"desktop.png","media_type":"image/png","preview":true},
-            {"id":"b","name":"phone.png","media_type":"image/png","preview":true},
-            {"id":"c","name":"notes.txt","media_type":"text/plain","preview":true},
-            {"id":"d","name":"raw.png","media_type":"image/png","preview":false},
-            {"id":"e","name":"3.png","media_type":"image/png","preview":true},
-            {"id":"f","name":"4.png","media_type":"image/png","preview":true},
-            {"id":"g","name":"5.png","media_type":"image/png","preview":true}
-        ]});
-        let files =
-            <Store as crate::store::session::SessionMessagingStoreExt>::notice_attachments(&link);
-        assert_eq!(files.len(), 4, "bounded to four captures");
-        assert_eq!(files[0]["id"], "a");
-        assert!(files.iter().all(|file| file["media_type"] == "image/png"));
-        assert!(
-            <Store as crate::store::session::SessionMessagingStoreExt>::notice_attachments(
-                &json!({"files":[]})
-            )
-            .is_empty()
-        );
     }
 }

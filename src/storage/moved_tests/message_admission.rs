@@ -1,41 +1,8 @@
-//! Root compatibility delegates; Manager owns all review SQL and transitions.
+//! Tests of `webagent_store_host::message_admission` that need the whole app (root split P2b kept them in the root).
+#[allow(unused_imports)]
 use super::*;
-pub(crate) trait ManagerStoreExt {
-    fn manager_repository(
-        &self,
-    ) -> webagent_manager::storage::Repository<'_, crate::store::PortStore>;
-    #[cfg(test)]
-    async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>>;
-    #[cfg(test)]
-    async fn finish_manager_review(
-        &self,
-        observed: &Value,
-        state: &str,
-        verdict: Option<crate::manager::Verdict>,
-    ) -> Result<bool>;
-}
-impl ManagerStoreExt for Store {
-    fn manager_repository(
-        &self,
-    ) -> webagent_manager::storage::Repository<'_, crate::store::PortStore> {
-        webagent_manager::storage::Repository::new(&self.pool, crate::store::PortStore::of(self))
-    }
-    #[cfg(test)]
-    async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>> {
-        self.manager_repository().claim_manager_review(id).await
-    }
-    #[cfg(test)]
-    async fn finish_manager_review(
-        &self,
-        observed: &Value,
-        state: &str,
-        verdict: Option<crate::manager::Verdict>,
-    ) -> Result<bool> {
-        self.manager_repository()
-            .finish_manager_review(observed, state, verdict)
-            .await
-    }
-}
+#[allow(unused_imports)]
+use webagent_store_host::message_admission::*;
 #[cfg(test)]
 mod tests {
     use super::*;

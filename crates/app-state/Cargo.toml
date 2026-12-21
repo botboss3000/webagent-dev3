@@ -20,6 +20,7 @@ webagent-gate = { path = "../gate" }
 webagent-host-core = { path = "../host-core" }
 webagent-native-catalog = { path = "../modules/abilities/catalog" }
 webagent-storage-host = { path = "../modules/storage/host" }
+webagent-store-host = { path = "../store-host" }
 
 [lints]
 workspace = true

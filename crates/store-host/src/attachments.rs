@@ -3,14 +3,15 @@
 //! records hold metadata only. Write the file before committing its record and remove it
 //! after the record is gone, so a crash can leave only an unreferenced file.
 use super::*;
-use crate::store::storage_limits::HistoryRetentionStoreExt;
+use crate::history_retention::HistoryRetentionStoreExt;
 
 // The blob methods (`AttachmentStoreExt`) live in `webagent-files-host-storage`.
-pub(crate) use webagent_files_host_storage::attachments::AttachmentStoreExt;
+pub use webagent_files_host_storage::attachments::AttachmentStoreExt;
 
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait StorageUsageStoreExt {
+#[allow(async_fn_in_trait)]
+pub trait StorageUsageStoreExt {
     fn database_bytes(&self) -> u64;
     async fn compact_storage(&self, delete_attachments: bool) -> Result<Value>;
     async fn prune_finished_runs(&self) -> Result<(u64, u64)>;
@@ -334,7 +335,7 @@ impl StorageUsageStoreExt for Store {
         let Some(account) = self.account_by_id(&owner).await? else {
             return Ok(Ok(()));
         };
-        let tier = crate::access::Principal::from_account(&account)?.tier_id;
+        let tier = webagent_access::Principal::from_account(&account)?.tier_id;
         let Some(limit) = webagent_files::storage_policy::StoragePolicy::live()?.agent_limit(&tier)
         else {
             return Ok(Ok(()));

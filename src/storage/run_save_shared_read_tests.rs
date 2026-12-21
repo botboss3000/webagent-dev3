@@ -30,11 +30,11 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
     let shared_before = webagent_storage::cache::kept_counters()["shared"]
         .as_u64()
         .unwrap();
-    let first = ScopedStorage::get_shared(crate::store::PortStore::of(&store), "run:r")
+    let first = ScopedStorage::get_shared((&store), "run:r")
         .await
         .unwrap()
         .unwrap();
-    let second = ScopedStorage::get_shared(crate::store::PortStore::of(&store), "run:r")
+    let second = ScopedStorage::get_shared((&store), "run:r")
         .await
         .unwrap()
         .unwrap();
@@ -58,7 +58,7 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
         .save_run(&mut theirs, "run_status", &json!({}))
         .await
         .unwrap();
-    let after = ScopedStorage::get_shared(crate::store::PortStore::of(&store), "run:r")
+    let after = ScopedStorage::get_shared((&store), "run:r")
         .await
         .unwrap()
         .unwrap();
@@ -70,7 +70,7 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
     // run_fields on a miss (a store that has kept nothing; `store` now keeps the run it just
     // read whole, and run_fields would share that): every field but the history, marked.
     let cold = Store::open(root.path()).await.unwrap();
-    let fields = ScopedStorage::run_fields(crate::store::PortStore::of(&cold), "run:r")
+    let fields = ScopedStorage::run_fields((&cold), "run:r")
         .await
         .unwrap()
         .unwrap();
@@ -83,12 +83,10 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
     expected["_without_history"] = json!(true);
     assert_eq!(*fields, expected);
 
-    assert!(
-        ScopedStorage::get_shared(crate::store::PortStore::of(&store), "run:missing")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(ScopedStorage::get_shared((&store), "run:missing")
+        .await
+        .unwrap()
+        .is_none());
 }
 
 /// LONG-RUN S2: a run read without its history can never be saved: not through the run save,
@@ -115,7 +113,7 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
         .await
         .unwrap();
     // A store that kept nothing reads it without its history.
-    let fields = ScopedStorage::run_fields(crate::store::PortStore::of(&other), "run:r")
+    let fields = ScopedStorage::run_fields((&other), "run:r")
         .await
         .unwrap()
         .unwrap();
@@ -170,7 +168,7 @@ async fn get_shared_on_a_miss_still_returns_the_history() {
         .await
         .unwrap();
     let cold = Store::open(root.path()).await.unwrap();
-    let shared = ScopedStorage::get_shared(crate::store::PortStore::of(&cold), "run:r")
+    let shared = ScopedStorage::get_shared((&cold), "run:r")
         .await
         .unwrap()
         .unwrap();

@@ -33,19 +33,16 @@ async fn saved_agent_modes_migrate_on_open() {
         .fetch_one(&store.agent_pool)
         .await
         .unwrap();
-    let mut metadata = webagent_access::storage::RecordCodec::unseal_agent_for(
-        crate::store::PortStore::of(&store),
-        "shared_default",
-        &blob,
-    )
-    .unwrap();
+    let mut metadata =
+        webagent_access::storage::RecordCodec::unseal_agent_for((&store), "shared_default", &blob)
+            .unwrap();
     metadata["ability_modes"] = json!({"codebase_admin":"visible"});
     metadata["skill_modes"] = json!({"codebase_admin":"discoverable"});
     metadata["tool_modes"] = json!({"file_read":"visible"});
     sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
         .bind(
             webagent_access::storage::RecordCodec::seal_agent_for(
-                crate::store::PortStore::of(&store),
+                (&store),
                 "shared_default",
                 &metadata,
             )

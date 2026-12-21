@@ -257,3 +257,17 @@ mod pruning_tests {
         assert_eq!(*ids.last().unwrap(), "f39");
     }
 }
+
+/// An unheld ledger whose entries are all finished (ledgers keep delivered, cancelled
+/// and rejected entries) has nothing to review, release or deliver. Skipping it saves
+/// rereading its session every pass; a hold it would get (a failed last run, shutoff)
+/// is applied on the first pass after a live entry arrives, before anything dispatches.
+pub fn idle_ledger(q: &Value) -> bool {
+    q["held"] != true
+        && q["entries"].as_array().into_iter().flatten().all(|e| {
+            matches!(
+                e["status"].as_str(),
+                Some("delivered" | "cancelled" | "rejected")
+            )
+        })
+}

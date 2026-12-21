@@ -87,9 +87,7 @@ pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) ->
     let days = window(query.window_days)?;
     let mut snapshot = metrics(&app, days).await?;
     // Scout (docs/scout.md, "Measurements"): counted by the engine, not the broker.
-    let pool = webagent_engine::runtime::models::ModelRecords::application_pool(
-        crate::store::PortStore::of(&app.store),
-    );
+    let pool = webagent_engine::runtime::models::ModelRecords::application_pool((&app.store));
     snapshot["scout"] = webagent_engine::scout_stats::summary(pool, days as i64)
         .await
         .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;

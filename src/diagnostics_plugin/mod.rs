@@ -60,7 +60,9 @@ fn api_error(error: package::Error) -> crate::ApiError {
     crate::ApiError(error.0, error.1)
 }
 pub(crate) async fn init(root: &Path, _store: &Store, role: &str) {
-    package::init(&RECORDER, root, role).await
+    package::init(&RECORDER, root, role).await;
+    // One plain function, called once per committed run save (a database write path).
+    webagent_store_host::run_observation::set_run_observer(committed);
 }
 pub(crate) fn lifecycle(message: &str, fields: Value) {
     package::lifecycle(RECORDER.get(), message, fields)

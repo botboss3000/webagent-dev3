@@ -1,10 +1,11 @@
 //! Session-owned encrypted naming state; claims fence manual edits and late results.
 use super::*;
-use crate::store::session::ChatSessionStoreExt;
-pub(crate) type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
+use crate::session::ChatSessionStoreExt;
+pub type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait SessionNamingStoreExt {
+#[allow(async_fn_in_trait)]
+pub trait SessionNamingStoreExt {
     async fn naming_session(&self, tx: &mut Tx<'_>, sid: &str) -> Result<Option<Value>>;
     async fn naming_save(
         &self,
@@ -98,7 +99,7 @@ impl SessionNamingStoreExt for Store {
             };
             self.unseal(&raw)?
         };
-        let settings = match crate::session_naming::config::load(&self.root) {
+        let settings = match crate::naming_config::load(&self.root) {
             Ok(settings) => settings,
             // Optional title generation must not roll back the completed run.
             Err(_) => return self.skip_naming_configuration(tx, sid, &mut session).await,
@@ -167,7 +168,7 @@ impl SessionNamingStoreExt for Store {
         }
         // Legacy pending jobs gain one durable snapshot on their first claim.
         if session["auto_naming"]["config"].is_null() {
-            let settings = match crate::session_naming::config::load(&self.root) {
+            let settings = match crate::naming_config::load(&self.root) {
                 Ok(settings) => settings,
                 Err(_) => {
                     self.skip_naming_configuration(&mut tx, sid, &mut session)
@@ -178,7 +179,7 @@ impl SessionNamingStoreExt for Store {
             };
             session["auto_naming"]["config"] = json!(settings);
         }
-        let settings = crate::session_naming::config::for_session(&session)?;
+        let settings = crate::naming_config::for_session(&session)?;
         if session["auto_naming"]["attempts"].as_u64().unwrap_or(0) >= settings.max_job_attempts {
             session["auto_naming"]["stage"] = json!("exhausted");
             session["auto_naming"]["claim"] = Value::Null;
@@ -197,7 +198,7 @@ impl SessionNamingStoreExt for Store {
             .unwrap_or(0)
             .saturating_add(1);
         session["auto_naming"]["stage"] = json!("generating");
-        session["auto_naming"]["claim"] = json!(crate::uuid());
+        session["auto_naming"]["claim"] = json!(webagent_host_core::uuid());
         session["auto_naming"]["lease_until"] = json!(webagent_host_core::now() + 30);
         session["auto_naming"]["last_attempt_at"] = json!(webagent_host_core::now());
         session["auto_naming"]["attempts"] = json!(attempts);
@@ -216,7 +217,7 @@ impl SessionNamingStoreExt for Store {
         }
         let selected: webagent_models::model_selection::SelectionPlan =
             serde_json::from_value(plan.clone())?;
-        let settings = crate::session_naming::config::for_session(&session)?;
+        let settings = crate::naming_config::for_session(&session)?;
         if selected.role != settings.model_role
             || selected.agent_id != session["agent_id"].as_str().unwrap_or("")
         {
@@ -261,7 +262,7 @@ impl SessionNamingStoreExt for Store {
         if !naming_owned(&session, claim) {
             return Ok(false);
         }
-        let settings = crate::session_naming::config::for_session(&session)?;
+        let settings = crate::naming_config::for_session(&session)?;
         let exhausted = title.is_none()
             && session["auto_naming"]["attempts"].as_u64().unwrap_or(0)
                 >= settings.max_job_attempts;
@@ -336,56 +337,4 @@ fn naming_due(session: &Value, recovery: bool) -> bool {
 use webagent_chat::naming::naming_participation;
 fn naming_owned(session: &Value, claim: &str) -> bool {
     webagent_chat::naming::naming_owned(session, claim, webagent_host_core::now())
-}
-
-#[cfg(test)]
-mod participation_tests {
-    use super::*;
-    #[tokio::test]
-    async fn naming_binds_trusted_admitted_author_instead_of_storage_owner() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let sid = crate::runtime_tests::conversation(&app).await;
-        let actor = app
-            .store
-            .create_user_account("naming-participant", "long-hash-placeholder")
-            .await
-            .unwrap()["user_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let mut session = app
-            .store
-            .get(&format!("session:{sid}"))
-            .await
-            .unwrap()
-            .unwrap();
-        session["auto_naming"] = json!({"stage":"awaiting_message"});
-        app.store
-            .put(&format!("session:{sid}"), &session)
-            .await
-            .unwrap();
-        let mut tx = app.store.pool.begin().await.unwrap();
-        app.store
-            .begin_session_naming(
-                &mut tx,
-                &sid,
-                "participant-run",
-                &json!({"author_id":actor,"content":"Participant title"}),
-            )
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let saved = app
-            .store
-            .get(&format!("session:{sid}"))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(saved["auto_naming"]["requester_user_id"], actor);
-        assert_ne!(
-            saved["auto_naming"]["requester_user_id"],
-            app.store.current_user_id()
-        );
-        assert_eq!(saved["auto_naming"]["participation_generation"], 0);
-    }
 }

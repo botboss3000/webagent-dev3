@@ -1,44 +1,8 @@
-//! Root compatibility for Engine-owned background task repository SQL.
+//! Tests of `webagent_store_host::background_tasks` that need the whole app (root split P2b kept them in the root).
+#[allow(unused_imports)]
 use super::*;
-pub(crate) trait BackgroundTaskStoreExt {
-    async fn background_index(&self) -> Result<()>;
-    async fn background_get(&self, id: &str) -> Result<Option<Value>>;
-    async fn background_scan(&self, sid: Option<&str>) -> Result<Vec<Value>>;
-    #[cfg(test)]
-    async fn background_claim_delivery(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        run: &Value,
-    ) -> Result<()>;
-    async fn background_cas(&self, task: &Value, expected: Option<u64>) -> Result<bool>;
-}
-impl BackgroundTaskStoreExt for Store {
-    async fn background_index(&self) -> Result<()> {
-        self.engine_repository().background_index().await
-    }
-    async fn background_get(&self, id: &str) -> Result<Option<Value>> {
-        self.engine_repository().background_get(id).await
-    }
-    async fn background_scan(&self, sid: Option<&str>) -> Result<Vec<Value>> {
-        self.engine_repository().background_scan(sid).await
-    }
-    #[cfg(test)]
-    async fn background_claim_delivery(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        run: &Value,
-    ) -> Result<()> {
-        self.engine_repository()
-            .background_claim_delivery(tx, run)
-            .await
-    }
-    async fn background_cas(&self, task: &Value, expected: Option<u64>) -> Result<bool> {
-        self.engine_repository()
-            .background_cas(task, expected)
-            .await
-    }
-}
-
+#[allow(unused_imports)]
+use webagent_store_host::background_tasks::*;
 #[cfg(test)]
 mod tests {
     use super::*;

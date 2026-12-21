@@ -1,0 +1,51 @@
+[package]
+name = "webagent-store-host"
+version = "0.1.0"
+edition = "2021"
+
+# The storage core the root used to compile itself (root split P2b): chat session, participation,
+# naming, messaging, follow-up and history records, files usage and history retention, the
+# engine repository and the storage handle's foreign port impls, all on `StorageStore`. These
+# call each other in one cycle (the engine ports call chat records, chat records write through
+# the engine repository), so they form one crate.
+[features]
+test-support = ["webagent-storage-host/test-support", "webagent-host-core/test-support", "webagent-engine/test-support", "webagent-models/test-support", "webagent-native-catalog/test-support"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+webagent-abilities = { path = "../modules/abilities" }
+webagent-access = { path = "../modules/access" }
+webagent-access-host-storage = { path = "../modules/access/host-storage" }
+webagent-accounts = { path = "../modules/accounts" }
+webagent-accounts-host = { path = "../modules/accounts/host" }
+webagent-actions = { path = "../modules/actions" }
+webagent-actions-host-storage = { path = "../modules/actions/host-storage" }
+webagent-assets-contracts = { path = "../assets-contracts" }
+webagent-boundary = { path = "../boundary" }
+webagent-chat = { path = "../modules/chat" }
+webagent-chat-host-storage = { path = "../modules/chat/host-storage" }
+webagent-configuration = { path = "../modules/configuration" }
+webagent-engine = { path = "../modules/engine", default-features = false }
+webagent-files = { path = "../modules/files" }
+webagent-files-host-storage = { path = "../modules/files/host-storage" }
+webagent-gate = { path = "../gate" }
+webagent-host-core = { path = "../host-core" }
+webagent-manager = { path = "../modules/manager" }
+webagent-models = { path = "../modules/models" }
+webagent-native-catalog = { path = "../modules/abilities/catalog" }
+webagent-notifications = { path = "../modules/notifications" }
+webagent-run-presentation = { path = "../modules/engine/run-presentation" }
+webagent-storage = { path = "../modules/storage" }
+webagent-storage-host = { path = "../modules/storage/host" }
+webagent-system = { path = "../modules/system" }
+webagent-usage = { path = "../modules/usage" }
+webagent-webapp = { path = "../modules/webapp" }
+
+[lints]
+workspace = true

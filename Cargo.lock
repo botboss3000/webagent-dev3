@@ -2448,6 +2448,7 @@ dependencies = [
  "webagent-host-core",
  "webagent-native-catalog",
  "webagent-storage-host",
+ "webagent-store-host",
 ]
 
 [[package]]
@@ -3243,6 +3244,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-store-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+ "webagent-abilities",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts",
+ "webagent-accounts-host",
+ "webagent-actions",
+ "webagent-actions-host-storage",
+ "webagent-assets-contracts",
+ "webagent-boundary",
+ "webagent-chat",
+ "webagent-chat-host-storage",
+ "webagent-configuration",
+ "webagent-engine",
+ "webagent-files",
+ "webagent-files-host-storage",
+ "webagent-gate",
+ "webagent-host-core",
+ "webagent-manager",
+ "webagent-models",
+ "webagent-native-catalog",
+ "webagent-notifications",
+ "webagent-run-presentation",
+ "webagent-storage",
+ "webagent-storage-host",
+ "webagent-system",
+ "webagent-usage",
+ "webagent-webapp",
+]
+
+[[package]]
 name = "webagent-system"
 version = "0.1.0"
 dependencies = [
@@ -3389,6 +3430,7 @@ dependencies = [
  "webagent-run-presentation",
  "webagent-storage",
  "webagent-storage-host",
+ "webagent-store-host",
  "webagent-system",
  "webagent-system-host",
  "webagent-usage",

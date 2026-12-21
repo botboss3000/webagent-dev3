@@ -122,8 +122,5 @@ pub(crate) fn background_router() -> axum::Router<crate::App> {
     axum::Router::new()
 }
 
-impl webagent_engine::runtime::ports::RunObservation for crate::store::PortStore {
-    fn committed(&self, run: &serde_json::Value, kind: &str, override_save: bool) {
-        committed(self, run, kind, override_save)
-    }
-}
+// The engine's RunObservation port is the storage core's; the plugin registers `committed` as
+// its observer at init (`webagent_store_host::run_observation`).

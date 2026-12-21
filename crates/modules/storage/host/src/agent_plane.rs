@@ -148,3 +148,28 @@ impl StorageStore {
         )
     }
 }
+
+impl StorageStore {
+    /// Create the agent directory table and record the default agent as the administrator's.
+    pub async fn ensure_default_agent_directory(&self) -> anyhow::Result<()> {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS agent_directory(
+            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)",
+        )
+        .execute(&self.app_pool)
+        .await?;
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")
+                .fetch_optional(&self.app_pool)
+                .await?;
+        if owner.as_deref().is_some_and(|owner| owner != "admin") {
+            bail!("Default agent directory conflicts");
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES('shared_default','admin')",
+        )
+        .execute(&self.app_pool)
+        .await?;
+        Ok(())
+    }
+}

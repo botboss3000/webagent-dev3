@@ -9,9 +9,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
-use webagent_host_core::key;
-use webagent_storage_host::StorageStore;
 use webagent_chat::shared::AccessKind;
+use webagent_host_core::key;
+use webagent_store_host::Store;
 
 /// Resolved conversation binding: who acts, whose storage holds the session, and how.
 /// It implements the Engine `SessionBinding` port, so it lives beside that port's users.
@@ -52,7 +52,7 @@ pub struct App {
     pub runtime: Arc<RwLock<webagent_native_catalog::runtime_config::Config>>,
     pub runtime_path: PathBuf,
     pub compaction_config_path: PathBuf,
-    pub store: StorageStore,
+    pub store: Store,
     // Authentication actor remains distinct from canonical conversation storage.
     pub chat_actor: Option<String>,
     pub chat_access: Option<SessionAccess>,

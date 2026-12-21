@@ -57,7 +57,7 @@ async fn effective_compaction(app: &App, sid: &str) -> Result<crate::context_com
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
     let agent = super::session_agent_id(app, sid).await?;
     let store = app.store.for_agent(&agent).await?;
-    crate::context_compaction::agent_thresholds(crate::store::PortStore::of(&store), &agent)
+    crate::context_compaction::agent_thresholds((&store), &agent)
         .await?
         .unwrap_or_else(|| crate::context_compaction::AgentThresholds::from_defaults(&defaults))
         .planning(&defaults)

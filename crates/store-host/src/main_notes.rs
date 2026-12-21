@@ -5,13 +5,13 @@
 //! mode, context size, guidance overrides) are the agent's: they live in the owner's state and
 //! every other user reads them from there.
 use super::*;
-use crate::store::session::ChatSessionStoreExt;
+use crate::session::ChatSessionStoreExt;
 /// The owner's notes, journal and emitted-version keys.
-const KEY: &str = "main_chat";
-const PENDING: &str = "main_chat_pending";
+pub const KEY: &str = "main_chat";
+pub const PENDING: &str = "main_chat_pending";
 const EMITTED: &str = "main_notes_emitted";
 /// One user's Main Notes keys in the agent's database.
-pub(crate) struct NotesKeys {
+pub struct NotesKeys {
     state: String,
     pending: String,
     emitted: String,
@@ -29,7 +29,8 @@ async fn main_chat_users_schema(pool: &sqlx::SqlitePool) -> Result<()> {
 const AGENT_FIELDS: [&str; 2] = ["settings", "skill_overrides"];
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait MainNotesStoreExt {
+#[allow(async_fn_in_trait)]
+pub trait MainNotesStoreExt {
     async fn notes_keys(&self) -> Result<NotesKeys>;
     async fn agent_settings_into(&self, keys: &NotesKeys, state: &mut Value) -> Result<()>;
     async fn main_chat_user(&self) -> Result<Store>;
@@ -468,60 +469,5 @@ impl MainNotesStoreExt for Store {
         state["agent_id"] = json!(self.agent_id);
         self.agent_settings_into(&keys, &mut state).await?;
         Ok(state)
-    }
-}
-
-#[cfg(test)]
-mod transition_tests {
-    use super::*;
-    #[tokio::test]
-    async fn interrupted_agent_transition_replays_exact_owner_receipt() {
-        let (root, app) = crate::runtime_tests::fixture().await;
-        let store = app.store.clone();
-        let mut state = webagent_chat::main_chat::empty();
-        state["revision"] = json!(1);
-        state["settings"]["enabled"] = json!(true);
-        state["session_id"] = json!("recovered");
-        let pending = json!({"request":"recover-once","state":state,"previous_session":null,"expected_session_revision":null,
-            "extra":[["session:recovered",{"id":"recovered","agent_id":"shared_default","title":"Main Chat","main_chat":true,"main_chat_agent_id":"shared_default"}]]});
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(PENDING)
-            .bind(store.seal(&pending).unwrap())
-            .execute(&store.agent_pool)
-            .await
-            .unwrap();
-        let restored = Store::open(root.path()).await.unwrap();
-        assert_eq!(
-            restored.main_chat_state().await.unwrap()["session_id"],
-            "recovered"
-        );
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM docs WHERE key='session:recovered'")
-                .fetch_one(&store.pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 1);
-        // Simulate the earlier durable journal surviving a crash after owner commit.
-        sqlx::query("DELETE FROM docs WHERE key=?")
-            .bind(KEY)
-            .execute(&store.agent_pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(PENDING)
-            .bind(store.seal(&pending).unwrap())
-            .execute(&store.agent_pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            restored.main_chat_state().await.unwrap()["session_id"],
-            "recovered"
-        );
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM docs WHERE key='session:recovered'")
-                .fetch_one(&store.pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 1);
     }
 }

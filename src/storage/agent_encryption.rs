@@ -65,10 +65,7 @@ mod tests {
         }
         let pool = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            webagent_models::storage::RuntimeStorage::agent_pool(
-                crate::store::PortStore::of(&store),
-                "key_isolation_test",
-            ),
+            webagent_models::storage::RuntimeStorage::agent_pool((&store), "key_isolation_test"),
         )
         .await
         .expect("agent routing must not wait for another app connection")
