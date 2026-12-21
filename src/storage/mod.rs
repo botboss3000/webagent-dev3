@@ -129,6 +129,10 @@ impl std::ops::DerefMut for Store {
     }
 }
 
+pub(crate) use background_tasks::BackgroundTaskStoreExt;
+pub(crate) use context_assets::ContextAssetsStoreExt;
+pub(crate) use message_admission::ManagerStoreExt;
+pub(crate) use module_records::ModuleRecordsStoreExt;
 pub(crate) use webagent_storage_host::open_pool;
 
 impl Store {

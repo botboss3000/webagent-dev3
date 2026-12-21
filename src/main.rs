@@ -188,6 +188,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use store::Store;
+// Root-local Store extension traits (inherent impl blocks that still need root code).
+use diagnostics::ObservedRunSave;
+use store::{
+    BackgroundTaskStoreExt, ContextAssetsStoreExt, ManagerStoreExt, ModuleRecordsStoreExt,
+};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

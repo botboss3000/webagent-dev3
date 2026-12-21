@@ -73,8 +73,22 @@ pub(crate) fn summary(
 }
 
 // Observe only successful, advancing user transactions; diagnostics never participate in authority.
-impl crate::Store {
-    pub(crate) async fn save_run_observed(
+pub(crate) trait ObservedRunSave {
+    async fn save_run_observed(
+        &self,
+        run: &mut serde_json::Value,
+        kind: &str,
+        payload: &serde_json::Value,
+    ) -> anyhow::Result<()>;
+    async fn save_run_override_observed(
+        &self,
+        run: &mut serde_json::Value,
+        kind: &str,
+        payload: &serde_json::Value,
+    ) -> anyhow::Result<()>;
+}
+impl ObservedRunSave for crate::Store {
+    async fn save_run_observed(
         &self,
         run: &mut serde_json::Value,
         kind: &str,
@@ -87,7 +101,7 @@ impl crate::Store {
         }
         Ok(())
     }
-    pub(crate) async fn save_run_override_observed(
+    async fn save_run_override_observed(
         &self,
         run: &mut serde_json::Value,
         kind: &str,

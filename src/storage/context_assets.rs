@@ -4,8 +4,21 @@ use super::*;
 use webagent_assets_contracts::State;
 #[cfg(test)]
 pub(crate) use webagent_engine::context_ledger::scope_key;
-impl Store {
-    pub(crate) async fn context_assets(
+pub(crate) trait ContextAssetsStoreExt {
+    async fn context_assets(
+        &self,
+        sid: &str,
+        agent: &str,
+        requester: &str,
+    ) -> Result<webagent_assets_contracts::State>;
+    async fn reset_context_asset_layouts(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()>;
+}
+impl ContextAssetsStoreExt for Store {
+    async fn context_assets(
         &self,
         sid: &str,
         agent: &str,
@@ -15,7 +28,7 @@ impl Store {
             .context_assets(sid, agent, requester)
             .await
     }
-    pub(super) async fn reset_context_asset_layouts(
+    async fn reset_context_asset_layouts(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,

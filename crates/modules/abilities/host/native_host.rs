@@ -1,6 +1,7 @@
 //! Root composition of the native tools crate (`webagent-native-tools`): the
 //! [`NativeHost`] its handlers call back into for run authority, session identity,
 //! uploads and media lanes.
+use crate::ContextAssetsStoreExt;
 use crate::{api, shared_chat, tools, App};
 use anyhow::{anyhow, Result};
 use serde_json::Value;

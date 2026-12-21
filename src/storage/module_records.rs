@@ -1,9 +1,17 @@
 //! Optional package data belongs to the authenticated user, always AEAD sealed.
 use super::*;
-impl Store {
+pub(crate) trait ModuleRecordsStoreExt {
     /// Only failed work with no consequential calls can retry as a new occurrence attempt.
     /// Read trusted private interactions from this user/run, never inherited history.
-    pub(crate) async fn module_retry_safe(&self, run: &Value) -> Result<bool> {
+    async fn module_retry_safe(&self, run: &Value) -> Result<bool>;
+    /// Whether this user has a module event after `after` (what `module_events` would return).
+    async fn module_events_after(&self, after: i64) -> Result<bool>;
+    async fn module_events(&self, after: i64) -> Result<Value>;
+}
+impl ModuleRecordsStoreExt for Store {
+    /// Only failed work with no consequential calls can retry as a new occurrence attempt.
+    /// Read trusted private interactions from this user/run, never inherited history.
+    async fn module_retry_safe(&self, run: &Value) -> Result<bool> {
         if run["status"] != "failed" || run["uncertain"] == true {
             return Ok(false);
         }
@@ -73,7 +81,7 @@ impl Store {
     }
 
     /// Whether this user has a module event after `after` (what `module_events` would return).
-    pub(crate) async fn module_events_after(&self, after: i64) -> Result<bool> {
+    async fn module_events_after(&self, after: i64) -> Result<bool> {
         Ok(sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS(SELECT 1 FROM notification_outbox WHERE source_user=? AND seq>?)",
         )
@@ -83,7 +91,7 @@ impl Store {
         .await?
             != 0)
     }
-    pub(crate) async fn module_events(&self, after: i64) -> Result<Value> {
+    async fn module_events(&self, after: i64) -> Result<Value> {
         let bounds = self.notification_page(after, 1).await?;
         if bounds["error"] == "cursor_expired" {
             return Ok(

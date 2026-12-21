@@ -20,15 +20,18 @@ use webagent_chat_host_storage::{SessionSearch, SharedChatStore};
 use webagent_platform::fs::{MetadataExt, PermissionsExt};
 // The package registry (paths, manifests, availability, schemas) lives in its own crate.
 #[cfg(test)]
+use crate::ManagerStoreExt;
+use crate::ModuleRecordsStoreExt;
+use webagent_extensions_registry::{
+    automation_ability_host, automation_ability_root, automation_installed, automation_probe_ready,
+    forget_available, generation, health_path, installed_generation, legacy_automation_exists,
+    manifest, manifest_generation, manifest_implementation, save_automation_activation,
+    tool_package, IDS,
+};
+#[cfg(test)]
 use webagent_extensions_registry::{automation_activation, automation_activation_path};
 pub(crate) use webagent_extensions_registry::{
     available, enabled, is_read, owns_tool, package_ids, package_root, schemas,
-};
-use webagent_extensions_registry::{
-    automation_ability_host, automation_ability_root, automation_installed,
-    automation_probe_ready, forget_available, generation, health_path, installed_generation,
-    legacy_automation_exists, manifest, manifest_generation, manifest_implementation,
-    save_automation_activation, tool_package, IDS,
 };
 // A bounded sealed namespace plus a bounded read page may appear in one response.
 const LIMIT: usize = 8 * 1024 * 1024;
