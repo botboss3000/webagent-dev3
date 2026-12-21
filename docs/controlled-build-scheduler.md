@@ -1,6 +1,6 @@
 ---
 status: runbook
-summary: Build scheduler actions and policy
+summary: Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings
 ---
 
 # Controlled V3 builds and source ownership
@@ -42,6 +42,38 @@ Release priority (user request 2026-12-20, "the building task takes priority of 
 Manual queue order (user request 2026-12-20): `buildctl queue move|bump JOB front|back|before|after [OTHER] [--reason]`, build_work `queue_move` and `queue_bump` (`job_id`, `place`, `target_job_id`, `reason`), and the broker request `v3_build_queue_move` for the Builds page. Each job's queue place is a stored `queue_key` (unmoved jobs keep the old order: hot UI releases ahead, then oldest first); `_start_next`, its reservations, merged-group formation and every queue view follow it, and it survives broker restarts. The release of a live uncommitted broker install always goes first. A bump stops a running release build at its next step, at the latest just before its first deployment effect, and returns it to the chosen place with its record as it was when admitted; its partial work is not kept and it is refused once deployment began. In a merged build, bumping one member stops the group and the rest rebuild without it; bumping the group returns all members together. A bumped job joins a merged build only as its head (or with its own bumped group) until it has started once; a plain move keeps merging. A session moves its own jobs freely when no other session's job is passed; passing, moving or bumping another session's job needs an administrator (local operators are) and a reason from every caller. Each passed job counts how often it was passed; an in-app agent may not pass a job already passed three times (the local operator and the Builds page may). Every move is recorded on the job (`queue_moves`) and each session passed gets one board note. Details: `build-service/README.md` "Manual queue order".
 
 Compile ahead (`scheduler.sidekick.compile_ahead`: `off` by default, `observe` or `on`; read at broker start, so a change needs an idle broker restart): while a build holds the slot and its own test half has left the sidekick, the release (or merged set) that would start next is compiled there, optimised, on top of the running build's candidate, with the exact deployed recipe and image. The binaries are stored under a key bound to the exact source, recipe, compile environment and dependencies. With `on` that release adopts them at its compile step only when its own captured source gives the same key, and every proof after the compile runs unchanged on them; with `observe` it compiles here as before and the two results are compared and recorded, so nothing built on the sidekick is deployed. Otherwise, including when the running build fails, it compiles on the server as before. On the sidekick a release's test half pre-empts compile ahead, which pre-empts checks and the merged precheck. Details: `build-service/README.md` "Compile ahead (off by default)".
+
+Memory pressure headroom (`scheduler.memory_pressure_headroom_factor`, 0-8, default 0, live value 2 since
+12-21): with a factor set, memory pressure stops or holds work only while free memory is under that many times the
+reserve; free memory under the reserve always counts. Each pressure decision is kept in `scheduler/pressure.jsonl`.
+
+Kept check folders (`scheduler.warm_check_targets`, default 0, at most `max_rust_checks`, live value 2 since 12-21):
+combined checks rename a kept Cargo target into place for their server compiles instead of compiling cold in an
+empty one (group K trial: about 150 s with one root file changed, against 223 s cold). Standalone checks, the
+sidekick and releases are unchanged.
+
+Ahead-of-time check (`scheduler.merge_precheck`, read live, only while merging is on; live value on): while a Rust
+build holds the slot, the set that would start next is checked on the sidekick; a failure pinned on one member
+fails that member before the set starts, a pass enters the test-pass ledger, and a start never waits for it.
+
+Broker test gate: a `host_service_deploy` runs every broker test file that reaches a changed `build-service` module in
+its own phase, `broker_tests`. A passed `python_test` check of the same task on byte-identical inputs that ran every
+gate file replaces that run (`buildctl check --check python_test --python-test gate` runs exactly that set); the
+receipt's `python_gate_choice` says whether the gate ran, was reused or was not needed.
+
+Broker lock (12-21): requests run only the claim part of housekeeping; the rest runs at most once per
+`scheduler.housekeeping_full_seconds` (30) and on the 60 s tick. The journal's pending index is never rebuilt inside a
+request: the rescan runs on the tick and at start outside the lock, and a saved copy
+(`coordination/scheduler-requests.index.json`) serves the first request after a restart. Progress-only job saves,
+preflight's archive parsing, lease renewals and check-cache pruning also run outside the lock; state changes still
+save, synced, before their reply. A watchdog logs the holder's stack and the waiting count for any hold longer than
+`scheduler.slow_hold_seconds` (2), at most once per `scheduler.slow_hold_report_gap_seconds` (10).
+
+Settings validation: an operator's hand edit of the settings file is checked strictly before a restart
+(`lifecycle.py validate --config FILE` refuses any key this release does not read); only a broker start and an
+install tolerate keys the other release knows, so an upgrade or a revert can start.
+
+Detail for every item above: `build-service/README.md`.
 
 ## Interfaces and verification
 

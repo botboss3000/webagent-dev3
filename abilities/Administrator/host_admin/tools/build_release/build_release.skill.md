@@ -29,6 +29,9 @@ After a round of Rust edits, send these as ONE `check=combined` with `parts` (fo
 `["compile:default", "compile:live", "test:<module>"]`): one test build serves every test part, each part
 reports its own result, and a part already passed on these inputs is skipped.
 `web/` changes pass `ui_test` before finish; `build-service/` changes pass `python_test`.
+Include `compile:core` in that combined check: finish if_checked and then_release take it as evidence only then.
+For `build-service/` changes, `python_test` with `python_tests: ["gate"]` runs exactly the files the release's
+broker test gate runs; passed on unchanged inputs, the release skips its own gate.
 In Auto mode, add `then_release: true` to that last check to have the broker finish for you when it passes;
 your edits wait until then (`check_release_cancel` lifts it).
 Guidance and JSON need no Rust checks. A known unrelated UI failure: set `ui_waivers`

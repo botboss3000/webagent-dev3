@@ -21,7 +21,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [A plain-language tour of WebAgent v3](code-tour.md) | Plain-language architecture tour | living |
 | [Compaction and model limits](compaction.md) | Model limits (ceiling), folds, merges, block compaction, major reorders, summarizer, task folds, keep-alive | living |
 | [Live model-call context](context-assembly.md) | What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup | living |
-| [Controlled V3 builds and source ownership](controlled-build-scheduler.md) | Build scheduler actions and policy | runbook |
+| [Controlled V3 builds and source ownership](controlled-build-scheduler.md) | Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings | runbook |
 | [Desktop and Android app](desktop-app.md) | Desktop app packaging and bridges | spec |
 | [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design |
 | [Single-call first-message API](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract |

@@ -129,7 +129,10 @@ per cycle, shares the host artifact-prune lock, defers pending builds and extern
 compilers, and pins running-container mounts. Symlinks and overly large inspection
 trees fail closed. Receipts under `build-jobs/cache-pruning` record intended and
 completed removal. Source snapshots, logs, experiment scratch directories, job
-receipts, runtime data and rollback releases are outside this cache policy.
+receipts, runtime data and rollback releases are outside this cache policy. The pass lists, sizes and deletes
+without the broker lock; under it, just before each folder goes, it rechecks that no job runs and that the folder
+and its task's records are unchanged, and renames the folder aside (a stopped pass's renamed folders are removed by
+the next one).
 Operator checks must start Cargo before writing these caches and must mount any
 cache used by a disposable container; prefer broker Cargo checks for admission
 coordination. Expired caches rebuild on the next check.
