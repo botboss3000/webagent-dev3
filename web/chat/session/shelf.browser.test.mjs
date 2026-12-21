@@ -146,9 +146,15 @@ try {
         at('pointerup', box.right - 180);
       }, id);
       const frame = (id) => page.locator(`.chat-shelf-swipe[data-id="${id}"]`);
+      // Opened, and its slide (a CSS transition; the live ring spins on forever) has run to the end:
+      // a fixed wait ran short on a loaded machine.
+      const slidOpen = async (id) => {
+        await page.waitForFunction((id) => document.querySelector(`.chat-shelf-swipe[data-id="${id}"]`).dataset.swipeRow === 'open', id);
+        await page.waitForFunction((id) => document.querySelector(`.chat-shelf-swipe[data-id="${id}"]`).getAnimations({ subtree: true })
+          .every((a) => !(a instanceof CSSTransition) || a.playState !== 'running'), id);
+      };
       await swipeLeft('s2');
-      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s2"]').dataset.swipeRow === 'open');
-      await page.waitForTimeout(450);
+      await slidOpen('s2');
       assert.deepEqual(await frame('s2').locator('.action-button .action-button-label').allInnerTexts(), ['Rename', 'Archive']);
       const archive = frame('s2').locator('.action-button.is-archive');
       const shown = await archive.boundingBox();
@@ -162,8 +168,7 @@ try {
       await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 2);
       // Rename opens an expanding composer over the row with the session's name; Enter saves it.
       await swipeLeft('s1');
-      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s1"]').dataset.swipeRow === 'open');
-      await page.waitForTimeout(450);
+      await slidOpen('s1');
       await frame('s1').locator('.action-button.is-rename').click();
       const field = frame('s1').locator('.chat-shelf-rename .expanding-composer.is-open .expanding-composer-field');
       await field.waitFor();
@@ -175,8 +180,7 @@ try {
       await page.waitForFunction(() => !document.querySelector('.chat-shelf-rename'));
       // Escape cancels a rename without closing the shelf or saving.
       await swipeLeft('s1');
-      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s1"]').dataset.swipeRow === 'open');
-      await page.waitForTimeout(450);
+      await slidOpen('s1');
       await frame('s1').locator('.action-button.is-rename').click();
       await field.waitFor();
       const patches = (await page.evaluate(() => window.calls)).filter((call) => call.method === 'PATCH').length;
