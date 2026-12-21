@@ -3,7 +3,11 @@
 //! application state. Today the tool policy: repeat risk, read-only tools and the Codebase
 //! Admin / workspace tool lists. The root re-exports these under `crate::tools`.
 
+pub mod abilities;
 pub mod ability_drift;
+pub mod runtime_config;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod administrator;
 #[cfg_attr(not(target_os = "linux"), path = "optimization_unsupported.rs")]
 pub mod optimization;
@@ -108,3 +112,10 @@ pub const CODEBASE_TOOLS: [&str; 11] = [
 /// `abilities/Administrator/native_tools/tools/` since no ability attaches them. Without the
 /// Administrator pack their folders are absent and the tools unavailable.
 pub const WORKSPACE_TOOLS: [&str; 3] = ["workspace_seed", "source_review", "source_patch"];
+
+/// Every tool schema the model may see: the native lists plus the current ability plugins'.
+pub fn tool_schemas() -> Vec<serde_json::Value> {
+    let mut schemas = native_schemas();
+    schemas.extend(abilities::current_schemas());
+    schemas
+}

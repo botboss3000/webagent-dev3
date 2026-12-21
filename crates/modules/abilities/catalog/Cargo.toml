@@ -11,7 +11,7 @@ build = "build.rs"
 # Administrator pack's schemas are offered (root forwards it).
 administrator = ["dep:webagent-administration"]
 # Root tests: the owner-purchase fixture tool is in the core schema list.
-test-support = []
+test-support = ["dep:tempfile", "webagent-abilities/test-support"]
 
 [dependencies]
 anyhow = "1"
@@ -21,7 +21,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
+tempfile = { version = "3", optional = true }
 tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-actions = { path = "../../actions" }
@@ -37,6 +39,7 @@ webagent-engine = { path = "../../engine", default-features = false }
 webagent-extensions-registry = { path = "../../extensions/registry" }
 
 [dev-dependencies]
+webagent-abilities = { path = "..", features = ["test-support"] }
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 

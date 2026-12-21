@@ -4,14 +4,8 @@ use anyhow::Result;
 pub use webagent_engine::runtime::config::Context;
 #[cfg(test)]
 pub use webagent_engine::runtime::config::ModelBudget;
-#[derive(Clone)]
-pub struct NativeSchemas;
-impl webagent_engine::runtime::config::SchemaCatalog for NativeSchemas {
-    fn schemas() -> Result<Vec<serde_json::Value>> {
-        Ok(crate::tools::schemas())
-    }
-}
-pub type Config = webagent_engine::runtime::config::Config<NativeSchemas>;
+// The schema catalog and the loop runtime config type live with the native catalog.
+pub use webagent_native_catalog::runtime_config::{Config, NativeSchemas};
 /// Save runtime settings: through the broker for the live file, directly for a fixture file.
 pub(crate) async fn save(app: &crate::App, config: &Config) -> Result<()> {
     config.validate()?;

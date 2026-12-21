@@ -113,11 +113,7 @@ fn tool_roles(name: &str, rungs: &[String]) -> Option<bool> {
         .map(|roles| roles.iter().any(|allowed| allowed == role))
 }
 
-pub fn schemas() -> Vec<Value> {
-    let mut schemas = native_schemas();
-    schemas.extend(crate::ability_plugins::current_schemas());
-    schemas
-}
+pub use webagent_native_catalog::tool_schemas as schemas;
 /// Argument types of the tools decoded outside the native-tools crate: in root host
 /// adapters, the engine and the Administration host.
 #[cfg(test)]

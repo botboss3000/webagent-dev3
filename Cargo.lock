@@ -3057,6 +3057,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "uuid",
  "webagent-abilities",
  "webagent-actions",
  "webagent-administration",

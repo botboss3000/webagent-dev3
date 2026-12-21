@@ -1,24 +1,7 @@
 //! Immutable publication snapshots. Only the protected broker switches current.
 use crate::*;
-use std::sync::OnceLock;
-/// Administrator tool schemas from the tool folders under a catalog root
-/// (`abilities`), normalized for the model. A missing or invalid folder leaves
-/// only its own tool out; release validation refuses any such problem.
-pub(crate) fn native_schemas_for_catalog(
-    root: &std::path::Path,
-    _publication: bool,
-) -> Result<Vec<Value>> {
-    #[cfg(feature = "administrator")]
-    let schemas = webagent_administration::schemas::load(root)?.schemas;
-    // Without the Administrator tier no catalog carries Administrator schemas.
-    #[cfg(not(feature = "administrator"))]
-    let schemas = {
-        let _ = root;
-        Vec::new()
-    };
-    Ok(crate::tools::normalize_native_schemas(schemas))
-}
-
+// The catalog cache and the catalog's Administrator schemas live with the native catalog.
+pub(crate) use webagent_native_catalog::abilities::{catalog, native_schemas_for_catalog};
 pub(crate) fn published_root() -> Option<PathBuf> {
     published_root_at(&PathBuf::from(std::env::var_os("V3_UI_ROOT")?)).ok()
 }
@@ -89,15 +72,6 @@ pub(crate) fn resolved_prompts_at(
 ) -> Result<Value> {
     webagent_configuration::prompts::resolved_prompts_at(root, source, &fallback_directory())
 }
-/// Cache only validated immutable revisions; selected source errors remain errors.
-pub(crate) fn catalog(fallback: &Arc<abilities::Catalog>) -> Result<Arc<abilities::Catalog>> {
-    static CACHE: OnceLock<webagent_abilities::CatalogCache<abilities::NativeHost>> =
-        OnceLock::new();
-    CACHE
-        .get_or_init(webagent_abilities::CatalogCache::default)
-        .current(fallback)
-}
-
 /// The root test crate supplies its own source fixture directory explicitly.
 pub(crate) fn fallback_directory() -> PathBuf {
     if cfg!(test) {

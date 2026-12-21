@@ -1,27 +1,7 @@
 //! Thin composition of current Abilities catalog and existing trusted worker transport.
 use crate::*;
 pub(crate) use webagent_abilities::package::automation_service;
-pub(crate) fn current_schemas() -> Vec<Value> {
-    static EMPTY: std::sync::OnceLock<Arc<abilities::Catalog>> = std::sync::OnceLock::new();
-    let catalog = match crate::live_assets::catalog(
-        EMPTY.get_or_init(|| Arc::new(abilities::Catalog::empty())),
-    ) {
-        Ok(value) => value,
-        Err(_) => {
-            tracing::error!("Ability catalog unavailable");
-            return Vec::new();
-        }
-    };
-    catalog
-        .all_schemas()
-        .into_iter()
-        .filter(|s| {
-            catalog
-                .plugin_binding(s["name"].as_str().unwrap_or(""))
-                .is_some()
-        })
-        .collect()
-}
+pub(crate) use webagent_native_catalog::abilities::current_schemas;
 pub(crate) async fn execute(
     app: &App,
     sid: &str,
