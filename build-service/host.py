@@ -290,6 +290,8 @@ def native_package_migration(path,baseline):
     declaration=json.loads(raw[1])
     return declaration.get("readiness")in("ready","partial")or declaration.get("kind")in("virtual_core","service")or bool(declaration.get("required_module"))
 HOT_OPERATIONS={"ui_deploy","plugin_deploy"}
+# An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
+QUEUE_PASS_LIMIT=3
 # Limit no-compile publication to UI assets and ability metadata paths.
 def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or path.startswith(TOOLS_SOURCE_PREFIX)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
@@ -442,11 +444,19 @@ DETAIL_PAGE_BYTES = 4096
 # the log's end (the engine removes it before any model sees the result).
 SCOUT_LOG_BYTES = 1024 * 1024  # the engine reads at most 2 MiB of reply
 COMPACT_PHASES = 24
-# _view scrubs each job's full stored log; projecting all receipts made every poll take ~14 s.
-DASHBOARD_JOBS = 50
+# _view scrubs each job's full stored log; projecting all receipts made every poll take ~14 s, so the Builds page
+# answer projects only the jobs dashboard_selection picks.
 # Busy pages poll the dashboard and progress reads every few seconds; these run under the broker
 # lock, so repeat reads within this window reuse the last result instead of recomputing it.
 READ_CACHE_SECONDS = 4
+# The Builds page answer (dashboard_selection): every live job, up to DASHBOARD_TASK_JOBS jobs of each task that has
+# one, the newest job of each other open task and the newest DASHBOARD_RECENT_RELEASES finished releases; the next
+# DASHBOARD_OLDER_INDEX finished releases go in a light index ("See older builds"). Was the newest 50 jobs with logs.
+DASHBOARD_TASK_JOBS = 10
+DASHBOARD_RECENT_RELEASES = 3
+DASHBOARD_OLDER_INDEX = 30
+# A finished job's progress read for the Builds page is kept this long and served before the broker lock.
+FINAL_PROGRESS_SECONDS = 60
 # Report folder the host supply-chain scanner (supply_chain_scan.py, run by its timer as the
 # checkout owner) writes beside the checkout; read only through supply_chain_scan.read_summary.
 SUPPLY_CHAIN_ROOT = SOURCE.parent / "supply-chain"
@@ -2892,7 +2902,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         phase="ui_test"
         image=arguments[entry+2];program=arguments[entry+3:]
         name="webagent-build-"+CONFIG["instance"]+"-"+uuid.UUID(job["job_id"]).hex+"-"+phase+"-"+uuid.uuid4().hex[:8]
-        profile=kind+":"+hashlib.sha256((Path(CONFIG["service_dir"])/"ui_policy.py").read_bytes()).hexdigest()+":"+image
+        cpus=arguments[arguments.index("--cpus")+1]if "--cpus"in arguments else"1"
+        # A parallel run's memory is measured apart from serial runs (serial keeps its existing profile).
+        profile=kind+":"+hashlib.sha256((Path(CONFIG["service_dir"])/"ui_policy.py").read_bytes()).hexdigest()+":"+image+(":files="+cpus if cpus!="1"else"")
         # Resource admission and execution have separate bounded budgets. Queue
         # contention must not silently consume the fixture's execution allowance.
         resources.enter(name,job,phase,profile,kind,timeout=timeout)
@@ -2901,7 +2913,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         try:
             create=["docker","create","--name",name,"--cgroup-parent","webagent-build-"+CONFIG["instance"]+".slice",
                 "--label","webagent.scheduler.instance="+CONFIG["instance"],"--label","webagent.scheduler.job="+uuid.UUID(job["job_id"]).hex,
-                "--label","webagent.scheduler.phase="+phase,"--memory-swap","1g",*arguments[3:entry],"--entrypoint","sleep",image,"infinity"]
+                "--label","webagent.scheduler.phase="+phase,"--memory-swap",arguments[arguments.index("--memory")+1],*arguments[3:entry],"--entrypoint","sleep",image,"infinity"]
             self.command(create,timeout=30,private_raw=True)
             value=self.resource_request({"operation":"identity","container":name})
             candidate=value.get("container_id")
@@ -2916,6 +2928,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 self.job_context.observation_scope={"phase":phase,"recipe":profile,"kind":kind,"target":"ui-fixtures"}
             try:
                 result=self.command(["docker","exec",name,arguments[entry+1],*program],timeout=max(1,deadline-time.monotonic()))
+            except RuntimeError as error:
+                # The files that passed in a run with failures still left traces; keep them with the error.
+                if traces:
+                    try:error.ui_traces=self.command(["docker","exec",name,"node","-e",READ_UI_TRACES],timeout=30,private_raw=True)
+                    except Exception:error.ui_traces=None
+                raise
             finally:
                 self.job_context.observation_scope=outer
             counters=self.resource_request({"operation":"stats","container":name})
@@ -3135,6 +3153,16 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return min(900,max(300,45*len(tests)))
 
     @staticmethod
+    def ui_summary_complete(text):
+        """node's final run summary is present, adds up (pass + fail + skipped + todo = tests) and cancelled nothing."""
+        start=text.rfind("ℹ tests ")
+        if start<0:return False
+        counts=dict(re.findall(r"(?m)^ℹ (tests|pass|fail|cancelled|skipped|todo) (\d+)$",text[start:]))
+        if set(counts)!={"tests","pass","fail","cancelled","skipped","todo"}:return False
+        n={k:int(v)for k,v in counts.items()}
+        return n["cancelled"]==0 and n["pass"]+n["fail"]+n["skipped"]+n["todo"]==n["tests"]
+
+    @staticmethod
     def ui_test_record(store,key):
         """A broker-written passed fixture record for this exact reuse key, or None."""
         path=store/(key+".json")
@@ -3162,11 +3190,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         None when a path is unsafe to judge (a symlink or outside the UI trees): no traced reuse then."""
         if len(paths)+len(folders)>20000:return None
         files={};names={}
+        # Fixtures run on the unstamped web tree (release.ui_test_mount), so traces compare those bytes:
+        # the stamped ones move on any web change (one release-wide version in every module import).
+        plain=release.web_unstamper(root/"v3/web")
         for rel in sorted(paths):
             if not rel.startswith(("v3/ui/","v3/web/","ui/"))or ".."in Path(rel).parts:return None
             path=root/rel
             if any(part.is_symlink()for part in (path,*path.parents)if root in part.parents):return None
-            files[rel]=hashlib.sha256(path.read_bytes()).hexdigest()if path.is_file()else"folder"if path.is_dir()else"missing"
+            files[rel]=hashlib.sha256(plain(rel[len("v3/web/"):],path.read_bytes())if rel.startswith("v3/web/")else path.read_bytes()).hexdigest()if path.is_file()else"folder"if path.is_dir()else"missing"
         for rel in sorted(folders):
             if not rel.startswith(("v3/ui/","v3/web/","ui/"))or ".."in Path(rel).parts:return None
             path=root/rel
@@ -3201,7 +3232,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         tests=evidence["tests"]
         names=evidence.get("test_names")or[];waivers=evidence.get("ui_waivers")or[]
         image=CONFIG.get("scheduler",{}).get("ui_test_image")
-        recipe="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"
+        # Files run in separate node processes, so a pass does not depend on what ran beside it;
+        # the recipe still names a concurrency above 1 so such evidence stays apart from serial runs.
+        concurrency=CONFIG.get("scheduler",{}).get("ui_test_concurrency",1)
+        recipe="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"+(":test-concurrency="+str(concurrency)if concurrency!=1 else"")
         import inspect
         recipe_sha256=hashlib.sha256(inspect.getsource(Runner.validate_selected_tests).encode()).hexdigest()
         environment={"uid":CONFIG["app_uid"],"gid":CONFIG["app_gid"]}
@@ -3253,7 +3287,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if tests:
             if not isinstance(image,str)or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise ValueError("Protected pinned UI test runtime required")
             if len(tests)>256 or len(set(tests))!=len(tests)or any(not p.startswith(UI_SOURCE_PREFIXES)or ".."in Path(p).parts or not(root/p).is_file()for p in tests):raise ValueError("Bounded selected frontend fixtures required")
-        waived_failed=set()
+        waived_failed=set();unwaived=None
         if pending:
             # The container sees only the candidate's UI trees: fixture results cannot
             # depend on backend sources, which lets fixtures reuse evidence across
@@ -3261,13 +3295,19 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
             mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
             try:
-                try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,pending),
+                try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,pending,concurrency),
                     timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
                 except RuntimeError as error:
                     failed=ui_publication_module.failing_tests(str(error))
                     waived_ids={(w["test"],w["name"])for w in waivers}
-                    if not failed or any(f not in waived_ids for f in failed):raise
-                    waived_failed=set(failed);reply=None
+                    if not failed or any(f not in waived_ids for f in failed):
+                        # node ran every file to a summary that adds up with nothing cancelled; each file runs in
+                        # its own process. Below, a file outside the failing list that left its own trace in this
+                        # run is recorded as passed, so a repeat runs only the rest; then the failure is raised.
+                        if not failed or probe or names or not Runner.ui_summary_complete(str(error)):raise
+                        unwaived=error;reply=(None,getattr(error,"ui_traces",None))
+                    else:reply=None
+                    waived_failed=set(failed)
             finally:
                 shutil.rmtree(mount,ignore_errors=True)
             recorded=reply[1]if isinstance(reply,tuple)and len(reply)==2 else None
@@ -3283,7 +3323,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
             failed_files={f for f,_ in waived_failed}
+            traced_files={row["test"].removeprefix("/candidate/")for row in rows if isinstance(rows,list)and isinstance(row,dict)and isinstance(row.get("test"),str)}
             for test in pending:
+                if unwaived is not None and test not in traced_files:
+                    # No trace of its own: it may have crashed before or outside node's test reporting.
+                    fixtures[test].update(status="unproven");continue
                 if probe or names or test in failed_files:
                     # Probe/partial/waived evidence is never recorded for reuse.
                     state="waived" if (not probe and test in failed_files and not names) else ("partial" if names else ("passed" if not (test in failed_files) else "waived"))
@@ -3299,6 +3343,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     files,folders=reads[test]
                     inventory=Runner.ui_trace_inventory(Path(root),files|set(proof.get("static_inputs",()))|{test},folders)
                     if inventory:Runner.record_ui_trace(trace_store,trace_key(test),test,job_id,fixtures[test]["verified_at"],inventory)
+        if unwaived is not None:raise unwaived
         binding=hashlib.sha256(canonical({p:row["binding"]for p,row in fixtures.items()})).hexdigest()
         hit=waived_failed
         waived=[{**w,"outcome":"failed"if(w["test"],w["name"])in hit else"passed"if w["test"]in pending else"not_run"}for w in waivers]
@@ -4882,6 +4927,67 @@ def progress_detail(job, jobs, plans, now, session_of=lambda task_id: None, clea
                                                                 for r in retries[-3:]) if retries else None)}
     return detail
 
+
+DASHBOARD_LIVE = ("queued", "running", "needs_decision")
+
+
+def dashboard_selection(ordered, open_tasks, task_of):
+    """Which jobs the Builds page answer carries, from all jobs newest first. Returns (jobs, older): jobs are every
+    queued, running or decision-waiting job, up to DASHBOARD_TASK_JOBS jobs of each task that has one (its checks for
+    the card's Before release list), the newest job of each other open task (its Coming row) and the newest
+    DASHBOARD_RECENT_RELEASES finished releases; older is the next DASHBOARD_OLDER_INDEX finished releases. A check
+    alone is never a release."""
+    live_tasks = {task_of(job) for job in ordered if job["status"] in DASHBOARD_LIVE} - {None}
+    chosen, per_task, opened, releases = [], {}, set(), 0
+    older = []
+    for job in ordered:
+        task = task_of(job)
+        live = job["status"] in DASHBOARD_LIVE
+        # A release of a task with a live job shows on that task's card, not among the recent releases.
+        release = not live and job.get("operation") != "check" and task not in live_tasks
+        keep = live or (task in live_tasks and per_task.get(task, 0) < DASHBOARD_TASK_JOBS)
+        if not keep and task in open_tasks and task not in live_tasks and task not in opened:
+            keep = True
+            opened.add(task)
+        if release:
+            releases += 1
+            keep = keep or releases <= DASHBOARD_RECENT_RELEASES
+            if not keep and len(older) < DASHBOARD_OLDER_INDEX:
+                older.append(job)
+        if keep:
+            chosen.append(job)
+            per_task[task] = per_task.get(task, 0) + 1
+    return chosen, older
+
+
+def dashboard_index_row(view):
+    """One light row of the older-releases index: identity, state, times, names and the first line of its reason."""
+    reason = next((line.strip() for line in str(view.get("reason") or "").splitlines() if line.strip()), "")
+    row = {key: view.get(key) for key in ("job_id", "task_id", "operation", "status", "created_at", "started_at",
+                                          "finished_at", "summary", "session_name", "session_id")}
+    row["reason"] = reason[:200]
+    return row
+
+
+def dashboard_resources(snapshot):
+    """The resource figures the Builds page draws on every read; the per-phase rows and profiles (about 100 KB)
+    are read only when "Measured build phases" is opened (scheduler action resources)."""
+    value = {key: item for key, item in snapshot.items() if key not in ("phases", "profiles")}
+    value["phase_count"] = len(snapshot.get("phases") or {})
+    return value
+
+
+STEWARD_FIELDS = ("id", "rule", "title", "task", "task_session", "task_session_id", "waited_seconds", "waiting_on_user",
+                  "steward_action", "steward_session_id", "cause", "fix_task", "fix_commit")
+
+
+def dashboard_steward(card):
+    """The Steward card with only the fields the page shows (steward.js); the full incidents stay on broker_incidents."""
+    if not card:
+        return card
+    trim = lambda rows: [{key: row.get(key) for key in STEWARD_FIELDS if row.get(key) is not None} for row in rows or []]
+    return {**card, "open": trim(card.get("open")), "recent_closed": trim(card.get("recent_closed"))}
+
 def container_mounts(runner, ids, batch=32):
     """Read only container mounts in bounded batches; full inspect bodies exceed the payload cap."""
     rows = []
@@ -5006,6 +5112,9 @@ class Broker:
         self.runner.observation_lock=self.lock
         self.runner.resource_progress=self._resource_progress
         self.runner.executor=executor_module.Executor(self.runner,self.resources,CONFIG)
+        # The release in the compile slot comes first (README "Release priority"), read live at each decision.
+        self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
+        self.resources.preempt_checks=self._preempt_checks
         self.package_cache=packaging_cache_module.PackagingCache(self,CONFIG,release.entries,context_digest)
         self.runner.package_cache=self.package_cache
         self.resources.start()
@@ -5054,6 +5163,10 @@ class Broker:
                     job.update(status="interrupted", finished_at=time.time(),
                                reason="broker restarted before the merged build changed anything; its members rebuild")
                     self._save(job)
+                    continue
+                # Stopped by a bump but not back in the queue yet when the broker stopped: finish returning it.
+                if job["status"] == "queued" and job.get("bump_request") and not job.get("effects_started"):
+                    self._bump_back(job)
                     continue
                 # A queued job that never started did nothing, so it stays queued across a restart
                 # (a broker install's drain) and starts again; one asked to cancel is still cancelled.
@@ -6507,6 +6620,60 @@ class Broker:
         return "" if hold is None else "; the release holding the queue is job %s (%s)" % (
             hold["job_id"], hold["operation"])
 
+    def _waiting(self, job, reason):
+        """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
+        so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission."""
+        if job.get("waiting_reason") != reason:
+            job["waiting_reason"] = reason
+            job["waiting_since"] = time.time()
+            self._save(job)
+
+    def _holder_name(self, job):
+        """'<operation> <job8> (task T, session S, running since HH:MM)' for a waiting reason."""
+        item = self.work.get(job.get("ownership_id")) or next(
+            (v for v in self.work.values() if v.get("task_id") and v.get("task_id") == job.get("task_id")), None)
+        since = job.get("started_at") if job.get("status") == "running" else job.get("created_at")
+        return "%s %s (task %s, session %s, %s since %s)" % (
+            (job.get("operation") or "job").replace("_", " "), job["job_id"][:8], job.get("task_id") or "none",
+            task_session(item) or "unknown", "running" if job.get("status") == "running" else "queued",
+            time.strftime("%H:%M", time.localtime(since)) if since else "?")
+
+    def _drain_reason(self):
+        """The broker install whose maintenance drain holds releases back, its session and since when."""
+        state = self._maintenance()
+        task = state.get("task_id")
+        owner = next((v for v in self.work.values() if v.get("task_id") == task), None) if task else None
+        session = self.scheduler.session(owner.get("key")) if owner else None
+        try:
+            since = " since " + time.strftime("%H:%M", time.localtime(self.maintenance_file.stat().st_mtime))
+        except OSError:
+            since = ""
+        return ("waits for the maintenance drain of the broker install of task %s (session %s)%s; it starts when "
+                "that install finishes" % (task or "unknown", session or "unknown", since))
+
+    def _scope_reason(self, job, pending):
+        """The running or earlier queued job that holds or is first in line for what this job needs."""
+        def scopes(value):
+            try:
+                return self.scheduler.job_scopes(value)
+            except (ValueError, PermissionError):
+                return set()
+        def plain(shared):
+            return ", ".join("the Rust build slot" if scope == "execution:rust-build" else scope
+                             for scope in sorted(shared)[:3])
+        mine = scopes(job)
+        for other in [self.jobs[key] for key in self.active_jobs if key in self.jobs]:
+            shared = mine & scopes(other)
+            if shared:
+                return "waits for %s, which holds %s" % (self._holder_name(other), plain(shared))
+        for other in pending:
+            if other is job:
+                break
+            shared = mine & scopes(other) if other.get("status") == "queued" else set()
+            if shared:
+                return "waits behind %s, first in line for %s" % (self._holder_name(other), plain(shared))
+        return "waits for a free build slot (the Rust build token or the check pool is in use)"
+
     def _show_queue_hold(self):
         """Name the holding release on every queued job, and drop that reason once the hold clears."""
         hold = self._queue_hold()
@@ -6548,9 +6715,11 @@ class Broker:
         job = self.jobs.get(item.get("job_id")) or {}
         if job.get("status") != "queued":
             return []
+        first = set(self._install_owner())
+        mine = self._start_order(job, first)
         ahead = [other for other in self.jobs.values() if other is not job and other.get("check_task") != "merge_precheck"
                  and (other.get("status") == "running" or (
-            other.get("status") == "queued" and (other.get("created_at") or 0) < (job.get("created_at") or 0)))]
+            other.get("status") == "queued" and self._start_order(other, first) < mine))]
         ahead += self._unresolved_releases(job["job_id"])
         store, overlap = self.scheduler.store, scheduler_module.ownership.scope_overlap
         cycles, seen = [], set()
@@ -6702,9 +6871,10 @@ class Broker:
     @staticmethod
     def _start_order(value, first):
         """_start_next's queue order (also what a queued job is shown waiting behind): the release of a task whose
-        broker install is live and uncommitted (first, from _install_owner), then hot UI operations, then age."""
+        broker install is live and uncommitted (first, from _install_owner), then queue place: a manually set
+        queue_key, else hot UI operations ahead, then age (scheduler.queue_key; README "Manual queue order")."""
         return (not (value.get("operation")=="host_service_deploy" and value.get("task_id") in first),
-                value.get("operation") not in HOT_OPERATIONS, value["created_at"])
+                scheduler_module.queue_key(value, HOT_OPERATIONS), value["created_at"])
 
     def _retry_failed_first(self, job):
         """A retry of a failed release (R1, user approved 12-20): copy the tests the task's previous release failed
@@ -6805,13 +6975,26 @@ class Broker:
                 # Adopted releases remain addressable by ID but are no longer pending in the queue.
                 recent = (job for job in self.jobs.values() if not job.get("operator_adopted_at"))
                 ordered = sorted(recent, key=lambda row: row["created_at"], reverse=True)
-                for job in [job for index, job in enumerate(ordered)
-                            if index < DASHBOARD_JOBS or job["status"] in ("queued", "running", "needs_decision")]:
+                task_of = lambda row: tasks.get(row["job_id"], {}).get("task_id") or row.get("task_id")
+                # Open tasks (work items not closed or abandoned): the newest job of each feeds its Coming row.
+                open_tasks = {item.get("task_id") for item in self.work.values()
+                              if item.get("task_id") and item.get("status") == "open"}
+                selected, older_jobs = dashboard_selection(ordered, open_tasks, task_of)
+                for job in selected + older_jobs:
                     view = self._view(job, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
                     view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
-                    view["log"] = view["log"][-2048:]
-                    view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
+                    # The log excerpt only for live jobs; a finished job's full report has it (…/result).
+                    if job["status"] in DASHBOARD_LIVE:
+                        view["log"] = view["log"][-2048:]
+                    else:
+                        for key in ("log", "log_bytes", "log_truncated"):
+                            view.pop(key, None)
+                    # Which check a check job ran, for the card's Before release names.
+                    if job.get("operation") == "check":
+                        view.update(check_task=job.get("check_task"), feature_profile=job.get("feature_profile"),
+                                    test_filter=bool(job.get("test_filter")))
+                    view["task_id"] = task_of(job)
                     summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
                     if job["operation"] in HOT_OPERATIONS:
                         summary = "Fast release · " + (summary or job["job_id"])
@@ -6848,6 +7031,8 @@ class Broker:
                             "summary": "Structured test result was not recorded; inspect the failure reason"}
                     view["rust_tests"] = job.get("rust_tests") or legacy_tests
                     jobs.append(view)
+                older = [dashboard_index_row(view) for view in jobs[len(selected):]]
+                jobs = jobs[:len(selected)]
                 policy = self._reconcile_leftover_state()
                 leftovers = self._leftover_views(administrator=True)
                 live = self._current_release_blob()
@@ -6856,7 +7041,7 @@ class Broker:
                 parked = self._parked_views()
                 # Housekeeping runs on the broker's 60 s tick (scheduler_housekeeping), not on every page read.
                 scheduler_rows = self.scheduler.list(trusted, workspace, True, housekeeping=False)
-                steward = self.steward_card()
+                steward = dashboard_steward(self.steward_card())
             containers = {}
             for role, target in zip(("api", "loop"), TARGETS):
                 try:
@@ -6868,12 +7053,24 @@ class Broker:
             source_status_snapshot = scheduler_module.sibling("source_status").snapshot
             value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                      "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
-                     "jobs": jobs, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
+                     "jobs": jobs, "older": older, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
                      "containers": containers, "synchronization": self._sync_report(live, live, ()),
-                     "scheduler": scheduler_rows, "resources": self.resources.snapshot(), "steward": steward}
+                     "scheduler": scheduler_rows, "resources": dashboard_resources(self.resources.snapshot()), "steward": steward}
             # Each caller gets its own copy, decoded from the cached JSON, so nobody shares or mutates the cache.
             self._dashboard_cache = (time.monotonic(), json.dumps(value))
             return value
+
+    def _final_progress_keep(self, job, workspace, value):
+        """Keeps a finished job's progress as read by the administrator Builds page (its fixed session ADMIN_WORKSPACE,
+        which owns no task), so the page's next reads of it within FINAL_PROGRESS_SECONDS are answered before the broker
+        lock. A finished job no longer changes; its task's notes may, hence the limit. Every other caller's read takes the
+        lock as before (a session following its job keeps its task alive)."""
+        if workspace != ADMIN_WORKSPACE or job.get("status") in DASHBOARD_LIVE:
+            return
+        kept = self.__dict__.setdefault("_final_progress", {})
+        if len(kept) > 512:
+            kept.clear()
+        kept[job["job_id"]] = (time.monotonic(), json.dumps(value))
 
     def scheduler_housekeeping(self):
         """The scheduler's housekeeping (orphans, settled claims, registry trim, board) on the broker's 60 s tick, under
@@ -6898,7 +7095,11 @@ class Broker:
             return
         # An uncertain release holds only work with effects (releases, deploys); checks keep starting.
         held=bool(self._show_queue_hold())
-        if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
+        if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:
+            for job in self.jobs.values():
+                if job.get("isolated") and job["status"]=="queued" and job["job_id"] not in self.active_jobs and not held:
+                    self._waiting(job,"waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"])
+            return
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release. The release of the task whose broker
         # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
@@ -6928,14 +7129,17 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
+            if job.get("bump_request"):self._bump_drop(job,"the job came back to the queue another way")
             below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
             if releasing.intersection(below):
                 job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
-            if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
+            if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
+                self._waiting(job,self._scope_reason(job,pending));continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
                 if (not self._maintenance_allowed({"local_caller":job.get("user_id") in scheduler_module.LOCAL_OPERATORS},{"task_id":task_id})
-                        and not (job["operation"] in HOT_OPERATIONS and self._drain_fast_lane_open())):continue
+                        and not (job["operation"] in HOT_OPERATIONS and self._drain_fast_lane_open())):
+                    self._waiting(job,self._drain_reason());continue
                 self._lease(job)
                 folder = self.state / job["job_id"]
                 base = (folder / "base.tar").read_bytes()
@@ -6982,6 +7186,7 @@ class Broker:
                                 reason=scrub(str(error), self.runner.secrets),
                                 finished_at=time.time())
                             self._save(follower)
+                job.pop("bump_hold", None)  # starting now, as head or alone: merges normally from here on
                 if controlled and not resuming and scheduler_module.merge_eligible(job):
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
                     group = self._merge_form(job, pending, live, changed, reserved)
@@ -7005,6 +7210,11 @@ class Broker:
                         raise ValueError("prepared release changed across broker restart")
                 else:
                     release.extract(release_root, candidate, context_digest)
+                if resuming:  # resumed from its own candidate (a decision): not bumpable, a reset would lose it
+                    (folder / "queued.json").unlink(missing_ok=True)
+                else:
+                    self._queued_snapshot(job)
+                job.pop("waiting_reason", None);job.pop("waiting_since", None)
                 job.update(inputs_sha256=digest, base_inputs_sha256=context_digest(live)[0],
                            changed_paths=changed, release_root=str(release_root),
                            batch_members=[member["job_id"] for member in members],
@@ -7280,6 +7490,306 @@ class Broker:
                 "disposition": disposition, "status": compact.get("status"),
                 "next": "Wait for the job's end or notice; inspect build_work status with job_id for detail."}
 
+    # Manual queue order (README "Manual queue order"): move a queued job, or bump a running release back into the
+    # queue before any deployment effect. Every move is recorded on the job (queue_moves); sessions whose jobs are
+    # passed, and the owner of a job someone else moved, get one board note each.
+    BUMP_KEEP = ("lease_until", "access_fingerprint", "revoked", "ownership_id", "ownership_epoch", "source_generation",
+                 "queue_moves", "passed_count")
+
+    def queue_move(self, args, trusted, workspace, agent):
+        """queue_move: move queued job_id to place (front, back, before or after target_job_id); queue_bump: send
+        a running release back to that place. A session moves its own jobs freely as long as no other session's
+        job is passed; passing another session's jobs, moving or bumping another session's job needs an
+        administrator (local operators are), and an in-app agent must also give a reason. A live uncommitted
+        broker install's release keeps going first."""
+        allowed = {"action", "job_id", "place", "target_job_id", "reason", "request_id", "broker_id", "task_id"}
+        if args.get("action") not in ("queue_move", "queue_bump"):
+            raise ValueError("action is queue_move (a queued job) or queue_bump (a running release)")
+        if set(args) - allowed:
+            raise ValueError(args["action"] + " takes job_id, place (front, back, before or after), target_job_id (with "
+                             "before and after) and reason; not " + ", ".join(sorted(map(str, set(args) - allowed))))
+        place, bump, reason = args.get("place"), args["action"] == "queue_bump", args.get("reason")
+        if place not in scheduler_module.QUEUE_PLACES:
+            raise ValueError("place is front, back, before or after")
+        if (place in ("before", "after")) != (args.get("target_job_id") is not None):
+            raise ValueError("target_job_id names the queued job to go before or after, and comes only with those places")
+        if reason is not None and (not isinstance(reason, str) or not reason.strip() or len(reason) > 500):
+            raise ValueError("reason is 1 to 500 characters")
+        reason = " ".join(reason.split()) if reason else None
+        self._incoming_lease(trusted)
+        mover = ("local operator" if trusted.get("local_caller") is True else
+                 (session_name(trusted) or "session " + str(workspace)[:8]) + (" (in-app agent)" if agent else ""))
+        now = time.time()
+        with self.lock:
+            job = self._job_lookup(args.get("job_id"))
+            order, first = self._queue_order()
+            ids = [value["job_id"] for value in order]
+            if job.get("operation") == "host_service_deploy" and job.get("task_id") in first:
+                raise ValueError("This is the release of a live uncommitted broker install: it always goes first and "
+                                 "is not moved")
+            target = None
+            if args.get("target_job_id") is not None:
+                target = self._job_lookup(args["target_job_id"])
+                if target is job:
+                    raise ValueError("target_job_id is the job itself")
+                if target["job_id"] not in ids:
+                    raise ValueError("target_job_id must be a queued job (a running job, or the release of a live "
+                                     "broker install, which always goes first, is not a place in the queue)")
+            members, event_id, passed = self._queue_move_subject(job, bump, ids, place, target)
+            own = all(m.get("workspace") == workspace and m.get("user_id") == trusted.get("user_id") for m in members)
+            session = self._merge_session(job)
+            others = [key for key in passed if self._merge_session(self.jobs[key]) != session]
+            if not own or others:
+                what = ("bumping another session's build" if bump else "moving another session's job" if not own
+                        else "moving a job ahead of another session's jobs")
+                if not self.administrator(trusted):
+                    raise PermissionError(what[0].upper() + what[1:] + " needs an administrator; a session may move its "
+                                          "own jobs back or ahead of its own jobs")
+                if not reason:
+                    raise PermissionError(what[0].upper() + what[1:] + " needs a reason (buildctl --reason): say why; "
+                                          "it is shown to every session passed or moved")
+                worn = [key[:8] for key in others if self.jobs[key].get("passed_count", 0) >= QUEUE_PASS_LIMIT]
+                if agent and worn:
+                    raise PermissionError("Job(s) %s were already passed %d times; an in-app agent may not pass them "
+                                          "again (an administrator on the Builds page or the local operator may)"
+                                          % (", ".join(worn), QUEUE_PASS_LIMIT))
+            entry = {"id": uuid.uuid4().hex[:12], "at": now, "by": mover, "by_session": workspace, "agent": agent,
+                     "place": place, **({"target": target["job_id"]} if target else {}),
+                     **({"reason": reason} if reason else {}), "passed": passed[:16],
+                     "outcome": "bump requested" if bump else "moved"}
+            for member in members:
+                moves = member.setdefault("queue_moves", [])
+                moves.append(dict(entry))
+                del moves[:-scheduler_module.QUEUE_MOVES_KEPT]
+                if bump:
+                    member["bump_request"] = {"id": entry["id"], "place": place, "by": mover, "at": now,
+                                              **({"target": target["job_id"]} if target else {}),
+                                              **({"reason": reason} if reason else {})}
+            for key in others:
+                self.jobs[key]["passed_count"] = self.jobs[key].get("passed_count", 0) + 1
+                self._save(self.jobs[key])
+            if bump:
+                for member in members:
+                    self._save(member)
+                self.job_cancellations.setdefault(event_id, threading.Event()).set()
+            else:
+                self._place([job], place, target and target["job_id"], now)
+                self._save(job)
+            notes = self._queue_move_notes(job, members, passed, own, bump, mover, place, target, reason)
+            order, _ = self._queue_order()
+            position = next((n + 1 for n, value in enumerate(order) if value is job), None)
+            installs = sum(1 for value in self.jobs.values() if value.get("status") == "queued"
+                           and value.get("operation") == "host_service_deploy" and value.get("task_id") in first)
+        for task, text in notes:
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task,
+                                           "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - a note is information; the move stands
+                broker_log("queue move note to " + str(task)[:60] + " not posted")
+        return {"job_id": job["job_id"], "disposition": "bump_requested" if bump else "moved", "status": job["status"],
+                "position": position, "passed": passed, "noted_tasks": [task for task, _ in notes],
+                **({"install_first": installs} if installs else {}),
+                "next": ("The build stops at its next step and returns to the queue at that place; if its deployment "
+                         "begins first it finishes as usual and the bump is dropped (queue_moves on the job says which)."
+                         if bump else "The job starts from its new place; the release of a live broker install still "
+                         "goes first.")}
+
+    def _queue_move_subject(self, job, bump, ids, place, target):
+        """(jobs whose place changes, job whose stop event a bump sets, job IDs passed). Caller holds self.lock."""
+        if not bump:
+            if job.get("status") == "running":
+                raise ValueError("The job is running: use queue_bump to stop it before any deployment effect and "
+                                 "return it to the queue")
+            if job.get("status") != "queued" or job["job_id"] not in ids:
+                raise ValueError("Only a queued job moves (this one is %s)" % job.get("status"))
+            rest = [key for key in ids if key != job["job_id"]]
+            at = (0 if place == "front" else len(rest) if place == "back"
+                  else rest.index(target["job_id"]) + (place == "after"))
+            return [job], None, scheduler_module.queue_passed(ids, rest[:at] + [job["job_id"]] + rest[at:], job["job_id"])
+        group = (self.jobs.get((job.get("merge") or {}).get("group"))
+                 if job.get("status") == "running" and job.get("phase") == "batched_waiting" else None)
+        if job.get("merge_members"):
+            group, members = job, [m for m in self._merge_waiting(job) if m.get("status") == "running"]
+        elif group is not None:
+            members = [job]
+        else:
+            members = [job]
+            if job.get("status") != "running" or job["job_id"] not in self.active_jobs:
+                raise ValueError("queue_bump stops a running release; this job is %s (move a queued job with "
+                                 "queue_move)" % job.get("status"))
+            if job.get("operation") != "build_deploy" or not job.get("isolated"):
+                raise ValueError("Only a running release build (build_deploy) can be bumped; let this one finish")
+            if any(job.get(key) for key in scheduler_module.MERGE_BLOCKERS):
+                raise ValueError("This release carries its own audit, retry, rebuild or decision path and cannot be "
+                                 "bumped; cancel it instead")
+            if not (self.state / job["job_id"] / "queued.json").is_file():
+                raise ValueError("This release was admitted without a queued record (before the bump feature) and "
+                                 "cannot be bumped; cancel it instead")
+        stopping = group if group is not None else job
+        if stopping.get("effects_started") or any(m.get("effects_started") for m in members):
+            raise ValueError("Bump refused: deployment has started; it ends like any release past that point")
+        if stopping.get("cancel_request") or stopping.get("revoked") or any(
+                m.get("cancel_request") or m.get("revoked") for m in members):
+            raise ValueError("Bump refused: the build is already being stopped")
+        if not members or any(m.get("bump_request") for m in members):
+            raise ValueError("Bump refused: already bumped, or nothing waits in the merged build")
+        return members, stopping["job_id"], []
+
+    def _queue_move_notes(self, job, members, passed, own, bump, mover, place, target, reason):
+        """(task, text) board notes: one per other session whose jobs were passed, and one to the moved job's task
+        when another session moved it. Caller holds self.lock."""
+        items = {item.get("task_id"): item for item in self.work.values()}
+        def name(value):
+            return "job %s (task %s, session %s)" % (value["job_id"][:8], value.get("task_id") or "none",
+                                                      task_session(items.get(value.get("task_id"))) or "unknown")
+        where = {"front": "the front of the build queue", "back": "the back of the build queue"}.get(place) or (
+            "just %s %s" % (place, name(target)))
+        why = ": " + reason if reason else " (no reason given)"
+        notes, sessions = [], {}
+        session = self._merge_session(job)
+        for key in passed:
+            other = self.jobs[key]
+            if self._merge_session(other) != session and other.get("task_id"):
+                sessions.setdefault(self._merge_session(other), []).append(other)
+        for passed_jobs in sessions.values():
+            notes.append((passed_jobs[0]["task_id"], "%s moved %s to %s, ahead of your %s%s" % (
+                mover, name(job), where, ", ".join("%s, passed %d time%s" % (name(value), value.get("passed_count", 0),
+                                                   "" if value.get("passed_count", 0) == 1 else "s")
+                                                   for value in passed_jobs[:4]), why)))
+        if not own:
+            for member in members:
+                if member.get("task_id"):
+                    notes.append((member["task_id"], "%s %s your %s %s%s" % (
+                        mover, "is sending" if bump else "moved", name(member),
+                        ("back to the queue at " + where + " (it stops before any deployment effect and starts again "
+                         "when its turn comes)") if bump else "to " + where, why)))
+        return notes
+
+    def _queue_order(self, exclude=()):
+        """(queued jobs outside the install-first tier in _start_next's order, install-first task labels).
+        Caller holds self.lock."""
+        first = set(self._install_owner())
+        rows = [value for value in self.jobs.values() if value.get("status") == "queued"
+                and value["job_id"] not in exclude and value["job_id"] not in self.active_jobs
+                and self._start_order(value, first)[0]]
+        return sorted(rows, key=lambda value: self._start_order(value, first)), first
+
+    def _place(self, jobs, place, target, now):
+        """Store queue_keys putting jobs, in this order, at place (before/after the queued job target; front when
+        target is no longer queued). When no key fits between the two neighbours, only a window of jobs around
+        them is respaced (scheduler.queue_spread), so no job crosses another or the hot tier. Caller holds
+        self.lock and saves jobs."""
+        order, _ = self._queue_order({value["job_id"] for value in jobs})
+        keys = [scheduler_module.queue_key(value, HOT_OPERATIONS) for value in order]
+        index = next((n for n, value in enumerate(order) if value["job_id"] == target), None)
+        place = place if index is not None or place in ("front", "back") else "front"
+        found = scheduler_module.queue_keys(place, keys, index, len(jobs), now)
+        if found is None:
+            spread, found = scheduler_module.queue_spread(keys, index - 1 if place == "before" else index, len(jobs))
+            for value, old, new in zip(order, keys, spread):
+                if new != old:
+                    value["queue_key"] = new
+                    self._save(value)
+        for value, key in zip(jobs, found):
+            value["queue_key"] = key
+
+    def _bump_due(self, job):
+        """Whether a stopped job leaves for the queue as bumped: asked before any effect, not cancelled, revoked
+        or expired meanwhile, and the broker not stopping. Whatever error the stop surfaced as (executor phases
+        re-raise PermissionError, but a stop racing a real failure is still a bump): never failed."""
+        return (isinstance(job.get("bump_request"), dict) and not job.get("effects_started")
+                and not job.get("cancel_request") and not job.get("revoked") and not self.stopping
+                and job.get("lease_until", 0) > time.time())
+
+    def _bump_place(self, jobs, now=None):
+        """Put bumped jobs (already status queued) at their requested places, in the order given; record the
+        outcome on their move entry and save them. Caller holds self.lock."""
+        now = now or time.time()
+        groups = {}
+        for value in jobs:
+            request = value.pop("bump_request", None) or {}
+            groups.setdefault((request.get("place") or "front", request.get("target")), []).append((value, request))
+        for (place, target), rows in groups.items():
+            self._place([value for value, _ in rows], place, target, now)
+            for value, request in rows:
+                for entry in value.get("queue_moves", ()):
+                    if entry.get("id") == request.get("id"):
+                        entry.update(outcome="bumped back to the queue", settled_at=now)
+                value["reason"] = ("bumped back to the queue by %s before any deployment effect; it starts again when "
+                                   "its turn comes" % (request.get("by") or "an operator"))
+                value["bump_hold"] = True  # not pulled into another head's merged build until it starts itself
+                self._save(value)
+
+    def _bump_dropped(self, job):
+        """A bump that did not happen (deployment began first, or the build ended another way): drop the request
+        and say so on its move entry. Caller holds self.lock."""
+        for value in [job, *(self.jobs[key] for key in job.get("merge_members", ()) if key in self.jobs)]:
+            if value.get("bump_request") and value.get("status") != "queued" and not (
+                    value.get("status") == "running" and value.get("phase") == "batched_waiting"):
+                self._bump_drop(value, "the build ended %s first" % value.get("status"))
+
+    def _bump_drop(self, value, why):
+        """Drop a bump request that will not be carried out, recording why on its move entry, and save."""
+        request = value.pop("bump_request", None) or {}
+        for entry in value.get("queue_moves", ()):
+            if entry.get("id") == request.get("id"):
+                entry.update(outcome="not bumped: " + why, settled_at=time.time())
+        self._save(value)
+
+    def _queued_snapshot(self, job):
+        """The record a bumped release returns to (_bump_back), written at each admission before it changes.
+        A failed write only means this release cannot be bumped."""
+        path = self.state / job["job_id"] / "queued.json"
+        try:
+            temporary = path.with_suffix(".tmp")
+            temporary.write_bytes(canonical(job))
+            os.replace(temporary, path)
+        except OSError as error:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            broker_log("queued record for " + job["job_id"][:8] + " not written: " + type(error).__name__)
+
+    def _bump_back(self, job):
+        """A release stopped by a bump returns to the queue at its place: its containers, scratch folder and
+        prepared release go, and its record returns to the one saved at admission (queued.json), keeping its
+        lease, ownership and moves. Its own partial work is not kept; the next build reuses whatever the shared
+        compile cache holds. If that fails the release ends cancelled (nothing went live)."""
+        identity = job["job_id"]
+        folder = self.state / identity
+        try:
+            self._remove_job_containers(identity)
+            if hasattr(self, "resources"):
+                self.resources.release_dead(identity, "Release bumped back to the queue; its containers were removed")
+            snapshot = json.loads((folder / "queued.json").read_text())
+            if snapshot.get("job_id") != identity:
+                raise ValueError("queued record names another job")
+            for path in [self.state / "execution" / identity,
+                         *(p for p in folder.iterdir() if re.fullmatch(r"release(-[0-9a-f]{64})?", p.name))]:
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                elif path.exists():
+                    shutil.rmtree(path)
+            for name in ("candidate.tar", "admitted_base.tar"):
+                (folder / name).unlink(missing_ok=True)
+        except Exception as error:  # noqa: BLE001 - the release ends instead; it never runs on a half-reset record
+            with self.lock:
+                request = job.pop("bump_request", None) or {}
+                for entry in job.get("queue_moves", ()):
+                    if entry.get("id") == request.get("id"):
+                        entry.update(outcome="bump failed: " + type(error).__name__, settled_at=time.time())
+                job.update(status="cancelled", finished_at=time.time(),
+                           reason="bumped, but it could not return to the queue (%s); nothing went live, finish again"
+                           % type(error).__name__)
+                self._save(job)
+            return
+        with self.lock:
+            keep = {key: job[key] for key in self.BUMP_KEEP if key in job}
+            request = job.get("bump_request")
+            job.clear()
+            job.update(snapshot)
+            job.update(keep, status="queued", phase="waiting", bump_request=request)
+            self._bump_place([job])
+
     def _queue_changes(self, job):
         folder = self.state / job["job_id"]
         paths = [folder / name for name in ("base.tar", "task.tar")]
@@ -7314,7 +7824,7 @@ class Broker:
                         and peer["status"] in pending and not peer.get("batch_parent") and not self._decision_parked(peer)
                         and (administrator or (peer["user_id"], peer["workspace"]) ==
                              (job["user_id"], job["workspace"]))),
-                       key=lambda peer: (peer.get("operation") not in HOT_OPERATIONS, peer["created_at"], peer["job_id"]))
+                       key=lambda peer: (scheduler_module.queue_key(peer, HOT_OPERATIONS), peer["job_id"]))
         report = {"checked_at": time.time(), "peers": [], "peer_count": len(peers),
                   "truncated": False, "advisory": True}
         try:
@@ -7328,8 +7838,8 @@ class Broker:
                 other = self._queue_changes(peer)
                 overlap = sorted(set(own) & set(other))
                 first, second = (own, other) if (
-                    job.get("operation") not in HOT_OPERATIONS, job["created_at"], job["job_id"]) <= (
-                    peer.get("operation") not in HOT_OPERATIONS, peer["created_at"], peer["job_id"]) else (other, own)
+                    scheduler_module.queue_key(job, HOT_OPERATIONS), job["job_id"]) <= (
+                    scheduler_module.queue_key(peer, HOT_OPERATIONS), peer["job_id"]) else (other, own)
                 bad = [name for name in overlap if first[name][1] not in second[name]]
                 conflicts += bool(bad)
                 same_caller = (job["user_id"], job["workspace"], job.get("access_fingerprint")) == (
@@ -7358,7 +7868,8 @@ class Broker:
     def _queue_block(self, job):
         """Why a queued job is waiting and which jobs are ahead of it."""
         def order(value):
-            return (value.get("operation") not in HOT_OPERATIONS, value.get("created_at") or 0, value.get("job_id") or "")
+            # Running jobs first, then queue place (manual moves included, README "Manual queue order").
+            return (value.get("status") != "running", scheduler_module.queue_key(value, HOT_OPERATIONS), value.get("job_id") or "")
         # An ahead-of-time merge check holds nothing and never runs ahead of a queued job.
         pending = sorted((value for value in self.jobs.values()
                           if value.get("status") in {"queued", "running", "needs_decision"}
@@ -7634,6 +8145,10 @@ class Broker:
             raise PermissionError("%s; no automatic replay" % job.get("revoke_reason", "host job authorization revoked"))
         if job.get("lease_until", 0) <= time.time():
             raise PermissionError("host job authorization expired; no automatic replay")
+        # A bumped release stops at its next phase boundary, at the latest the one just before its first effect
+        # (same lock as effects_started), and returns to the queue (_bump_back); never once effects began.
+        if job.get("bump_request") and not job.get("effects_started"):
+            raise PermissionError("bumped back to the queue by " + str(job["bump_request"].get("by") or "an operator"))
 
     def _batch_lease(self, job):
         if job.get("merge_members"):
@@ -7657,6 +8172,52 @@ class Broker:
         settings = self._merge_settings()
         return (False, 1) if settings is None else scheduler_module.merge_policy(settings)
 
+    def _release_priority(self):
+        """scheduler.release_priority from the installed settings file, read live like _merge_policy so tuning
+        it needs no install or restart; parsed again only when the file's inode, size or mtime changed, since
+        every CPU rebalance asks. An unreadable or invalid file keeps the values the broker started with."""
+        path = os.environ.get("WEBAGENT_BUILD_CONFIG")
+        try:
+            if not path:
+                return _config_module.release_priority(CONFIG.get("scheduler", {}))
+            info = os.stat(path)
+            stamp = (info.st_ino, info.st_size, info.st_mtime_ns)
+            cached = self.__dict__.get("_priority_cache")
+            if cached and cached[0] == stamp:
+                return dict(cached[1])
+            value = _config_module.release_priority(_config_module.load(path)["scheduler"])
+            self._priority_cache = (stamp, value)
+            return dict(value)
+        except Exception:  # noqa: BLE001 - a bad live edit never stops admission
+            return _config_module.release_priority(CONFIG.get("scheduler", {}))
+
+    def _preempt_checks(self, job_ids, release_job):
+        """Stop running checks so a waiting release phase gets their memory (README "Release priority"): each is
+        marked preempt_requeue and its stop event set; _execute_check then queues it again (it starts again from
+        its draft when headroom allows) instead of ending it cancelled. Called without the resource lock."""
+        notes = []
+        with self.lock:
+            for job_id in job_ids:
+                job = self.jobs.get(job_id)
+                if (job is None or job.get("operation") != "check" or job.get("status") != "running"
+                        or job.get("cancel_request") or job.get("revoked") or job.get("preempt_requeue")):
+                    continue
+                job["preempt_requeue"] = {"by": release_job["job_id"], "task": release_job.get("task_id"), "at": time.time()}
+                self._save(job)
+                self.job_cancellations.setdefault(job_id, threading.Event()).set()
+                if job.get("task_id"):
+                    notes.append((job["task_id"], "Your check %s was stopped so release %s (task %s) could start its "
+                                  "build (release priority: a release never waits for a check's memory); it is queued "
+                                  "again and starts over from your draft by itself." % (
+                                      job_id[:8], release_job["job_id"][:8], release_job.get("task_id") or "none")))
+                broker_log("check " + job_id[:8] + " pre-empted for release " + release_job["job_id"][:8])
+        for task, text in notes:
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task,
+                                           "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - a note is information; the requeue stands
+                pass
+
     def _merge_session(self, job):
         """The owning chat a release counts against for the per-session limit of one merged build."""
         item = self.work.get(job.get("ownership_id")) or {}
@@ -7672,8 +8233,10 @@ class Broker:
             return None
         try:
             checkout = self._checkout_live()
-            light = scheduler_module.merge_light_size(self._merge_settings() or {})
-            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light)
+            settings = self._merge_settings() or {}
+            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved,
+                                                      scheduler_module.merge_light_size(settings),
+                                                      scheduler_module.merge_shared_paths(settings))
             if len(members) < 2:
                 return None
             # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
@@ -7695,7 +8258,7 @@ class Broker:
             return None
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
 
-    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1):
+    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1, shared=frozenset()):
         """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
         reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only."""
         checkout = self._checkout_live()
@@ -7729,8 +8292,30 @@ class Broker:
                 prepared[job["job_id"]] = (changed, report) if not report["affected"] else ([], None)
             return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
 
+        # Shared build files: a release joins only if its draft applies onto the merged candidate so far.
+        merged_by_members = {}
+
+        def onto(member, blob):
+            folder = self.state / member["job_id"]
+            return release.candidate((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes(), blob,
+                                     context_digest, allow_empty=True, checkout=checkout)[0]
+
+        def fits(job, members):
+            key = tuple(m["job_id"] for m in members)
+            try:
+                if key not in merged_by_members:
+                    blob = live
+                    for member in members:
+                        blob = onto(member, blob)
+                    merged_by_members[key] = blob
+                merged_by_members[key + (job["job_id"],)] = onto(job, merged_by_members[key])
+                return True
+            except Exception:  # noqa: BLE001 - a conflict (or anything else) leaves only this release out
+                return False
+
         queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
-        return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light), prepared
+        return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light,
+                                             shared, fits), prepared
 
     def _merge_candidate(self, members, live, checkout):
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
@@ -7771,6 +8356,7 @@ class Broker:
                  "merge_route": "compile" if any(scheduler_module.merge_route(m) == "compile" for m in members) else "test"}
         for member in members:
             changed, report = prepared[member["job_id"]]
+            member.pop("waiting_reason", None);member.pop("waiting_since", None)
             member.update(status="running", phase="batched_waiting", changed_paths=list(changed),
                           merge=dict(member.get("merge") or {}, group=identity, size=len(members),
                                      route=scheduler_module.merge_route(member)))
@@ -7838,6 +8424,22 @@ class Broker:
             if running.get("job") is not None:
                 running["job"]["precheck_cancel_reason"] = reason
             running["event"].set()
+            job = running.get("job")
+            if job is not None:
+                # The event stops the next step; the sidekick's own cancel (the pre-emption call) also ends the step
+                # running there at once, so a release that starts finds the sidekick free. Off the broker lock.
+                running["kill"] = threading.Thread(target=self._precheck_kill, args=(job,), name="merge-precheck-kill",
+                                                   daemon=True)
+                running["kill"].start()
+
+    def _precheck_kill(self, job):
+        executor = getattr(self.runner, "executor", None)
+        try:
+            settings = executor.sidekick(job) if executor is not None else None
+            if settings:
+                executor.sidekick_call(settings, "cancel", job["job_id"], timeout=executor_module.SIDEKICK_PREEMPT_SECONDS)
+        except Exception as error:  # noqa: BLE001 - the event still stops it at its next step
+            broker_log("merge precheck sidekick cancel failed: " + type(error).__name__)
 
     def _precheck_watch(self):
         # Waits on its own Event, never time.sleep: nothing patched on this module's clock reaches this thread.
@@ -7912,7 +8514,8 @@ class Broker:
                 return None
             base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
             base_digest = context_digest(base)[0]
-            members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings))
+            members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings),
+                                               shared=scheduler_module.merge_shared_paths(settings))
             if not members:
                 return None
             # After an unattributed failure ("split"), the older half is checked next.
@@ -7940,7 +8543,9 @@ class Broker:
         """Claim the sidekick first; only then record the check and do any work here (dependency step)."""
         identity = str(uuid.uuid4())
         executor = self.runner.executor
-        job = {"job_id": identity}
+        # Ranked at the claim as what it is (Executor.sidekick_rank): without these a bare record ranked as a
+        # release and pre-empted an ordinary check (12-20 22:2x, root-split-s1a's check by c023ca26).
+        job = {"job_id": identity, "operation": "check", "check_task": "merge_precheck", "sidekick_priority": 2}
         settings, state, claimed, outcome, error, merged = None, {}, False, "cancelled", None, None
         try:
             settings = executor.sidekick(job)
@@ -7962,6 +8567,10 @@ class Broker:
                             "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None, "isolated": False,
                             "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64,
                             "revoked": False,
+                            # Last on the sidekick (Executor.sidekick_rank): releases and ordinary checks pre-empt it.
+                            "sidekick_priority": 2,
+                            # The locked download step on a dependency cache miss, as operator checks may (16171d0b).
+                            "dependency_fetch_allowed": bool(getattr(self, "resources", None) and self.resources.enabled),
                             "summary": "Ahead-of-time check of the next build (%d release%s) on top of build %s"
                                        % (len(members), "s" * (len(members) > 1), build_id[:8]),
                             "merge_precheck": {"key": key, "members": member_ids, "base_sha256": base_digest,
@@ -7973,6 +8582,8 @@ class Broker:
                 self._save(job)
             base = (self.state / build_id / "candidate.tar").read_bytes()
             merged, _, _ = self._merge_candidate(members, base, self._checkout_live())
+            # The tested candidate's digest, as a merged build's inputs_sha256, so its identity can be proven later.
+            job["merge_precheck"]["inputs_sha256"] = context_digest(merged)[0]
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job, self.runner.job_context.event = job, event
             claimed = False  # the executor releases the sidekick from here on
@@ -8024,7 +8635,15 @@ class Broker:
                     own = {m["job_id"]: [p for p in m.get("changed_paths") or self._merge_own_paths(m) if p != docs_index.INDEX_PATH]
                            for m in members if m is not None}
                     pinned = member_ids[0] if len(member_ids) == 1 else scheduler_module.merge_attribute(failed, own, crates)
-                    excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates), self.runner.secrets)
+                    files = None
+                    if pinned is None and kind == "compile":
+                        # The same file rule as a merged build's failure (_merge_failed).
+                        errors = scheduler_module.merge_error_files(text)
+                        pinned = scheduler_module.merge_attribute_files(errors, own)
+                        files = errors if pinned is not None else None
+                    hidden = [p for jid, paths in own.items() if jid != pinned for p in paths]
+                    excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates, files=files, hidden=hidden),
+                                    self.runner.secrets)
                 except Exception as attribution:  # noqa: BLE001 - an unattributed failure is split instead
                     broker_log("merge precheck attribution failed: " + type(attribution).__name__ + ": " + str(attribution)[:200])
                     pinned = None
@@ -8158,15 +8777,23 @@ class Broker:
                               "nothing went live", finished_at=now)
                 self._save(member)
             return
-        rest = []
+        rest, bumped = [], []
         for member in waiting:
             try:
                 self._lease(member)
                 rest.append(member)
             except (PermissionError, ValueError) as lost:
+                if self._bump_due(member):
+                    bumped.append(member)
+                    continue
                 member.update(status="cancelled", reason=scrub(str(lost), self.runner.secrets)
                               + "; it left a merged build before any deployment effect", finished_at=now)
                 self._save(member)
+        # Bumped (README "Manual queue order"): back to the queue at the chosen place. A whole bumped build keeps its
+        # cohort and rebuilds together; a single member leaves it (no cohort) while the rest rebuild below.
+        for member in bumped:
+            self._merge_requeue(member, (cohort or identity + ":bumped") if len(bumped) == len(waiting) else None, round_)
+        self._bump_place(bumped, now)
         if (len(rest) < len(waiting) or isinstance(error, (PermissionError, scheduler_module.MergeRegroup))
                 or self.stopping):
             # Nothing against the others: they rebuild together, without the members that left.
@@ -8175,8 +8802,11 @@ class Broker:
             return
         route = group.get("merge_route", "test")
         kind = group.get("failure_kind")
-        pinned, failed, crates = None, set(), {}
+        pinned, failed, crates, files = None, set(), {}, None
         text = str(error) + "\n" + (getattr(error, "log", None) or "")
+        if kind not in ("compile", "test") and "--locked" in text and "Cargo.lock" in text:
+            # A merged Cargo.lock that Cargo would write differently fails before any crate compiles: split.
+            kind = "compile"
         if kind in ("compile", "test"):
             try:
                 crates = scheduler_module.merge_crates(release.entries((self.state / identity / "candidate.tar").read_bytes(), context_digest))
@@ -8184,6 +8814,12 @@ class Broker:
                 failed = scheduler_module.merge_failed_packages(text, step if kind == "test" else None, crates)
                 own = {m["job_id"]: [p for p in m.get("changed_paths", ()) if p != docs_index.INDEX_PATH] for m in rest}
                 pinned = scheduler_module.merge_attribute(failed, own, crates)
+                if pinned is None and kind == "compile":
+                    # Both members change the failing crate (FIRST MERGE 1148968f): pin by the files the errors are
+                    # in when only one member changed them; its excerpt then keeps only the errors in its own files.
+                    errors = scheduler_module.merge_error_files(text)
+                    pinned = scheduler_module.merge_attribute_files(errors, own)
+                    files = errors if pinned is not None else None
             except Exception as attribution:  # noqa: BLE001 - an unattributed failure is bisected instead
                 broker_log("merge attribution failed: " + type(attribution).__name__)
                 pinned = None
@@ -8191,7 +8827,9 @@ class Broker:
         alone = nxt >= scheduler_module.MERGE_MAX_ROUNDS
         if pinned is not None:
             member = self.jobs[pinned]
-            excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates), self.runner.secrets)
+            hidden = [p for other in rest if other is not member for p in other.get("changed_paths", ())]
+            excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates, files=files, hidden=hidden),
+                            self.runner.secrets)
             self._merge_fail_member(member, ("Failed in a merged build of %d releases; the %s failure is in %s, which "
                                     "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)),
                                     group.get("failure_line") or kind),
@@ -8613,11 +9251,14 @@ class Broker:
         released = {p for p in job.get("changed_paths", []) if p.startswith("v3/") and not p.startswith("v3/data/")}
         drafts = {}
         checkout = self._checkout_live()
+        holds = []
         for other in list(self.work.values()):
             if other is item or other.get("status") != "open" or other.get("mode") != "isolated" or not other.get("workspace_path"):
                 continue
             tree = Path(other["workspace_path"]).parent
             try:
+                # Taken before the snapshot: any write to the draft from here on changes it (_remerge_still_open).
+                fingerprint = self._draft_fingerprint(tree)
                 base = (tree / "baseline.tar").read_bytes()
                 draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
                 base_files, draft_files = release.entries(base, context_digest), release.entries(draft, context_digest)
@@ -8633,16 +9274,38 @@ class Broker:
                     self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
                                        + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.")
                     continue
-                active = self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}
-                if active:
-                    # A sealed release is not rewritten; it merges again at its own turn.
+                if not self._remerge_still_open(other, tree, fingerprint):
                     continue
-                self._swap_draft_base(tree, merged, live, checkout)
-                other["base_inputs_sha256"] = context_digest(live)[0]
-                drafts[other["task_id"]] = changed
+                # Built beside the tree, unlocked; only the re-check and the two renames take the broker lock.
+                staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
+                try:
+                    with self.lock:
+                        held = time.monotonic()
+                        # The merge ran unlocked (closeouts run on the job's thread, after the publication lock); a
+                        # finish holds the broker lock while it snapshots the draft and seals its job, so re-check and
+                        # swap in one hold. 12-20: web-stamp-order's closeout swapped broker-stack-dump's draft just
+                        # after its finish sealed it; that task's closeout then refused ("Source generation changed
+                        # after submission").
+                        try:
+                            if not self._remerge_still_open(other, tree, fingerprint):
+                                continue
+                            previous = self._install_draft_base(tree, staged)
+                            staged = None
+                            other["base_inputs_sha256"] = context_digest(live)[0]
+                            drafts[other["task_id"]] = changed
+                        finally:
+                            holds.append(time.monotonic() - held)
+                finally:
+                    for folder in (staged, previous):
+                        if folder is not None:
+                            shutil.rmtree(folder, ignore_errors=True)
                 self._carry_checks(other, item, released, changed, draft)
             except Exception as error:
                 broker_log("draft re-merge failed: " + type(error).__name__)
+        if holds:
+            # Measured for review (12-20): the per-draft broker-lock hold is a stat walk and two renames.
+            broker_log("draft re-merge after %s: %d draft(s) re-checked under the broker lock, longest hold %.0f ms"
+                       % (job["job_id"][:8], len(holds), 1000 * max(holds)))
         self._save_work()
         # Two open drafts that change the same file each hear about the other once.
         for name, paths in drafts.items():
@@ -8655,17 +9318,53 @@ class Broker:
                                        passive=True)
 
     # Replace a draft tree with its merged files and make the live release its new base.
+    def _remerge_still_open(self, other, tree, fingerprint):
+        """Whether a re-merge may still rewrite this draft: the task is open, no release of it is queued or running (a
+        sealed release is not rewritten; it merges again at its own turn), and the draft is unchanged since its
+        fingerprint was taken before the snapshot that was merged."""
+        if other.get("status") != "open":
+            return False
+        if self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}:
+            return False
+        return self._draft_fingerprint(tree) == fingerprint
+
+    @staticmethod
+    def _draft_fingerprint(tree):
+        """Path, inode, size, mtime and ctime of every entry under a draft tree, without reading file bytes: any write
+        or replacement changes it. A stat walk, cheap enough for the broker lock (a full snapshot reads every file)."""
+        rows, pending = [], [str(tree)]
+        while pending:
+            folder = pending.pop()
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    rows.append((entry.path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode))
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+        return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
+
     def _swap_draft_base(self, tree, merged, live, checkout=None):
-        temporary, previous = tree.parent / (tree.name + ".remerge"), tree.parent / (tree.name + ".premerge")
-        for folder in (temporary, previous):
-            if folder.exists():
-                shutil.rmtree(folder)
+        shutil.rmtree(self._install_draft_base(tree, self._stage_draft_base(tree, merged, live, checkout)))
+
+    def _stage_draft_base(self, tree, merged, live, checkout=None):
+        """The merged draft and its new baseline, built beside the tree (the slow part; no lock needed)."""
+        temporary = tree.parent / (tree.name + ".remerge")
+        if temporary.exists():
+            shutil.rmtree(temporary)
         release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
         base = release.rebased_base(live, checkout, context_digest)
         (temporary / "baseline.tar").write_bytes(self.scheduler_preserve_inspection(base, tree))
+        return temporary
+
+    @staticmethod
+    def _install_draft_base(tree, staged):
+        """Swap a staged draft in by two renames; returns the replaced tree for the caller to remove."""
+        previous = tree.parent / (tree.name + ".premerge")
+        if previous.exists():
+            shutil.rmtree(previous)
         tree.rename(previous)
-        temporary.rename(tree)
-        shutil.rmtree(previous)
+        staged.rename(tree)
+        return previous
 
     # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
     # keep_draft/take_live/revert (the rebase action) settle named files first: keep_draft takes the draft's file as already
@@ -8785,8 +9484,21 @@ class Broker:
         return job.get("status") == "completed" and (bool(job.get("rebuild")) or
             job.get("operation") in {"build_deploy", "ui_deploy", "plugin_deploy", "host_service_deploy"})
 
+    def _closeout_in_publication(self, job):
+        """_rebuild_closeout from inside the publication lock: its draft re-merge waits for the lock's release."""
+        self.__dict__["_defer_remerge_for"] = job["job_id"]
+        try:
+            self._rebuild_closeout(job)
+        finally:
+            self.__dict__.pop("_defer_remerge_for", None)
+
     def _rebuild_closeout(self, job):
-        """Commit a completed release's released checkout paths, then release its claims with that commit."""
+        """Commit a completed release's released checkout paths, then release its claims with that commit.
+
+        Inside the publication lock (_closeout_in_publication): the re-merge of every open draft onto this release
+        snapshots the checkout and each open task tree and touches nothing live, so it runs after the lock is released
+        (_after_publication_work). Held inside the lock it kept the next release waiting about 129 s (12-20, ui_deploy
+        0f1437df held the slot 185 s for 56 s of publication; release 7d7b1e05 waited 192 s)."""
         try:
             item = next(i for i in self.work.values() if i.get("job_id") == job["job_id"])
             paths = sorted(p.removeprefix("v3/") for p in job.get("changed_paths", []) if p.startswith("v3/"))
@@ -8848,11 +9560,22 @@ class Broker:
             record_owner(item, "release", {"user_id": item.get("user_id"), "session_name": task_session(item)},
                          (item.get("provenance") or {}).get("session_id"),
                          reason="Release " + job["job_id"][:8] + " committed as " + commit[:7])
-            self._remerge_open_drafts(job, item, candidate.read_bytes())
+            if self.__dict__.get("_defer_remerge_for") == job["job_id"]:self.__dict__.setdefault("_after_publication", {})[job["job_id"]] = (job, item, candidate.read_bytes())
+            else:self._remerge_open_drafts(job, item, candidate.read_bytes())
         except Exception as error:
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
         with self.lock:
             self._save(job)
+
+    def _after_publication_work(self, job):
+        """A closeout's deferred draft re-merge, run once the publication lock is free; never raises."""
+        pending = self.__dict__.get("_after_publication", {}).pop(job["job_id"], None)
+        if pending is None:
+            return
+        try:
+            self._remerge_open_drafts(*pending)
+        except Exception as error:  # noqa: BLE001 - drafts re-merge again at the next release
+            broker_log("release " + job["job_id"][:8] + " draft re-merge deferred: " + type(error).__name__)
 
     def _reconcile_build_ui_check(self, job, trusted, workspace):
         # Operator continuation after an uncertain UI check of a build release.
@@ -10275,6 +10998,9 @@ class Broker:
             return self._accept_ui_failure({"job_id":args.get("job_id"),"accept_ui_failure":paths,"reason":args.get("reason")},
                                            request["trusted"],request["workspace"],agent=True)
         if action=="release_claims":return self.release_claims(request,args)
+        if action in ("queue_move","queue_bump"):
+            # README "Manual queue order"; a call that is not the local operator's is an in-app agent's.
+            return self.queue_move(args,request["trusted"],request["workspace"],agent=request["trusted"].get("local_caller") is not True)
         if action=="maintenance":
             # Administrators drain or resume the broker like the local operator; mode is status, drain or resume.
             if set(args)-{"action","mode","task_id","request_id"}:raise ValueError("maintenance takes mode and optional task_id")
@@ -11140,6 +11866,9 @@ class Broker:
             # broker, which removes its containers and queues it again. Revoked, expired and cancel-requested checks end.
             if(isinstance(error,PermissionError)and self.stopping and job.get("shutdown_requeue")and not job.get("revoked")
                and not job.get("cancel_request")and not event.is_set()and job.get("lease_until",0)>time.time()):status="running"
+            # Pre-empted for a release (README "Release priority"): queued again, never ended.
+            if(job.get("preempt_requeue")and event.is_set()and not self.stopping and not job.get("revoked")
+               and not job.get("cancel_request")and job.get("lease_until",0)>time.time()):status="requeue"
             # Every failed check records its cause (compile and clippy errors as well as failed tests).
             job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
                         for key,value in failure_fields(error).items()})
@@ -11155,6 +11884,19 @@ class Broker:
         if status=="running":
             with self.lock:job["reason"]="broker restarting: the check is queued again after the restart";self._save(job)
             return job.get("check_result")
+        if status=="requeue":
+            # Same cleanup as the restart requeue: containers, fenced phase rows and scratch go, then a fresh stop
+            # event, so _start_next rebuilds it from the draft (_restore_queued_check) behind the release.
+            if self._remove_job_containers(job_id)and self._clear_check_scratch(job_id):
+                self.resources.release_dead(job_id,"Check pre-empted by a release; its containers were removed")
+                with self.lock:
+                    by=job.pop("preempt_requeue",None)or{}
+                    job.setdefault("preemptions",[]).append({**by,"phase":job.get("phase")})
+                    job.update(status="queued",phase="queued_check",reason="stopped for release %s (release priority); queued again"%str(by.get("by"))[:8])
+                    self.job_cancellations.pop(job_id,None);self._save(job)
+                    self._start_next()
+                return None
+            status="cancelled"; log=(log+"\nPre-empted by a release, but its containers could not be removed; ended instead.")[-MAX_LOG:]
         with self.lock:
             after=context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]if root is not None else before
             carried=(item or{}).get("checks_carried")or{}
@@ -11845,6 +12587,11 @@ class Broker:
         if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
+        if name == "v3_build_progress" and workspace == ADMIN_WORKSPACE and self.administrator(trusted):
+            # Before any broker lock (also broker_arguments below): a finished job's progress as the Builds page last read it (_final_progress_keep).
+            hit = self.__dict__.get("_final_progress", {}).get(args.get("job_id"))
+            if hit and time.monotonic() - hit[0] < FINAL_PROGRESS_SECONDS:
+                return json.loads(hit[1])
         if name=="build_service_maintenance"and args.get("action")=="stacks":
             # Taken before the broker lock, so it shows what the other threads are doing, not them waiting on it.
             if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator stack dump only")
@@ -11991,6 +12738,10 @@ class Broker:
                 return self._extend_park(args, trusted, workspace)
             if name == "v3_build_cancel":
                 return self._cancel_job(args, trusted, workspace)
+            if name == "v3_build_queue_move":
+                # The Builds page's queue controls (a person, not an agent): action queue_move or queue_bump, same
+                # rules as build_work.
+                return self.queue_move(args, trusted, workspace, agent=False)
             if name == "v3_build_reconcile":
                 # The Builds page's reconcile button: the same bounded session reconcile agents use.
                 if set(args) - {"job_id", "reconcile", "reason", "request_id"}:
@@ -13421,7 +14172,7 @@ class Broker:
                     mine = self._start_order(job, first)
                     value["queued_behind"] = [{"job_id": other["job_id"], "task_id": other.get("task_id"), "session": session(other.get("task_id")),
                                                "status": other.get("status"), "phase": other.get("phase")}
-                                              for other in sorted(self.jobs.values(), key=lambda j: j.get("created_at") or 0)
+                                              for other in sorted(self.jobs.values(), key=lambda j: (j.get("status") != "running", self._start_order(j, first)))
                                               if other is not job and other.get("status") in {"queued", "running"}
                                               and other.get("check_task") != "merge_precheck"
                                               and not (scheduler_module.merge_member(job) and scheduler_module.merge_member(other))
@@ -13438,6 +14189,7 @@ class Broker:
                     board = self.scheduler.board.notes(item.get("task_id"))
                     value["notes"] = (board or {}).get("notes", [])
                     value["wait_cycles"] = self.wait_cycles(item["key"])
+                self._final_progress_keep(job, workspace, value)
                 return value
             if name == "v3_worker_job":
                 if "job_id" not in args or set(args) - {"job_id", "log_cursor", "detail", "offset", "whole_log"}:
@@ -13671,8 +14423,11 @@ class Broker:
             self._save(job)
         if self.ui_publication.enabled(job):
             return self.ui_publication.run(job,blob,self._run_ui_hot_locked)
-        with self.deploy_lock,self.boot_effect_lease():
-            self._run_ui_hot_locked(job, blob)
+        try:
+            with self.deploy_lock,self.boot_effect_lease():
+                self._run_ui_hot_locked(job, blob)
+        finally:
+            self._after_publication_work(job)
 
     def _run_ui_hot_locked(self, job, blob):
         if any(engine_component_source_path(path)for path in job.get("changed_paths",[]))and not self.runner.engine_hot_swappable():
@@ -13748,7 +14503,7 @@ class Broker:
             except Exception as error:
                 broker_log("audit deploy record failed: " + type(error).__name__)
         if self._closes_itself(job):
-            self._rebuild_closeout(job)
+            self._closeout_in_publication(job)
 
     def _start_early(self, job, blob):
         """Overlap a build_deploy's work that the build does not feed: saving the live images for
@@ -14093,7 +14848,7 @@ class Broker:
                     broker_log("merged build " + job["job_id"][:8] + " member settle deferred: " + type(error).__name__
                                + ": " + scrub(str(error), self.runner.secrets)[:200])
             elif self._closes_itself(job):
-                self._rebuild_closeout(job)
+                self._closeout_in_publication(job)
         except Exception as error:
             # A replacement that failed before any new consumer was healthy restores its
             # captured predecessor at once; the job stays running until that settles.
@@ -14102,7 +14857,9 @@ class Broker:
             with self.lock:
                 # A check the shutdown stopped stays running, so the restarted broker requeues it instead of cancelling it.
                 requeue = job.get("shutdown_requeue") and isinstance(error, PermissionError) and not job.get("effects_started")
-                job["status"] = "running" if restore or requeue else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
+                # A bumped release goes back to the queue; _bump_back below restores its queued record.
+                bumped = not mutated and event.is_set() and self._bump_due(job)
+                job["status"] = "running" if restore or requeue else "queued" if bumped else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
                 job["reason"] = scrub(str(error), self.runner.secrets)
                 job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
                            for key, value in failure_fields(error).items()})
@@ -14148,14 +14905,20 @@ class Broker:
                 try:
                     if boot_guard is not None:boot_guard.__exit__(None,None,None)
                 finally:
-                    if deploy_locked:self.ui_publication.release_locks(None)
+                    try:
+                        if deploy_locked:self.ui_publication.release_locks(None)
+                    finally:
+                        self._after_publication_work(job)
             if job["status"] in ("cancelled", "failed") and hasattr(self, "resources"):
                 # A cancel during container creation leaves a recovery_required phase that blocks all admission.
                 try:
                     self.resources.reconcile_stopped(job)
                 except Exception as error:
                     broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(error).__name__}")
+            if job["status"] == "queued" and job.get("bump_request"):
+                self._bump_back(job)
             with self.lock:
+                self._bump_dropped(job)
                 self._mirror_batch(job)
                 self.job_cancellations.pop(job["job_id"], None)
                 if job.get("parallel_ui"):

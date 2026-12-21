@@ -5,6 +5,12 @@ approved budget. Insufficient reclaim waits for intervention.
 """
 import copy,json,math,os,shutil,threading,time,re
 from pathlib import Path
+# Release ranks while they run (README "Release priority"): a Rust release first (merged groups are build_deploy
+# too), then any other release; everything else (checks, the ahead-of-time check) last.
+RELEASE_OPERATIONS=frozenset({"build_deploy","build"})
+OTHER_RELEASE_OPERATIONS=frozenset({"ui_deploy","plugin_deploy","host_service_deploy","deploy"})
+PRIORITY_OFF={"weight":1,"other_release_weight":1,"check_shares":1024,"check_floor_millis":100,"preempt_checks":False,
+              "compiler_margin_percent":0}
 PARKABLE={"compile_test","compile_release","compile_linked","plugin_compile"}
 ESTIMATES={"ui_test":1024**3,"index":1024**3,"engine":4*1024**3,"plugin":2*1024**3,"test":512*1024**2,"package":512*1024**2,"dependency":512*1024**2}
 def host_sample():
@@ -155,17 +161,65 @@ class Resources:
             row["cpu_history"]=row["cpu_history"][-32:]
         row["cpu_millis"]=millis;row["cpu_floor_millis"]=self.cpu_floor(row["phase"])
 
+    def release_first(self):
+        """scheduler.release_priority values (README "Release priority"); off unless the broker set a live reader."""
+        reader=getattr(self,"release_priority",None)
+        try:return reader()if callable(reader)else dict(PRIORITY_OFF)
+        except Exception:return dict(PRIORITY_OFF)  # an unreadable setting never stops a rebalance
+
+    def compiler_estimate(self,profile,cap):
+        """Admission estimate of a capped compiler phase: the largest of its last 12 measured peaks times
+        (1 + release_priority.compiler_margin_percent/100), never above the cap; the cap itself with fewer than 5
+        measured peaks or the margin at 0 (off)."""
+        margin=self.release_first().get("compiler_margin_percent",0)
+        peaks=self.profiles.get(profile,[])[-12:]
+        if not margin or len(peaks)<5:return cap
+        return min(cap,max(64*1024**2,math.ceil(max(peaks)*(100+margin)/100)))
+
+    def preempt_victims(self,job,estimate,asked=()):
+        """Check jobs whose running phases, stopped, leave room for a release phase that waits for memory headroom:
+        youngest first, only as many as needed, none when stopping all of them would still not make room."""
+        if job.get("operation")not in RELEASE_OPERATIONS or not self.release_first().get("preempt_checks"):return[]
+        active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked"}]
+        remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
+        deficit=estimate+remaining-(self.host["available"]-self.reserve())
+        if deficit<=0:return[]
+        checks=sorted((r for r in active if r.get("check")and r["job_id"]!=job["job_id"]and r["job_id"]not in asked),
+                      key=lambda r:r["started"],reverse=True)
+        chosen,freed=[],0
+        for row in checks:
+            if row["job_id"]in chosen:continue
+            chosen.append(row["job_id"]);freed+=row["estimate"]
+            if freed>=deficit:return chosen
+        return[]
+
     def rebalance_cpu(self,own=None):
-        """Apply allocations under the admission lock, reserving floors for not-yet-running phases."""
+        """Apply allocations under the admission lock, reserving floors for not-yet-running phases.
+
+        While any release phase runs, releases come first (README "Release priority"): a Rust release's phases
+        weigh release_priority.weight, other releases' phases other_release_weight, both keep the age bonus;
+        checks keep their plain weight without the age bonus and get at least check_floor_millis. With no
+        release running, or the setting off, the split is as before."""
         active={n:r for n,r in self.rows.items()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}}
         running={n:r for n,r in active.items()if r["state"]=="running"}
-        reserved=sum(self.cpu_floor(r["phase"])for r in active.values())
+        first=self.release_first()if any(r.get("release")or r.get("other_release")for r in running.values())else None
+        if first and first["weight"]==first["other_release_weight"]==1 and first["check_floor_millis"]<=100:first=None  # off
+        def check(row):
+            return first is not None and not row.get("release")and not row.get("other_release")
+        def floor(row):
+            return max(self.cpu_floor(row["phase"]),first["check_floor_millis"])if check(row)else self.cpu_floor(row["phase"])
+        reserved=sum(floor(r)for r in active.values())
         extra=max(0,min(self.cpu_capacity(),max(reserved,int(self.cpu_budget*1000)))-reserved)
         # cpu_phase_weights multiplies a phase's share of the spare budget (unlisted phases weigh 1).
         phase_weights=self.policy.get("cpu_phase_weights")or{}
-        weights={n:(1+max(0,r["priority"])+min(2,int((self.clock()-r["started"])/900)))*phase_weights.get(r["phase"],1)for n,r in running.items()}
+        def weight(row):
+            age=min(2,int((self.clock()-row["started"])/900))
+            if check(row):return(1+max(0,row["priority"]))*phase_weights.get(row["phase"],1)
+            rank=(first["weight"]if row.get("release")else first["other_release_weight"])if first else 1
+            return(1+max(0,row["priority"])+age)*phase_weights.get(row["phase"],1)*rank
+        weights={n:weight(r)for n,r in running.items()}
         for name,row in running.items():
-            millis=self.cpu_floor(row["phase"])+int(extra*weights[name]/sum(weights.values()))
+            millis=floor(row)+int(extra*weights[name]/sum(weights.values()))
             for attempt in (1,2):
                 try:
                     self.allocate_cpu(name,millis);break
@@ -195,9 +249,12 @@ class Resources:
         if ram_packaging and(hard_cap is None or self.policy.get("reserve_percent",10)<15):raise ValueError("RAM packaging requires full budget and host reserve")
         # tmpfs is unreclaimable without swap: reserve its full process/cache/scratch ceiling, even after small successful samples.
         estimate=hard_cap if hard_cap is not None else self.estimate(profile,kind);deadline=time.monotonic()+timeout if timeout is not None else None
+        # A capped compiler phase is admitted at its measured peak plus a margin, not at its cap (README "Release
+        # priority"); the container's memory.max stays at the cap and the slice check below still counts caps.
+        if compiler and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
         deadline_at=time.time()+timeout if timeout is not None else None
         progress=getattr(self.runner,"resource_progress",lambda _:None)
-        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time()
+        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set()
         cancel_event=getattr(getattr(self.runner,"job_context",None),"event",None)
         def cancelled():return self.stop.is_set()or(cancel_event is not None and cancel_event.is_set())or job.get("revoked")or job.get("lease_until",float("inf"))<=time.time()
         with self.condition:
@@ -224,7 +281,7 @@ class Resources:
                 if conflict or task_conflict or not self.can_admit(estimate):disk_wait=None;return False
                 if not self.initialized or hard_cap is not None:
                     # The protected ancestor must fit the complete admitted ceilings too.
-                    required=estimate+sum(max(r["estimate"],r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
+                    required=(hard_cap or estimate)+sum(max(r.get("hard_cap")or r["estimate"],r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
                     reply=self.runner.resource_request({"operation":"initialize","required_bytes":required})
                     if reply.get("admitted")is False:return False
                     self.initialized=True
@@ -253,6 +310,16 @@ class Resources:
                     waiting.update(resource="host_cpu",reason="deadline_test_cpu_budget",required_cpu_millis=self.cpu_floor(phase),capacity_cpu_millis=self.cpu_capacity(),owners=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16])
                 if kind=="ui_test":job["phase"]="waiting_frontend_admission"
                 if disk_wait and not disk_wait.get("admitted"):waiting.update(disk_wait);waiting.pop("admitted",None)
+                # A release never waits for a check's memory (README "Release priority"): stop the checks that
+                # make room and queue them again behind it, each check once per wait.
+                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked)
+                hook=getattr(self,"preempt_checks",None)
+                if victims and callable(hook):
+                    asked.update(victims);waiting.update(reason="preempting_checks",preempted=sorted(victims))
+                    self.condition.release()
+                    try:hook(sorted(victims),job)
+                    except Exception:pass  # a failed pre-emption only leaves the release waiting as before
+                    finally:self.condition.acquire()
                 if job.get("resource_waiting")!=waiting:job["resource_waiting"]=waiting;report()
                 self.condition.wait(min(.5,max(0,deadline-time.monotonic()))if deadline is not None else .5)
             keep_lease()
@@ -264,7 +331,7 @@ class Resources:
             if value:job["last_resource_wait"]={**value,"state":"admitted","elapsed_seconds":round(time.monotonic()-wait_started,3)}
             if kind=="ui_test":job["phase"]="frontend_tests"
             now=self.clock()
-            self.rows[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0),"state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
+            self.rows[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0),"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
             if kind=="index"and job.get("internal_index"):
                 self.rows[name].update(internal_index=True,owner_user=job["user_id"],owner_workspace=job["workspace"])
             try:self.persist();report()
@@ -587,6 +654,21 @@ class Resources:
             candidates=sorted((n for n,r in self.rows.items()if r["state"]=="running"and r["phase"]in PARKABLE),key=lambda n:(self.rows[n]["priority"],-self.rows[n]["metrics"].get("memory",0),-self.rows[n]["started"]))
         if low:
             self.stable_since=None
+            # Release priority (README "Release priority"): while a release runs, only a check is parked or
+            # stopped, never the release; with preempt_checks the check is stopped and queued again (a frozen
+            # check keeps its memory unless swap takes it), else frozen as before.
+            with self.lock:
+                releases=[r for r in self.rows.values()if r.get("release")and r["state"]=="running"]
+                checks=[r for r in self.rows.values()if r.get("check")and r["state"]in {"admitted","running","parked","waiting_intervention"}]
+            first=self.release_first()if releases else None
+            if first and first==dict(PRIORITY_OFF):first=None
+            if first and checks:
+                candidates=[n for n in candidates if self.rows[n].get("check")]
+                hook=getattr(self,"preempt_checks",None)
+                if candidates and first.get("preempt_checks")and callable(hook):
+                    try:hook([self.rows[candidates[0]]["job_id"]],{"job_id":releases[0]["job_id"],"task_id":releases[0].get("task_id")})
+                    except Exception:pass  # the controller keeps running; the next tick tries again
+                    candidates=[]
             if candidates and len(parked)<self.policy.get("max_parked",2):
                 name=candidates[0]
                 try:

@@ -117,6 +117,9 @@ class PrecheckTests(unittest.TestCase):
         self.assertEqual((build["inputs_sha256"], build["job_id"]),
                          (job["merge_precheck"]["base_sha256"], job["merge_precheck"]["base_job"]))
         self.assertEqual(set(), self.broker.scheduler.job_scopes(job))     # never execution:rust-build
+        self.assertEqual(bool(self.broker.resources.enabled), job["dependency_fetch_allowed"])
+        self.assertEqual(2, job["sidekick_priority"])               # ranks below releases and ordinary checks
+        self.assertRegex(job["merge_precheck"]["inputs_sha256"], "^[0-9a-f]{64}$")   # the tested candidate's digest
         self.assertNotIn(job["job_id"], self.broker.active_jobs)
         self.assertEqual([job["job_id"]], sidekick.claims)                  # claimed under its own id first
         checked = sidekick.checks[0][1]
@@ -266,6 +269,35 @@ class PrecheckTests(unittest.TestCase):
         self.broker._run(group, blob)
         self.assertTrue(running["event"].is_set())
 
+    def test_a_precheck_claims_at_the_lowest_rank_and_never_pre_empts_a_check(self):
+        # 12-20 22:2x: the claim record had no operation, ranked as a release (0) and pre-empted an ordinary check.
+        seen = []
+        executor = self.broker.runner.executor
+        def claim(job, settings, state):
+            seen.append(executor_rank(job))
+            raise host.executor_module.SidekickDeclined("sidekick busy: a check")
+        executor_rank = host.executor_module.Executor.sidekick_rank
+        with patch.object(executor, "sidekick", lambda job: {"host": "side"}), patch.object(executor, "sidekick_claim", claim):
+            self.broker._precheck_run(["m1"], "k", "b" * 64, "build-1", host.threading.Event())
+        self.assertEqual([2], seen)
+        self.assertGreater(seen[0], executor_rank({"operation": "check", "check_task": "check"}))
+
+    def test_a_start_ends_the_running_sidekick_step_at_once(self):
+        # A LIVE #2: the cancel waited 36 s for the live check to end on the sidekick.
+        sidekick = self.stub()
+        calls = []
+        sidekick.sidekick_call = lambda settings, *words, **kwargs: calls.append(words)
+        job = {"job_id": "precheck-kill-1", "check_task": "merge_precheck"}
+        self.broker._precheck_running = {"key": "k", "job": job, "event": host.threading.Event()}
+        self.broker._precheck_cancel("a build started")
+        self.broker._precheck_running["kill"].join(5)
+        self.assertEqual([("cancel", "precheck-kill-1")], calls)
+        self.assertTrue(self.broker._precheck_running["event"].is_set())
+        # Not yet recorded (still claiming): only the event, the claim path releases the sidekick itself.
+        self.broker._precheck_running = {"key": "k2", "job": None, "event": host.threading.Event()}
+        self.broker._precheck_cancel("set changed")
+        self.assertNotIn("kill", self.broker._precheck_running)
+
     def test_a_restart_cancels_a_recorded_check(self):
         self.stub()
         self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
@@ -407,6 +439,28 @@ class ExecutorTests(unittest.TestCase):
         self.worker.dependencies = broken
         with self.assertRaises(OSError):
             self.run_check()
+        self.assertEqual(("release", "cancelled"), self.calls[-1])
+
+    def test_a_dependency_cache_miss_fetches_and_continues(self):
+        seen = []
+        self.worker.dependencies = lambda job, application, output, prepare=False, timeout=600: seen.append(prepare) or "fetched\n"
+        log = self.worker.merge_precheck({"job_id": "p2", "dependency_fetch_allowed": True}, b"blob", lambda path, blob: None,
+                                         {"host": "nuc"}, {"held": True})
+        self.assertEqual([True], seen)
+        self.assertIn("suite ok", log)
+        self.assertEqual(("release", "passed"), self.calls[-1])
+        # Without the permission it stops at the miss, as before.
+        seen.clear()
+        self.run_check()
+        self.assertEqual([False], seen)
+
+    def test_a_release_pre_empting_the_fetch_frees_the_sidekick(self):
+        def pre_empted(*args, **kwargs):
+            raise PermissionError("a build started")
+        self.worker.dependencies = pre_empted
+        with self.assertRaises(PermissionError):
+            self.worker.merge_precheck({"job_id": "p3", "dependency_fetch_allowed": True}, b"blob", lambda path, blob: None,
+                                       {"host": "nuc"}, {"held": True})
         self.assertEqual(("release", "cancelled"), self.calls[-1])
 
     def test_only_confirmed_failures_count(self):

@@ -363,15 +363,70 @@ compare stage times. The build-speed keys:
 | `cpu_priority` | `balanced` | `balanced`, `broker` | `broker` keeps the whole budget; `balanced` shrinks it under host CPU pressure. |
 | `cpu_floor_millis` | test, ui_test, plugin_test 1000; default 100 | 100 – cores × 1000; needs `default` | CPU each running step is guaranteed; the rest is shared by weight. |
 | `cpu_phase_weights` | `{}` (every step weighs 1) | integers 1–10 | Multiplies a step's share of the spare budget, e.g. `{"test": 2}` gives the full suite twice the release compile's share while both run. |
-| `release_cpu_shares` | 2 | 2–1024 | Docker CPU weight of the release compile: the lowest, so the suite beside it wins contended CPU. |
+| `release_cpu_shares` | 2 | 2–1024 | Docker CPU weight of the release compile while its own suite runs on this server (and of every opt-in test group step): the lowest, so the suite beside it wins contended CPU. With the suite on the sidekick the compile keeps normal shares (`release_priority` on). |
+| `release_priority` | `{"weight": 8, "other_release_weight": 4, "check_shares": 128, "check_floor_millis": 300, "preempt_checks": true, "compiler_margin_percent": 20}` | weights 1–32, check_shares 2–1024, check_floor_millis 100–4000, preempt_checks true/false, compiler_margin_percent 0–100 (0: admit at the cap); read live | Releases come first, a Rust release before other releases; see "Release priority" below. All weights 1, check_shares 1024 and check_floor_millis 100 is the behaviour before it. |
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
+| `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process. Above 1 the reuse recipe gains `:test-concurrency=N` (a one-time rerun) and memory is measured as its own profile. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
-15 min)), rebalanced every few seconds as steps start and end. Memory, disk,
+15 min)), rebalanced every few seconds as steps start and end.
+
+**Release priority** (user request 12-20, "the building task takes priority of resources";
+`scheduler.release_priority`, read from the installed settings file through
+`Broker._release_priority`, parsed again only when the file's inode, size or mtime changes, so a
+change needs no install or restart; an unreadable or invalid file keeps the values the broker started
+with). Three ranks while any release step runs (`Resources.rebalance_cpu`; each phase row records
+`release` for `build_deploy`/`build`, merged builds included, and `other_release` for `ui_deploy`,
+`plugin_deploy`, `host_service_deploy`, `deploy`): a Rust release's steps weigh
+`weight`, other releases' steps `other_release_weight`, both keeping the age bonus and their own
+floors; every other step (checks, the ahead-of-time merge check) keeps its plain weight without the age
+bonus and is held to `max(its floor, check_floor_millis)`. A release's own suite on this server is its
+rows with phase `test` (weighted by `cpu_phase_weights {"test": 2}`), so it still gets twice its own
+`compile_release` row's weight. With no release step running, or all weights 1 and the floor 100, the
+split is exactly as before. At container start `Executor.cpu_weight_args` gives check steps
+`check_shares` CPU shares (releases keep Docker's default 1024), so a release also wins when the build
+slice itself is short of CPU; the release compile takes `release_cpu_shares` only while its own suite
+runs here (sidekick `decision` not `started` or `passed`). Shares are fixed when a container starts: a
+sidekick fallback mid-compile leaves the compile at normal shares beside its own local suite, which
+still gets twice its weight in the rebalance. Measured before it (12-20 job receipts): release compiles
+beside server-side Rust checks took a median of about 458 s against 386 s alone, up to 806 s beside a
+26-minute check test whose age bonus gave it six times the compile's weight. Cost: a check that
+overlaps a release runs slower for those minutes; timing-sensitive check tests keep their 1000-millis
+floor.
+
+A release never waits for a check's memory (`preempt_checks`, 12-21 case: release a18b8e57 waited
+239 s for memory headroom, not a token, while check c2e49f62 compiled; its compile then ran 260 s).
+Memory admission (`can_admit`) needs the new phase's estimate plus the unused part of every active
+phase's estimate below the free memory less the reserve; a parked (frozen) phase still counts, so
+parking frees no admission room. So when a release phase waits for headroom alone (no component,
+CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running check phases, youngest
+first, until their estimates cover the shortfall (none when stopping every check would still not make
+room, and never a release or another kind of job), and `Broker._preempt_checks` marks each check
+`preempt_requeue` and sets its stop event. `_execute_check` then removes its containers, fenced phase
+rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
+event; `_start_next` rebuilds it from its draft and it starts when headroom allows. Its task gets one
+board note. A check and a release compile never contend for cargo locks: each phase has its own
+`CARGO_TARGET_DIR` in its own output folder, and the release compile its own copy of the cargo home.
+Two releases still never compile at once (same `engine` component).
+
+Measured admission for capped compiles (`compiler_margin_percent`, same incident): a compiler phase
+with a memory cap used to be admitted at its whole cap (12 GiB for both the release compile and a
+check's `compile_test`), so a release compile beside a check compile needed 24 GiB plus the 15 %
+reserve on a 31 GiB host, leaving about 2.3 GiB for everything else. Measured peaks are far lower
+(12-20 release compile 4.1–9.2 GiB, `compile_test` 6.2–7.1 GiB). `Resources.compiler_estimate`
+admits it at the largest of its profile's last 12 measured peaks times (1 + margin), never above the
+cap, and at the cap with fewer than 5 peaks or the margin 0. The container's `memory.max` stays at the
+cap, the protected slice check before admission still counts every phase's whole cap, and the memory
+controller still freezes and reclaims a compiler under pressure. If a compile then grows past its admitted estimate
+(a large change after small ones) while another compile runs, the controller acts on live usage as
+before (free memory below the reserve, or memory pressure for 5 s), but while a release runs and a
+check row exists it only ever takes a check: with `preempt_checks` it stops that check and queues it
+again (a frozen check keeps its memory unless swap takes it), otherwise it freezes the check; the
+release rows are exempt. Without a check beside it, parking is as before (largest memory first). Memory, disk,
 packaging and admission keys are described in their own sections below.
 
 ### App container capacity (`container_capacity`)
@@ -1147,6 +1202,12 @@ provenance binding. Any UI-tree, test-image or recipe change invalidates the
 affected records. The most recent 4096
 records are kept; the store is rebuildable and safe to delete.
 
+A page-test run that ends with failures still records the files that passed: when node ran every
+file to its summary with nothing cancelled (`ℹ cancelled 0`), each file outside the failing list is
+recorded as passed with its read trace, so a repeat (a rerun, a base move, an accepted failure) runs
+only the failing files and whatever read a changed file. A timeout, kill, memory stop, probe or
+name-filtered run records nothing. The failure is still raised as before.
+
 ## Suite and live compile overlap
 
 After the focused tests and the linked reference smoke, the full workspace suite and the live release compile
@@ -1659,6 +1720,19 @@ at a time and shared for `READ_CACHE_SECONDS`; it takes the broker lock only whi
 copies broker state (job views, work items, leftovers, queue hold, parked jobs, the
 scheduler rows, the steward card and the release it compares). Scheduler housekeeping
 runs on the broker's 60 s tick instead of on every dashboard read.
+
+The answer carries only what the Builds page draws (`dashboard_selection`): every queued,
+running or decision-waiting job, up to `DASHBOARD_TASK_JOBS` (10) jobs of each task that has
+one, the newest job of each other open task, and the newest `DASHBOARD_RECENT_RELEASES` (3)
+finished releases of other tasks (a check alone is not a release). `older` is a light index of
+the next `DASHBOARD_OLDER_INDEX` (30) finished releases (identity, state, times, names, first
+reason line) for "See older builds"; any job stays readable by ID through `v3_build_result`.
+Job rows carry a log excerpt only while live, and check rows name their `check_task`,
+`feature_profile` and `test_filter` (true/false). `resources` leaves out the per-phase rows and
+profiles (`phase_count` remains; the scheduler `resources` action returns them), and the steward
+card keeps only the fields the page shows. A finished job's `v3_build_progress` read by the
+Builds page (session `ADMIN_WORKSPACE`) is kept for `FINAL_PROGRESS_SECONDS` (60) and answered
+before any broker lock; every other caller's read takes the lock as before.
 
 ## Explicit owner claim release
 
@@ -2439,10 +2513,19 @@ place; a caller without `checkout` lets the task's bytes win. A merged draft who
 build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
 old base do not stand in for that build.
 
-Queue order (refinement 7): `_start_next` grants these exclusive scopes in one order (hot
-releases first, then oldest first). A queued job that cannot start reserves its scopes
+Queue order (refinement 7): `_start_next` grants these exclusive scopes in one order (the
+release of a live uncommitted broker install first, then queue place: hot releases ahead, then
+oldest first, unless moved by hand, see "Manual queue order"). A queued job that cannot start reserves its scopes
 (`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
 `wait_cycles` is a diagnostic only; nothing breaks cycles.
+
+Waiting reasons (12-20): a queued release that `_start_next` skips carries why on its record
+(`waiting_reason`, `waiting_since`), saved only when the text changes and cleared at admission
+(`Broker._waiting`), in plain words naming the holder so the Builds card can show it as it is: the
+maintenance drain of which task's broker install, which session and since when (`_drain_reason`, the
+drain file's time); the running or earlier queued job that holds or is first in line for what it needs,
+with task, session and since when (`_scope_reason`; the Rust build token reads "the Rust build slot");
+all execution slots in use; or the uncertain release holding the queue (`_show_queue_hold`).
 
 ### Merged releases
 
@@ -2452,10 +2535,12 @@ Settings: `scheduler.merge_queued_releases` (default `false`) and `scheduler.mer
 switches merging on or off without an install; an unreadable file reads as off. With the switch
 off nothing below happens and every release builds as before. Only enforce mode merges.
 
-Forming a group (`_merge_form`, called from `_start_next` when the build slot frees): the oldest
-startable queued `build_deploy` heads it and releases queued at that moment join in queue order
+Forming a group (`_merge_form`, called from `_start_next` when the build slot frees): the first
+startable queued `build_deploy` in queue order heads it and releases queued at that moment join in queue order
 (`scheduler.merge_select`); nothing waits to collect more and a later job never joins a running
-group. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
+group. A bumped job ("Manual queue order", `bump_hold`) joins only as head, or with the members of
+its own bumped build (a shared cohort), until it has started once as head or alone; a job moved by
+hand otherwise merges as usual. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
 --if-checked`), no audit, retry, rebuild, resume or acknowledged-drift field
 (`MERGE_BLOCKERS`), changed paths disjoint from every other member's (`docs/index.md` aside), no
 synchronization decision due, the same publication policy, at most two per owning session, and
@@ -2511,11 +2596,22 @@ usual attribution and split path. Each member's `merge.route` and the group's `m
 `<state_root>/coordination/merge-stats.json` counts per route `groups`, `failed` and `extra_builds` (the builds a
 failure adds), so the limit can be raised on evidence.
 
+Shared build files (`scheduler.merge_shared_build_files`, default `false`, read live; planner decision 12-20):
+`v3/Cargo.lock` and the root `v3/Cargo.toml` leave the disjoint-path test (`scheduler.MERGE_SHARED_PATHS`). A release
+that changes one that a member already changes joins only if its draft applies onto the merged candidate built so far
+without a SourceConflict (`release.candidate`: the lock merges per package, the manifest by lines, and changes on
+neighbouring lines conflict); a conflict leaves out only that release, which keeps its queue place. Crate manifests
+(`crates/*/Cargo.toml`) and every other path stay strictly disjoint. Each member keeps the shared file in its own
+changed paths, so each closeout commits its own share (the second finds the bytes already committed). A merged lock
+that Cargo would write differently fails the `--locked` compile without naming a crate: `_merge_failed` treats it as
+an unattributed compile failure and splits the group.
+
 Ahead-of-time check (`scheduler.merge_precheck`, default `false`, read live; only while merging is on):
 while a Rust build holds the slot, a broker thread (`_precheck_watch`, every 30 s) takes the set that would start
 next (the same selection as a merged build, on current live source, also a release that would build alone) and
 checks its merged source on the sidekick only (`Executor.merge_precheck`: dependency step here, then
-`compile_test`, the whole suite, the core-features and live-profile compile checks there). It is a broker-owned
+`compile_test`, the whole suite, the core-features and live-profile compile checks there; on a dependency cache
+miss it runs the locked download step as operator checks do, `dependency_fetch_allowed`, while it holds the sidekick). It is a broker-owned
 `check` job (`check_task: merge_precheck`, no task, no scopes, never the Rust build token). Its verdict is bound to
 live source plus the exact set and kept in memory: a pass is recorded on the group that starts with that set
 (`merge_precheck`) and its executables enter the test-pass ledger; a compile error or a test failure confirmed by
@@ -2525,6 +2621,60 @@ alone while the rest wait. Anything else (sidekick off or busy, a disconnect, a 
 changes nobody. A start never waits for it: a build that starts cancels the running check, and so do a changed
 set and a broker restart. Design: control project `work/broker-monitoring/design-merge-precheck.md`.
 
+### Manual queue order
+
+Operators, administrators and in-app agents can change the queue (user request 2026-12-20):
+`buildctl queue move|bump JOB front|back` or `buildctl queue move|bump JOB before|after OTHER
+[--reason TEXT]`, `build_work` actions `queue_move` (a queued job) and `queue_bump` (a running
+release), each with `job_id`, `place`, `target_job_id` for before and after, and `reason`, and the
+broker request `v3_build_queue_move` (the same arguments and actions) for the Builds page. Job IDs
+may be abbreviated to a unique 8-character prefix.
+
+Order. A job's place is its `queue_key` (`scheduler.queue_key`): unmoved jobs use their age, with
+hot UI operations `QUEUE_HOT_LEAD` seconds ahead, which is exactly the order before this feature.
+A move stores a key between the new neighbours (`scheduler.queue_keys`; front, back, before or after
+another queued job; back also goes behind jobs queued later) on the job receipt, so it survives
+broker restarts; when two neighbours' keys leave no room, only a window of jobs around them is
+respaced evenly between the nearest keys outside it (`scheduler.queue_spread`), so no job passes
+another or crosses into the hot tier. `Broker._start_order` sorts by (not a live install's release, queue place, age), so
+`_start_next`, its `Scheduler.queue_eligible` reservations, merged-group formation, `queued_behind`,
+the queue block and preflight peers all follow the new order. The release of a live uncommitted
+broker install still goes first and cannot be moved or used as a target. Only queued jobs move.
+
+Bump. `queue_bump` (buildctl `queue bump`) on a running `build_deploy` stops it and returns it to the
+queue at the chosen place, never after a deployment effect: the request sets `bump_request` and the
+job's stop event; `_lease` then refuses the job at its next phase boundary, at the latest the lease
+check made under the same lock that sets `effects_started`, so a bump either lands before the first
+effect or is refused ("deployment has started"). Executor phases (dependency and workspace
+snapshots, compile, focused and sidekick tests, packaging beside tests) all re-raise the stop as
+`PermissionError`, and background work carries the job's stop event and is joined (`_join_early`)
+before anything is removed; the handler still treats any error as the bump when the stop event is set
+and the request stands, so a bumped build never ends failed. The run handler marks it queued and `_bump_back`
+removes its containers, phase rows, scratch folder and prepared release and restores the record saved at
+its admission (`state/<job>/queued.json`, `_queued_snapshot`), keeping its lease, ownership and
+moves; its own partial work is not kept, and the next build reuses what the shared compile cache
+holds. A bump that loses the race (the build failed or deployed first) is dropped and recorded
+(`_bump_dropped`); a queued job still carrying a request at admission drops it (`_bump_drop`). A
+broker stopped between the handler and `_bump_back` finishes it at startup. A release admitted from
+its own stored candidate (`sync_resume`, after a decision) gets no queued record and cannot be bumped.
+Releases with their own audit, retry, rebuild or decision path (`MERGE_BLOCKERS`) cannot be bumped;
+cancel them instead. In a merged build, bumping one member stops the group before any effect
+through the member-cancel path (`_merge_failed`): the member returns at its place with no cohort and
+the rest rebuild without it; bumping the group job bumps every waiting member, which return
+together in their order with a shared cohort (`<group>:bumped`) and rebuild together.
+
+Who may move what. A session moves its own jobs freely as long as no other session's job is passed
+(moving back, or ahead of only its own jobs), and bumps its own running build. Passing another
+session's job, moving another session's job or bumping another session's build needs an
+administrator (local operators are) and a `reason` from every caller (buildctl `--reason`). Each
+passed job of another session counts it (`passed_count`, shown in its note); an in-app agent (any
+`build_work` caller that is not the local operator) may not pass a job already passed
+`QUEUE_PASS_LIMIT` (3) times, while the local operator and the Builds page still may. Every move is
+appended to the job's `queue_moves` (who, session, agent or not, place, target, reason, passed job
+IDs, outcome; newest 20 kept). Each other session whose jobs were passed gets one board note naming
+who moved which job where and why, and the owning task of a job someone else moved or bumped gets
+one note too. `wait_cycles` counts a queued job as ahead in the same start order.
+
 ### Re-merge after each release
 
 After a release commits (`_rebuild_closeout` in `host.py`), `_remerge_open_drafts` merges the
@@ -2533,7 +2683,16 @@ released source into every open isolated draft that changed a released file, usi
 `baseline.tar` to the new source silently (built beside the tree and swapped in by rename;
 inspection snapshots are kept). A same-line conflict leaves the draft untouched and posts one
 board notice to that task naming each path and its base line ranges. A draft whose own release
-is queued or running is not rewritten; it merges again at its own turn. Afterwards every pair
+is queued or running is not rewritten; it merges again at its own turn. A closeout that runs
+inside the publication lock (`_closeout_in_publication`) commits and frees its claims there and
+leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
+re-merge held the slot about 129 s of a 192 s wait). The snapshots, merges and the merged tree
+(`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
+re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no queued
+or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
+under that lock, so either seals the swapped tree or makes the swap skip, and a sealed draft never
+differs from its `task.tar` at closeout (12-20: "Source generation changed after submission").
+Afterwards every pair
 of open drafts that change the same file each get one overlap notice naming the other task and
 the shared files. Notices go through `_draft_notice`, which skips text the task already
 received; they are information only and never pause a build.

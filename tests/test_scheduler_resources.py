@@ -64,6 +64,219 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual((self.scheduler.rows["suite"]["cpu_millis"],self.scheduler.rows["release"]["cpu_millis"]),(1000+5933,100+2966))
             self.assertEqual(self.scheduler.cpu_floor("plugin_compile"),100)
 
+    def release_and_checks(self,priority):
+        """One running release compile beside three check test phases that have run for an hour."""
+        self.scheduler.policy.update(cpu_budget_millis=10000,cpu_priority="broker",cpu_phase_weights={"test":2},
+                                     cpu_floor_millis={"test":1000,"default":100})
+        self.scheduler.cpu_budget=10
+        self.scheduler.release_priority=lambda:priority
+        self.scheduler.enter("release",{"job_id":"r","operation":"build_deploy","lease_until":time.time()+60},
+                             "compile_release","engine-release","plugin")
+        self.scheduler.attached("release","container")
+        self.assertTrue(self.scheduler.rows["release"]["release"])
+        for name in ("c1","c2","c3"):
+            self.scheduler.rows[name]={**self.scheduler.rows["release"],"phase":"test","release":False,"job_id":name}
+        self.time+=3600
+        self.scheduler.rebalance_cpu()
+        return {name:row["cpu_millis"]for name,row in self.scheduler.rows.items()}
+
+    def test_a_running_release_comes_first_and_checks_keep_their_floors(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            before=self.release_and_checks(dict(m.PRIORITY_OFF))
+        # Before: an hour-old check test weighs (1+2)*2 = 6 against the compile's 1+2 = 3.
+        self.assertEqual(before["release"],100+int(6900*3/21))
+        self.tearDown();self.setUp()
+        with patch.object(m.os,"cpu_count",return_value=11):
+            after=self.release_and_checks({"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20})
+        # After: the compile weighs (1+2)*8 = 24, checks keep weight 2 and no age bonus; spare 6900 split 24:6.
+        self.assertEqual(after["release"],100+int(6900*24/30))
+        for name in ("c1","c2","c3"):
+            self.assertEqual(after[name],1000+int(6900*2/30))
+            self.assertGreaterEqual(after[name],1000)   # a timing-sensitive check test keeps its floor
+        self.assertGreater(after["release"],2*before["release"])
+
+    def test_release_priority_details(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.release_and_checks({"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20})
+            rows=self.scheduler.rows
+            # The release's own suite on this server still outranks its own compile.
+            rows["suite"]={**rows["release"],"phase":"test"}
+            # A non-release phase below the check floor is raised to it.
+            rows["c3"]["phase"]="dependency"
+            self.scheduler.rebalance_cpu()
+            self.assertGreater(rows["suite"]["cpu_millis"],rows["release"]["cpu_millis"])
+            self.assertGreaterEqual(rows["c3"]["cpu_millis"],300)
+            # No release running: the split and the age bonus are as before.
+            for name in ("release","suite"):rows[name]["state"]="finished"
+            self.scheduler.rebalance_cpu()
+            self.assertEqual(rows["c1"]["cpu_millis"],rows["c2"]["cpu_millis"])
+            self.assertEqual(rows["c3"]["cpu_millis"],100+int((10000-2100)*3/15))
+            # An unreadable setting never stops a rebalance: it reads as off.
+            self.scheduler.release_priority=lambda:(_ for _ in ()).throw(ValueError("Configuration raced an edit"))
+            self.assertEqual(self.scheduler.release_first(),m.PRIORITY_OFF)
+
+    def test_other_releases_rank_between_the_rust_release_and_checks(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.release_and_checks({"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20})
+            rows=self.scheduler.rows
+            del rows["c2"],rows["c3"]
+            # A page release's UI test phase, not held to the check floor rule and keeping its age bonus.
+            rows["page"]={**rows["release"],"phase":"ui_test","release":False,"other_release":True,"job_id":"p"}
+            self.scheduler.rebalance_cpu()
+            self.assertGreater(rows["page"]["cpu_millis"],rows["c1"]["cpu_millis"])
+            self.assertLess(rows["page"]["cpu_millis"],rows["release"]["cpu_millis"])
+            # A page release beside checks alone (no Rust release) still comes first.
+            rows["release"]["state"]="finished"
+            self.scheduler.rebalance_cpu()
+            self.assertGreater(rows["page"]["cpu_millis"],rows["c1"]["cpu_millis"])
+
+    def memory_scene(self,available,check_estimates):
+        """A host with `available` GiB free and running check phases of the given estimates (GiB)."""
+        self.sample.update(available=available*G,total=8*G);self.scheduler.tick()   # reserve: 15 % of 8 GiB
+        self.scheduler.policy.update(reserve_bytes=1*G,reserve_percent=0,max_phases=8)
+        self.scheduler.release_priority=lambda:{"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20}
+        for n,size in enumerate(check_estimates):
+            self.scheduler.rows["check%d"%n]={"job_id":"check-%d"%n,"phase":"compile_test","state":"running","estimate":size*G,
+                "metrics":{},"started":100+n,"check":True,"release":False,"component":"engine-check","priority":0}
+        return {"job_id":"release","operation":"build_deploy","lease_until":time.time()+60}
+
+    def test_a_release_waiting_for_memory_stops_only_the_checks_it_needs(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[6,6,6])
+            # Room for 12 GiB beside the checks: 20 - 1.2 reserve - 18 remaining < 12; stopping the youngest
+            # two (12 GiB) is enough, so the oldest keeps running.
+            self.assertEqual(["check-2","check-1"],self.scheduler.preempt_victims(release,12*G))
+            # Fits already: nothing is stopped.
+            self.assertEqual([],self.scheduler.preempt_victims(release,0))
+            # Stopping every check would still not make room: nothing is stopped.
+            self.assertEqual([],self.scheduler.preempt_victims(release,40*G))
+            # Only a release pre-empts, and never another release.
+            self.assertEqual([],self.scheduler.preempt_victims({**release,"operation":"check"},12*G))
+            self.scheduler.rows["check2"].update(check=False,release=True)
+            self.assertEqual(["check-1","check-0"],self.scheduler.preempt_victims(release,12*G))
+            # Off: the release waits as before.
+            self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
+            self.assertEqual([],self.scheduler.preempt_victims(release,12*G))
+
+    def test_release_admission_stops_checks_then_starts(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[10])
+            asked=[]
+            def stop(job_ids,job):
+                asked.append((list(job_ids),job["job_id"]))
+                for row in self.scheduler.rows.values():
+                    if row["job_id"]in job_ids:row["state"]="finished"   # the check's phase ended
+            self.scheduler.preempt_checks=stop
+            self.scheduler.enter("rel",release,"compile_release","engine-release-x","engine",timeout=5,hard_cap=12*G)
+            self.assertEqual([(["check-0"],"release")],asked)
+            self.assertEqual("admitted",self.scheduler.rows["rel"]["state"])
+            self.assertEqual("preempting_checks",release["last_resource_wait"]["reason"])
+
+    def test_a_release_starts_beside_a_check_when_memory_admits_both(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(40,[10])
+            asked=[]
+            self.scheduler.preempt_checks=lambda job_ids,job:asked.append(job_ids)
+            self.scheduler.enter("rel",release,"compile_release","engine-release-y","engine",timeout=5,hard_cap=12*G)
+            self.assertEqual([],asked)
+            self.assertEqual("running",self.scheduler.rows["check0"]["state"])
+
+    def test_a_capped_compile_is_admitted_at_its_measured_peak_not_its_cap(self):
+        self.scheduler.release_priority=lambda:{**m.PRIORITY_OFF,"weight":8,"compiler_margin_percent":20}
+        cap=12*G
+        # Fewer than 5 measured peaks: the cap, as before.
+        self.scheduler.profiles["engine:rust1.90:release"]=[6*G,7*G]
+        self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
+        # 12-20 measured peaks of the release compile (GiB): the largest of the last 12 plus 20 %.
+        peaks=[5.34,5.0,6.22,5.87,5.99,4.14,9.15,7.68,8.39,6.07,6.7,7.12]
+        self.scheduler.profiles["engine:rust1.90:release"]=[int(p*G)for p in peaks]
+        self.assertEqual(math.ceil(int(9.15*G)*1.2),self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
+        # Never above the cap; margin 0 is off.
+        self.scheduler.profiles["engine:rust1.90:release"]=[11*G]*6
+        self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
+        self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
+        self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
+
+    def test_admission_uses_the_measured_estimate_but_the_slice_check_counts_caps(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.sample.update(available=40*G,total=64*G);self.scheduler.tick()
+            self.scheduler.release_priority=lambda:{**m.PRIORITY_OFF,"compiler_margin_percent":20}
+            self.scheduler.profiles["engine:rust1.90:release"]=[int(7*G)]*6
+            self.scheduler.initialized=False
+            self.scheduler.enter("rel",{"job_id":"r","operation":"build_deploy","lease_until":time.time()+60},
+                                 "compile_release","engine:rust1.90:release","engine",timeout=5,hard_cap=12*G)
+            row=self.scheduler.rows["rel"]
+            self.assertEqual(math.ceil(7*G*1.2),row["estimate"])
+            self.assertEqual(12*G,row["hard_cap"])
+            asked=[c for c in self.runner.calls if c["operation"]=="initialize"and "required_bytes"in c]
+            self.assertEqual(12*G,asked[-1]["required_bytes"])   # the slice must still fit the whole cap
+
+    def pressure_scene(self,priority,check=True):
+        """A release compile grown past its admitted estimate (10 GiB used of 7 admitted) beside a check compile,
+        with the host below its reserve."""
+        self.scheduler.release_priority=lambda:priority
+        base={"state":"running","container_id":"container","priority":0,"metrics":{},"estimate":7*G,"hard_cap":12*G,"revision":0}
+        self.scheduler.rows["rel"]={**base,"job_id":"release","phase":"compile_release","release":True,"started":100}
+        if check:
+            self.scheduler.rows["chk"]={**base,"job_id":"check","phase":"compile_test","check":True,"started":101}
+        self.sample.update(available=int(.3*G),total=7*G,swap_free=0,swap_total=0)
+        # Live usage by container: the release compile is the largest, so largest-first would pick it.
+        real=self.runner.resource_request
+        def stats(value):
+            result=real(value)
+            if value["operation"]=="stats":result=dict(result,memory={"rel":10*G,"chk":6*G}.get(value["container"],G))
+            return result
+        self.runner.resource_request=stats
+
+    def test_memory_pressure_never_parks_the_release_while_a_check_runs(self):
+        on={**m.PRIORITY_OFF,"weight":8,"compiler_margin_percent":20}
+        # preempt_checks off: the check is frozen, not the release (it used to be largest-memory first).
+        self.pressure_scene(on)
+        self.scheduler.tick()
+        self.assertIn(self.scheduler.rows["chk"]["state"],{"parked","waiting_intervention"})
+        self.assertEqual("running",self.scheduler.rows["rel"]["state"])
+        self.tearDown();self.setUp()
+        # preempt_checks on: the check is stopped and queued again instead, the release keeps running.
+        self.pressure_scene({**on,"preempt_checks":True})
+        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job:stopped.append((list(job_ids),job["job_id"]))
+        self.scheduler.tick()
+        self.assertEqual([(["check"],"release")],stopped)
+        self.assertEqual(("running","running"),(self.scheduler.rows["rel"]["state"],self.scheduler.rows["chk"]["state"]))
+        self.assertFalse(any(c["operation"]=="freeze"for c in self.runner.calls))
+        self.tearDown();self.setUp()
+        # No check beside it (or the setting off): parking works as before, the release can be parked.
+        self.pressure_scene(on,check=False)
+        self.scheduler.tick()
+        self.assertIn(self.scheduler.rows["rel"]["state"],{"parked","waiting_intervention"})
+
+    def test_release_priority_setting_is_validated_and_live(self):
+        config=module("config")
+        self.assertEqual(config.release_priority({}),config.PRIORITY_OFF)
+        self.assertEqual(config.release_priority({"release_priority":{"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20}})["weight"],8)
+        self.assertIn("release_priority",config.LIVE_KEYS)
+        good={"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20}
+        for bad in ({**good,"weight":0},{**good,"preempt_checks":"yes"},{**good,"compiler_margin_percent":101},{"weight":8,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20},
+                    {**good,"check_shares":1},{**good,"weight":"8"},{**good,"other_release_weight":33}):
+            with self.assertRaisesRegex(ValueError,"release_priority"):config.release_priority({"release_priority":bad})
+        defaults=config.defaults()
+        self.assertEqual(defaults["scheduler"]["release_priority"],{"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20})
+        # The default service account exists on the host, not in the broker's check container (which may not even
+        # list its own uid): validation only needs a non-root account for service_account and source_owner.
+        import pwd
+        from unittest.mock import patch
+        account=lambda name:pwd.struct_passwd((name,"x",997,997,"","/nonexistent","/usr/sbin/nologin"))   # webagent-build on the host
+        with patch.object(config.pwd,"getpwnam",account):
+            config.validate(defaults)
+            defaults["scheduler"]["release_priority"]={**good,"weight":99}
+            with self.assertRaisesRegex(ValueError,"release_priority"):config.validate(defaults)
+
     def test_rebalance_skips_a_phase_that_already_exited(self):
         from unittest.mock import patch
         with patch.object(m.os,"cpu_count",return_value=4):

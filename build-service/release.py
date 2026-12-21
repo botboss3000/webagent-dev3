@@ -9,7 +9,7 @@ import os
 import posixpath
 import re
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 import tarfile
@@ -1104,25 +1104,40 @@ def stamp_web_assets(files):
     return files
 
 
+def web_unstamper(web):
+    """A function (path under web, bytes) -> the bytes before stamp_web_assets' module stamps:
+    import stamps removed, WEB_ASSET_VERSION back to its 'dev' placeholder. Identity when the
+    tree carries no stamp. The release-wide version changes with any web file, so stamped bytes
+    of every module move on any web change; fixture runs and their traces use the plain bytes."""
+    web = Path(web)
+    found = _WEB_VERSION.search((web / "shell/version.js").read_bytes()) if (web / "shell/version.js").is_file() else None
+    if not found:
+        return lambda rel, data: data
+    version = re.escape(re.search(rb"'([^']*)'", found.group(0)).group(1))
+    stamp = re.compile(rb"(\.js)\?v=" + version + rb"(['\"`])")
+    def plain(rel, data):
+        rel = PurePosixPath(rel)
+        if rel.suffix != ".js" or rel.parts[0] == "vendor":
+            return data
+        data = stamp.sub(rb"\1\2", data)
+        return _WEB_VERSION.sub(rb"\1dev\2", data, count=1) if rel.as_posix() == "shell/version.js" else data
+    return plain
+
+
 def unstamp_web_tree(web):
     """Undo the module import stamps (_stamp_imports) in a copied web/ tree. UI fixtures load
     modules by plain paths, so stamped imports there would load a second copy of each."""
     web = Path(web)
-    found = _WEB_VERSION.search((web / "shell/version.js").read_bytes()) if (web / "shell/version.js").is_file() else None
-    if not found:
-        return
-    version = re.escape(re.search(rb"'([^']*)'", found.group(0)).group(1))
-    stamp = re.compile(rb"(\.js)\?v=" + version + rb"(['\"`])")
-    for path in web.rglob("*.js"):
-        if path.is_symlink() or not path.is_file() or path.relative_to(web).parts[0] == "vendor":
+    plain = web_unstamper(web)
+    # Every module, and last shell/version.js, which the unstamper reads its version from.
+    paths = sorted(web.rglob("*.js"), key=lambda p: p == web / "shell/version.js")
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
-        plain = stamp.sub(rb"\1\2", data)
-        if plain != data:
-            _write_copy(path, plain)
-    # Back to the source placeholder, so run-time stamped imports (stampedModule) stay plain too.
-    version_file = web / "shell/version.js"
-    _write_copy(version_file, _WEB_VERSION.sub(rb"\1dev\2", version_file.read_bytes(), count=1))
+        cleaned = plain(path.relative_to(web).as_posix(), data)
+        if cleaned != data:
+            _write_copy(path, cleaned)
 
 
 def ui_test_mount(root, scratch, tracer):
@@ -1154,17 +1169,20 @@ def ui_test_mount(root, scratch, tracer):
     return mount
 
 
-def ui_test_command(mount, image, uid, gid, names, tests):
-    """The fixture container: no application credentials, mounts, authentication state or external network."""
+def ui_test_command(mount, image, uid, gid, names, tests, concurrency=1):
+    """The fixture container: no application credentials, mounts, authentication state or external network.
+    concurrency (scheduler.ui_test_concurrency) runs that many fixture files at once, each with the
+    single-file allowance (memory, processes, CPU, /dev/shm, /tmp); 1 is the original serial recipe."""
+    n = concurrency
     return ["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--user", str(uid) + ":" + str(gid),
-            "--memory", "1g", "--pids-limit", "256", "--cpus", "1", "--shm-size", "256m",
-            "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--env", "HOME=/tmp", "--env", "NODE_PATH=/opt/ui-tests/node_modules",
+            "--memory", str(n) + "g", "--pids-limit", str(256 * n), "--cpus", str(n), "--shm-size", str(256 * n) + "m",
+            "--tmpfs", "/tmp:rw,size=" + str(512 * n) + "m,mode=1777", "--env", "HOME=/tmp", "--env", "NODE_PATH=/opt/ui-tests/node_modules",
             "--env", "PLAYWRIGHT_MODULE=/opt/ui-tests/playwright-entry.cjs",
             "--env", "CHROMIUM_PATH=/opt/ui-tests/chromium", "--env", "BROWSER_EXECUTABLE=/opt/ui-tests/chromium",
             "--env", "NODE_OPTIONS=--require=/candidate/.ui-trace.cjs",
             "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3",
-            "--entrypoint", "node", image, "--experimental-vm-modules", "--test", "--test-concurrency=1",
+            "--entrypoint", "node", image, "--experimental-vm-modules", "--test", "--test-concurrency=" + str(n),
             *["--test-name-pattern=^" + re.escape(n) + "$" for n in names], *["/candidate/" + p for p in tests]]
 
 

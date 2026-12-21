@@ -170,6 +170,79 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(self.doc(open_draft),"a\nOPEN\nc\nd\ne\n")
         conflicts=[t for t in self.notes(open_draft)if"same lines"in t]
         self.assertEqual(len(conflicts),1);self.assertIn("docs/r.md lines 2-2",conflicts[0]);self.assertIn("conflict-released",conflicts[0])
+    def racing_remerge(self,released,during):
+        """Release released, then re-merge with `during` run after the unlocked merge and before the locked swap."""
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        host=fixtures.host;original=host.release.candidate
+        def merge(*args,**kwargs):
+            result=original(*args,**kwargs);during();return result
+        with patch.object(host.release,"candidate",side_effect=merge):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+    def test_a_finish_sealing_the_draft_during_the_merge_keeps_what_it_submitted(self):
+        """A finish that seals the draft while the unlocked merge runs: the swap is skipped, the draft stays as sealed."""
+        sealed=self.begin("race-sealed");released=self.begin("race-released")
+        self.write(sealed,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        submitted=self.digest(sealed);item=self.stored(sealed)
+        def finish():
+            self.broker.jobs["race-sealed-job"]={"job_id":"race-sealed-job","status":"queued"}
+            item.update(status="closed",job_id="race-sealed-job")
+        self.racing_remerge(released,finish)
+        self.assertEqual(self.digest(sealed),submitted)
+        self.assertEqual(self.doc(sealed),"A\nb\nc\nd\ne\n")
+        self.assertNotIn("checks_carried",item)
+    def test_a_finish_during_the_draft_swap_seals_the_tree_that_stays(self):
+        """12-20 broker-stack-dump: a finish (which snapshots and seals under the broker lock) ran while another release's
+        closeout was extracting a re-merged draft unlocked; it sealed the old tree, the swap then replaced it, and the sealed
+        task's closeout refused: "Source generation changed after submission". The swap now holds the lock, so a finish
+        waits for it and seals the tree that stays."""
+        import threading
+        sealed=self.begin("swap-sealed");released=self.begin("swap-released")
+        self.write(sealed,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        item=self.stored(sealed);seal={}
+        def finish():
+            with self.broker.lock:
+                seal["digest"]=self.digest(sealed)
+                self.broker.jobs["swap-sealed-job"]={"job_id":"swap-sealed-job","status":"queued"}
+                item.update(status="closed",job_id="swap-sealed-job")
+        host=fixtures.host;original=host.release.extract;finisher=threading.Thread(target=finish)
+        def extract(*args,**kwargs):
+            finisher.start();finisher.join(0.5)  # an unlocked swap lets the finish run now, mid-extraction
+            return original(*args,**kwargs)
+        with patch.object(host.release,"extract",side_effect=extract):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        finisher.join(5)
+        self.assertFalse(finisher.is_alive())
+        self.assertEqual(seal["digest"],self.digest(sealed))  # what closeout compares: sealed == tree on disk
+    def test_only_the_re_check_and_swap_hold_the_broker_lock_and_the_hold_is_logged(self):
+        """Broker speed 2 review: the merged tree is built unlocked; the lock covers the stat re-check and two renames."""
+        draft=self.begin("hold-open");released=self.begin("hold-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        host=fixtures.host;owned=lambda:self.broker.lock._lock._is_owned();seen={}
+        stage,still=self.broker._stage_draft_base,self.broker._remerge_still_open
+        def staging(*args,**kwargs):
+            seen.setdefault("stage",owned());return stage(*args,**kwargs)
+        def rechecking(*args,**kwargs):
+            seen.setdefault("recheck",[]).append(owned());return still(*args,**kwargs)
+        logged=[]
+        with patch.object(self.broker,"_stage_draft_base",side_effect=staging),\
+             patch.object(self.broker,"_remerge_still_open",side_effect=rechecking),\
+             patch.object(host,"broker_log",side_effect=logged.append):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\nE\n")
+        self.assertIs(seen["stage"],False)
+        self.assertEqual(seen["recheck"],[False,True])  # once unlocked before staging, once inside the hold
+        hold=[line for line in logged if "longest hold" in line]
+        self.assertEqual(len(hold),1);self.assertIn("1 draft(s) re-checked",hold[0])
+        print("\n  "+hold[0])
+    def test_a_draft_edited_during_the_merge_is_not_overwritten(self):
+        edited=self.begin("race-edited");released=self.begin("race-edit-release")
+        self.write(edited,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        path=Path(edited["workspace_path"])/"docs/r.md"
+        self.racing_remerge(released,lambda:path.write_text("A\nB\nc\nd\ne\n"))
+        self.assertEqual(self.doc(edited),"A\nB\nc\nd\ne\n")
+        self.assertNotIn("checks_carried",self.stored(edited))
     def test_two_open_drafts_on_one_file_each_get_an_overlap_notice(self):
         first=self.begin("overlap-first");second=self.begin("overlap-second");other=self.begin("overlap-release")
         self.write(first,"docs/r.md","A\nb\nc\nd\ne\n");self.write(second,"docs/r.md","a\nb\nc\nd\nE\n")
@@ -906,8 +979,9 @@ class DashboardHistoryTests(unittest.TestCase):
    result=fixture.call("v3_build_dashboard",trusted=trusted,workspace=trusted["session_id"])
    self.assertEqual(result["leftover_total"],65)
    self.assertEqual(len(result["leftovers"]),65)
-   self.assertEqual(len(result["jobs"]),35)
-   self.assertEqual([job["created_at"] for job in result["jobs"]],list(range(34,-1,-1)))
+   # The newest three finished releases, then a light index of the next thirty (host.dashboard_selection).
+   self.assertEqual([job["created_at"] for job in result["jobs"]],[34,33,32])
+   self.assertEqual([row["created_at"] for row in result["older"]],list(range(31,1,-1)))
    self.assertNotIn("access_fingerprint",json.dumps(result))
    self.assertNotIn("compiler_checkpoint",json.dumps(result))
    self.assertLess(len(json.dumps(result)),256*1024)
@@ -1607,6 +1681,31 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.assertEqual(self.broker._view(self.broker.jobs[live["job_id"]])["feature_profile"],"live")
         self.assertFalse(self.runner.calls)
         self.assertEqual(item["status"],"open");self.assertNotIn("job_id",item)
+    def test_a_check_preempted_for_a_release_is_queued_again_not_ended(self):
+        # README "Release priority": a release waiting for memory stops a running check, which is queued again.
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            queued=self.call("build_work",args)
+            job=self.broker.jobs[queued["job_id"]]
+            call=self.broker.check_runs[queued["job_id"]]
+            release={"job_id":"r"*8+"-0000-4000-8000-"+"0"*12,"task_id":"urgent-release"}
+            def compile_then_stop(*_args,**_kwargs):
+                self.broker._preempt_checks([job["job_id"]],release)
+                self.assertTrue(self.broker.job_cancellations[job["job_id"]].is_set())
+                raise PermissionError("host job stop requested; reconcile any interrupted effects")
+            with patch.object(self.runner.executor,"check",side_effect=compile_then_stop), \
+                    patch.object(self.broker,"_remove_job_containers",return_value=True), \
+                    patch.object(self.broker.scheduler.board,"call") as board:
+                self.broker._execute_check(*call)
+        self.assertEqual(("queued","queued_check"),(job["status"],job["phase"]))
+        self.assertNotIn("preempt_requeue",job)
+        self.assertEqual(release["job_id"],job["preemptions"][-1]["by"])
+        self.assertNotIn(job["job_id"],self.broker.job_cancellations)   # a fresh stop event when it runs again
+        posted=[c.args[0] for c in board.call_args_list if c.args and c.args[0].get("action")=="post"]
+        self.assertEqual([item["task_id"]],[p["to_task"] for p in posted]);self.assertIn("queued", posted[0]["text"])
+        # Only a running check is stopped: the queued one is left alone.
+        self.broker._preempt_checks([job["job_id"]],release)
+        self.assertNotIn("preempt_requeue",job)
     def test_a_check_starts_while_a_broker_install_drains(self):
         # A broker restart requeues a running check, so a drain never holds checks.
         item,args=self.request();self.broker.resources.enabled=True

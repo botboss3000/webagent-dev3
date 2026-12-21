@@ -41,6 +41,7 @@
   "cargo_build_jobs": 10,
   "test_threads": 8,
   "suite_side_threads": 3,
+  "ui_test_concurrency": 1,
   "test_skip_shadow": false,
   "release_cpu_shares": 2,
   "phase_pids_limit": 1024,
@@ -51,6 +52,7 @@
     "default": 100
   },
   "cpu_phase_weights": {},
+  "release_priority": {"weight": 8, "other_release_weight": 4, "check_shares": 128, "check_floor_millis": 300, "preempt_checks": true, "compiler_margin_percent": 20},
   "container_capacity": {
     "api": {"cpu_weight": 400, "cpu_cap": null, "memory_bytes": 2147483648, "pids_limit": null},
     "loop": {"cpu_weight": 100, "cpu_cap": null, "memory_bytes": 8589934592, "pids_limit": null},
@@ -63,6 +65,7 @@
   "merge_max_members": 4,
   "merge_precheck": false,
   "merge_light_max_members": 2,
+  "merge_shared_build_files": false,
   "session_reconcile": "own",
   "uncertain_auto_resolve": "observe",
   "uncertain_alert_minutes": 5,

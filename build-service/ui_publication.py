@@ -352,7 +352,9 @@ class UIPublication:
                 with self.broker.lock:
                     job["preparation"]["publication_lock_seconds"]=time.monotonic()-acquired
                     self.broker._save(job)
-            finally:self.release_locks(guard)
+            finally:
+                try:self.release_locks(guard)
+                finally:getattr(self.broker,"_after_publication_work",lambda job:None)(job)
 
     def release_locks(self,guard):
         """A failed receipt write or boot lease cleanup must not strand publication."""

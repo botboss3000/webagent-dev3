@@ -950,6 +950,14 @@ def main():
     unnote=commands.add_parser("note-remove",help="retract your note, resolve one, or clear a stale one (clear needs --reason)")
     unnote.add_argument("task_id",help="your own task");unnote.add_argument("note_id")
     unnote.add_argument("--kind",choices=("retract","resolve","clear"),default="resolve");unnote.add_argument("--reason")
+    queue=commands.add_parser("queue",help="manual queue order (README \"Manual queue order\")")
+    queue_commands=queue.add_subparsers(dest="queue_command",required=True)
+    for name,text in (("move","move a queued job to front, back, before or after another queued job"),
+                      ("bump","stop a running release before any deployment effect and return it to that place")):
+        sub=queue_commands.add_parser(name,help=text)
+        sub.add_argument("job_id");sub.add_argument("place",choices=("front","back","before","after"))
+        sub.add_argument("target_job_id",nargs="?",help="the queued job to go before or after")
+        sub.add_argument("--reason",help="why; shown to every session whose job is passed")
     schedule=commands.add_parser("schedule",help="structured ownership and resource control through build_work")
     schedule.add_argument("--input",required=True,help="JSON request file, or - for stdin")
     apply=commands.add_parser("apply",help="checked isolated source patch with derived ownership")
@@ -1039,6 +1047,12 @@ def main():
         if value.get("more"):print(f"… and {value['more']} older; read them with --archived or a larger limit")
         if not value.get("notes")and not value.get("cycles")and not value.get("notices"):print("no notes on "+args.task_id)
         return 0
+    if args.command=="queue":
+        if (args.place in ("before","after"))!=(args.target_job_id is not None):
+            raise SystemExit("before and after take the target job id; front and back take none")
+        body={"action":"queue_"+args.queue_command,"job_id":args.job_id,"place":args.place,
+              **({"target_job_id":args.target_job_id}if args.target_job_id else{}),**({"reason":args.reason}if args.reason else{})}
+        print(json.dumps(call("build_work",body),sort_keys=True));return 0
     if args.command=="schedule":
         value=json.loads(sys.stdin.read(1024*1024)if args.input=="-"else Path(args.input).read_text())
         print(json.dumps(call("build_work",value),sort_keys=True));return 0

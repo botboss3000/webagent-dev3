@@ -90,6 +90,13 @@ def merge_light_size(scheduler):
     admitted on the lighter route (a passed compile check). 1, or any invalid value, turns that route off."""
     size=(scheduler or{}).get("merge_light_max_members",2)if isinstance(scheduler,dict)else 1
     return size if type(size)is int and 1<=size<=4 else 1
+# The workspace's shared build files (README "Merged releases", scheduler.merge_shared_build_files): when the switch is
+# on they leave the disjoint-path test, and a release changing one joins only if its draft applies cleanly onto the
+# merged candidate so far (release.candidate merges Cargo.lock per package and Cargo.toml by lines). Crate manifests
+# (crates/*/Cargo.toml) stay strictly disjoint.
+MERGE_SHARED_PATHS=frozenset({"v3/Cargo.lock","v3/Cargo.toml"})
+def merge_shared_paths(scheduler):
+    return MERGE_SHARED_PATHS if isinstance(scheduler,dict)and scheduler.get("merge_shared_build_files")is True else frozenset()
 def merge_route(job):
     """Which check admitted a release to merged builds: "test" (a full check=test or ui_test) or "compile" (the lighter
     route: a passed compile check on the exact inputs)."""
@@ -107,22 +114,27 @@ def merge_eligible(job):
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
         and(job.get("check_evidence")or{}).get("status")=="passed"
         and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS))
-def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1):
+def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True):
     """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
     session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
     paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for.
     light (merge_light_size) caps a group that holds any member admitted on the compile route; 1 keeps such releases
-    out of merged builds (a compile-route head then builds alone)."""
+    out of merged builds (a compile-route head then builds alone). shared (merge_shared_paths) are paths several members
+    may change; a release changing one that a member already changes joins only if fits(job, members) (its draft
+    applies onto the merged candidate of members without a conflict); otherwise only that release stays out."""
     cap=size
     if merge_route(head)=="compile":
         if light<2:return[head]
         cap=min(size,light)
     head_paths=paths_of(head)
     if not head_paths:return[head]
-    members=[head];used=set(head_paths);sessions={session_of(head):1}
+    members=[head];used=set(head_paths)-shared;touched=set(head_paths)&shared;sessions={session_of(head):1}
     for job in queued:
         if len(members)>=cap:break
         if job is head or not merge_eligible(job)or merge_cohort(job)!=merge_cohort(head):continue
+        # A bumped job (README "Manual queue order") is not pulled straight back into another head's build until it
+        # has started once as head or alone (bump_hold); members of one bumped build (shared cohort) still regroup.
+        if job.get("bump_hold")and merge_cohort(job)is None:continue
         joined=cap
         if merge_route(job)=="compile":
             if light<2:continue
@@ -131,8 +143,10 @@ def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,ligh
         session=session_of(job)
         if sessions.get(session,0)>=MERGE_PER_SESSION or not admit(job):continue
         paths=paths_of(job)
-        if not paths or used.intersection(paths):continue
-        members.append(job);used.update(paths);sessions[session]=sessions.get(session,0)+1;cap=joined
+        if not paths or used.intersection(set(paths)-shared):continue
+        if touched.intersection(paths)and not fits(job,members):continue
+        members.append(job);used.update(set(paths)-shared);touched.update(set(paths)&shared)
+        sessions[session]=sessions.get(session,0)+1;cap=joined
     return members
 def merge_crates(entries):
     """The workspace crates of a release candidate ({archive path: (mode, bytes)}): {package: {"dir", "deps" (local
@@ -204,7 +218,31 @@ def merge_attribute(failed,own_paths,crates):
             if dep not in closure:closure.add(dep);stack.append(dep)
     through=[jid for jid,packages in changed.items()if packages&closure]
     return through[0]if len(through)==1 else None
-def merge_excerpt(text,kind,failed,crates,limit=8000):
+def merge_error_files(text):
+    """The source file (archive path) of each compiler error in a merged build's output: the first `-->` location after
+    an `error` line, as merge_failed_packages reads it; warnings and help locations are not counted."""
+    import posixpath
+    found=set();error=False
+    for line in(text or"").splitlines():
+        stripped=line.strip()
+        if re.match(r"(error|warning)(\[[A-Z]+[0-9]+\])?: ",stripped):
+            error=stripped.startswith("error")and"could not compile"not in stripped and"aborting due to"not in stripped
+        at=re.match(r"--> (\S+?):\d+:\d+",stripped)
+        if at and error:
+            path=at[1].removeprefix("/build/")
+            if not path.startswith("/"):found.add(posixpath.normpath("v3/"+path))
+            error=False
+    return found
+def merge_attribute_files(files,own_paths):
+    """File-level attribution (planner-approved 12-20, after FIRST MERGE 1148968f): when the crate rule pins no one, a
+    compile failure whose every error file was changed by exactly one member, the same one, pins that member."""
+    owners=set()
+    for path in files:
+        changed=[jid for jid,paths in own_paths.items()if path in paths]
+        if len(changed)!=1:return None
+        owners.add(changed[0])
+    return owners.pop()if len(owners)==1 else None
+def merge_excerpt(text,kind,failed,crates,limit=8000,files=None,hidden=()):
     """A pinned member's own share of a merged build's failure output: the compiler errors in its failing crates, or
     the failing test executable's failure section. Never other crates' diagnostics or other members' paths."""
     lines=(text or"").splitlines();kept=[]
@@ -218,7 +256,8 @@ def merge_excerpt(text,kind,failed,crates,limit=8000):
         def close():
             at=next((re.match(r"\s*--> (\S+?):\d+:\d+",line)for line in block if re.match(r"\s*--> ",line)),None)
             path=at[1].removeprefix("/build/")if at else""
-            if block and at and not path.startswith("/")and merge_package_of("v3/"+path,crates)in failed:kept.extend(block)
+            if block and at and not path.startswith("/")and merge_package_of("v3/"+path,crates)in failed and(
+                    files is None or __import__("posixpath").normpath("v3/"+path)in files):kept.extend(block)
         for line in lines:
             stripped=line.strip()
             if re.match(r"(error|warning)(\[[A-Z]+[0-9]+\])?: ",stripped)or not stripped:
@@ -226,11 +265,60 @@ def merge_excerpt(text,kind,failed,crates,limit=8000):
                 if stripped.startswith("error")and"could not compile"not in stripped and"aborting due to"not in stripped:block=[line]
             elif block:block.append(line)
         close()
+    # A kept block may point elsewhere (help notes): never a line naming a file another member changed.
+    names=[path.removeprefix("v3/")for path in hidden if path]
+    kept=[line for line in kept if not any(name in line for name in names)]
     return"\n".join(kept)[-limit:]
 def merge_split(job_ids):
     """Bisect order: the first half (older releases) builds first, the second half on top of it."""
     half=(len(job_ids)+1)//2
     return list(job_ids[:half]),list(job_ids[half:])
+# Manual queue order (build-service/README.md "Manual queue order"). A job's place is its queue_key: by default its
+# age, hot UI operations QUEUE_HOT_LEAD seconds ahead (the order before manual moves existed); a move or a bump
+# stores a key between its new neighbours on the job record, so the order survives broker restarts. The release of
+# a live uncommitted broker install still goes first whatever the keys (Broker._start_order).
+QUEUE_PLACES=("front","back","before","after")
+QUEUE_HOT_LEAD=1e10
+QUEUE_MOVES_KEPT=20
+def queue_key(job,hot):
+    """A job's place in the queue: its stored queue_key, else its age with hot operations ahead."""
+    key=job.get("queue_key")
+    if type(key)in(int,float)and key==key:return float(key)
+    return float(job.get("created_at")or 0)-(QUEUE_HOT_LEAD if job.get("operation")in hot else 0)
+def queue_keys(place,keys,index=None,count=1,now=0.):
+    """count ascending keys for jobs placed at place among the other queued jobs' keys (ascending, queue order);
+    index is the target's position for before and after. back also goes behind jobs queued later than now.
+    None when no key fits strictly between the neighbours (renumber the queue first)."""
+    if place=="front":lo,hi=None,(keys[0]if keys else None)
+    elif place=="back":lo,hi=max(keys[-1]if keys else now,now),None
+    elif place=="before":lo,hi=(keys[index-1]if index else None),keys[index]
+    else:lo,hi=keys[index],(keys[index+1]if index+1<len(keys)else None)
+    if lo is None and hi is None:return[now+n for n in range(count)]
+    if lo is None:return[hi-count+n for n in range(count)]
+    if hi is None:return[lo+1+n for n in range(count)]
+    step=(hi-lo)/(count+1);found=[lo+step*(n+1)for n in range(count)]
+    return found if all(a<b for a,b in zip([lo]+found,found+[hi]))else None
+def queue_spread(keys,gap,count=1):
+    """New keys for all jobs (ascending) so that count keys fit between keys[gap] and keys[gap+1]: only a window of
+    jobs around the gap is respaced, evenly between the nearest keys outside it (or past the ends), so no job
+    passes another and none crosses into the hot tier. Returns (keys, free slot keys)."""
+    n=len(keys);a,b=gap,gap+1
+    while True:
+        width=b-a+1+count
+        lo=keys[a-1]if a>0 else keys[0]-width-1
+        hi=keys[b+1]if b+1<n else keys[-1]+width+1
+        slots=[lo+(hi-lo)*(k+1)/(width+1)for k in range(width)]
+        if all(x<y for x,y in zip([lo]+slots,slots+[hi])):
+            mine=gap-a+1
+            new=keys[:a]+slots[:mine]+slots[mine+count:]+keys[b+1:]
+            return new,slots[mine:mine+count]
+        if a==0 and b==n-1:raise ValueError("queue keys cannot be spread")
+        grow=b-a+1;a,b=max(0,a-grow),min(n-1,b+grow)
+def queue_passed(before,after,moved):
+    """Job IDs that were ahead of moved in before (queue order) and are behind it in after."""
+    if moved not in after:return[]
+    ahead=set(before[:before.index(moved)])if moved in before else set()
+    return[key for key in after[after.index(moved)+1:]if key in ahead]
 def sibling(name):
     """Load the exact paired installed implementation, never a model-selected path."""
     spec=importlib.util.spec_from_file_location("build_scheduler_"+name,Path(__file__).with_name(name+".py"))
@@ -1309,7 +1397,7 @@ class Scheduler:
             result["queued_jobs"]=[{"job_id":j["job_id"],"operation":j.get("operation"),"phase":j.get("phase"),
                 "task_id":j.get("task_id")if self.broker._owned(j,trusted,workspace)else None,
                 "progress_note":j.get("progress_note")or("Queued")}
-                for j in sorted(self.broker.jobs.values(),key=lambda j:j.get("created_at")or 0)
+                for j in sorted(self.broker.jobs.values(),key=lambda j:self.broker._start_order(j,()))
                 if j.get("status")=="queued"][:20]
             return result
         if not job or not(admin or self.broker._owned(job,trusted,workspace)):raise PermissionError("Resource job denied")

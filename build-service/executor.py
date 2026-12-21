@@ -487,12 +487,22 @@ class Executor:
         Config: scheduler-defaults.json -> phase_pids_limit."""
         return ["--pids-limit",str(self.tuning("phase_pids_limit",1024))]
     def cpu_weight_args(self,phase,job=None):
-        """The live release compile runs beside the full suite inside the build slice's CPU
-        quota; give it the lowest weight so timing-sensitive tests get CPU first and the
-        compile uses only what they leave idle. Same work, so no added CPU-seconds.
-        Opt-in test groups are optional work: every phase of theirs takes the same low weight."""
-        low=phase=="compile_release"or(job is not None and job.get("check_task")=="test_group")
-        return ["--cpu-shares",str(self.tuning("release_cpu_shares",2))]if low else[]
+        """CPU shares a phase container starts with. Opt-in test groups are optional work: every phase of theirs takes
+        the lowest weight (release_cpu_shares). The release compile takes that lowest weight only while its own suite
+        runs on this server, so timing-sensitive tests get CPU first (same work, no added CPU-seconds); with the suite
+        on the sidekick it keeps normal shares. With release_priority on (README "Release priority") check containers
+        start at release_priority.check_shares, so a release comes first when the build slice is short of CPU."""
+        low=["--cpu-shares",str(self.tuning("release_cpu_shares",2))]
+        if job is not None and job.get("check_task")=="test_group":return low
+        reader=getattr(self,"release_priority",None)
+        try:priority=reader()if callable(reader)else None
+        except Exception:priority=None  # an unreadable setting keeps the shares as before
+        if phase=="compile_release":
+            remote=priority is not None and(job or{}).get("sidekick",{}).get("decision")in("started","passed")
+            return[]if remote else low
+        if priority is not None and job is not None and job.get("operation")=="check"and priority["check_shares"]!=1024:
+            return["--cpu-shares",str(priority["check_shares"])]
+        return[]
     @staticmethod
     def suite_totals(output):
         """Sum one cargo test run's result counts; an empty run proves nothing executed."""
@@ -2152,7 +2162,9 @@ class Executor:
             root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
             blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
             application=source/"v3"
-            log=self.dependencies(job,application,output,prepare=False,timeout=600)
+            # On a cache miss the locked download step runs as for operator checks (fetch_allowed), while this
+            # check holds the sidekick; a starting release cancels it through the job's event, and finally frees it.
+            log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=600)
             try:
                 log+=self.sidekick_test_half(job,blob,application,output,settings,state)
                 core_log,core_error=state.get("core")or("",PrecheckInconclusive("core-features check did not finish"))

@@ -102,6 +102,139 @@ class TracedFixtureReuseTests(unittest.TestCase):
         self.run_tests()
         self.assertEqual(written, [host.UI_TRACER])
 
+    COMPLETE = "ℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 9\n"
+
+    def failing_run(self, summary=COMPLETE, traces=None):
+        """index_command for a node run that completed with v3/ui/a.test.mjs failing."""
+        def index_command(argv, **kwargs):
+            self.calls.append(argv)
+            error = RuntimeError("fixed command failed: " + summary + "\n✖ failing tests:\n\n"
+                                 "test at v3/ui/a.test.mjs:1:1\n✖ a fails (1.5ms)\n")
+            error.ui_traces = json.dumps([self.trace] if traces is None else traces)
+            raise error
+        return index_command
+
+    def test_failed_run_records_its_passes_so_a_repeat_runs_only_the_failing_file(self):
+        self.runner.index_command = self.failing_run()
+        with self.assertRaises(RuntimeError):
+            self.run_tests()
+        # Another release changes a file the passed fixture never read before the repeat.
+        self.write({"v3/ui/unrelated.js": "const other=9;"})
+        self.runner.index_command = self.index_command
+        repeat = self.run_tests()
+        self.assertEqual(repeat["executed_tests"], ["v3/ui/a.test.mjs"])
+        self.assertTrue(repeat["fixtures"]["v3/ui/b.test.mjs"].get("traced"))
+        # An input the passed file read changes after the pass: it runs again.
+        self.write({"v3/ui/page.html": "<p>changed after the pass</p>"})
+        self.assertIn("v3/ui/b.test.mjs", self.run_tests()["executed_tests"])
+
+    def test_incomplete_failed_run_records_nothing(self):
+        # Cancelled tests, a summary that does not add up, or no summary (timeout, kill, memory) prove nothing.
+        for summary in (self.COMPLETE.replace("cancelled 0", "cancelled 1"), self.COMPLETE.replace("pass 1", "pass 0"),
+                        self.COMPLETE.replace("ℹ todo 0\n", ""), ""):
+            with self.subTest(summary=summary):
+                self.runner.index_command = self.failing_run(summary)
+                self.write({"v3/ui/unrelated.js": "const other=" + str(len(self.calls)) + ";"})
+                with self.assertRaises(RuntimeError):
+                    self.run_tests()
+                self.runner.index_command = self.index_command
+                self.assertEqual(sorted(self.run_tests()["executed_tests"]), ["v3/ui/a.test.mjs", "v3/ui/b.test.mjs"])
+                (self.root / "state").exists() and __import__("shutil").rmtree(self.root / "state")
+
+    def test_a_file_without_its_own_trace_is_not_recorded_and_runs_again(self):
+        # b.test.mjs is not in the failing list but left no trace: it may have crashed outside node's reporting.
+        self.runner.index_command = self.failing_run(traces=[{**self.trace, "test": "/candidate/v3/ui/other.test.mjs"}])
+        with self.assertRaises(RuntimeError):
+            self.run_tests()
+        self.runner.index_command = self.index_command
+        self.assertEqual(sorted(self.run_tests()["executed_tests"]), ["v3/ui/a.test.mjs", "v3/ui/b.test.mjs"])
+
+    def test_summary_must_add_up(self):
+        self.assertTrue(host.Runner.ui_summary_complete("out\n" + self.COMPLETE))
+        self.assertFalse(host.Runner.ui_summary_complete(self.COMPLETE.replace("ℹ tests 2", "ℹ tests 3")))
+        self.assertFalse(host.Runner.ui_summary_complete("no summary"))
+
+    def test_traces_compare_web_modules_without_release_stamps(self):
+        # A release stamps every module import with one version over all web files, so any web change moves
+        # the stamped bytes of every module; traces compare the plain bytes the fixtures actually run.
+        def release(version, body="export const b=1;"):
+            self.write({"v3/web/shell/version.js": "export const WEB_ASSET_VERSION='" + version + "';",
+                        "v3/web/a.js": "import {b} from './b.js?v=" + version + "';", "v3/web/b.js": body,
+                        "v3/web/vendor/lib.js": "import './x.js?v=" + version + "';"})
+            return host.Runner.ui_trace_inventory(self.root, {"v3/web/a.js", "v3/web/shell/version.js", "v3/web/b.js"}, set())
+        first = release("aaaaaaaaaaaa")
+        self.assertEqual(release("bbbbbbbbbbbb"), first, "another web file's change moves only the stamps")
+        self.assertNotEqual(release("cccccccccccc", "export const b=2;"), first, "a real change still differs")
+        plain = host.release.web_unstamper(self.root / "v3/web")
+        self.assertEqual(plain("vendor/lib.js", b"import './x.js?v=cccccccccccc';"), b"import './x.js?v=cccccccccccc';", "vendor stays as shipped")
+        self.assertEqual(plain("shell/version.js", (self.root / "v3/web/shell/version.js").read_bytes()), b"export const WEB_ASSET_VERSION='dev';")
+
+
+class ParallelFixtureFilesTests(unittest.TestCase):
+    def test_serial_recipe_is_unchanged_and_parallel_scales_each_allowance(self):
+        serial = host.release.ui_test_command("/m", "img", 1, 2, [], ["v3/ui/a.test.mjs"])
+        self.assertEqual(serial, host.release.ui_test_command("/m", "img", 1, 2, [], ["v3/ui/a.test.mjs"], 1))
+        for flag, value in {"--memory": "1g", "--pids-limit": "256", "--cpus": "1", "--shm-size": "256m"}.items():
+            self.assertEqual(serial[serial.index(flag) + 1], value)
+        self.assertIn("/tmp:rw,size=512m,mode=1777", serial)
+        self.assertIn("--test-concurrency=1", serial)
+        four = host.release.ui_test_command("/m", "img", 1, 2, [], ["v3/ui/a.test.mjs"], 4)
+        for flag, value in {"--memory": "4g", "--pids-limit": "1024", "--cpus": "4", "--shm-size": "1024m"}.items():
+            self.assertEqual(four[four.index(flag) + 1], value)
+        self.assertIn("/tmp:rw,size=2048m,mode=1777", four)
+        self.assertIn("--test-concurrency=4", four)
+
+    def test_concurrency_setting_reaches_the_run_and_keeps_its_evidence_apart(self):
+        case = TracedFixtureReuseTests("test_unread_change_reuses_the_traced_pass")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        recipes = {}
+        for n in (1, 4):
+            case.config["scheduler"] = {**case.config["scheduler"], "ui_test_concurrency": n}
+            result = case.run_tests()
+            recipes[n] = result["recipe"]
+            self.assertIn("--test-concurrency=" + str(n), case.calls[-1])
+            self.assertIn("v3/ui/a.test.mjs", result["executed_tests"])  # 4 does not reuse serial evidence
+        self.assertEqual(recipes[1], "node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1")
+        self.assertEqual(recipes[4], recipes[1] + ":test-concurrency=4")
+
+    def test_setting_is_bounded(self):
+        policy = {**host._config_module.scheduler_defaults()}
+        self.assertEqual(policy["ui_test_concurrency"], 1)
+        for bad in (0, 9, "4"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                host._config_module.validate_tuning({**policy, "ui_test_concurrency": bad})
+
+    def test_measured_container_keeps_traces_of_a_failed_run_and_swap_follows_memory(self):
+        import threading
+        calls = []
+        def command(argv, **kwargs):
+            calls.append(argv)
+            if argv[:2] == ["docker", "exec"] and argv[3] == "node" and argv[4] == "-e":
+                return '[{"test": "/candidate/v3/ui/b.test.mjs"}]'
+            if argv[:2] == ["docker", "exec"]:
+                raise RuntimeError("fixed command failed: ✖ failing tests:")
+            return ""
+        resources = types.SimpleNamespace(enabled=True, enter=lambda *a, **k: None, attached=lambda *a: None,
+                                          lock=threading.Lock(), rows={})
+        def request(value):
+            if value["operation"] == "identity":
+                return {"container_id": "a" * 64, "state": "created", "phase": "ui_test"}
+            return {}
+        resources.attached = lambda name, identity: resources.rows.setdefault(name, {})
+        runner = host.Runner.__new__(host.Runner)
+        runner.resources, runner.command, runner.resource_request = resources, command, request
+        runner.job_context = types.SimpleNamespace(job={"job_id": "1" * 32, "phase": "frontend_tests"})
+        runner.executor = types.SimpleNamespace(finish_phase=lambda *a: None)
+        argv = host.release.ui_test_command("/m", "sha256:" + "1" * 64, 1, 2, [], ["v3/ui/a.test.mjs"], 4)
+        config = {**host.CONFIG, "service_dir": str(Path(host.__file__).parent),
+                  "scheduler": {**host.CONFIG.get("scheduler", {}), "component_indexing": True}}
+        with patch.object(host, "CONFIG", config), self.assertRaises(RuntimeError) as caught:
+            runner.index_command(argv, timeout=60, kind="ui_test", traces=True)
+        self.assertIn("b.test.mjs", caught.exception.ui_traces)
+        create = next(c for c in calls if c[:2] == ["docker", "create"])
+        self.assertEqual(create[create.index("--memory-swap") + 1], "4g")
+
 
 if __name__ == "__main__":
     unittest.main()

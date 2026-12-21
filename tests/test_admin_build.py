@@ -784,9 +784,14 @@ class BuildTests(unittest.TestCase):
                            workspace=dashboard["session_id"])
         self.assertEqual("passed", legacy["jobs"][0]["rust_tests"]["status"])
         self.assertIn("detailed test output was not retained", legacy["jobs"][0]["rust_tests"]["summary"])
-        with patch.object(host, "DASHBOARD_JOBS", 0):
+        # A finished release of a task with no open work shows only while it is among the newest recent releases.
+        self.broker._dashboard_cache = None
+        with patch.object(host, "DASHBOARD_RECENT_RELEASES", 0):
             bounded = self.call("v3_build_dashboard", trusted=dashboard, workspace=dashboard["session_id"])
         self.assertEqual([], bounded["jobs"])
+        self.assertEqual([job_id], [row["job_id"] for row in bounded["older"]])
+        self.assertNotIn("log", bounded["older"][0])
+        self.assertNotIn("log", view["jobs"][0])  # a finished job carries no log excerpt; its report has it
         self.assertIn("building_api", [item["phase"] for item in view["jobs"][0]["phase_history"]])
         self.assertEqual("healthy", view["containers"]["api"]["health"])
         self.assertNotIn("NEVER-EXPOSE-THIS", json.dumps(view))

@@ -217,6 +217,42 @@ class QueueMergeTests(unittest.TestCase):
         # It rebuilt at once (alone: nobody else shares its cohort), as an ordinary release.
         self.assertIs(c, self.pool.calls[-1][1][0])
 
+    def test_same_crate_compile_error_pins_the_member_that_changed_the_error_file(self):
+        # FIRST MERGE 1148968f: both members changed the root crate; the error was in a file only one of them changed.
+        jobs, group, blob = self.formed(("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/a/src/extra.rs", "a2"))
+        a, b = jobs
+        error = RuntimeError("warning: unused import\n --> crates/a/src/extra.rs:1:1\n\n"
+                             "error[E0599]: no method named `register_agent` found\n --> crates/a/src/lib.rs:17:15\n  |\n"
+                             "help: a similar method\n --> crates/a/src/extra.rs:3:5\n\n"
+                             "error: could not compile `crate-a` (lib test) due to 1 previous error")
+        self.runner.build = lambda *args: (_ for _ in ()).throw(error)
+        self.broker._run(group, blob)
+        self.assertEqual("failed", a["status"])
+        self.assertIn("crates/a/src/lib.rs", a["log"])
+        self.assertNotIn("extra.rs", json.dumps(a))                 # never the other member's file
+        self.assertEqual(group["job_id"] + ":rest", b["merge"]["cohort"])
+        self.assertNotIn("reason", b)
+        self.assertIs(b, self.pool.calls[-1][1][0])                  # rebuilds once without a, at once
+
+    def test_same_crate_error_in_a_file_nobody_changed_still_splits(self):
+        jobs, group, blob = self.formed(("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/a/src/extra.rs", "a2"))
+        error = RuntimeError("error[E0425]: cannot find value\n --> crates/a/src/other.rs:2:1\n\n"
+                             "error: could not compile `crate-a` (lib) due to 1 previous error")
+        self.runner.build = lambda *args: (_ for _ in ()).throw(error)
+        self.broker._run(group, blob)
+        self.assertEqual({group["job_id"] + ":a", group["job_id"] + ":b"}, {j["merge"]["cohort"] for j in jobs})
+        self.assertFalse(any(j["status"] == "failed" for j in jobs))
+
+    def test_file_attribution_needs_one_owner_for_every_error_file(self):
+        own = {"x": ["v3/src/a.rs"], "y": ["v3/src/b.rs"]}
+        self.assertEqual("x", scheduler.merge_attribute_files({"v3/src/a.rs"}, own))
+        self.assertIsNone(scheduler.merge_attribute_files({"v3/src/a.rs", "v3/src/b.rs"}, own))   # two owners
+        self.assertIsNone(scheduler.merge_attribute_files({"v3/src/a.rs", "v3/src/c.rs"}, own))   # one unowned
+        self.assertIsNone(scheduler.merge_attribute_files(set(), own))
+        self.assertEqual({"v3/crates/x/src/s.rs"},
+                         scheduler.merge_error_files("error[E1]: e\n --> src/../crates/x/src/s.rs:1:1\n"
+                                                     "warning: w\n --> src/w.rs:1:1"))
+
     def test_failing_test_in_unchanged_crate_pins_the_member_it_depends_on(self):
         jobs, group, blob = self.formed(("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/c/src/lib.rs", "c1"),
                                         ("v3/crates/d/src/lib.rs", "d1"))

@@ -345,6 +345,22 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(tuned.tuning("test_threads",8),6);self.assertEqual(worker.tuning("test_threads",8),8)
         source=(ROOT/"build-service/executor.py").read_text()
         self.assertIn('*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]',source)
+    def test_release_priority_shares(self):
+        worker=executor.Executor(None,None,{})
+        worker.release_priority=lambda:{"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20}
+        # The release compile yields to its own suite only while that suite runs on this server.
+        self.assertEqual(worker.cpu_weight_args("compile_release",{"sidekick":{"decision":"started"}}),[])
+        self.assertEqual(worker.cpu_weight_args("compile_release",{"sidekick":{"decision":"declined"}}),["--cpu-shares","2"])
+        self.assertEqual(worker.cpu_weight_args("compile_release",{}),["--cpu-shares","2"])
+        self.assertEqual(worker.cpu_weight_args("compile_test",{"operation":"check"}),["--cpu-shares","128"])
+        self.assertEqual(worker.cpu_weight_args("test",{"operation":"build_deploy"}),[])
+        self.assertEqual(worker.cpu_weight_args("ui_test",{"operation":"ui_deploy"}),[])   # other releases: normal shares
+        self.assertEqual(worker.cpu_weight_args("test",{"operation":"check","check_task":"test_group"}),["--cpu-shares","2"])
+        worker.release_priority=lambda:{"weight":1,"other_release_weight":1,"check_shares":1024,"check_floor_millis":100,"preempt_checks":False,"compiler_margin_percent":0}
+        self.assertEqual(worker.cpu_weight_args("compile_test",{"operation":"check"}),[])
+        worker.release_priority=lambda:(_ for _ in ()).throw(ValueError("Configuration raced an edit"))
+        self.assertEqual(worker.cpu_weight_args("compile_test",{"operation":"check"}),[])
+        self.assertEqual(worker.cpu_weight_args("compile_release",{"sidekick":{"decision":"started"}}),["--cpu-shares","2"])
     def test_phase_containers_get_the_configured_task_cap(self):
         """256 tasks failed the suite with os error 11 (jobs 0845a771, 3c8f129d, 97485a46); the cap is a setting now."""
         self.assertEqual(executor.Executor(None,None,{}).pids_limit_args(),["--pids-limit","1024"])

@@ -110,7 +110,7 @@ class SchedulerBrokerTests(unittest.TestCase):
             "inputs_sha256":self.broker.scheduler_digest(blob),"operation":"plugin_deploy","rust_tests":{"status":"not_required"}}
         self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
         return job,commit
-    def closeout(self,label,healthy=True,promoted="rebuilt\n",**extra):
+    def closeout(self,label,healthy=True,promoted="rebuilt\n",closer="_rebuild_closeout",**extra):
         """Close a completed fixture release through the broker's own commit-and-release path."""
         item=self.begin(label);self.write(item,"README.md","rebuilt\n")
         tree=Path(item["workspace_path"]).parent;blob=self.broker.scheduler_task_snapshot(tree)
@@ -131,7 +131,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         def commit(paths,message):
             with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):return fixtures.host.Runner.commit_release(runner,paths,message)
         self.runner.commit_release=commit
-        with patch.object(self.broker,"_start_next"):self.broker._rebuild_closeout(job)
+        with patch.object(self.broker,"_start_next"):getattr(self.broker,closer)(job)
         if not healthy or promoted!="rebuilt\n":
             self.assertEqual(job["rebuild_closeout"]["status"],"failed",job["rebuild_closeout"])
             self.assertEqual(git("log","-1","--format=%s"),"before rebuild")
@@ -145,6 +145,26 @@ class SchedulerBrokerTests(unittest.TestCase):
         """A completed rebuild commits exactly its released bytes; the broker's verification then frees the task."""
         subject=self.closeout("rebuild-closeout-task",rebuild={"request_id":"rebuild-closeout","mode":"dev","requested_by":"local-operator"})
         self.assertTrue(subject.startswith("Rebuild current checkout (dev)"),subject)
+    def test_a_closeout_inside_the_publication_lock_re_merges_drafts_after_it(self):
+        """12-20: the draft re-merge (a snapshot of every open task tree) held the publication slot ~129 s."""
+        merged=[]
+        with patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append(job["job_id"])):
+            self.closeout("publication-closeout-task",closer="_closeout_in_publication")
+            (job_id,)=[j for j,job in self.broker.jobs.items()if job.get("task_id")=="publication-closeout-task"]
+            # Committed and freed inside the lock; the re-merge waits for the lock's release.
+            self.assertEqual(merged,[]);self.assertEqual(self.broker.jobs[job_id]["rebuild_closeout"]["status"],"complete")
+            self.broker._after_publication_work(self.broker.jobs[job_id]);self.assertEqual(merged,[job_id])
+            self.broker._after_publication_work(self.broker.jobs[job_id]);self.assertEqual(merged,[job_id])  # once
+    def test_a_closeout_outside_the_publication_lock_re_merges_at_once(self):
+        merged=[]
+        with patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append(job["job_id"])):
+            self.closeout("direct-closeout-task")
+        self.assertEqual(len(merged),1);self.assertEqual(self.broker.__dict__.get("_after_publication",{}),{})
+    def test_deferred_draft_re_merge_failure_never_raises(self):
+        job={"job_id":"j"};self.broker.__dict__.setdefault("_after_publication",{})["j"]=(job,{},b"")
+        with patch.object(self.broker,"_remerge_open_drafts",side_effect=RuntimeError("tree gone")):
+            self.broker._after_publication_work(job)
+        self.assertNotIn("j",self.broker.__dict__["_after_publication"])
     def test_finished_release_closeout_commits_with_the_task_summary(self):
         """A non-rebuild release is committed under its task summary and freed the same way."""
         message=self.closeout("release-closeout-task")
