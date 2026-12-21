@@ -3,6 +3,7 @@
 //! caller's copy matches it (A2), and a proven save re-hashes only items that differ from the
 //! kept copy (A3). "Another process" is a second `Store` over the same files, whose kept
 //! copies are its own; a fresh read is a store that has kept nothing.
+use crate::EngineAppExt;
 use super::*;
 use webagent_storage::revisions::document_counter;
 

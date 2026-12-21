@@ -1,4 +1,5 @@
 //! Agent API composition: neighbors validate their settings; Agents owns identity/revisions/SQL.
+use crate::AppExt;
 use crate::access::Principal;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::storage_limits::StorageUsageStoreExt;

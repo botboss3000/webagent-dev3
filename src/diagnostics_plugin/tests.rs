@@ -1,3 +1,4 @@
+use crate::AppExt;
 use super::*;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;

@@ -1,4 +1,5 @@
 //! Thin HTTP adapters preserve the existing host State extractor and authenticated identity.
+use crate::account_management::AccountsHost;
 use crate::*;
 use axum::{extract::Path, response::IntoResponse, Extension, Json};
 pub(crate) async fn login(
@@ -10,7 +11,7 @@ pub(crate) async fn login(
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::authentication_api::login(
             &app.store.accounts_repository(),
-            &app,
+            AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
             &body,
@@ -46,7 +47,7 @@ pub(crate) async fn setup_admin(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::authentication_api::setup_admin(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -60,7 +61,7 @@ pub(crate) async fn setup_admin(
     .map_err(Into::into)
 }
 pub(crate) async fn me(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::authentication_api::me(&app.store.accounts_repository(), &app, &doc)
+    webagent_accounts::authentication_api::me(&app.store.accounts_repository(), AccountsHost::of(&app), &doc)
         .await
         .map_err(Into::into)
 }
@@ -127,7 +128,7 @@ pub(crate) async fn change_password(
 ) -> Api {
     webagent_accounts::self_service::change_password(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &body,
         &app.login_attempts,
@@ -162,7 +163,7 @@ pub(crate) async fn email_request(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::request(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         &body,
@@ -180,7 +181,7 @@ pub(crate) async fn email_resend(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::resend(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         request,
@@ -195,7 +196,7 @@ pub(crate) async fn email_remove(
 ) -> Api {
     webagent_accounts::email::remove(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         &body,
@@ -214,7 +215,7 @@ pub(crate) async fn email_verify(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::verify(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -234,7 +235,7 @@ pub(crate) async fn password_reset(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::password_reset::request(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -255,7 +256,7 @@ pub(crate) async fn password_reset_confirm(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::password_reset::confirm(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -276,7 +277,7 @@ pub(crate) async fn login_second_factor(
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::second_factor::second_step(
             &app.store.accounts_repository(),
-            &app,
+            AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
             &body,
@@ -298,7 +299,7 @@ pub(crate) async fn auth_reauth(
 ) -> Api {
     webagent_accounts::second_factor::reauth_any(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         &headers,
@@ -323,7 +324,7 @@ pub(crate) async fn auth_totp_setup(
 ) -> Api {
     webagent_accounts::second_factor::totp_setup(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         now(),
     )
@@ -338,7 +339,7 @@ pub(crate) async fn auth_totp_enable(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::second_factor::totp_enable(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &headers,
         &body,
@@ -355,7 +356,7 @@ pub(crate) async fn auth_totp_disable(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::second_factor::totp_disable(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &headers,
         app.secure,
@@ -371,7 +372,7 @@ pub(crate) async fn auth_recovery_codes(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::second_factor::new_recovery_codes(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &headers,
         app.secure,
@@ -423,7 +424,7 @@ pub(crate) async fn passkey_login_options(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::passkeys::login_options(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         app.secure,
@@ -443,7 +444,7 @@ pub(crate) async fn passkey_login_finish(
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::passkeys::login_finish(
             &app.store.accounts_repository(),
-            &app,
+            AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
             &body,
@@ -474,7 +475,7 @@ pub(crate) async fn login_second_factor_passkey_options(
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::passkeys::step_options(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -491,7 +492,7 @@ pub(crate) async fn auth_reauth_passkey_options(
 ) -> Api {
     webagent_accounts::passkeys::reauth_options(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         &headers,
@@ -508,7 +509,7 @@ pub(crate) async fn auth_passkey_register_options(
 ) -> Api {
     webagent_accounts::passkeys::register_options(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
         &headers,
@@ -526,7 +527,7 @@ pub(crate) async fn auth_passkey_register_finish(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::passkeys::register_finish(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &headers,
         &body,
@@ -559,7 +560,7 @@ pub(crate) async fn auth_passkey_remove(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::passkeys::remove(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &doc,
         &headers,
         &id,

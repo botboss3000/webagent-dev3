@@ -4,7 +4,34 @@ use axum::{extract::Path, Extension, Json};
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;
 pub(crate) use webagent_accounts::api::{NewAccount, ProfileChange};
-impl webagent_accounts::api::Host for App {
+/// The accounts module's host view of the app. `App` lives in `webagent-app-state`, so the root
+/// implements `webagent_accounts::api::Host` on this transparent wrapper (orphan rule).
+#[repr(transparent)]
+pub(crate) struct AccountsHost(pub(crate) App);
+
+// A second field or another representation would make the cast in `of` unsound: fail the build.
+const _: () = assert!(std::mem::size_of::<AccountsHost>() == std::mem::size_of::<App>());
+const _: () = assert!(std::mem::align_of::<AccountsHost>() == std::mem::align_of::<App>());
+
+impl AccountsHost {
+    /// The host view of a borrowed app, without copying it.
+    pub(crate) fn of(app: &App) -> &AccountsHost {
+        // SAFETY: `AccountsHost` is `#[repr(transparent)]` over exactly one field of type `App`
+        // (guarded by the size and alignment assertions above), so it has the same layout and
+        // validity as `App`, and the returned shared reference borrows `app` for the same
+        // lifetime. Only shared references are cast.
+        unsafe { &*(app as *const App as *const AccountsHost) }
+    }
+}
+
+impl std::ops::Deref for AccountsHost {
+    type Target = App;
+    fn deref(&self) -> &App {
+        &self.0
+    }
+}
+
+impl webagent_accounts::api::Host for AccountsHost {
     fn initial_guest_access(&self) -> webagent_accounts::InitialAccess<'_> {
         access::initial_guest_access()
     }
@@ -39,7 +66,7 @@ impl webagent_accounts::api::Host for App {
         id: &'a str,
         now: u64,
     ) -> webagent_accounts::api::Result<()> {
-        Ok(crate::guest_retention::guest_created(self, id, now).await?)
+        Ok(crate::guest_retention::guest_created(&self.0, id, now).await?)
     }
     async fn activate_registered_user<'a>(
         &'a self,
@@ -60,7 +87,7 @@ impl webagent_accounts::api::Host for App {
         identity: &'a Value,
     ) -> impl std::future::Future<Output = webagent_accounts::api::Result<()>> + Send + 'a {
         async move {
-            phase3_api::administrator(self, identity)
+            phase3_api::administrator(&self.0, identity)
                 .await
                 .map_err(|ApiError(status, message)| {
                     webagent_accounts::api::Error::Public(status, message)
@@ -98,7 +125,7 @@ impl webagent_accounts::api::Host for App {
     }
 }
 pub(crate) async fn accounts(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
-    webagent_accounts::api::accounts(&app.store.accounts_repository(), &app, &identity)
+    webagent_accounts::api::accounts(&app.store.accounts_repository(), AccountsHost::of(&app), &identity)
         .await
         .map_err(Into::into)
 }
@@ -109,7 +136,7 @@ pub(crate) async fn guest_creations(
 ) -> Api {
     webagent_accounts::api::guest_creations(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         query,
         now(),
@@ -122,7 +149,7 @@ pub(crate) async fn create_account(
     Extension(identity): Extension<Value>,
     Json(body): Json<NewAccount>,
 ) -> Api {
-    webagent_accounts::api::create_account(&app.store.accounts_repository(), &app, &identity, body)
+    webagent_accounts::api::create_account(&app.store.accounts_repository(), AccountsHost::of(&app), &identity, body)
         .await
         .map_err(Into::into)
 }
@@ -134,7 +161,7 @@ pub(crate) async fn change_profile(
 ) -> Api {
     webagent_accounts::api::change_profile(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
         body,
@@ -149,7 +176,7 @@ pub(crate) async fn account_sessions(
 ) -> Api {
     webagent_accounts::api::account_sessions(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
         crate::now(),
@@ -164,7 +191,7 @@ pub(crate) async fn revoke_account_session(
 ) -> Api {
     webagent_accounts::api::revoke_account_session(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
         &session_id,
@@ -179,7 +206,7 @@ pub(crate) async fn account_email(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    webagent_accounts::email::admin_show(&app.store.accounts_repository(), &app, &identity, &id)
+    webagent_accounts::email::admin_show(&app.store.accounts_repository(), AccountsHost::of(&app), &identity, &id)
         .await
         .map_err(Into::into)
 }
@@ -191,7 +218,7 @@ pub(crate) async fn account_password_reset(
 ) -> Api {
     webagent_accounts::password_reset::admin_send(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
         crate::now(),
@@ -207,7 +234,7 @@ pub(crate) async fn account_second_factors(
 ) -> Api {
     webagent_accounts::second_factor::admin_summary(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
     )
@@ -222,7 +249,7 @@ pub(crate) async fn remove_account_second_factors(
 ) -> Api {
     webagent_accounts::second_factor::admin_remove(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &identity,
         &id,
     )

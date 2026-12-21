@@ -3,6 +3,7 @@
 //! roster and thresholds until Publish applies both. A replacement API key is sealed in the
 //! owner's credential store at once; the draft holds only its reference, and Publish makes it
 //! live. Keys never enter the draft, its view or events.
+use crate::AppExt;
 use super::{authority, denied};
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};

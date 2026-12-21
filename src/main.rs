@@ -45,6 +45,7 @@ mod diagnostics;
 mod engine_components;
 #[path = "../crates/modules/engine/host/mod.rs"]
 mod engine_runtime;
+use engine_runtime::EngineAppExt;
 #[path = "engine/sandbox.rs"]
 mod engine_sandbox;
 #[path = "../crates/modules/extensions/host/plugins.rs"]

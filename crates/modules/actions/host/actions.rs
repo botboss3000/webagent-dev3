@@ -1,6 +1,7 @@
 //! Root adapters for the Actions ledger: App/Store glue, run-scoped ledgers and the Engine
 //! `Actions` port. Intent identity, outcome rules and the record repository live in
 //! `webagent_actions`; model certainty cannot establish new intent.
+use crate::EngineAppExt;
 use crate::{access, tools, App, Store};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;

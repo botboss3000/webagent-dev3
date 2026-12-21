@@ -1,5 +1,6 @@
 //! The tool approval decision: Approve or Deny on a waiting call's card, optionally saving
 //! the approval for later matching calls ("Remember this approval").
+use crate::AppExt;
 use super::{
     access::saved_approvals, anyhow, bad, conflict, digest, json, key, public_run, required,
     session_ability_state, session_agent_abilities, session_mode, status, Api, ApiError, App, Json,

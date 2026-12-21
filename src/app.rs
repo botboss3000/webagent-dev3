@@ -1,34 +1,9 @@
 // Shared application state and cross-boundary helpers used by API and loop.
 const DEFAULT_AGENT_MODEL: &str = "gpt-6-luna";
 
-#[derive(Clone)]
-struct App {
-    runtime: Arc<RwLock<loop_runtime::Config>>,
-    runtime_path: PathBuf,
-    compaction_config_path: PathBuf,
-    store: Store,
-    // Authentication actor remains distinct from canonical conversation storage.
-    chat_actor: Option<String>,
-    chat_access: Option<shared_chat::SessionAccess>,
-    /// The caller of the request this handle serves, set by the authentication middleware.
-    identity: Option<Arc<access::identity::Identity>>,
-    abilities: Arc<abilities::Catalog>,
-    gate: Arc<webagent_gate::Gate>,
-    provider: provider::Provider,
-    refresh: Arc<Mutex<()>>,
-    login: Arc<RwLock<Option<Value>>>,
-    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    slots: Arc<Semaphore>,
-    ready: Arc<AtomicBool>,
-    stop: CancellationToken,
-    login_attempts: webagent_accounts::LoginAttempts,
-    control_dir: PathBuf,
-    tool_socket: PathBuf,
-    build_socket: PathBuf,
-    secure: bool,
-    chat_preferences_path: PathBuf,
-    message_api_token_hash: Option<[u8; 32]>,
-}
+// The application state is `webagent_app_state::App` (root split T3.0); its methods that
+// need root code are `AppExt` below.
+use webagent_app_state::App;
 use crate::agent_storage::AgentStorageStoreExt;
 use crate::store::shared_chat::SharedSessionStoreExt;
 use crate::store::StoreRootExt;
@@ -619,30 +594,37 @@ fn control_root() -> PathBuf {
 async fn restore_worker_control(app: &App) -> Result<()> {
     marker(app, app.shutoff().await?)
 }
-impl App {
-    async fn run(&self, id: &str) -> Result<Value> {
-        self.store
-            .get(&key("run", id))
-            .await?
-            .ok_or_else(|| anyhow!("Run not found"))
-    }
-    /// LONG-RUN S1/S2: the run's fields for a reader that only looks and reads no `input`: the
-    /// shared kept copy at the counter read now, or the run without its history
-    /// (`StoreCore::run_fields`; it can never be saved).
-    async fn run_fields(&self, id: &str) -> Result<std::sync::Arc<Value>> {
-        webagent_host_core::StoreCore::run_fields(&self.store, &key("run", id))
-            .await?
-            .ok_or_else(|| anyhow!("Run not found"))
-    }
-    async fn shutoff(&self) -> Result<bool> {
-        Ok(self
-            .store
-            .get("control")
-            .await?
-            .unwrap_or(json!({"shutoff":true}))["shutoff"]
-            .as_bool()
-            .unwrap_or(true))
-    }
+/// `App` methods that need root code (shared chat, run publication, module bindings, model
+/// selection). The ones that need none are inherent on `webagent_app_state::App`.
+pub(crate) trait AppExt {
+    /// Deletion is durable across API/loop processes. The epoch also catches a
+    /// archive/restore occurring between polls; old work can never resume.
+    async fn session_operation<T>(
+        &self,
+        sid: &str,
+        cancel: CancellationToken,
+        operation: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T>;
+    async fn save(&self, run: &mut Value) -> Result<()>;
+    async fn save_override(&self, run: &mut Value) -> Result<()>;
+    async fn selection(&self) -> Result<provider::ProviderSelection>;
+    /// Rehydrate published platform metadata at admission, then freeze it for this run.
+    async fn pin_model_plan(&self, plan: &mut model_selection::SelectionPlan) -> Result<()>;
+    async fn run_model_authorized(&self, run: &Value) -> bool;
+    async fn run_candidate(&self, run: &Value) -> Result<Option<model_selection::Candidate>>;
+    async fn tokens_for(
+        &self,
+        selection: &provider::ProviderSelection,
+        run: &Value,
+    ) -> Result<Value>;
+    /// An agent's effective model backup policy (app file with the agent's overlay).
+    async fn backup_policy(
+        &self,
+        agent: &str,
+    ) -> webagent_models::backup_policy::BackupPolicy;
+    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore>;
+}
+impl AppExt for App {
     /// Deletion is durable across API/loop processes. The epoch also catches a
     /// archive/restore occurring between polls; old work can never resume.
     async fn session_operation<T>(
@@ -722,6 +704,23 @@ impl App {
         self.models_runtime()
             .tokens_for(selection, run, &ModelSessionAuthority(&self.store))
             .await
+    }
+    /// An agent's effective model backup policy (app file with the agent's overlay).
+    async fn backup_policy(
+        &self,
+        agent: &str,
+    ) -> webagent_models::backup_policy::BackupPolicy {
+        self.models_runtime().backup_policy(agent).await
+    }
+    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore> {
+        webagent_models::runtime::Runtime::new(
+            self.store.models_repository(),
+            self.provider.transport(),
+            &self.gate,
+            &self.refresh,
+            &self.login,
+            &self.stop,
+        )
     }
 }
 // Exit fixed offline smoke before state initialization; otherwise initialize the selected role at the shared v3 root.
@@ -1375,25 +1374,6 @@ impl webagent_models::runtime::SessionAuthority for ModelSessionAuthority<'_> {
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<access_policy::LiveAccess>> + Send + 'a {
         shared_chat::live_access(self.0, user, session, agent)
-    }
-}
-impl App {
-    /// An agent's effective model backup policy (app file with the agent's overlay).
-    pub(crate) async fn backup_policy(
-        &self,
-        agent: &str,
-    ) -> webagent_models::backup_policy::BackupPolicy {
-        self.models_runtime().backup_policy(agent).await
-    }
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore> {
-        webagent_models::runtime::Runtime::new(
-            self.store.models_repository(),
-            self.provider.transport(),
-            &self.gate,
-            &self.refresh,
-            &self.login,
-            &self.stop,
-        )
     }
 }
 // Root host state completes native adapters without teaching Engine authentication fields.

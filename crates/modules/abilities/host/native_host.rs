@@ -1,6 +1,7 @@
 //! Root composition of the native tools crate (`webagent-native-tools`): the
 //! [`NativeHost`] its handlers call back into for run authority, session identity,
 //! uploads and media lanes.
+use crate::{AppExt, EngineAppExt};
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;

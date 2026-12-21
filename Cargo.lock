@@ -2435,9 +2435,19 @@ dependencies = [
 name = "webagent-app-state"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "webagent-access",
+ "webagent-accounts",
  "webagent-chat",
  "webagent-engine",
+ "webagent-gate",
+ "webagent-host-core",
+ "webagent-native-catalog",
+ "webagent-storage-host",
 ]
 
 [[package]]

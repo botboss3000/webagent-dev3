@@ -1,6 +1,7 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
 #[cfg(test)]
 use crate::store::StoreRootExt;
+use crate::account_management::AccountsHost;
 use crate::*;
 pub(crate) use access::configuration::{page_allowed, validate_configuration, validate_pages};
 #[cfg(test)]
@@ -16,7 +17,7 @@ pub(crate) async fn mode(app: &App) -> Result<String> {
     )
 }
 pub(crate) async fn access_mode(State(app): State<App>) -> Api {
-    webagent_accounts::registration_api::access_mode(&app)
+    webagent_accounts::registration_api::access_mode(AccountsHost::of(&app))
         .await
         .map_err(Into::into)
 }
@@ -25,7 +26,7 @@ pub(crate) async fn set_mode(
     axum::Extension(identity): axum::Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::registration_api::set_mode(&app, &identity, &body)
+    webagent_accounts::registration_api::set_mode(AccountsHost::of(&app), &identity, &body)
         .await
         .map_err(Into::into)
 }
@@ -37,7 +38,7 @@ pub(crate) async fn register(
 ) -> std::result::Result<Response, ApiError> {
     webagent_accounts::registration_api::register(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         &body,
@@ -67,7 +68,7 @@ pub(crate) async fn guest_login(
     let (client, via_edge) = crate::account_authentication::throttle_source(&app, peer, &headers)?;
     webagent_accounts::registration_api::guest_login(
         &app.store.accounts_repository(),
-        &app,
+        AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
         app.secure,

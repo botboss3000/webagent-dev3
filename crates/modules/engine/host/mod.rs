@@ -12,8 +12,12 @@ pub(crate) type Engine = webagent_engine::runtime::Runtime<
     modules::Modules,
     policy::NativePolicy,
 >;
-impl App {
-    pub(crate) fn engine(&self) -> Engine {
+/// The Engine runtime for an `App` (a root trait: `App` lives in `webagent-app-state`).
+pub(crate) trait EngineAppExt {
+    fn engine(&self) -> Engine;
+}
+impl EngineAppExt for App {
+    fn engine(&self) -> Engine {
         use webagent_engine::runtime::{Handles, Runtime};
         Runtime::new(
             Handles {
