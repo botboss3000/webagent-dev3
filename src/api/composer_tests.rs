@@ -1,4 +1,5 @@
 //! Composer acceptance uses isolated storage and local HTTP provider fixtures only.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use crate::runtime_tests::{fixture, selection_fixture};
 use axum::body::Body;

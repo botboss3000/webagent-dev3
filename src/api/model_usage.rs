@@ -4,6 +4,7 @@
 //! Clearing history and resetting counters record time markers, and the latest
 //! one can be undone; run records, session totals and other users' views are
 //! never changed.
+use crate::store::session::ChatSessionStoreExt;
 use crate::{bad, Api, App, Store};
 use axum::{
     extract::{Query, State},

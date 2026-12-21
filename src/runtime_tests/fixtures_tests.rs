@@ -1,4 +1,6 @@
 //! Shared fixtures for the runtime acceptance tests: isolated storage, a local provider and helpers.
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;

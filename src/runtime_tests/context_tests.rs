@@ -1,4 +1,5 @@
 //! Runtime acceptance tests: Context assembly, compaction, folds, mode guidance and lifetime-scoped memory.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::CapabilityStore;

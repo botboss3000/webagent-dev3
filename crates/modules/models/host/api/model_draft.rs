@@ -3,6 +3,8 @@
 //! roster and thresholds until Publish applies both. A replacement API key is sealed in the
 //! owner's credential store at once; the draft holds only its reference, and Publish makes it
 //! live. Keys never enter the draft, its view or events.
+use crate::model_selection::ModelSelectionStoreExt;
+use crate::platform_catalog::PlatformModelsStoreExt;
 use super::{authority, denied};
 use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};
 use crate::{Api, ApiError, App, State};
@@ -572,6 +574,7 @@ pub(super) async fn discard(
 
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     use crate::model_selection::{ModelRole, RoleAssignment, Transport};
     use crate::runtime_tests::{fixture, selection_fixture};

@@ -3,9 +3,32 @@
 //! records hold metadata only. Write the file before committing its record and remove it
 //! after the record is gone, so a crash can leave only an unreferenced file.
 use super::*;
+use crate::store::storage_limits::HistoryRetentionStoreExt;
 use base64::{engine::general_purpose::STANDARD, Engine};
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait AttachmentStoreExt {
+    fn blob_dir(&self) -> std::path::PathBuf;
+    fn blob_aad(&self) -> Vec<u8>;
+    async fn write_blob(&self, aid: &str, media: &str, bytes: &[u8]) -> Result<()>;
+    async fn attachment_bytes(&self, record: &Value) -> Result<Vec<u8>>;
+    fn link_blob(&self, from: &str, to: &str) -> Result<()>;
+    fn remove_blobs<'a>(&self, ids: impl IntoIterator<Item = &'a str>);
+    async fn folder_bytes(&self) -> Result<std::collections::HashMap<String, u64>>;
+    async fn session_keys(&self) -> Result<Vec<String>>;
+    async fn folder_bytes_of(ids: Vec<String>) -> Result<std::collections::HashMap<String, u64>>;
+    async fn storage_used(&self) -> Result<u64>;
+    async fn storage_inputs(&self) -> Result<(u64, Vec<String>)>;
+    async fn storage_used_from(
+        root: &std::path::Path,
+        user: &str,
+        files: u64,
+        ids: Vec<String>,
+    ) -> Result<u64>;
+    async fn delete_pending_upload(&self, sid: &str, aid: &str) -> Result<()>;
+}
+impl AttachmentStoreExt for Store {
     fn blob_dir(&self) -> std::path::PathBuf {
         self.root
             .join("user_data")
@@ -18,7 +41,7 @@ impl Store {
     /// Encrypt and durably write one attachment file (temporary name, fsync, rename).
     /// Compression and encryption of a large upload run on the blocking pool with the file
     /// write, so they do not hold up the async workers.
-    pub(crate) async fn write_blob(&self, aid: &str, media: &str, bytes: &[u8]) -> Result<()> {
+    async fn write_blob(&self, aid: &str, media: &str, bytes: &[u8]) -> Result<()> {
         // Read here, not in the closure: tests fix the settings for their own thread.
         let compression = webagent_storage::compression::Compression::current();
         let compress = compression.applies_to_media(media);
@@ -55,37 +78,13 @@ impl Store {
         })
         .await?
     }
-    /// The record with its bytes in `data` (memory only). Schema 1 and 2 records already carry them.
-    pub(crate) async fn attachment_with_data(&self, mut record: Value) -> Result<Value> {
-        if record["schema_version"] == 3 {
-            let aid = record["id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Invalid attachment"))?;
-            webagent_files::uploads::upload_id_ok(aid)
-                .then_some(())
-                .ok_or_else(|| anyhow!("Invalid attachment"))?;
-            let sealed = tokio::fs::read(self.blob_dir().join(aid))
-                .await
-                .map_err(|_| anyhow!("Attachment bytes unavailable"))?;
-            // Decrypt, decompress and encode on the blocking pool, off the async workers.
-            let codec = self.codec.clone();
-            let aad = self.blob_aad();
-            let data = tokio::task::spawn_blocking(move || -> Result<String> {
-                let bytes =
-                    webagent_storage::compression::unpack(codec.unseal_bytes(&aad, &sealed)?)?;
-                Ok(STANDARD.encode(bytes))
-            })
-            .await??;
-            record["data"] = json!(data);
-        }
-        Ok(record)
-    }
+
     /// Decoded bytes of any attachment schema.
-    pub(crate) async fn attachment_bytes(&self, record: &Value) -> Result<Vec<u8>> {
+    async fn attachment_bytes(&self, record: &Value) -> Result<Vec<u8>> {
         webagent_files::uploads::content_bytes(&self.attachment_with_data(record.clone()).await?)
     }
     /// Give a copied record its own file name; a missing source (legacy record) is skipped.
-    pub(crate) fn link_blob(&self, from: &str, to: &str) -> Result<()> {
+    fn link_blob(&self, from: &str, to: &str) -> Result<()> {
         let dir = self.blob_dir();
         match webagent_platform::link_or_copy(&dir.join(from), &dir.join(to)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -93,7 +92,7 @@ impl Store {
         }
     }
     /// Remove files whose records were deleted; missing files are already gone.
-    pub(crate) fn remove_blobs<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
+    fn remove_blobs<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
         let dir = self.blob_dir();
         for aid in ids {
             if webagent_files::uploads::upload_id_ok(aid) {
@@ -104,7 +103,7 @@ impl Store {
     /// Bytes of each of this user's sessions' browser and Sandbox folders, as the worker
     /// publishes them. The rest of `/workspaces` is not counted: only administrator
     /// app-development tools write there, and that work is not the user's own storage.
-    pub(crate) async fn folder_bytes(&self) -> Result<std::collections::HashMap<String, u64>> {
+    async fn folder_bytes(&self) -> Result<std::collections::HashMap<String, u64>> {
         Self::folder_bytes_of(self.session_keys().await?).await
     }
     async fn session_keys(&self) -> Result<Vec<String>> {
@@ -153,13 +152,13 @@ impl Store {
     }
     /// Bytes this user stores: the database and its journal, attachment files, browser
     /// folders, Sandbox folders and saved UI elements.
-    pub(crate) async fn storage_used(&self) -> Result<u64> {
+    async fn storage_used(&self) -> Result<u64> {
         let (files, ids) = self.storage_inputs().await?;
         Self::storage_used_from(&self.root, &self.user_id, files, ids).await
     }
     /// C7: what [`Self::storage_used`] reads from the account database: the attachment
     /// quota's bytes and the session keys whose folders count.
-    pub(crate) async fn storage_inputs(&self) -> Result<(u64, Vec<String>)> {
+    async fn storage_inputs(&self) -> Result<(u64, Vec<String>)> {
         let files = self
             .get(webagent_files::QUOTA_KEY)
             .await?
@@ -169,7 +168,7 @@ impl Store {
     }
     /// [`Self::storage_used`] from inputs read earlier and the files on disk; reads no
     /// database, so the storage-limit pass can check an unchanged account without opening it.
-    pub(crate) async fn storage_used_from(
+    async fn storage_used_from(
         root: &std::path::Path,
         user: &str,
         files: u64,
@@ -198,7 +197,7 @@ impl Store {
             }))
     }
     /// Remove only an unclaimed upload owned by this session and decrement its quota atomically.
-    pub(crate) async fn delete_pending_upload(&self, sid: &str, aid: &str) -> Result<()> {
+    async fn delete_pending_upload(&self, sid: &str, aid: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let Some(record) =
             webagent_files::repository::delete_pending_upload(self, &mut tx, sid, aid).await?
@@ -215,6 +214,35 @@ impl Store {
         }
         self.remove_blobs([aid]);
         Ok(())
+    }
+}
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    /// The record with its bytes in `data` (memory only). Schema 1 and 2 records already carry them.
+    pub(crate) async fn attachment_with_data(&self, mut record: Value) -> Result<Value> {
+        if record["schema_version"] == 3 {
+            let aid = record["id"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Invalid attachment"))?;
+            webagent_files::uploads::upload_id_ok(aid)
+                .then_some(())
+                .ok_or_else(|| anyhow!("Invalid attachment"))?;
+            let sealed = tokio::fs::read(self.blob_dir().join(aid))
+                .await
+                .map_err(|_| anyhow!("Attachment bytes unavailable"))?;
+            // Decrypt, decompress and encode on the blocking pool, off the async workers.
+            let codec = self.codec.clone();
+            let aad = self.blob_aad();
+            let data = tokio::task::spawn_blocking(move || -> Result<String> {
+                let bytes =
+                    webagent_storage::compression::unpack(codec.unseal_bytes(&aad, &sealed)?)?;
+                Ok(STANDARD.encode(bytes))
+            })
+            .await??;
+            record["data"] = json!(data);
+        }
+        Ok(record)
     }
 }
 
@@ -236,7 +264,16 @@ fn tree_bytes(path: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait StorageUsageStoreExt {
+    fn database_bytes(&self) -> u64;
+    async fn compact_storage(&self, delete_attachments: bool) -> Result<Value>;
+    async fn prune_finished_runs(&self) -> Result<(u64, u64)>;
+    async fn refresh_recovery_manifests(&self) -> Result<u64>;
+    async fn check_agent_folder(&self, agent: &str) -> Result<std::result::Result<(), String>>;
+}
+impl StorageUsageStoreExt for Store {
     /// Size of this user's database and journal files.
     fn database_bytes(&self) -> u64 {
         let dir = self.root.join("user_data").join(&self.user_id);
@@ -251,7 +288,7 @@ impl Store {
     /// Rewrite this user's stored records with the current codec settings (compression),
     /// optionally deleting every attachment first, then reclaim free pages. Values are
     /// unchanged: only their stored encoding is. Returns sizes before and after.
-    pub(crate) async fn compact_storage(&self, delete_attachments: bool) -> Result<Value> {
+    async fn compact_storage(&self, delete_attachments: bool) -> Result<Value> {
         let before = self.storage_used().await?;
         let database_before = self.database_bytes();
         let mut removed_attachments = 0u64;
@@ -541,10 +578,7 @@ impl Store {
         Ok(refreshed)
     }
     /// Refuse agent-plane writes once the agent's data folder reaches its owner's tier limit.
-    pub(crate) async fn check_agent_folder(
-        &self,
-        agent: &str,
-    ) -> Result<std::result::Result<(), String>> {
+    async fn check_agent_folder(&self, agent: &str) -> Result<std::result::Result<(), String>> {
         let Some(owner): Option<String> =
             sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
                 .bind(agent)

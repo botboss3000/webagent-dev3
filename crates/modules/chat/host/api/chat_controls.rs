@@ -1,4 +1,5 @@
 //! Composer choices belong to the user session; Rust retains model and mode authority.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
     let agent = session_agent_id(app, sid).await?;
@@ -389,6 +390,7 @@ pub(crate) async fn role_plan(
 
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     use crate::runtime_tests::{fixture, selection_fixture};
     #[tokio::test]

@@ -1,4 +1,6 @@
 //! Runtime acceptance tests: Run lifecycle: queue, stops, recovery after restart, background work and late tool results.
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::participation::ParticipationStoreExt;
 use super::*;
 use webagent_access_host_storage::AccessPolicyStore;
 

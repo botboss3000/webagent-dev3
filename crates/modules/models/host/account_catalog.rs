@@ -1,4 +1,7 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::model_selection::ModelSelectionStoreExt;
+use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::store::Store;
 use anyhow::Result;
 #[cfg(test)]
@@ -11,9 +14,38 @@ use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 pub use webagent_models::account_catalog::*;
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait AccountModelsStoreExt {
     #[cfg(test)]
-    pub async fn save_account_model_preferences(
+    async fn save_account_model_preferences(
+        &self,
+        user: &str,
+        input: &Preferences,
+    ) -> Result<Preferences>;
+    #[cfg(test)]
+    async fn account_model_choices(&self, user: &str) -> Result<Value>;
+    #[cfg(test)]
+    async fn account_model_preferences(&self, user: &str) -> Result<Preferences>;
+    #[cfg(test)]
+    async fn resolve_account_model_source(
+        &self,
+        user: &str,
+        source: &Source,
+    ) -> Result<ResolvedSource>;
+    #[cfg(test)]
+    async fn delete_byo_entry(&self, user: &str, source_id: &str) -> Result<Value>;
+    #[cfg(test)]
+    async fn adopt_byo_source(&self, user: &str, agent: &str, input: &Adoption) -> Result<Value>;
+    async fn seed_new_agent_default(&self, user: &str, agent: &str) -> Result<bool>;
+    #[cfg(test)]
+    async fn agent_model_adoptions(&self, user: &str, agent: &str) -> Result<Value>;
+    #[cfg(test)]
+    async fn pin_platform_source(&self, user: &str, source: &Source) -> Result<PlatformPin>;
+}
+impl AccountModelsStoreExt for Store {
+    #[cfg(test)]
+    async fn save_account_model_preferences(
         &self,
         user: &str,
         input: &Preferences,
@@ -23,17 +55,17 @@ impl Store {
             .await
     }
     #[cfg(test)]
-    pub async fn account_model_choices(&self, user: &str) -> Result<Value> {
+    async fn account_model_choices(&self, user: &str) -> Result<Value> {
         self.models_repository().account_model_choices(user).await
     }
     #[cfg(test)]
-    pub async fn account_model_preferences(&self, user: &str) -> Result<Preferences> {
+    async fn account_model_preferences(&self, user: &str) -> Result<Preferences> {
         self.models_repository()
             .account_model_preferences(user)
             .await
     }
     #[cfg(test)]
-    pub async fn resolve_account_model_source(
+    async fn resolve_account_model_source(
         &self,
         user: &str,
         source: &Source,
@@ -43,25 +75,20 @@ impl Store {
             .await
     }
     #[cfg(test)]
-    pub async fn delete_byo_entry(&self, user: &str, source_id: &str) -> Result<Value> {
+    async fn delete_byo_entry(&self, user: &str, source_id: &str) -> Result<Value> {
         self.models_repository()
             .delete_byo_entry(user, source_id)
             .await
     }
     #[cfg(test)]
-    pub async fn adopt_byo_source(
-        &self,
-        user: &str,
-        agent: &str,
-        input: &Adoption,
-    ) -> Result<Value> {
+    async fn adopt_byo_source(&self, user: &str, agent: &str, input: &Adoption) -> Result<Value> {
         self.for_agent(agent)
             .await?
             .models_repository()
             .adopt_byo_source(user, agent, input)
             .await
     }
-    pub async fn seed_new_agent_default(&self, user: &str, agent: &str) -> Result<bool> {
+    async fn seed_new_agent_default(&self, user: &str, agent: &str) -> Result<bool> {
         self.for_agent(agent)
             .await?
             .models_repository()
@@ -69,13 +96,24 @@ impl Store {
             .await
     }
     #[cfg(test)]
-    pub async fn agent_model_adoptions(&self, user: &str, agent: &str) -> Result<Value> {
+    async fn agent_model_adoptions(&self, user: &str, agent: &str) -> Result<Value> {
         self.for_agent(agent)
             .await?
             .models_repository()
             .agent_model_adoptions(user, agent)
             .await
     }
+
+    #[cfg(test)]
+    async fn pin_platform_source(&self, user: &str, source: &Source) -> Result<PlatformPin> {
+        self.models_repository()
+            .pin_platform_source(user, source)
+            .await
+    }
+}
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
     pub(crate) async fn platform_dispatch_tokens(
         &self,
         user: &str,
@@ -88,19 +126,11 @@ impl Store {
             .platform_dispatch_tokens(user, agent, pin)
             .await
     }
-    #[cfg(test)]
-    pub(crate) async fn pin_platform_source(
-        &self,
-        user: &str,
-        source: &Source,
-    ) -> Result<PlatformPin> {
-        self.models_repository()
-            .pin_platform_source(user, source)
-            .await
-    }
 }
 #[cfg(test)]
 mod tests {
+    use crate::account_catalog::AccountModelsStoreExt;
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     #[tokio::test]
     async fn unsaved_catalog_exposes_nothing_and_forged_preferences_fail() {
@@ -168,6 +198,9 @@ mod tests {
 }
 #[cfg(test)]
 mod source_tests {
+    use crate::account_catalog::AccountModelsStoreExt;
+    use crate::model_selection::ModelSelectionStoreExt;
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     #[tokio::test]
     async fn sources_rehydrate_live_identity_and_never_trust_client_transport() {
@@ -308,6 +341,9 @@ mod source_tests {
 }
 #[cfg(test)]
 mod adoption_tests {
+    use crate::account_catalog::AccountModelsStoreExt;
+    use crate::agent_storage::AgentStorageStoreExt;
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     #[tokio::test]
     async fn byo_adoption_is_atomic_fenced_and_role_free() {
@@ -397,6 +433,8 @@ mod adoption_tests {
 }
 #[cfg(test)]
 mod platform_pin_tests {
+    use crate::account_catalog::AccountModelsStoreExt;
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     #[tokio::test]
     async fn platform_pin_rechecks_entitlement_and_key_generation() {

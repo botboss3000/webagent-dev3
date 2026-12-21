@@ -7,9 +7,25 @@ use serde_json::Value;
 #[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 pub use webagent_models::model_selection::*;
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait ModelSelectionStoreExt {
     #[cfg(test)]
-    pub async fn save_model_catalog(
+    async fn save_model_catalog(
+        &self,
+        catalog: &Catalog,
+        expected_revision: u64,
+    ) -> Result<Catalog>;
+    #[cfg(test)]
+    async fn model_catalog_of(&self, owner: &str) -> Result<Catalog>;
+    #[cfg(test)]
+    async fn put_model_credential(&self, owner: &str, reference: &str, value: &Value)
+        -> Result<()>;
+    async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>>;
+}
+impl ModelSelectionStoreExt for Store {
+    #[cfg(test)]
+    async fn save_model_catalog(
         &self,
         catalog: &Catalog,
         expected_revision: u64,
@@ -20,21 +36,13 @@ impl Store {
     }
     #[cfg(test)]
     /// `owner`'s own models: their partition and the rosters of every agent they own.
-    pub async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
+    async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
         self.models_repository().model_catalog_of(owner).await
     }
-    /// Credential `reference` of a model connection, read only from `owner`'s own model
-    /// database. Callers pass the owner of the partition the connection came from.
-    pub async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>> {
-        self.models_repository()
-            .user_models(owner)
-            .await?
-            .get(reference)
-            .await
-    }
+
     #[cfg(test)]
     /// Write credential `reference` into `owner`'s own model database.
-    pub async fn put_model_credential(
+    async fn put_model_credential(
         &self,
         owner: &str,
         reference: &str,
@@ -46,19 +54,34 @@ impl Store {
             .put(reference, value)
             .await
     }
-    /// The models `agent` can use: its owner's partition and its own roster.
-    pub async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog> {
-        self.models_repository().agent_model_catalog(agent).await
-    }
+
     /// Takes a deleted agent's roster and grants out of the catalog (agent deletion only).
-    pub async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>> {
+    async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>> {
         self.models_repository()
             .remove_agent_from_catalog(agent)
             .await
     }
 }
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    /// Credential `reference` of a model connection, read only from `owner`'s own model
+    /// database. Callers pass the owner of the partition the connection came from.
+    pub async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>> {
+        self.models_repository()
+            .user_models(owner)
+            .await?
+            .get(reference)
+            .await
+    }
+    /// The models `agent` can use: its owner's partition and its own roster.
+    pub async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog> {
+        self.models_repository().agent_model_catalog(agent).await
+    }
+}
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     const CATALOG_KEY: &str = "model_selection:catalog:v1";
     async fn prepared(store: &Store) -> &Store {

@@ -29,6 +29,8 @@ struct App {
     chat_preferences_path: PathBuf,
     message_api_token_hash: Option<[u8; 32]>,
 }
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::shared_chat::SharedSessionStoreExt;
 use webagent_configuration::digest;
 use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};

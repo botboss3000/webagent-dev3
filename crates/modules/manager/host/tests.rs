@@ -1,4 +1,6 @@
 //! Deterministic model fixtures exercise admission independently of LLM judgment quality.
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::participation::ParticipationStoreExt;
 use super::*;
 use axum::{routing::post, Json, Router};
 async fn settings(app: &App, enabled: bool) {

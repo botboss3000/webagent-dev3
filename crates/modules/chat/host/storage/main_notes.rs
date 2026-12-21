@@ -5,12 +5,13 @@
 //! mode, context size, guidance overrides) are the agent's: they live in the owner's state and
 //! every other user reads them from there.
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
 /// The owner's notes, journal and emitted-version keys.
 const KEY: &str = "main_chat";
 const PENDING: &str = "main_chat_pending";
 const EMITTED: &str = "main_notes_emitted";
 /// One user's Main Notes keys in the agent's database.
-struct NotesKeys {
+pub(crate) struct NotesKeys {
     state: String,
     pending: String,
     emitted: String,
@@ -26,7 +27,29 @@ async fn main_chat_users_schema(pool: &sqlx::SqlitePool) -> Result<()> {
 }
 /// Agent settings every user's notes follow: copied from the owner's state on each read.
 const AGENT_FIELDS: [&str; 2] = ["settings", "skill_overrides"];
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait MainNotesStoreExt {
+    async fn notes_keys(&self) -> Result<NotesKeys>;
+    async fn agent_settings_into(&self, keys: &NotesKeys, state: &mut Value) -> Result<()>;
+    async fn main_chat_user(&self) -> Result<Store>;
+    async fn main_chat_raw(&self, key: &str) -> Result<Option<Value>>;
+    async fn main_chat_owner(&self) -> Result<Store>;
+    async fn index_main_chat_user(&self, agent: &str) -> Result<()>;
+    async fn reconcile_main_chat(&self) -> Result<()>;
+    async fn emit_main_notes(&self, keys: &NotesKeys) -> Result<()>;
+    async fn main_chat_change<F>(
+        &self,
+        expected: u64,
+        request: &str,
+        fingerprint: &str,
+        extra: Vec<(String, Value)>,
+        change: F,
+    ) -> Result<Value>
+    where
+        F: FnOnce(&mut Value) -> Result<Value>;
+}
+impl MainNotesStoreExt for Store {
     /// This user's notes keys for the bound agent (one indexed read of the agent's owner).
     async fn notes_keys(&self) -> Result<NotesKeys> {
         let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
@@ -75,28 +98,17 @@ impl Store {
             .await?;
         raw.map(|v| self.unseal(&v)).transpose()
     }
-    pub(crate) async fn main_chat_owner(&self) -> Result<Self> {
+    async fn main_chat_owner(&self) -> Result<Self> {
         let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
             .bind(&self.agent_id)
             .fetch_one(&self.app_pool)
             .await?;
         self.for_user(&owner).await
     }
-    /// The agents whose Main Notes this user has: the ones they own and the ones they opened
-    /// a Main Chat with (`main_chat_users`).
-    pub(crate) async fn main_chat_agent_ids(&self) -> Result<Vec<String>> {
-        main_chat_users_schema(&self.app_pool).await?;
-        Ok(sqlx::query_scalar(
-            "SELECT id FROM agent_directory WHERE owner_id=?1
-             UNION SELECT agent_id FROM main_chat_users WHERE user_id=?1 ORDER BY 1",
-        )
-        .bind(&self.user_id)
-        .fetch_all(&self.app_pool)
-        .await?)
-    }
+
     /// Record that this user has a Main Chat with `agent` (ids only), so the notes review
     /// visits it.
-    pub(crate) async fn index_main_chat_user(&self, agent: &str) -> Result<()> {
+    async fn index_main_chat_user(&self, agent: &str) -> Result<()> {
         main_chat_users_schema(&self.app_pool).await?;
         sqlx::query("INSERT OR IGNORE INTO main_chat_users(user_id,agent_id) VALUES(?,?)")
             .bind(&self.user_id)
@@ -107,51 +119,7 @@ impl Store {
     }
     // Journal recovery has independent SQL transactions. Keep its future on
     // the heap rather than growing every model/context caller's async frame.
-    pub(crate) async fn main_chat_state(&self) -> Result<Value> {
-        // Statement reduction S2 item 7: the pending-journal marker, the state and the notes
-        // high-water mark in one statement (one committed snapshot) instead of three or four.
-        // When no journal is pending and no notes wait to be emitted, that snapshot is the
-        // answer; otherwise recovery and emission run exactly as before.
-        let keys = self.notes_keys().await?;
-        let (pending, state, emitted): (i64, Option<Vec<u8>>, Option<Vec<u8>>) = sqlx::query_as(
-            "SELECT EXISTS(SELECT 1 FROM docs WHERE key=?1),
-                (SELECT value FROM docs WHERE key=?2),
-                (SELECT value FROM docs WHERE key=?3)",
-        )
-        .bind(&keys.pending)
-        .bind(&keys.state)
-        .bind(&keys.emitted)
-        .fetch_one(&self.agent_pool)
-        .await?;
-        if pending == 0 {
-            let state = state.map(|raw| self.unseal(&raw)).transpose()?;
-            let quiet = match &state {
-                None => true,
-                Some(state) => {
-                    let through = emitted
-                        .map(|raw| self.unseal(&raw))
-                        .transpose()?
-                        .and_then(|value| value.as_u64())
-                        .unwrap_or(0);
-                    state["notes_version"].as_u64().unwrap_or(0) <= through
-                }
-            };
-            if quiet {
-                let mut state = state.unwrap_or_else(crate::main_chat::empty);
-                state["agent_id"] = json!(self.agent_id);
-                self.agent_settings_into(&keys, &mut state).await?;
-                return Ok(state);
-            }
-        }
-        Box::pin(self.reconcile_main_chat()).await?;
-        let mut state = self
-            .main_chat_raw(&keys.state)
-            .await?
-            .unwrap_or_else(crate::main_chat::empty);
-        state["agent_id"] = json!(self.agent_id);
-        self.agent_settings_into(&keys, &mut state).await?;
-        Ok(state)
-    }
+
     async fn reconcile_main_chat(&self) -> Result<()> {
         let keys = self.notes_keys().await?;
         // Almost every call finds no pending journal: check with a plain read first, so a
@@ -352,7 +320,7 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
-    pub(crate) async fn main_chat_change<F>(
+    async fn main_chat_change<F>(
         &self,
         expected: u64,
         request: &str,
@@ -439,6 +407,67 @@ impl Store {
         tx.commit().await?;
         Box::pin(self.reconcile_main_chat()).await?;
         Ok(result)
+    }
+}
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    /// The agents whose Main Notes this user has: the ones they own and the ones they opened
+    /// a Main Chat with (`main_chat_users`).
+    pub(crate) async fn main_chat_agent_ids(&self) -> Result<Vec<String>> {
+        main_chat_users_schema(&self.app_pool).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM agent_directory WHERE owner_id=?1
+             UNION SELECT agent_id FROM main_chat_users WHERE user_id=?1 ORDER BY 1",
+        )
+        .bind(&self.user_id)
+        .fetch_all(&self.app_pool)
+        .await?)
+    }
+    pub(crate) async fn main_chat_state(&self) -> Result<Value> {
+        // Statement reduction S2 item 7: the pending-journal marker, the state and the notes
+        // high-water mark in one statement (one committed snapshot) instead of three or four.
+        // When no journal is pending and no notes wait to be emitted, that snapshot is the
+        // answer; otherwise recovery and emission run exactly as before.
+        let keys = self.notes_keys().await?;
+        let (pending, state, emitted): (i64, Option<Vec<u8>>, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM docs WHERE key=?1),
+                (SELECT value FROM docs WHERE key=?2),
+                (SELECT value FROM docs WHERE key=?3)",
+        )
+        .bind(&keys.pending)
+        .bind(&keys.state)
+        .bind(&keys.emitted)
+        .fetch_one(&self.agent_pool)
+        .await?;
+        if pending == 0 {
+            let state = state.map(|raw| self.unseal(&raw)).transpose()?;
+            let quiet = match &state {
+                None => true,
+                Some(state) => {
+                    let through = emitted
+                        .map(|raw| self.unseal(&raw))
+                        .transpose()?
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0);
+                    state["notes_version"].as_u64().unwrap_or(0) <= through
+                }
+            };
+            if quiet {
+                let mut state = state.unwrap_or_else(crate::main_chat::empty);
+                state["agent_id"] = json!(self.agent_id);
+                self.agent_settings_into(&keys, &mut state).await?;
+                return Ok(state);
+            }
+        }
+        Box::pin(self.reconcile_main_chat()).await?;
+        let mut state = self
+            .main_chat_raw(&keys.state)
+            .await?
+            .unwrap_or_else(crate::main_chat::empty);
+        state["agent_id"] = json!(self.agent_id);
+        self.agent_settings_into(&keys, &mut state).await?;
+        Ok(state)
     }
 }
 

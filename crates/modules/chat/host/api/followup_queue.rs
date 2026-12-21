@@ -1,3 +1,4 @@
+use crate::store::session::FollowupQueueStoreExt;
 use super::*;
 fn queue_error(e: anyhow::Error) -> ApiError {
     if e.to_string() == "Queued message not found" {

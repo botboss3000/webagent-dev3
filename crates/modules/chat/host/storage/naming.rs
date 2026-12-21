@@ -1,7 +1,33 @@
 //! Session-owned encrypted naming state; claims fence manual edits and late results.
 use super::*;
-type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
-impl Store {
+use crate::store::session::ChatSessionStoreExt;
+pub(crate) type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait SessionNamingStoreExt {
+    async fn naming_session(&self, tx: &mut Tx<'_>, sid: &str) -> Result<Option<Value>>;
+    async fn naming_save(
+        &self,
+        tx: &mut Tx<'_>,
+        sid: &str,
+        session: &mut Value,
+        event: bool,
+    ) -> Result<()>;
+    async fn queue_session_naming(&self, tx: &mut Tx<'_>, sid: &str, run: &Value) -> Result<()>;
+    async fn skip_naming_configuration(
+        &self,
+        tx: &mut Tx<'_>,
+        sid: &str,
+        session: &mut Value,
+    ) -> Result<()>;
+    async fn naming_candidates(&self, recovery: bool) -> Result<Vec<String>>;
+    async fn naming_claim(&self, sid: &str, recovery: bool) -> Result<Option<Value>>;
+    async fn naming_pin_plan(&self, sid: &str, claim: &str, plan: &Value) -> Result<bool>;
+    async fn naming_owned(&self, sid: &str, claim: &str) -> Result<bool>;
+    async fn naming_renew(&self, sid: &str, claim: &str) -> Result<bool>;
+    async fn naming_finish(&self, sid: &str, claim: &str, title: Option<&str>) -> Result<bool>;
+}
+impl SessionNamingStoreExt for Store {
     async fn naming_session(&self, tx: &mut Tx<'_>, sid: &str) -> Result<Option<Value>> {
         let key = format!("session:{sid}");
         sqlx::query("UPDATE docs SET key=key WHERE key=?")
@@ -42,42 +68,8 @@ impl Store {
         }
         Ok(())
     }
-    pub(super) async fn begin_session_naming(
-        &self,
-        tx: &mut Tx<'_>,
-        sid: &str,
-        rid: &str,
-        message: &Value,
-    ) -> Result<()> {
-        let Some(mut session) = self.naming_session(tx, sid).await? else {
-            return Ok(());
-        };
-        if !matches!(
-            session["auto_naming"]["stage"].as_str(),
-            Some("awaiting_message" | "cancelled")
-        ) || session["participation"]["active"] == false
-        {
-            return Ok(());
-        }
-        let text = message["content"].as_str().unwrap_or("");
-        session["title"] = json!(crate::session_naming::fallback(text));
-        let source = if text.trim().is_empty() {
-            message["context_content"].as_str().unwrap_or("Attachments")
-        } else {
-            text
-        };
-        session["auto_naming"] = json!({"version":1,"stage":"waiting_turn","run_id":rid,
-            "requester_user_id":message["author_id"].as_str().unwrap_or(self.current_user_id()),
-            "participation_generation":session["participation"]["generation"].as_u64().unwrap_or(0),
-            "source":source.trim().chars().take(600).collect::<String>(),"attempts":0,"lease_until":0});
-        self.naming_save(tx, sid, &mut session, true).await
-    }
-    pub(super) async fn queue_session_naming(
-        &self,
-        tx: &mut Tx<'_>,
-        sid: &str,
-        run: &Value,
-    ) -> Result<()> {
+
+    async fn queue_session_naming(&self, tx: &mut Tx<'_>, sid: &str, run: &Value) -> Result<()> {
         let Some(mut session) = self.naming_session(tx, sid).await? else {
             return Ok(());
         };
@@ -142,7 +134,7 @@ impl Store {
         self.naming_save(tx, sid, session, true).await
     }
     // Range bounds use the docs primary-key index; case-insensitive LIKE scans every document.
-    pub(crate) async fn naming_candidates(&self, recovery: bool) -> Result<Vec<String>> {
+    async fn naming_candidates(&self, recovery: bool) -> Result<Vec<String>> {
         let rows = sqlx::query("SELECT s.value FROM docs AS job JOIN docs AS s ON s.key='session:' || substr(job.key,16) WHERE job.key >= 'session_naming:' AND job.key < 'session_naming;' ORDER BY job.key")
             .fetch_all(&self.pool)
             .await?;
@@ -157,7 +149,7 @@ impl Store {
         }
         Ok(result)
     }
-    pub(crate) async fn naming_claim(&self, sid: &str, recovery: bool) -> Result<Option<Value>> {
+    async fn naming_claim(&self, sid: &str, recovery: bool) -> Result<Option<Value>> {
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         let Some(mut session) = self.naming_session(&mut tx, sid).await? else {
@@ -206,12 +198,7 @@ impl Store {
         tx.commit().await?;
         Ok(Some(session))
     }
-    pub(crate) async fn naming_pin_plan(
-        &self,
-        sid: &str,
-        claim: &str,
-        plan: &Value,
-    ) -> Result<bool> {
+    async fn naming_pin_plan(&self, sid: &str, claim: &str, plan: &Value) -> Result<bool> {
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         let Some(mut session) = self.naming_session(&mut tx, sid).await? else {
@@ -232,13 +219,13 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
-    pub(crate) async fn naming_owned(&self, sid: &str, claim: &str) -> Result<bool> {
+    async fn naming_owned(&self, sid: &str, claim: &str) -> Result<bool> {
         Ok(self
             .get(&format!("session:{sid}"))
             .await?
             .is_some_and(|session| naming_owned(&session, claim)))
     }
-    pub(crate) async fn naming_renew(&self, sid: &str, claim: &str) -> Result<bool> {
+    async fn naming_renew(&self, sid: &str, claim: &str) -> Result<bool> {
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         let Some(mut session) = self.naming_session(&mut tx, sid).await? else {
@@ -252,12 +239,7 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
-    pub(crate) async fn naming_finish(
-        &self,
-        sid: &str,
-        claim: &str,
-        title: Option<&str>,
-    ) -> Result<bool> {
+    async fn naming_finish(&self, sid: &str, claim: &str, title: Option<&str>) -> Result<bool> {
         if let Some(title) = title {
             if title.trim().is_empty() || title.len() > 200 || title.chars().any(char::is_control) {
                 return Err(anyhow!("Invalid generated title"));
@@ -307,6 +289,40 @@ impl Store {
         self.naming_save(&mut tx, sid, &mut session, true).await?;
         tx.commit().await?;
         Ok(true)
+    }
+}
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    pub(super) async fn begin_session_naming(
+        &self,
+        tx: &mut Tx<'_>,
+        sid: &str,
+        rid: &str,
+        message: &Value,
+    ) -> Result<()> {
+        let Some(mut session) = self.naming_session(tx, sid).await? else {
+            return Ok(());
+        };
+        if !matches!(
+            session["auto_naming"]["stage"].as_str(),
+            Some("awaiting_message" | "cancelled")
+        ) || session["participation"]["active"] == false
+        {
+            return Ok(());
+        }
+        let text = message["content"].as_str().unwrap_or("");
+        session["title"] = json!(crate::session_naming::fallback(text));
+        let source = if text.trim().is_empty() {
+            message["context_content"].as_str().unwrap_or("Attachments")
+        } else {
+            text
+        };
+        session["auto_naming"] = json!({"version":1,"stage":"waiting_turn","run_id":rid,
+            "requester_user_id":message["author_id"].as_str().unwrap_or(self.current_user_id()),
+            "participation_generation":session["participation"]["generation"].as_u64().unwrap_or(0),
+            "source":source.trim().chars().take(600).collect::<String>(),"attempts":0,"lease_until":0});
+        self.naming_save(tx, sid, &mut session, true).await
     }
 }
 // Naming eligibility rules are Chat-owned; the host supplies the clock.

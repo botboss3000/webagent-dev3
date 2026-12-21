@@ -1,4 +1,5 @@
 //! Bounded ephemeral specialized-model calls. No audio or quick answers enter durable chat.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use webagent_engine::runtime::lane::{LaneError, LaneStatus};
@@ -171,6 +172,7 @@ pub(crate) async fn limit_reads(request: Request, next: Next) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     #[test]
     fn one_user_holds_at_most_its_share_of_media_slots() {
         let a = super::UserSlot::take("media-share-user", 2).unwrap();

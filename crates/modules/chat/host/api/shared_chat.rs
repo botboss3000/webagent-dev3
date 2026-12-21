@@ -1,4 +1,7 @@
 //! Browser-authenticated shared-session actions; each operation retains its actor.
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::shared_chat::SharedSessionAccessStoreExt;
+use crate::store::shared_chat::SharedSessionStoreExt;
 use super::*;
 use crate::shared_chat;
 use axum::Extension;
@@ -409,6 +412,7 @@ pub fn router() -> Router<App> {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::shared_chat::SharedSessionAccessStoreExt;
     use super::*;
     use sqlx::Row;
     use tower::ServiceExt;

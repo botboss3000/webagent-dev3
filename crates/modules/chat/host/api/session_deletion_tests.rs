@@ -1,4 +1,5 @@
 //! Public route and cross-process cancellation regressions.
+use crate::store::session::ChatSessionStoreExt;
 use crate::*;
 use http_body_util::BodyExt;
 use tower::ServiceExt;

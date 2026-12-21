@@ -1,9 +1,11 @@
 //! Each agent has a random data key; only the trusted storage boundary unwraps it.
 //! Storage owns the envelope format and key conversion; this view selects the key.
+use crate::agent_storage::AgentStorageStoreExt;
 // Agent key selection and envelopes are `StoreCore` primitives in webagent-host-core.
 
 #[cfg(test)]
 mod tests {
+    use crate::agent_storage::AgentStorageStoreExt;
     use super::super::*;
     async fn second_agent(store: &Store) -> Store {
         let id = "key_isolation_test";

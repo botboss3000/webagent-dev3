@@ -1,4 +1,5 @@
 //! Tenant repository connections. Private tokens never enter API projections.
+use crate::agent_storage::AgentStorageStoreExt;
 use crate::State;
 use crate::{Api, ApiError, App};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
@@ -323,6 +324,7 @@ pub(crate) async fn transport_for_agent(app: &App, agent: &str) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
+    use crate::agent_storage::AgentStorageStoreExt;
     use super::*;
     #[test]
     fn urls_are_https_and_do_not_embed_credentials() {

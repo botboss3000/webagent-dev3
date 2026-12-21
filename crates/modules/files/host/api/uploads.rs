@@ -1,6 +1,9 @@
 //! Authenticated encrypted uploads; ownership and admission links stay in the user plane.
 //! Files rules live in `webagent_files`; this root-bound adapter supplies App/Store, the session
 //! gate, the Storage document/event primitives and the media lane used for image descriptions.
+use crate::store::storage_limits::AttachmentStoreExt;
+use crate::store::storage_limits::StorageLimitsStoreExt;
+use crate::store::storage_limits::StorageUsageStoreExt;
 use super::*;
 use webagent_files::uploads::{self as files, Rejected, UploadInput};
 pub(crate) use webagent_files::uploads::{metadata, AttachmentLimits};

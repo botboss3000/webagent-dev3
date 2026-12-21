@@ -1,4 +1,8 @@
 //! Borrow existing root resources; Access/Models/Storage/Engine retain their authority.
+use crate::account_catalog::AccountModelsStoreExt;
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::{App, Store};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};

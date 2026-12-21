@@ -4,6 +4,8 @@
 //! agent is reused (T1); a whole document is read with one statement (T2). Each test has the
 //! refused or changed side next to the allowed side, and "another process" is a second
 //! `Store` over the same files, whose kept copies are its own.
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use super::session::SessionLifecycle;
 use super::*;
 use webagent_storage::revisions::document_counter;

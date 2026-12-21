@@ -1,6 +1,9 @@
 //! Stream B4 shadow: each record family an access decision reads moves the revision vector
 //! when it is changed from another account or handle, and the shadow answer then changes
 //! ("rebuild") on the next check with no disagreement. A missing revision reads as changed.
+use crate::account_catalog::AccountModelsStoreExt;
+use crate::model_selection::ModelSelectionStoreExt;
+use crate::platform_catalog::PlatformModelsStoreExt;
 use super::*;
 use crate::runtime_tests::{conversation, fixture};
 use webagent_access_host_storage::AccessPolicyStore;

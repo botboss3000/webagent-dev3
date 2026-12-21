@@ -1,6 +1,7 @@
 //! Application-wide records for who people are, what their tier permits, and
 //! which agents they may use. Conversations themselves belong to user storage.
 #[cfg(test)]
+use crate::agent_storage::AgentStorageStoreExt;
 use crate::access::{AccountStatus, Relationship, Tier};
 #[cfg(test)]
 use crate::store::Store;
@@ -17,6 +18,7 @@ use webagent_accounts_host::AccountsStore;
 
 #[cfg(test)]
 mod tests {
+    use crate::agent_storage::AgentStorageStoreExt;
     use super::*;
     // TENANT-FIXTURE: isolated temporary agent files exercise real storage ownership.
     async fn tenant_fixture(store: &Store, id: &str, owner: &str) {

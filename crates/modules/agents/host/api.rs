@@ -1,4 +1,6 @@
 //! Agent API composition: neighbors validate their settings; Agents owns identity/revisions/SQL.
+use crate::model_selection::ModelSelectionStoreExt;
+use crate::store::storage_limits::StorageUsageStoreExt;
 use crate::access::Principal;
 use crate::{Api, ApiError, App, State};
 use axum::{
@@ -812,6 +814,7 @@ pub fn admin_router() -> Router<App> {
 }
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     use crate::runtime_tests::{fixture, selection_fixture};
     async fn tenant_user(app: &App, name: &str) -> String {
@@ -2439,6 +2442,7 @@ mod manager_identity_tests {
 
 #[cfg(test)]
 mod manager_disabled_prompt_tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
     #[tokio::test]
     async fn save_criteria_while_off_without_system_model_and_reload_from_the_agent_record() {

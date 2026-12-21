@@ -1,4 +1,5 @@
 //! HTTP handlers for chat operations.
+use crate::store::session::FollowupQueueStoreExt;
 use super::{
     access, append_tool, bad, conflict, digest, json, key, loop_runtime, marker, memory,
     model_selection, now, parallel_batch, public_run, required, scanned_user_ids, session_agent_id,

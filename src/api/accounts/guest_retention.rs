@@ -2,6 +2,7 @@
 //! `account_due` row (`guest_expiry`); the API's minute pass visits only the guests whose row is
 //! due, deletes their expired chats the way the Sessions page does, and removes a guest once it
 //! has no chat left. Rules: `webagent_accounts::guest_retention`.
+use crate::store::session::ChatSessionStoreExt;
 use crate::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -330,6 +331,7 @@ async fn visit(
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::ChatSessionStoreExt;
     use super::*;
     use axum::http::HeaderMap;
 

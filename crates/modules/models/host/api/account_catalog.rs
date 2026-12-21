@@ -1,4 +1,5 @@
 //! Account model preferences. Browser auth/CSRF are supplied by the owning router.
+use crate::account_catalog::AccountModelsStoreExt;
 use crate::State;
 use crate::{account_catalog::Preferences, Api, App};
 use axum::{Extension, Json};
@@ -32,6 +33,7 @@ pub async fn set_default(
 }
 #[cfg(test)]
 mod tests {
+    use crate::account_catalog::AccountModelsStoreExt;
     use super::*;
     #[tokio::test]
     async fn default_write_is_fenced_and_rejects_forged_sources() {

@@ -1,4 +1,5 @@
 //! Root compatibility for Engine-owned Context asset assembly and permanent selection staging.
+use crate::store::session::MainNotesStoreExt;
 use crate::*;
 #[cfg(test)]
 use webagent_assets_contracts::Operation;
@@ -80,6 +81,7 @@ pub(crate) async fn project(
 }
 #[cfg(test)]
 mod tests {
+    use crate::store::session::MainNotesStoreExt;
     use super::*;
     /// Native output and changed current projections must agree before any activation is staged.
 

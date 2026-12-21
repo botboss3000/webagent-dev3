@@ -1,4 +1,5 @@
 //! Caller-scoped undo/fork; source history never grants runtime authority.
+use crate::store::conversation_history::ConversationHistoryStoreExt;
 use super::*;
 use crate::store::{conversation_history::HistoryRequest, session::SessionPatchOutcome};
 use webagent_access_host_storage::AccessPolicyStore;

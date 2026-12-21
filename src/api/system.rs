@@ -1,4 +1,5 @@
 //! Administrator-only metrics routes; the parent router owns authentication and authorization.
+use crate::store::session::ChatSessionStoreExt;
 use super::*;
 use axum::extract::Query;
 use serde::Deserialize;

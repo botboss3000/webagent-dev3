@@ -6,6 +6,7 @@ use webagent_chat_host_storage::SharedChatStore;
 
 #[cfg(test)]
 mod tests {
+    use crate::store::shared_chat::SharedSessionStoreExt;
     use super::*;
     #[tokio::test]
     async fn backfill_skips_an_unreadable_account_and_runs_once_per_account() {
@@ -123,11 +124,17 @@ mod tests {
     }
 }
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait SharedSessionStoreExt {
+    async fn backfill_shared_directory(&self) -> Result<()>;
+    async fn publish_shared_join(&self, sid: &str, user: &str, name: &str) -> Result<()>;
+}
+impl SharedSessionStoreExt for Store {
     /// Register each account's older sessions in the shared directory, once per account (new
     /// sessions register when they are created). An account that cannot be read is skipped
     /// and retried at the next start, so it never stops startup for everyone else.
-    pub async fn backfill_shared_directory(&self) -> Result<()> {
+    async fn backfill_shared_directory(&self) -> Result<()> {
         self.shared_schema().await?;
         for user in self.all_user_ids().await? {
             let marker = format!("shared_directory_backfilled:{user}");
@@ -159,7 +166,7 @@ impl Store {
         }
         Ok(())
     }
-    pub async fn publish_shared_join(&self, sid: &str, user: &str, name: &str) -> Result<()> {
+    async fn publish_shared_join(&self, sid: &str, user: &str, name: &str) -> Result<()> {
         let rid = format!("join:{sid}:{user}");
         let id = format!("working:{rid}:notice");
         let mut tx = self.pool.begin().await?;
@@ -231,8 +238,13 @@ mod retry_tests {
     }
 }
 
-impl Store {
-    pub async fn shared_help_finish(&self, sid: &str, status: &str, actor: &str) -> Result<Value> {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait SharedSessionAccessStoreExt {
+    async fn shared_help_finish(&self, sid: &str, status: &str, actor: &str) -> Result<Value>;
+}
+impl SharedSessionAccessStoreExt for Store {
+    async fn shared_help_finish(&self, sid: &str, status: &str, actor: &str) -> Result<Value> {
         if !matches!(status, "resolved" | "cancelled") {
             bail!("Invalid help state");
         }

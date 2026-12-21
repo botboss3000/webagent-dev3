@@ -12,6 +12,7 @@
 //! and the display name through the profile update. Nothing else writes.
 //! `GET /config/settings` lists every setting a page can change with its current value and
 //! revision, for the settings pages' rows; each row saves through `apply`.
+use crate::platform_catalog::PlatformModelsStoreExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 
 use axum::extract::{Extension, Path, Query};

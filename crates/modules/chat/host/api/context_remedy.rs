@@ -2,6 +2,7 @@
 //! compaction trigger of the model the run was on (its row on the agent's Model page) to the
 //! measured minimum. The failed run stays immutable; the decision is its own record, read back
 //! onto the run's notice when the session loads.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::{bad, conflict, json, now, ApiError, App, Json, StatusCode, Value};
 use webagent_access_host_storage::AccessRepositoryStore;
 
@@ -93,6 +94,7 @@ pub(crate) async fn decorate(app: &App, messages: &mut [Value]) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
+    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
 
     /// A failed run of the conversation's agent carrying a proposed trigger raise.

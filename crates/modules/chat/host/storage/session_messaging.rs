@@ -1,8 +1,48 @@
 //! Atomic cross-session queue admission and owner-controlled route revocation.
 use super::*;
+use crate::store::session::FollowupQueueStoreExt;
 use anyhow::bail;
 use webagent_access_host_storage::AccessPolicyStore;
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait SessionMessagingStoreExt {
+    async fn live_session_count_on(&self, connection: &mut sqlx::SqliteConnection)
+        -> Result<usize>;
+    async fn messaging_commit(
+        &self,
+        source: &str,
+        run: &Value,
+        pending: &Value,
+        entry: Value,
+        docs: Vec<(String, Value)>,
+        created: &Value,
+        receipt_key: &str,
+        input_digest: &str,
+        result: &Value,
+        remember: &Value,
+    ) -> Result<()>;
+    fn notice_attachments(link: &Value) -> Vec<Value>;
+    async fn require_spawn_capacity(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        source: &str,
+        limits: &Value,
+    ) -> Result<()>;
+    async fn validate_agent_delivery_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        e: &Value,
+    ) -> Result<()>;
+    async fn cancel_agent_delivery(&self, sid: &str, id: &str, revision: u64) -> Result<()>;
+    async fn revoke_messaging_route(
+        &self,
+        source: &str,
+        target: &str,
+        revision: u64,
+        request: &str,
+    ) -> Result<Value>;
+}
+impl SessionMessagingStoreExt for Store {
     /// [`Store::live_session_count`] on the caller's connection only (here the commit's own
     /// transaction), so the count needs no second account connection.
     async fn live_session_count_on(
@@ -29,7 +69,7 @@ impl Store {
     }
 
     /// Commit an authorized send and optional new session in the owner's user transaction.
-    pub(crate) async fn messaging_commit(
+    async fn messaging_commit(
         &self,
         source: &str,
         run: &Value,
@@ -242,77 +282,6 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// Stage one background notice for the parent when a run of a session armed for notices ends or waits on an
-    /// approval. It shares the run save transaction, so every committed outcome keeps its notice.
-    pub(crate) async fn stage_session_notice(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        run: &Value,
-    ) -> Result<()> {
-        let Some(notice) = webagent_notifications::staging::run_notice(run)? else {
-            return Ok(());
-        };
-        let sid = &notice.session_id;
-        let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(format!("session:{sid}"))
-            .fetch_optional(&mut **tx)
-            .await?
-        else {
-            return Ok(());
-        };
-        let session = self.unseal(&raw)?;
-        let Some(parent) = session["parent_session_id"]
-            .as_str()
-            .or(session["notify_session_id"].as_str())
-        else {
-            return Ok(());
-        };
-        let marker = format!(
-            "{}{parent}:{}",
-            crate::session_messaging::NOTICE_PREFIX,
-            notice.event_key
-        );
-        let sent = format!("receipt:background_notice:{}", notice.event_key);
-        let known: i64 = sqlx::query_scalar("SELECT count(*) FROM docs WHERE key IN (?,?)")
-            .bind(&marker)
-            .bind(&sent)
-            .fetch_one(&mut **tx)
-            .await?;
-        if known > 0 {
-            return Ok(());
-        }
-        // A run that ends early still reports any partial reply it wrote.
-        let reply = if notice.status != "waiting_approval" {
-            let raw:Option<Vec<u8>>=sqlx::query_scalar("SELECT content FROM chat WHERE session_id=? AND run_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1").bind(sid).bind(&notice.run_id).fetch_optional(&mut **tx).await?;
-            raw.map(|v| self.unseal(&v))
-                .transpose()?
-                .and_then(|v| v.as_str().map(|t| t.chars().take(4000).collect::<String>()))
-                .map(Value::from)
-                .unwrap_or(Value::Null)
-        } else {
-            Value::Null
-        };
-        // The child's own captures travel with the notice, so the parent can show them
-        // instead of only linking to the session that holds them.
-        let attachments =
-            match sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                .bind(format!("reply_attachments:{}", notice.run_id))
-                .fetch_optional(&mut **tx)
-                .await?
-            {
-                Some(raw) => self
-                    .unseal(&raw)
-                    .map(|link| Self::notice_attachments(&link))
-                    .unwrap_or_default(),
-                None => Vec::new(),
-            };
-        let spawn = session["parent_session_id"] == parent;
-        let record = json!({"key":marker,"event_key":notice.event_key,"session_id":parent,
-   "source":if spawn {"sub_agent"} else {"session"},"child_session_id":sid,"child_title":session["title"],
-   "child_agent_id":session["agent_id"],"spawn":session["parent_session_id"]==parent,"status":notice.status,"run_id":notice.run_id,
-   "reply":reply,"attachments":attachments,"tool":if notice.status=="waiting_approval"{run["pending"]["name"].clone()}else{Value::Null},"reason":end_reason(run),"created_at":crate::now()});
-        self.write_document(tx, &marker, &record).await
-    }
     /// Capacity is checked under the same SQLite writer as child creation, including competing loop processes.
     async fn require_spawn_capacity(
         &self,
@@ -323,7 +292,7 @@ impl Store {
         webagent_chat::messaging::require_spawn_capacity(self, tx, source, limits).await
     }
     /// Recheck owner-plane source, recipient mode and route inside the consuming writer transaction.
-    pub(super) async fn validate_agent_delivery_tx(
+    async fn validate_agent_delivery_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         e: &Value,
@@ -402,12 +371,7 @@ impl Store {
         Ok(())
     }
     /// Cancel a delivery whose messaging authority or recipient was withdrawn.
-    pub(crate) async fn cancel_agent_delivery(
-        &self,
-        sid: &str,
-        id: &str,
-        revision: u64,
-    ) -> Result<()> {
+    async fn cancel_agent_delivery(&self, sid: &str, id: &str, revision: u64) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         self.queue_reserve(&mut tx, sid).await?;
         let mut q = self.queue_read_tx(&mut tx, sid).await?;
@@ -429,7 +393,7 @@ impl Store {
         Ok(())
     }
     /// Revision-fenced revocation and its retry receipt share the owner transaction.
-    pub(crate) async fn revoke_messaging_route(
+    async fn revoke_messaging_route(
         &self,
         source: &str,
         target: &str,
@@ -477,6 +441,81 @@ impl Store {
         Ok(r)
     }
 }
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    /// Stage one background notice for the parent when a run of a session armed for notices ends or waits on an
+    /// approval. It shares the run save transaction, so every committed outcome keeps its notice.
+    pub(crate) async fn stage_session_notice(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+    ) -> Result<()> {
+        let Some(notice) = webagent_notifications::staging::run_notice(run)? else {
+            return Ok(());
+        };
+        let sid = &notice.session_id;
+        let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+            .bind(format!("session:{sid}"))
+            .fetch_optional(&mut **tx)
+            .await?
+        else {
+            return Ok(());
+        };
+        let session = self.unseal(&raw)?;
+        let Some(parent) = session["parent_session_id"]
+            .as_str()
+            .or(session["notify_session_id"].as_str())
+        else {
+            return Ok(());
+        };
+        let marker = format!(
+            "{}{parent}:{}",
+            crate::session_messaging::NOTICE_PREFIX,
+            notice.event_key
+        );
+        let sent = format!("receipt:background_notice:{}", notice.event_key);
+        let known: i64 = sqlx::query_scalar("SELECT count(*) FROM docs WHERE key IN (?,?)")
+            .bind(&marker)
+            .bind(&sent)
+            .fetch_one(&mut **tx)
+            .await?;
+        if known > 0 {
+            return Ok(());
+        }
+        // A run that ends early still reports any partial reply it wrote.
+        let reply = if notice.status != "waiting_approval" {
+            let raw:Option<Vec<u8>>=sqlx::query_scalar("SELECT content FROM chat WHERE session_id=? AND run_id=? AND role='assistant' ORDER BY seq DESC LIMIT 1").bind(sid).bind(&notice.run_id).fetch_optional(&mut **tx).await?;
+            raw.map(|v| self.unseal(&v))
+                .transpose()?
+                .and_then(|v| v.as_str().map(|t| t.chars().take(4000).collect::<String>()))
+                .map(Value::from)
+                .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        // The child's own captures travel with the notice, so the parent can show them
+        // instead of only linking to the session that holds them.
+        let attachments =
+            match sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                .bind(format!("reply_attachments:{}", notice.run_id))
+                .fetch_optional(&mut **tx)
+                .await?
+            {
+                Some(raw) => self
+                    .unseal(&raw)
+                    .map(|link| Self::notice_attachments(&link))
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
+        let spawn = session["parent_session_id"] == parent;
+        let record = json!({"key":marker,"event_key":notice.event_key,"session_id":parent,
+   "source":if spawn {"sub_agent"} else {"session"},"child_session_id":sid,"child_title":session["title"],
+   "child_agent_id":session["agent_id"],"spawn":session["parent_session_id"]==parent,"status":notice.status,"run_id":notice.run_id,
+   "reply":reply,"attachments":attachments,"tool":if notice.status=="waiting_approval"{run["pending"]["name"].clone()}else{Value::Null},"reason":end_reason(run),"created_at":crate::now()});
+        self.write_document(tx, &marker, &record).await
+    }
+}
 
 /// The run's own end reason, bounded, for a run that did not complete. Run errors are
 /// already user-visible status text, never tool arguments or credentials.
@@ -489,6 +528,7 @@ fn end_reason(run: &Value) -> Value {
 
 #[cfg(test)]
 mod core_spawn_tests {
+    use crate::store::session::SessionMessagingStoreExt;
     use super::*;
     #[tokio::test]
     async fn transaction_capacity_counts_queued_children_and_frees_settled_slots() {
@@ -543,6 +583,7 @@ mod core_spawn_tests {
 
 #[cfg(test)]
 mod notice_tests {
+    use crate::store::session::SessionMessagingStoreExt;
     use super::*;
 
     /// A notice carries the reply's image captures, bounded, and nothing that is not one.
@@ -557,10 +598,16 @@ mod notice_tests {
             {"id":"f","name":"4.png","media_type":"image/png","preview":true},
             {"id":"g","name":"5.png","media_type":"image/png","preview":true}
         ]});
-        let files = Store::notice_attachments(&link);
+        let files =
+            <Store as crate::store::session::SessionMessagingStoreExt>::notice_attachments(&link);
         assert_eq!(files.len(), 4, "bounded to four captures");
         assert_eq!(files[0]["id"], "a");
         assert!(files.iter().all(|file| file["media_type"] == "image/png"));
-        assert!(Store::notice_attachments(&json!({"files":[]})).is_empty());
+        assert!(
+            <Store as crate::store::session::SessionMessagingStoreExt>::notice_attachments(
+                &json!({"files":[]})
+            )
+            .is_empty()
+        );
     }
 }

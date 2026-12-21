@@ -1,16 +1,28 @@
 //! Storage-limit records in the user's own database: what each session takes up, removing a
 //! session's files while keeping the session, and the `storage_state` the limit service
 //! keeps (level reached, whether the account is full).
+// Traits of sibling storage modules that are private in storage/mod.rs, reachable from here.
+pub(crate) use super::attachments::AttachmentStoreExt;
+pub(crate) use super::attachments::StorageUsageStoreExt;
+pub(crate) use super::history_retention::HistoryRetentionStoreExt;
 use super::*;
 use std::collections::HashMap;
 
 pub(crate) const STATE_KEY: &str = "storage_state";
 pub(crate) const POLICY_KEY: &str = "storage_cleanup_policy";
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait StorageLimitsStoreExt {
+    async fn session_bytes(&self) -> Result<HashMap<String, u64>>;
+    async fn session_file_bytes(&self) -> Result<HashMap<String, (u64, u64)>>;
+    async fn remove_session_files(&self, sid: &str) -> Result<(u64, u64)>;
+    async fn storage_full(&self) -> Result<bool>;
+}
+impl StorageLimitsStoreExt for Store {
     /// Bytes each session takes up: its history, messages and events as stored, its files,
     /// and its browser and Sandbox folders.
-    pub(crate) async fn session_bytes(&self) -> Result<HashMap<String, u64>> {
+    async fn session_bytes(&self) -> Result<HashMap<String, u64>> {
         let mut sizes: HashMap<String, u64> = HashMap::new();
         for (table, column) in [
             ("interactions", "item"),
@@ -42,7 +54,7 @@ impl Store {
     }
 
     /// Bytes and count of the files attached in session `sid`.
-    pub(crate) async fn session_file_bytes(&self) -> Result<HashMap<String, (u64, u64)>> {
+    async fn session_file_bytes(&self) -> Result<HashMap<String, (u64, u64)>> {
         let mut files: HashMap<String, (u64, u64)> = HashMap::new();
         for record in self.list("attachment:").await? {
             if let Some(sid) = record["session_id"].as_str() {
@@ -56,7 +68,7 @@ impl Store {
 
     /// Delete the files attached in session `sid`, keeping the session and its messages
     /// (their files then show as removed). Returns the files and bytes removed.
-    pub(crate) async fn remove_session_files(&self, sid: &str) -> Result<(u64, u64)> {
+    async fn remove_session_files(&self, sid: &str) -> Result<(u64, u64)> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query("SELECT key,value FROM docs WHERE key GLOB 'attachment:*'")
             .fetch_all(&mut *tx)
@@ -117,7 +129,7 @@ impl Store {
 
     /// Whether the limit service marked this account full. Read past the record cache: the
     /// loop asks while the API process writes it.
-    pub(crate) async fn storage_full(&self) -> Result<bool> {
+    async fn storage_full(&self) -> Result<bool> {
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(STATE_KEY)
             .fetch_optional(&self.pool)
@@ -131,6 +143,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::storage_limits::StorageLimitsStoreExt;
     use super::*;
 
     #[tokio::test]

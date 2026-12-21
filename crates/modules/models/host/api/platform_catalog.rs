@@ -1,4 +1,5 @@
 //! Installation catalog lifecycle. Browser authentication and CSRF are inherited from api::router.
+use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::State;
 use crate::{Api, App};
 use axum::{
@@ -115,6 +116,7 @@ pub fn router() -> Router<App> {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     use crate::platform_catalog::{Entry, Mutation};
     use serde_json::json;

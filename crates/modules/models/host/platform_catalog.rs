@@ -4,9 +4,32 @@ use crate::store::Store;
 use anyhow::Result;
 #[cfg(test)]
 pub use webagent_models::platform_catalog::*;
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait PlatformModelsStoreExt {
     #[cfg(test)]
-    pub async fn mutate_platform_roster(
+    async fn mutate_platform_roster(
+        &self,
+        expected: u64,
+        operation: Mutation,
+        actor: &str,
+    ) -> Result<Roster>;
+    #[cfg(test)]
+    async fn platform_roster(&self) -> Result<Option<Roster>>;
+    #[cfg(test)]
+    async fn platform_credential_configured(&self, entry: &Entry) -> Result<bool>;
+    #[cfg(test)]
+    async fn platform_credential_set(
+        &self,
+        entry_id: &str,
+        expected: u64,
+        api_key: Option<&str>,
+        actor: &str,
+    ) -> Result<String>;
+}
+impl PlatformModelsStoreExt for Store {
+    #[cfg(test)]
+    async fn mutate_platform_roster(
         &self,
         expected: u64,
         operation: Mutation,
@@ -17,17 +40,17 @@ impl Store {
             .await
     }
     #[cfg(test)]
-    pub async fn platform_roster(&self) -> Result<Option<Roster>> {
+    async fn platform_roster(&self) -> Result<Option<Roster>> {
         self.models_repository().platform_roster().await
     }
     #[cfg(test)]
-    pub async fn platform_credential_configured(&self, entry: &Entry) -> Result<bool> {
+    async fn platform_credential_configured(&self, entry: &Entry) -> Result<bool> {
         self.models_repository()
             .platform_credential_configured(entry)
             .await
     }
     #[cfg(test)]
-    pub async fn platform_credential_set(
+    async fn platform_credential_set(
         &self,
         entry_id: &str,
         expected: u64,
@@ -41,6 +64,7 @@ impl Store {
 }
 #[cfg(test)]
 mod persistence_tests {
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     use std::collections::BTreeMap;
     #[tokio::test]
@@ -79,6 +103,7 @@ mod persistence_tests {
 }
 #[cfg(test)]
 mod credential_tests {
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     use crate::model_selection::Transport;
     use std::collections::{BTreeMap, BTreeSet};

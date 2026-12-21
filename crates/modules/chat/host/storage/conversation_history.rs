@@ -2,14 +2,28 @@
 //! Removed rows remain in the encrypted request receipt; executable runs are never cloned.
 use super::session::SessionPatchOutcome;
 use super::*;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::storage_limits::AttachmentStoreExt;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) use webagent_chat::history::{remap_attachment_references, HistoryRequest};
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait ConversationHistoryStoreExt {
+    async fn conversation_history(
+        &self,
+        sid: &str,
+        body: &HistoryRequest,
+        fork: Option<(Value, Value, usize)>,
+    ) -> Result<SessionPatchOutcome>;
+}
+impl ConversationHistoryStoreExt for Store {
     // doc: message-policy#undo
     // doc: message-policy#fork
     /// Atomically fork a bounded independent history or archive Undo removals, with receipt replay and stale-history fences.
-    pub(crate) async fn conversation_history(
+    async fn conversation_history(
         &self,
         sid: &str,
         body: &HistoryRequest,
@@ -768,7 +782,16 @@ impl Store {
     }
 }
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait ConversationHistoryUpkeepStoreExt {
+    async fn history_doc(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        key: &str,
+    ) -> Result<Option<Value>>;
+}
+impl ConversationHistoryUpkeepStoreExt for Store {
     /// One decoded document read inside the history transaction, or `None`.
     async fn history_doc(
         &self,
@@ -786,6 +809,10 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::store::conversation_history::ConversationHistoryStoreExt;
+    use crate::store::session::FollowupQueueStoreExt;
+    use crate::store::participation::ParticipationStoreExt;
     use super::*;
     /// Create two completed public/private exchanges in isolated encrypted storage for history lifecycle tests.
     async fn fixture() -> (tempfile::TempDir, Store) {

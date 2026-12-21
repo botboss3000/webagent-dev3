@@ -1,4 +1,7 @@
 //! Native Base cross-session delivery. Identity and delegation stay in the host.
+use crate::store::conversation_history::ConversationHistoryStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::session::SessionMessagingStoreExt;
 use crate::*;
 use anyhow::bail;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -1018,6 +1021,8 @@ pub(crate) async fn routes(app: &App, sid: &str) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::FollowupQueueStoreExt;
+    use crate::store::session::SessionMessagingStoreExt;
     use super::*;
     async fn prepared(
         app: &App,

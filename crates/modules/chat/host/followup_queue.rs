@@ -1,4 +1,5 @@
 //! Durable followup admission and safe delivery at Rust execution boundaries.
+use crate::store::session::FollowupQueueStoreExt;
 use crate::*;
 use webagent_access_host_storage::AccessPolicyStore;
 fn successor_id(app: &App, sid: &str, entry: &Value) -> Result<String> {
@@ -352,6 +353,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
 
 #[cfg(test)]
 mod lifecycle_tests {
+    use crate::store::session::FollowupQueueStoreExt;
     use super::*;
     #[test]
     fn only_unheld_ledgers_with_finished_entries_are_skipped() {

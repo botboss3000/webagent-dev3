@@ -1,4 +1,6 @@
 //! Tests of `webagent_storage_host::requester_quota` that open the whole app's `Store`.
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use super::*;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
 use webagent_storage_host::requester_quota::{reconcile_flight, LEFT_BEHIND_SECONDS};
@@ -71,6 +73,8 @@ mod slot_index_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::agent_storage::AgentStorageStoreExt;
+    use crate::store::session::ChatSessionStoreExt;
     use super::*;
     async fn setup() -> (tempfile::TempDir, Store, Store, String) {
         let root = tempfile::tempdir().unwrap();

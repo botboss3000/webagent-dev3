@@ -1,5 +1,6 @@
 //! Plus tier wiring: rank-inherited ability access for agent owners, Plus-only groups, tier
 //! changes from another sign-in, and tier end dates driven by `account_due` rows.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use crate::access::capabilities::Exposure;
 use crate::access::Permission;

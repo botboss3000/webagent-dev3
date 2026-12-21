@@ -1,5 +1,6 @@
 //! Persistent participation and follow-up admission share the conversation writer.
 use super::*;
+use crate::store::session::FollowupQueueStoreExt;
 /// Log the database kind and driver text of a database error from the message admission
 /// write, without changing the error: its text, type and chain, and so the answer the send
 /// route gives, stay as they were. No account, agent or session id and no path.
@@ -34,8 +35,44 @@ use webagent_chat::shared::participation_state as state;
 #[cfg(test)]
 pub(crate) static FAIL_AFTER_RESERVE: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
-impl Store {
-    pub(crate) async fn shared_model_context(&self, sid: &str) -> Result<Vec<Value>> {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait ParticipationStoreExt {
+    async fn shared_model_context(&self, sid: &str) -> Result<Vec<Value>>;
+    async fn set_participation(
+        &self,
+        sid: &str,
+        actor: &str,
+        active: bool,
+        expected: u64,
+        request_id: &str,
+    ) -> Result<Value>;
+    async fn admit_shared_message_in(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value>;
+    async fn activate_message(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+        docs: Vec<(String, Value)>,
+        current: &Value,
+    ) -> Result<()>;
+    async fn queued_sessions(&self) -> Result<Vec<String>>;
+    async fn dispatch_work_pending(&self) -> Result<bool>;
+    async fn unmark_queue(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()>;
+}
+impl ParticipationStoreExt for Store {
+    async fn shared_model_context(&self, sid: &str) -> Result<Vec<Value>> {
         let rows =
             sqlx::query("SELECT run_id,role,content FROM chat WHERE session_id=? ORDER BY seq")
                 .bind(sid)
@@ -96,86 +133,7 @@ impl Store {
         Ok(input)
     }
 
-    pub(crate) async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
-        if self
-            .get(&format!("message_meta:{rid}"))
-            .await?
-            .is_some_and(|meta| meta["context_eligible"] == false || meta["queued"] == true)
-        {
-            return Ok(false);
-        }
-        let queue = self.followup_queue(sid).await?;
-        Ok(!queue["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|entry| entry["id"] == rid && entry["status"] != "delivered"))
-    }
-
-    pub(crate) async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value> {
-        let mut page = self.chat_page(sid, after, limit).await?;
-        if let Some(rows) = page["messages"].as_array_mut() {
-            for row in rows.iter_mut() {
-                let rid = row["run_id"].as_str().unwrap_or("");
-                // Run-status notices are for people reading the transcript, never the agent.
-                if row["role"] == "notice" || !self.model_message_allowed(sid, rid).await? {
-                    // Preserve cursor progression without disclosing excluded text.
-                    row["content"] = Value::Null;
-                    row["role"] = json!("excluded");
-                }
-            }
-        }
-        Ok(page)
-    }
-    pub(crate) async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool> {
-        let Some(seq) = hit["seq"].as_i64() else {
-            return Ok(true);
-        };
-        let sid = hit["session_id"]
-            .as_str()
-            .ok_or_else(|| anyhow!("Search session missing"))?;
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT run_id,role FROM chat WHERE seq=? AND session_id=?")
-                .bind(seq)
-                .bind(sid)
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some((rid, role)) = row else {
-            return Ok(false);
-        };
-        if role == "notice" {
-            return Ok(false);
-        }
-        self.model_message_allowed(sid, &rid).await
-    }
-    pub(crate) async fn participation_state(&self, sid: &str) -> Result<Value> {
-        Ok(state(
-            &self
-                .get(&format!("session:{sid}"))
-                .await?
-                .ok_or_else(|| anyhow!("Session not found"))?,
-        ))
-    }
-    pub(crate) async fn participation_allows_run(&self, run: &Value) -> Result<bool> {
-        let current = self
-            .participation_state(
-                run["session_id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("Run session missing"))?,
-            )
-            .await?;
-        Ok(current["active"] == true
-            && current["generation"].as_u64().unwrap_or(0)
-                == run["participation_generation"].as_u64().unwrap_or(0))
-    }
-    pub(crate) async fn require_participation(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        run: &Value,
-    ) -> Result<()> {
-        webagent_chat::shared::require_participation_in(self, tx, run).await
-    }
-    pub(crate) async fn set_participation(
+    async fn set_participation(
         &self,
         sid: &str,
         actor: &str,
@@ -357,21 +315,7 @@ impl Store {
             .invalidate(&self.context_cache_key(sid));
         Ok(current)
     }
-    /// Admit one message in the chat owner's account database. A database error from it is
-    /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
-    /// sends failed with "database is locked" after the 5 s busy timeout, and the log did not
-    /// say which database).
-    pub(crate) async fn admit_shared_message(
-        &self,
-        docs: Vec<(String, Value)>,
-        sid: &str,
-        kind: &str,
-        message: &Value,
-    ) -> Result<Value> {
-        self.admit_shared_message_in(docs, sid, kind, message)
-            .await
-            .inspect_err(note_admission_database_error)
-    }
+
     async fn admit_shared_message_in(
         &self,
         docs: Vec<(String, Value)>,
@@ -608,7 +552,7 @@ impl Store {
     /// yet scanned for queues older than markers counts as having work, so that scan still
     /// runs. Ledgers are kept after their entries finish, so an account that ever had one
     /// stays visited.
-    pub(crate) async fn dispatch_work_pending(&self) -> Result<bool> {
+    async fn dispatch_work_pending(&self) -> Result<bool> {
         let scanned = SCANNED
             .lock()
             .unwrap()
@@ -630,6 +574,114 @@ impl Store {
         .await?)
     }
 
+    async fn unmark_queue(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()> {
+        sqlx::query("DELETE FROM docs WHERE key=?")
+            .bind(format!("{QUEUED}{sid}"))
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+}
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    pub(crate) async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
+        if self
+            .get(&format!("message_meta:{rid}"))
+            .await?
+            .is_some_and(|meta| meta["context_eligible"] == false || meta["queued"] == true)
+        {
+            return Ok(false);
+        }
+        let queue = self.followup_queue(sid).await?;
+        Ok(!queue["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["id"] == rid && entry["status"] != "delivered"))
+    }
+    pub(crate) async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value> {
+        let mut page = self.chat_page(sid, after, limit).await?;
+        if let Some(rows) = page["messages"].as_array_mut() {
+            for row in rows.iter_mut() {
+                let rid = row["run_id"].as_str().unwrap_or("");
+                // Run-status notices are for people reading the transcript, never the agent.
+                if row["role"] == "notice" || !self.model_message_allowed(sid, rid).await? {
+                    // Preserve cursor progression without disclosing excluded text.
+                    row["content"] = Value::Null;
+                    row["role"] = json!("excluded");
+                }
+            }
+        }
+        Ok(page)
+    }
+    pub(crate) async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool> {
+        let Some(seq) = hit["seq"].as_i64() else {
+            return Ok(true);
+        };
+        let sid = hit["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Search session missing"))?;
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT run_id,role FROM chat WHERE seq=? AND session_id=?")
+                .bind(seq)
+                .bind(sid)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some((rid, role)) = row else {
+            return Ok(false);
+        };
+        if role == "notice" {
+            return Ok(false);
+        }
+        self.model_message_allowed(sid, &rid).await
+    }
+    pub(crate) async fn participation_state(&self, sid: &str) -> Result<Value> {
+        Ok(state(
+            &self
+                .get(&format!("session:{sid}"))
+                .await?
+                .ok_or_else(|| anyhow!("Session not found"))?,
+        ))
+    }
+    pub(crate) async fn participation_allows_run(&self, run: &Value) -> Result<bool> {
+        let current = self
+            .participation_state(
+                run["session_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Run session missing"))?,
+            )
+            .await?;
+        Ok(current["active"] == true
+            && current["generation"].as_u64().unwrap_or(0)
+                == run["participation_generation"].as_u64().unwrap_or(0))
+    }
+    pub(crate) async fn require_participation(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+    ) -> Result<()> {
+        webagent_chat::shared::require_participation_in(self, tx, run).await
+    }
+    /// Admit one message in the chat owner's account database. A database error from it is
+    /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
+    /// sends failed with "database is locked" after the 5 s busy timeout, and the log did not
+    /// say which database).
+    pub(crate) async fn admit_shared_message(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value> {
+        self.admit_shared_message_in(docs, sid, kind, message)
+            .await
+            .inspect_err(note_admission_database_error)
+    }
     /// Returns whether any session had queued messages (work the pass found).
     pub(crate) async fn drain_message_queues(&self) -> Result<bool> {
         let sessions = self.queued_sessions().await?;
@@ -724,18 +776,6 @@ impl Store {
         }
         Ok(found)
     }
-
-    async fn unmark_queue(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        sid: &str,
-    ) -> Result<()> {
-        sqlx::query("DELETE FROM docs WHERE key=?")
-            .bind(format!("{QUEUED}{sid}"))
-            .execute(&mut **tx)
-            .await?;
-        Ok(())
-    }
 }
 
 /// Accounts (data root, user) whose sessions this process has scanned once for queues that
@@ -750,6 +790,7 @@ const QUEUED_END: &str = "message_queued;";
 
 #[cfg(test)]
 mod tests {
+    use crate::store::participation::ParticipationStoreExt;
     use super::*;
     use axum::{extract::Path, Json};
     async fn fixture() -> (tempfile::TempDir, Store) {
@@ -1129,6 +1170,7 @@ mod tests {
 
 #[cfg(test)]
 mod dispatch_work_tests {
+    use crate::store::participation::ParticipationStoreExt;
     use super::*;
 
     /// P1: the scheduler's plain read counts each record its follow-up tick and message-queue
@@ -1166,6 +1208,7 @@ mod dispatch_work_tests {
 
 #[cfg(test)]
 mod dispatch_work_table_tests {
+    use crate::store::session::FollowupQueueStoreExt;
     use super::*;
 
     /// The storage crate's `dispatch_work` triggers name the same key prefixes the chat

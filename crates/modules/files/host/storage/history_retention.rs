@@ -6,6 +6,7 @@
 //! rebuilds from the trimmed rows. `retention_marks` records how far each
 //! session is trimmed, so a pass only reads new rows.
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -36,14 +37,34 @@ fn checkpoint_calls(session: &Value, record: Option<&Value>) -> HashSet<String> 
 }
 
 /// A tool call seen in the rows: its tool and the path a read or write names.
-struct Call {
+pub(crate) struct Call {
     name: String,
     path: Option<String>,
 }
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait HistoryRetentionStoreExt {
+    async fn trim_history_when_due(&self) -> Result<u64>;
+    async fn trim_history(&self, idle_days: u32, now: i64) -> Result<u64>;
+    async fn trim_rows(
+        &self,
+        sid: &str,
+        mark: i64,
+        target: i64,
+        in_context: &HashSet<String>,
+    ) -> Result<(u64, i64)>;
+    async fn earlier_call(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        run_id: &str,
+        call_id: &str,
+    ) -> Result<Option<Call>>;
+}
+impl HistoryRetentionStoreExt for Store {
     /// Run the account's sweep when its interval has passed; returns the rows trimmed.
-    pub(crate) async fn trim_history_when_due(&self) -> Result<u64> {
+    async fn trim_history_when_due(&self) -> Result<u64> {
         {
             let mut sweeps = last_sweeps().lock().unwrap_or_else(|e| e.into_inner());
             if sweeps
@@ -75,7 +96,7 @@ impl Store {
     }
 
     /// Trim every session's rows past its mark, up to its fold or, when idle, its last row.
-    pub(crate) async fn trim_history(&self, idle_days: u32, now: i64) -> Result<u64> {
+    async fn trim_history(&self, idle_days: u32, now: i64) -> Result<u64> {
         let sessions = sqlx::query(
             "SELECT i.session_id AS sid,MAX(i.seq) AS last,MAX(i.created_at) AS active,
              COALESCE(m.through,0) AS mark FROM interactions i
@@ -277,6 +298,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::storage_limits::HistoryRetentionStoreExt;
     use super::*;
 
     async fn insert(store: &Store, run: &str, step: &str, item: Value) {

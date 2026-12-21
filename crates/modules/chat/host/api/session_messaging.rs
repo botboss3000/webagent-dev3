@@ -1,4 +1,5 @@
 //! Owner-only route inspection and revocation; human approval is the sole grant path.
+use crate::store::session::SessionMessagingStoreExt;
 use super::*;
 pub(crate) async fn list(State(app):State<App>,Path(sid):Path<String>)->Api{
  let value=crate::session_messaging::routes(&app,&sid).await.map_err(|_|ApiError(StatusCode::FORBIDDEN,"Private session owner required".into()))?;

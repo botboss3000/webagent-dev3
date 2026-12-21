@@ -1,5 +1,8 @@
 //! Permanent coordination identity and cross-session notes. Note content is
 //! untrusted evidence; neither approving a topic nor reviewing it grants effects.
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::MainNotesStoreExt;
 use crate::*;
 use axum::Extension;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -591,6 +594,8 @@ pub(crate) async fn tool_contribute(
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::store::session::MainNotesStoreExt;
     use super::*;
     fn contribution() -> Contribution {
         serde_json::from_value(json!({"topic_id":"goal","title":"Goal","scope":"Track deployment blockers","entry":{"id":"next","text":"Review the blocker","state":"open","sources":["session:source"]}})).unwrap()
@@ -785,6 +790,8 @@ mod tests {
 
 #[cfg(test)]
 mod api_tests {
+    use crate::agent_storage::AgentStorageStoreExt;
+    use crate::store::session::ChatSessionStoreExt;
     use super::*;
     async fn second(app: &App) -> App {
         let pool = crate::agent_storage::open_agent_pool(&app.store.root, "agent-two")

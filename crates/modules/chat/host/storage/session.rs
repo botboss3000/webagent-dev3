@@ -2,7 +2,13 @@
 //! V2 reference: sessions.title/pinned/status/created_at and durable read markers.
 //! V3 uses a sequence cursor instead of a wall-clock read marker. Activity is
 //! distinct from metadata edits; public chat publication owns timestamp updates.
+// Traits of sibling storage modules that are private in storage/mod.rs, reachable from here.
+pub(crate) use super::followup_queue::FollowupQueueStoreExt;
+pub(crate) use super::main_notes::MainNotesStoreExt;
+pub(crate) use super::naming::SessionNamingStoreExt;
+pub(crate) use super::session_messaging::SessionMessagingStoreExt;
 use super::*;
+use crate::store::storage_limits::AttachmentStoreExt;
 
 pub(super) use webagent_chat::session::with_session_metadata;
 #[cfg(test)]
@@ -101,7 +107,7 @@ fn draft_candidate(session: &Value, agent_id: &str) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Erase {
+pub(crate) enum Erase {
     /// The user deletes one archived, non-Main Chat session.
     Archived,
     /// The owner deletes the session's agent.
@@ -129,9 +135,65 @@ impl webagent_chat::RecordCodec for Store {
     }
 }
 
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait ChatSessionStoreExt {
+    async fn touch_session_activity(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()>;
+    async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool>;
+    fn summary_in(&self, session: &Value) -> Result<Value>;
+    async fn ordered_sessions(&self) -> Result<Vec<Value>>;
+    async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
+    async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
+    async fn session_has_content(&self, sid: &str) -> Result<bool>;
+    async fn first_user_message(&self, sid: &str) -> Result<Option<(Value, i64)>>;
+    async fn session_facts(&self) -> Option<Vec<webagent_storage::revisions::SessionFacts>>;
+    async fn live_session_count(&self) -> Result<usize>;
+    async fn reusable_draft_session(&self, agent_id: &str) -> Result<Option<Value>>;
+    async fn reusable_draft_session_decrypting(&self, agent_id: &str) -> Result<Option<Value>>;
+    async fn spawn_child_sessions(&self, sid: &str) -> Result<Vec<Value>>;
+    async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize>;
+    async fn purge_deleted_session(&self, sid: &str) -> Result<bool>;
+    async fn session_statistics_page(
+        &self,
+        archived: bool,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<Value>, Option<usize>)>;
+    async fn patch_session(&self, sid: &str, patch: &SessionPatch) -> Result<SessionPatchOutcome>;
+    #[cfg(test)]
+    async fn session_available(&self, sid: &str) -> Result<bool>;
+    async fn cancel_session_work(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()>;
+    async fn lifecycle_session(
+        &self,
+        sid: &str,
+        body: &SessionLifecycle,
+        unarchive: bool,
+    ) -> Result<SessionPatchOutcome>;
+    async fn delete_session(
+        &self,
+        sid: &str,
+        body: &SessionLifecycle,
+    ) -> Result<SessionPatchOutcome>;
+    async fn erase_sessions_idle_before(&self, before: i64) -> Result<u64>;
+    async fn delete_agent_session(&self, sid: &str) -> Result<()>;
+    async fn erase_session(
+        &self,
+        sid: &str,
+        body: &SessionLifecycle,
+        mode: Erase,
+    ) -> Result<SessionPatchOutcome>;
+}
+impl ChatSessionStoreExt for Store {
     /// Called only after a newly inserted public chat row, in its transaction.
-    pub(super) async fn touch_session_activity(
+    async fn touch_session_activity(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
@@ -143,12 +205,7 @@ impl Store {
     /// reads (no run starts), and mark the session complete unless its flag asks for
     /// something else (input, waiting, failure, error or stop). Returns false when the notice
     /// was already posted or the session is gone.
-    pub(crate) async fn post_audit_pass(
-        &self,
-        sid: &str,
-        notice_id: &str,
-        text: &str,
-    ) -> Result<bool> {
+    async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool> {
         let session_key = format!("session:{sid}");
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
@@ -212,34 +269,25 @@ impl Store {
         Ok(true)
     }
 
-    /// Read one session's public metadata.
-    pub async fn session_read_summary(&self, sid: &str) -> Result<Value> {
-        let session = self
-            .session_record(sid)
-            .await?
-            .ok_or(sqlx::Error::RowNotFound)?;
-        self.summary_in(&session)
-    }
-
     /// The public summary of one session document.
-    pub(super) fn summary_in(&self, session: &Value) -> Result<Value> {
+    fn summary_in(&self, session: &Value) -> Result<Value> {
         webagent_chat::session::public_session(session)
     }
 
     /// List active public sessions using the canonical pin/activity ordering.
-    pub async fn ordered_sessions(&self) -> Result<Vec<Value>> {
+    async fn ordered_sessions(&self) -> Result<Vec<Value>> {
         self.ordered_sessions_status(false).await
     }
 
     /// Project active or archived public sessions and order pins, activity and identities deterministically.
-    pub async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
+    async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
         webagent_chat::session::ordered_sessions_status(&self.pool, self, archived).await
     }
 
     /// Project the sessions a person should see: Main Chat, every archived session and
     /// each active conversation with a public message. An untouched new conversation is
     /// a draft, not an active list row.
-    pub async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
+    async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
         use webagent_storage::revisions as rev;
         let wanted = if archived { "archived" } else { "active" };
         // The plain session facts name the records that can match, so the others are not
@@ -283,7 +331,7 @@ impl Store {
     }
 
     /// Whether a session holds a public user or assistant message.
-    pub(crate) async fn session_has_content(&self, sid: &str) -> Result<bool> {
+    async fn session_has_content(&self, sid: &str) -> Result<bool> {
         let exists: i64 = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM chat WHERE session_id=? AND role IN ('user','assistant'))",
         )
@@ -295,7 +343,7 @@ impl Store {
 
     /// A session's first public user message and when it was sent. For a spawned sub-agent
     /// this is the prompt the parent started it with.
-    pub(crate) async fn first_user_message(&self, sid: &str) -> Result<Option<(Value, i64)>> {
+    async fn first_user_message(&self, sid: &str) -> Result<Option<(Value, i64)>> {
         let row = sqlx::query(
             "SELECT content,created_at FROM chat WHERE session_id=? AND role='user' ORDER BY seq LIMIT 1",
         )
@@ -314,7 +362,7 @@ impl Store {
     /// The plain facts of every session record (`webagent_storage::revisions::session_facts`):
     /// no record is decrypted while its stored facts match its write counter. `None` when they
     /// cannot be read; callers then decrypt the records as before.
-    pub async fn session_facts(&self) -> Option<Vec<webagent_storage::revisions::SessionFacts>> {
+    async fn session_facts(&self) -> Option<Vec<webagent_storage::revisions::SessionFacts>> {
         webagent_storage::revisions::session_facts(
             &self.pool,
             |raw| self.unseal(raw),
@@ -324,7 +372,7 @@ impl Store {
     }
 
     /// Session records that count against `max_sessions`: every record not deleted.
-    pub async fn live_session_count(&self) -> Result<usize> {
+    async fn live_session_count(&self) -> Result<usize> {
         if let Some(facts) = self.session_facts().await {
             return Ok(facts
                 .iter()
@@ -342,7 +390,7 @@ impl Store {
     /// Newest active anonymous conversation for one agent that no message has used yet.
     /// New reuses this draft instead of leaving another blank session behind. Chosen from the
     /// plain session facts; the chosen record is read once to confirm it and take its title.
-    pub async fn reusable_draft_session(&self, agent_id: &str) -> Result<Option<Value>> {
+    async fn reusable_draft_session(&self, agent_id: &str) -> Result<Option<Value>> {
         use webagent_storage::revisions as rev;
         let Some(facts) = self.session_facts().await else {
             return self.reusable_draft_session_decrypting(agent_id).await;
@@ -412,7 +460,7 @@ impl Store {
 
     /// Sub-agent sessions of `sid` that are active or archived, as full records, chosen from
     /// the plain session facts (each chosen record is read and checked again).
-    pub async fn spawn_child_sessions(&self, sid: &str) -> Result<Vec<Value>> {
+    async fn spawn_child_sessions(&self, sid: &str) -> Result<Vec<Value>> {
         let child = |s: &Value| {
             s["parent_session_id"] == sid
                 && matches!(s["status"].as_str(), Some("active" | "archived"))
@@ -444,7 +492,7 @@ impl Store {
     /// `limit` sessions per call. Deleted sessions can never be opened or restored ("Delete
     /// permanently"); archived and active ones are never touched. Driven by the account's own
     /// session lifecycle requests, not by a timer. Returns how many sessions were purged.
-    pub async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize> {
+    async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize> {
         let Some(facts) = self.session_facts().await else {
             return Ok(0);
         };
@@ -515,7 +563,7 @@ impl Store {
 
     /// Table-only statistics from this user's public chat and recorded usage.
     /// Pagination bounds payloads; authority is rechecked by the browser handler.
-    pub async fn session_statistics_page(
+    async fn session_statistics_page(
         &self,
         archived: bool,
         offset: usize,
@@ -552,11 +600,7 @@ impl Store {
 
     /// Reserve SQLite's writer before reading. Session, event and encrypted retry
     /// receipt commit together; the request key is scoped to this user and session.
-    pub async fn patch_session(
-        &self,
-        sid: &str,
-        patch: &SessionPatch,
-    ) -> Result<SessionPatchOutcome> {
+    async fn patch_session(&self, sid: &str, patch: &SessionPatch) -> Result<SessionPatchOutcome> {
         if let Err(message) = patch.validate() {
             return Ok(SessionPatchOutcome::Invalid(message));
         }
@@ -669,18 +713,9 @@ impl Store {
         Ok(SessionPatchOutcome::Saved(result))
     }
 
-    /// Check under the caller's write transaction, never a cached snapshot.
-    pub(super) async fn require_active_session(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        sid: &str,
-    ) -> Result<()> {
-        webagent_chat::session::require_active_session(self, tx, sid).await
-    }
-
     #[cfg(test)]
     /// Check the current persisted lifecycle state without trusting a cached run snapshot.
-    pub(crate) async fn session_available(&self, sid: &str) -> Result<bool> {
+    async fn session_available(&self, sid: &str) -> Result<bool> {
         Ok(self
             .get(&format!("session:{sid}"))
             .await?
@@ -689,7 +724,7 @@ impl Store {
 
     /// Revoke all durable session work in the lifecycle writer transaction.
     /// Increment run/task fences so old executors cannot publish after unarchive.
-    pub(super) async fn cancel_session_work(
+    async fn cancel_session_work(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
@@ -795,7 +830,7 @@ impl Store {
 
     /// Lifecycle, event and encrypted retry receipt commit atomically. History,
     /// pinning, activity, read cursor and agent binding are deliberately retained.
-    pub async fn lifecycle_session(
+    async fn lifecycle_session(
         &self,
         sid: &str,
         body: &SessionLifecycle,
@@ -915,7 +950,7 @@ impl Store {
 
     /// Permanent deletion leaves only an identity tombstone and retry receipt.
     /// Uncertain external jobs retain their independent broker audit/rollback data.
-    pub(crate) async fn delete_session(
+    async fn delete_session(
         &self,
         sid: &str,
         body: &SessionLifecycle,
@@ -926,7 +961,7 @@ impl Store {
     /// Test-account retention: erases every session whose last message is older than
     /// `before` (Unix seconds), in any status, as an agent deletion would. Plain columns
     /// only decide which (no decryption). Returns how many were erased.
-    pub(crate) async fn erase_sessions_idle_before(&self, before: i64) -> Result<u64> {
+    async fn erase_sessions_idle_before(&self, before: i64) -> Result<u64> {
         let idle: Vec<String> = sqlx::query_scalar(
             "SELECT session_id FROM chat GROUP BY session_id HAVING MAX(created_at)<? LIMIT 50",
         )
@@ -944,7 +979,7 @@ impl Store {
     }
 
     /// Agent deletion erases each of its sessions in any status, Main Chat included.
-    pub(crate) async fn delete_agent_session(&self, sid: &str) -> Result<()> {
+    async fn delete_agent_session(&self, sid: &str) -> Result<()> {
         let Some(session) = self.get(&format!("session:{sid}")).await? else {
             return Ok(());
         };
@@ -1274,9 +1309,30 @@ impl Store {
         Ok(SessionPatchOutcome::Saved(result))
     }
 }
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    /// Read one session's public metadata.
+    pub async fn session_read_summary(&self, sid: &str) -> Result<Value> {
+        let session = self
+            .session_record(sid)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        self.summary_in(&session)
+    }
+    /// Check under the caller's write transaction, never a cached snapshot.
+    pub(super) async fn require_active_session(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()> {
+        webagent_chat::session::require_active_session(self, tx, sid).await
+    }
+}
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::ChatSessionStoreExt;
     use super::*;
 
     /// Build a typed session metadata request with an explicit retry identity and expected revision.

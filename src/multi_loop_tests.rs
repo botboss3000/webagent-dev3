@@ -6,6 +6,7 @@
 //! ([`loop_child_process`]), with the same code the loop container runs. A debug-build hook
 //! (`V3_TEST_LOOP_FILTER_OFF`) lets two loops visit the same accounts, so the claim, lease and
 //! recovery fences are shown to keep every run executing once even when the partition fails.
+use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use crate::runtime_tests::{conversation, fixture};
 use std::path::{Path as FsPath, PathBuf};

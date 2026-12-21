@@ -1,4 +1,5 @@
 //! Source Control owns remote site lifecycle. GitHub stores source; Cloudflare builds and serves it.
+use crate::store::storage_limits::AttachmentStoreExt;
 use crate::*;
 use axum::Extension;
 use webagent_access_host_storage::AccessRepositoryStore;

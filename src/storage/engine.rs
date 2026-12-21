@@ -1,5 +1,6 @@
 //! Root composition for existing Storage/Chat/Access/Notifications/Usage owners.
 //! Engine owns all checkpoint and lease decisions; these adapters keep existing resources.
+use crate::store::storage_limits::HistoryRetentionStoreExt;
 use super::*;
 use webagent_engine::ports::*;
 type EngineRepository<'a> =
@@ -213,7 +214,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::queue_session_naming(self, tx, sid, run)
+        <Store as crate::store::session::SessionNamingStoreExt>::queue_session_naming(self, tx, sid, run)
     }
     fn followup_publication_guard<'a, 'c>(
         &'a self,
@@ -223,7 +224,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        Store::followup_publication_guard(self, tx, sid)
+        <Store as crate::store::session::FollowupQueueStoreExt>::followup_publication_guard(self, tx, sid)
     }
 }
 
@@ -522,13 +523,13 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
         &'a self,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        Store::shared_model_context(self, sid)
+        <Store as crate::store::participation::ParticipationStoreExt>::shared_model_context(self, sid)
     }
     fn drain_message_queues(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         Store::drain_message_queues(self)
     }
     fn dispatch_work_pending(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
-        Store::dispatch_work_pending(self)
+        <Store as crate::store::participation::ParticipationStoreExt>::dispatch_work_pending(self)
     }
     fn cleanup_one_reasoning(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         async move {
@@ -541,6 +542,6 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
         }
     }
     fn storage_full(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
-        Store::storage_full(self)
+        <Store as crate::store::storage_limits::StorageLimitsStoreExt>::storage_full(self)
     }
 }

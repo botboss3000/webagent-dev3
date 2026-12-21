@@ -1,10 +1,81 @@
 //! Durable encrypted followups, serialized against publication in the user file.
 use super::{anyhow, json, Result, Store, Value};
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::SessionMessagingStoreExt;
 use sqlx::Row;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
 use webagent_chat_host_storage::TaskListStore;
-impl Store {
+/// Store methods of this file as a root-local extension trait (root split S1): the root's
+/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
+pub(crate) trait FollowupQueueStoreExt {
+    async fn legacy_followup_fence(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        template: &Value,
+    ) -> Result<()>;
+    async fn legacy_message_meta(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        entry: &Value,
+        eligible: bool,
+    ) -> Result<()>;
+    async fn queue_read_tx(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        s: &str,
+    ) -> Result<Value>;
+    async fn queue_write_tx(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        q: &mut Value,
+    ) -> Result<()>;
+    async fn cancel_session_followups(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        s: &str,
+    ) -> Result<()>;
+    async fn queue_reserve(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        s: &str,
+    ) -> Result<()>;
+    async fn followup_last_run(&self, s: &str) -> Result<Option<Value>>;
+    async fn followup_revision(&self, s: &str) -> Result<[Option<i64>; 2]>;
+    async fn followup_choice(
+        &self,
+        s: &str,
+        id: Option<&str>,
+        expected: u64,
+        request: &str,
+        body: &Value,
+    ) -> Result<Value>;
+    async fn followup_review_cas(
+        &self,
+        s: &str,
+        id: &str,
+        expected: u64,
+        status: &str,
+        review: Option<&Value>,
+    ) -> Result<bool>;
+    async fn followup_hold(&self, s: &str, reason: &str) -> Result<()>;
+    async fn followup_release_hold(&self, s: &str, reason: &str) -> Result<()>;
+    async fn followup_publication_guard(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        s: &str,
+    ) -> Result<()>;
+    async fn followup_lease_guard(
+        &self,
+        t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+        previous: &Value,
+    ) -> Result<()>;
+    async fn followup_consume(&self, s: &str, choice: &str, run: &mut Value) -> Result<bool>;
+}
+impl FollowupQueueStoreExt for Store {
     async fn legacy_followup_fence(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -20,7 +91,7 @@ impl Store {
         )
         .await
     }
-    pub(super) async fn legacy_message_meta(
+    async fn legacy_message_meta(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         entry: &Value,
@@ -33,14 +104,14 @@ impl Store {
         )?;
         self.write_document(t, &key, &meta).await
     }
-    pub(super) async fn queue_read_tx(
+    async fn queue_read_tx(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         s: &str,
     ) -> Result<Value> {
         webagent_chat::followup::queue_read_tx(self, t, s).await
     }
-    pub(super) async fn queue_write_tx(
+    async fn queue_write_tx(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         q: &mut Value,
@@ -57,7 +128,7 @@ impl Store {
             .await
     }
     /// Called inside the session lifecycle transaction, including repeated archive.
-    pub(super) async fn cancel_session_followups(
+    async fn cancel_session_followups(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         s: &str,
@@ -95,14 +166,14 @@ impl Store {
         }
         Ok(())
     }
-    pub(super) async fn queue_reserve(
+    async fn queue_reserve(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         s: &str,
     ) -> Result<()> {
         webagent_chat::followup::queue_reserve(self, t, s).await
     }
-    pub(crate) async fn followup_last_run(&self, s: &str) -> Result<Option<Value>> {
+    async fn followup_last_run(&self, s: &str) -> Result<Option<Value>> {
         let id: Option<String> = sqlx::query_scalar(
             "SELECT id FROM run_index WHERE session_id=? ORDER BY enqueue_seq DESC LIMIT 1",
         )
@@ -117,7 +188,7 @@ impl Store {
     /// Plain integers that change whenever the session's follow-up queue changes, read
     /// without decrypting it: the newest `queue_updated` event (every queue write adds one,
     /// `seq` never repeats) and the queue record's row (deleting the record clears it).
-    pub(crate) async fn followup_revision(&self, s: &str) -> Result<[Option<i64>; 2]> {
+    async fn followup_revision(&self, s: &str) -> Result<[Option<i64>; 2]> {
         let (event, row): (Option<i64>, Option<i64>) = sqlx::query_as(
             "SELECT (SELECT MAX(seq) FROM events WHERE session_id=? AND kind='queue_updated'),
                     (SELECT rowid FROM docs WHERE key=?)",
@@ -128,102 +199,8 @@ impl Store {
         .await?;
         Ok([event, row])
     }
-    pub(crate) async fn followup_queue(&self, s: &str) -> Result<Value> {
-        let mut t = self.pool.begin().await?;
-        let q = self.queue_read_tx(&mut t, s).await?;
-        t.commit().await?;
-        Ok(q)
-    }
-    pub(crate) async fn followup_submit(
-        &self,
-        s: &str,
-        e: Value,
-        docs: Vec<(String, Value)>,
-        request: &str,
-        digest: &str,
-        result: &Value,
-    ) -> Result<Value> {
-        let _g = self.context_gate.write().await;
-        let mut t = self.pool.begin().await?;
-        self.queue_reserve(&mut t, s).await?;
-        let key = format!("receipt:message:{s}:{request}");
-        if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&key)
-            .fetch_optional(&mut *t)
-            .await?
-        {
-            let v = self.unseal(&raw)?;
-            if v["digest"] != digest {
-                return Err(anyhow!("Message identifier reused with different input"));
-            }
-            return Ok(v["result"].clone());
-        }
-        self.legacy_followup_fence(&mut t, s, &e["template"])
-            .await?;
-        let mut q = self.queue_read_tx(&mut t, s).await?;
-        if q["entries"]
-            .as_array()
-            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
-            .iter()
-            .filter(|e| {
-                !matches!(
-                    e["status"].as_str(),
-                    Some("delivered" | "cancelled" | "rejected")
-                )
-            })
-            .count()
-            >= 256
-        {
-            return Err(anyhow!("Followup queue is full"));
-        }
-        for (k, v) in docs {
-            self.write_document(&mut t, &k, &v).await?;
-        }
-        self.legacy_message_meta(&mut t, &e, false).await?;
-        // A message the user sends while the agent works is a request too; a background
-        // notice (build result, board note) is not.
-        if !e["platform_notice"].is_object() {
-            let text = e["content"]
-                .as_str()
-                .map_or_else(|| e["content"].to_string(), str::to_owned);
-            self.record_message_request(
-                &mut t,
-                s,
-                &format!(
-                    "user:{}",
-                    e["id"]
-                        .as_str()
-                        .ok_or_else(|| anyhow!("Invalid follow-up record"))?
-                ),
-                &text,
-            )
-            .await?;
-        }
-        self.insert_chat(
-            &mut t,
-            s,
-            e["id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Invalid follow-up record"))?,
-            "user",
-            &e["content"],
-        )
-        .await?;
-        q["entries"]
-            .as_array_mut()
-            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
-            .push(e);
-        self.queue_write_tx(&mut t, &mut q).await?;
-        self.write_document(&mut t, &key, &json!({"digest":digest,"result":result}))
-            .await?;
-        t.commit().await?;
-        self.context_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .invalidate(&self.context_cache_key(s));
-        Ok(result.clone())
-    }
-    pub(crate) async fn followup_choice(
+
+    async fn followup_choice(
         &self,
         s: &str,
         id: Option<&str>,
@@ -315,7 +292,7 @@ impl Store {
         t.commit().await?;
         Ok(result)
     }
-    pub(crate) async fn followup_review_cas(
+    async fn followup_review_cas(
         &self,
         s: &str,
         id: &str,
@@ -359,7 +336,7 @@ impl Store {
         t.commit().await?;
         Ok(true)
     }
-    pub(crate) async fn followup_hold(&self, s: &str, reason: &str) -> Result<()> {
+    async fn followup_hold(&self, s: &str, reason: &str) -> Result<()> {
         let mut t = self.pool.begin().await?;
         self.queue_reserve(&mut t, s).await?;
         let mut q = self.queue_read_tx(&mut t, s).await?;
@@ -373,7 +350,7 @@ impl Store {
         Ok(())
     }
     /// Lift a hold only if `reason` still explains it; a later, different hold stays.
-    pub(crate) async fn followup_release_hold(&self, s: &str, reason: &str) -> Result<()> {
+    async fn followup_release_hold(&self, s: &str, reason: &str) -> Result<()> {
         let mut t = self.pool.begin().await?;
         self.queue_reserve(&mut t, s).await?;
         let mut q = self.queue_read_tx(&mut t, s).await?;
@@ -386,7 +363,7 @@ impl Store {
         t.commit().await?;
         Ok(())
     }
-    pub(crate) async fn followup_publication_guard(
+    async fn followup_publication_guard(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         s: &str,
@@ -410,7 +387,7 @@ impl Store {
         }
         Ok(())
     }
-    pub(super) async fn followup_lease_guard(
+    async fn followup_lease_guard(
         &self,
         t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
@@ -445,12 +422,7 @@ impl Store {
         }
         Ok(())
     }
-    pub(crate) async fn followup_consume(
-        &self,
-        s: &str,
-        choice: &str,
-        run: &mut Value,
-    ) -> Result<bool> {
+    async fn followup_consume(&self, s: &str, choice: &str, run: &mut Value) -> Result<bool> {
         let _g = self.context_gate.write().await;
         let mut t = self.pool.begin().await?;
         self.queue_reserve(&mut t, s).await?;
@@ -614,9 +586,111 @@ impl Store {
         Ok(true)
     }
 }
+/// Still inherent: called from files another root-split release changes at the same time;
+/// they move into the trait above in a follow-up release.
+impl Store {
+    pub(crate) async fn followup_queue(&self, s: &str) -> Result<Value> {
+        let mut t = self.pool.begin().await?;
+        let q = self.queue_read_tx(&mut t, s).await?;
+        t.commit().await?;
+        Ok(q)
+    }
+    pub(crate) async fn followup_submit(
+        &self,
+        s: &str,
+        e: Value,
+        docs: Vec<(String, Value)>,
+        request: &str,
+        digest: &str,
+        result: &Value,
+    ) -> Result<Value> {
+        let _g = self.context_gate.write().await;
+        let mut t = self.pool.begin().await?;
+        self.queue_reserve(&mut t, s).await?;
+        let key = format!("receipt:message:{s}:{request}");
+        if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+            .bind(&key)
+            .fetch_optional(&mut *t)
+            .await?
+        {
+            let v = self.unseal(&raw)?;
+            if v["digest"] != digest {
+                return Err(anyhow!("Message identifier reused with different input"));
+            }
+            return Ok(v["result"].clone());
+        }
+        self.legacy_followup_fence(&mut t, s, &e["template"])
+            .await?;
+        let mut q = self.queue_read_tx(&mut t, s).await?;
+        if q["entries"]
+            .as_array()
+            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
+            .iter()
+            .filter(|e| {
+                !matches!(
+                    e["status"].as_str(),
+                    Some("delivered" | "cancelled" | "rejected")
+                )
+            })
+            .count()
+            >= 256
+        {
+            return Err(anyhow!("Followup queue is full"));
+        }
+        for (k, v) in docs {
+            self.write_document(&mut t, &k, &v).await?;
+        }
+        self.legacy_message_meta(&mut t, &e, false).await?;
+        // A message the user sends while the agent works is a request too; a background
+        // notice (build result, board note) is not.
+        if !e["platform_notice"].is_object() {
+            let text = e["content"]
+                .as_str()
+                .map_or_else(|| e["content"].to_string(), str::to_owned);
+            self.record_message_request(
+                &mut t,
+                s,
+                &format!(
+                    "user:{}",
+                    e["id"]
+                        .as_str()
+                        .ok_or_else(|| anyhow!("Invalid follow-up record"))?
+                ),
+                &text,
+            )
+            .await?;
+        }
+        self.insert_chat(
+            &mut t,
+            s,
+            e["id"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Invalid follow-up record"))?,
+            "user",
+            &e["content"],
+        )
+        .await?;
+        q["entries"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
+            .push(e);
+        self.queue_write_tx(&mut t, &mut q).await?;
+        self.write_document(&mut t, &key, &json!({"digest":digest,"result":result}))
+            .await?;
+        t.commit().await?;
+        self.context_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .invalidate(&self.context_cache_key(s));
+        Ok(result.clone())
+    }
+}
 
 #[cfg(test)]
 mod tests {
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::store::session::FollowupQueueStoreExt;
+    use crate::store::participation::ParticipationStoreExt;
     use super::*;
     async fn fixture() -> (tempfile::TempDir, Store) {
         let root = tempfile::tempdir().unwrap();
