@@ -3155,6 +3155,46 @@ It is a release request made early, so:
   mode); otherwise the check is refused with that reason. The app's renewal pass re-checks that authority, so a
   change revokes the check and nothing is released.
 
+### Early release work (trial, off by default)
+
+**Safety rule.** Nothing goes live unless the full Rust suite passed, and the binaries were compiled, on exactly the
+inputs being released: same source digest, dependencies, compiler recipe, feature set and sidekick program. Any
+mismatch or doubt means the release compiles and tests itself as it always does. Early work never changes what a
+release requires, only where the evidence comes from.
+
+`scheduler.early_release_work` (`off` by default, or `on`; read live). When a check sent with `then_release` starts,
+the broker also runs that release's own compile-and-test step (`Executor._engine`, unchanged recipe) as a separate job
+(`check_task: early_release`): the optimized compile on this server, the full suite and the core-features check on the
+sidekick. The check's own compiles then run here.
+
+- **Source** (`_early_source`): the task's draft on the current release and checkout, built by the functions a release
+  start uses.
+- **Evidence**: the job only writes the `engine-artifacts` record (`retain_engine`). The release looks it up as any
+  other (`_cached_engine`, `test_proof`): the compile needs the same recipe and every compiled file identical, the
+  tests also the same whole source, toolchain, kernel, executor, identities, thread counts and sidekick program.
+- **Test proof change, with the setting on or off**: `test_proof` now contains the sidekick program's sha256, so the
+  first release after this broker install that reuses a kept compile replays its tests once.
+- **Waiting**: a release on the same inputs waits for a running early job at most
+  `scheduler.early_release_wait_seconds` (default 300, 0 to 1800, read live; 0 never waits). An early failure ends the
+  wait at once. A release on other inputs does not wait.
+- **It gives way**: it holds no build slot and passes normal memory admission. It is cancelled within about 2 s when
+  its check fails, its release-when-passed ends, another release is queued or running, or a broker install waits. It
+  does not start in those cases either, nor while the sidekick is off, paused or busy. It never runs the suite here.
+- **The warm release folder is never at stake**: the job works on that folder's backup copy (`early_target_take`).
+  Stopped in mid compile, only the copy is lost and is made again in the background (50 to 88 s measured), so the
+  next release still finds the warm folder. After a sound end its folder becomes the warm one and the previous one its
+  backup, until a fresh background copy replaces that. Without a backup copy of the current warm folder it does not
+  start, and starts that copy if none runs.
+- **Failed early suite**: nothing is kept, one board line names the tests, the check goes on and the release runs the
+  full suite itself.
+- **Broker restart**: the job ends cancelled and is never replayed.
+
+What a person sees: on the check, `early_release {state, job_id, reason, failing_tests}`; on the release,
+`early_release {decision: used|compile_used|not_used, compile, tests, waited_seconds, job_id, reason}`. `reason` is in
+plain words whenever something was not used. (`early_work` on a release is something else: its background UI tests and
+rollback save.) Releases that compile nothing have no such field. Design: control project
+`work/broker-monitoring/design-early-release-work.md`. Stage 2 (next in line, merged builds) is not built.
+
 ### Merge wait
 
 `scheduler.merge_wait_seconds` (default 0 = off, at most 900, read live). In `_start_next`, a merge-eligible

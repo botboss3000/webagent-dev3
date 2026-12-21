@@ -299,7 +299,8 @@ class Resources:
                 slice_refused=False
                 # A check compile does not take the server while a running release still has its compile ahead
                 # of it (README "Release priority"): it waits for that compile to be admitted (or for the sidekick).
-                release_ahead=compiler and job.get("operation")=="check"and self.release_compile_ahead(job)
+                # Not an early release job: the running release is waiting for exactly that compile.
+                release_ahead=compiler and job.get("operation")=="check"and job.get("check_task")!="early_release"and self.release_compile_ahead(job)
                 if release_ahead:disk_wait=None;return False
                 cpu_wait=not self.cpu_fits(phase)
                 if cpu_wait:disk_wait=None;return False

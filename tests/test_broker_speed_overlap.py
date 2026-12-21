@@ -15,7 +15,7 @@ FAILED="test runtime_tests::b ... FAILED\ntest result: FAILED. 1 passed; 1 faile
 class EarlyPackagingTests(unittest.TestCase):
     """B4: a dev compile with deferred tests finishes its artifacts beside the suite; nothing is kept with a
     test proof, and verified.json is not written, until the tests pass."""
-    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False,side_error=None,seed_error=None):
+    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False,side_error=None,seed_error=None,extra=None,prepare=None):
         import test_admin_build as fixtures
         seen={"phases":[],"side_started":[]};suite_go=threading.Event();kept=[];side_both=threading.Event()
         runner=types.SimpleNamespace(execution_application_blob=fixtures.host.Runner.execution_application_blob,execution_entries=fixtures.host.Runner.execution_entries,
@@ -24,6 +24,7 @@ class EarlyPackagingTests(unittest.TestCase):
         temporary=tempfile.mkdtemp();self.addCleanup(lambda:subprocess.run(["rm","-rf",temporary]))
         worker=executor.Executor(runner,None,{"state_root":temporary});job={"job_id":str(uuid.uuid4())}
         if stable:job["release_mode"]="stable"
+        job.update(extra or {})
         root=Path(temporary)/"execution"/job["job_id"];(root/"output/cargo/registry").mkdir(parents=True)
         def phase(job,name,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
             seen["phases"].append((name,source,cargo_home))
@@ -90,6 +91,7 @@ class EarlyPackagingTests(unittest.TestCase):
             try:result["value"]=worker.engine(job,blob,lambda root,data:(root/"v3").mkdir(parents=True,exist_ok=True),lambda data:"d"*64,defer_tests=True)
             except BaseException as error:result["error"]=error
             returned.set()
+        if prepare is not None:prepare(worker,job,seen)
         threading.Thread(target=run,daemon=True).start()
         seen["returned_before_tests"]=returned.wait(3)
         seen["verified_before_tests"]=(root/"verified.json").exists();seen["kept_before_tests"]=list(kept)

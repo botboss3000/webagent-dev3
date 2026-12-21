@@ -37,6 +37,14 @@ A conflicting direct checkout edit holds subsequent releases for reconciliation.
 
 Codex uses the same broker through server-side `buildctl.py`: `begin` defaults to an isolated workspace, `inputs --task ID` reads its digest, `finish ID --expected DIGEST` queues one release, and `wait ID` polls without creating a job. The V2 Python bridge uses the same task registry and its own authenticated caller identity. Legacy shared-checkout work must not overlap isolated tasks.
 
+## Early release work (trial, off by default)
+
+`scheduler.early_release_work` (`off` or `on`) and `scheduler.early_release_wait_seconds` (default 300) are read live
+from the installed settings file. Look at `early_release` on the check and on the release (`buildctl job JOB`): it
+says whether the early compile and tests were used, how long the release waited, and otherwise why not. To stop using
+it set `off`: a running early job is cancelled and releases build as before. Expect one replay of the tests in the
+first release after the install that brought it. Details: `build-service/README.md` "Early release work".
+
 ## Targeted cancellation
 
 Use `buildctl.py cancel <job-id> [--request-id <stable-id>]` or the administrator

@@ -4598,6 +4598,8 @@ UI_VERIFY_RETRY_SECONDS = 5
 # Job operations that publish a release; any other running job (a check) never blocks reconciling one.
 RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "plugin_deploy",
                                 "host_service_deploy"))
+# Broker-made check jobs that hold nothing: no job waits behind them, and a broker restart ends them for good.
+AHEAD_TASKS = frozenset(("merge_precheck", "early_release"))
 
 
 def failure_summary(text, limit=300):
@@ -5237,6 +5239,7 @@ class Broker:
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
         self.resources.preempt_checks=self._preempt_checks
         self.resources.release_compile_pending=self._release_compile_pending
+        self.runner.early_release_join=self._early_join
         self.package_cache=packaging_cache_module.PackagingCache(self,CONFIG,release.entries,context_digest)
         self.runner.package_cache=self.package_cache
         self.resources.start()
@@ -5275,7 +5278,9 @@ class Broker:
                     self._save(latest)
         if recover:
             for job in self.jobs.values():
-                if job.get("check_task") == "merge_precheck" and job["status"] in ("queued", "running"):
+                if job.get("check_task") in AHEAD_TASKS and job["status"] in ("queued", "running"):
+                    if job["check_task"] == "early_release" and self._remove_job_containers(job["job_id"]):
+                        self.resources.release_dead(job["job_id"], "Early release job ended by a broker restart; its containers were removed")
                     job.update(status="cancelled", phase="finished", finished_at=time.time(),
                                reason="broker restarted; an ahead-of-time check is never replayed")
                     self._save(job)
@@ -7337,7 +7342,7 @@ class Broker:
             return []
         first = set(self._install_owner())
         mine = self._start_order(job, first)
-        ahead = [other for other in self.jobs.values() if other is not job and other.get("check_task") != "merge_precheck"
+        ahead = [other for other in self.jobs.values() if other is not job and other.get("check_task") not in AHEAD_TASKS
                  and (other.get("status") == "running" or (
             other.get("status") == "queued" and self._start_order(other, first) < mine))]
         ahead += self._unresolved_releases(job["job_id"])
@@ -7953,6 +7958,7 @@ class Broker:
         self._precheck_ensure_watch()
         self._ahead_ensure_watch()
         self._then_release_ensure_watch()
+        self._early_review()
         step("watchers")
         with self.lock:
             step("lock_wait")
@@ -8001,6 +8007,7 @@ class Broker:
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
                 job.setdefault("phase_history",[]).append({"phase":"checking_source","at":job["started_at"]})
+                self._early_consider(job,call)
                 self._save(job);self.pool.submit(self._execute_check,*call)
                 if not controlled:return
                 if len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
@@ -8770,7 +8777,7 @@ class Broker:
         # An ahead-of-time merge check holds nothing and never runs ahead of a queued job.
         pending = sorted((value for value in self.jobs.values()
                           if value.get("status") in {"queued", "running", "needs_decision"}
-                          and value.get("check_task") != "merge_precheck"
+                          and value.get("check_task") not in AHEAD_TASKS
                           and (value is job or not self._decision_parked(value))), key=order)
         position = next((index + 1 for index, value in enumerate(pending) if value is job), 1)
         ahead = []
@@ -8816,7 +8823,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -9846,6 +9853,260 @@ class Broker:
                        reason="stored for the next build; adopted only if its own source matches" if outcome == "passed"
                        else outcome + (": " + reason if reason else "") + "; the next build compiles on the server as usual")
             self._save(job)
+
+    # ---- Early release work (README "Early release work", scheduler.early_release_work, off by default) -------------
+    # When a check sent with then_release starts, the release's own compile-and-test step (Executor._engine, unchanged
+    # recipe) runs beside it as a separate job on the source that release will build. It only writes the reuse record a
+    # release looks up anyway: whether a release may use it is decided by that record's own checks, never here.
+    # It holds no build slot, and anything that needs the machines (a release, an install) cancels it.
+    EARLY_REVIEW_SECONDS = 2
+
+    def _early_setting(self):
+        """(on, wait_seconds), read live; an unreadable settings file reads as off."""
+        settings = self._merge_settings() or {}
+        return settings.get("early_release_work", "off") == "on", settings.get("early_release_wait_seconds", 300)
+
+    @staticmethod
+    def _early_check(job):
+        """The check a release came from: its then_release check, or the one finish took as evidence (set first)."""
+        return job.get("then_release_check") or (job.get("check_evidence") or {}).get("job_id")
+
+    def _early_other_release(self, check_id=None):
+        """A queued or running release other than the one check_id leads to, or a broker install that waits, drains or
+        is live and uncommitted: the plain reason to leave the machines alone, else None. Caller holds the lock."""
+        if self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner():
+            return "a broker install is waiting or not released yet"
+        for job in self.jobs.values():
+            if (job.get("operation") in RELEASE_OPERATIONS and job.get("status") in ("queued", "running")
+                    and (check_id is None or self._early_check(job) != check_id)):
+                return "release %s of task %s is queued or running" % (job["job_id"][:8], job.get("task_id"))
+        return None
+
+    def _early_consider(self, check, call):
+        """At the start of a check: start its early release job, or say on the check why not. Under the lock, and never
+        a reason for the check to fail. With the setting off nothing is done or recorded."""
+        try:
+            if not check.get("then_release") or not self._early_setting()[0]:
+                return
+            executor = getattr(self.runner, "executor", None)
+            running = self.__dict__.get("_early_running")
+            if executor is None or self.scheduler.mode != "enforce" or self.stopping:
+                reason = "the broker cannot run it now"
+            elif running is not None:
+                reason = "an early job for task %s is still running" % running["task"]
+            elif check.get("check_task") == "ui_test":
+                reason = "a page-only check"
+            else:
+                reason = self._early_other_release()
+                if reason is None and executor.sidekick({}) is None:
+                    reason = "the sidekick is off or paused"
+                if reason is None:
+                    reason = executor.early_target_state({})[1]
+            if reason is not None:
+                check["early_release"] = {"state": "not_started", "reason": reason}
+                return
+            handle = {"job_id": str(uuid.uuid4()), "check": check["job_id"], "task": check.get("task_id"), "inputs": None,
+                      "files": {}, "event": threading.Event(), "done": threading.Event(), "job": None, "reason": None, "passed": False}
+            check["early_release"] = {"state": "running", "job_id": handle["job_id"]}
+            self._early_running = handle
+            threading.Thread(target=self._early_run, args=(handle, call), name="early-release", daemon=True).start()
+        except Exception as error:  # noqa: BLE001 - an optional speed-up never stops a check
+            broker_log("early release work not started: " + type(error).__name__ + ": " + str(error)[:200])
+
+    def _early_unwanted(self, handle):
+        """Why the early job should stop, else None. Caller holds the lock."""
+        if self.stopping or not self._early_setting()[0]:
+            return "the setting was switched off or the broker is stopping"
+        check = self.jobs.get(handle["check"]) or {}
+        release_id, outcome = check.get("then_release_job"), str(check.get("then_release_outcome") or "")
+        if release_id:
+            status = (self.jobs.get(release_id) or {}).get("status")
+            if status not in ("queued", "running"):
+                return "its release ended (%s)" % status
+        elif outcome and outcome != "submitting":
+            return "release-when-passed ended: " + outcome
+        elif check.get("status") not in ("queued", "running", "completed"):
+            return "the check ended " + str(check.get("status"))
+        return self._early_other_release(handle["check"])
+
+    def _early_review(self):
+        """Cancel the early job once nothing may use it or something else needs the machines. Cheap without one."""
+        if self.__dict__.get("_early_running") is None:
+            return
+        with self.lock:
+            handle = self.__dict__.get("_early_running")
+            if handle is None or handle["event"].is_set():
+                return
+            try:
+                reason = self._early_unwanted(handle)
+            except Exception as error:  # noqa: BLE001 - in doubt it stops; the release then builds itself
+                reason = "its state could not be read: " + type(error).__name__
+            if reason is not None:
+                self._early_cancel(handle, reason)
+
+    def _early_cancel(self, handle, reason):
+        handle["reason"] = handle["reason"] or reason
+        handle["event"].set()
+
+    def _early_watch(self, handle):
+        while not handle["done"].wait(self.EARLY_REVIEW_SECONDS):
+            self._early_review()
+
+    def _early_source(self, call):
+        """(candidate, changed) exactly as a release start builds them from this draft (_start_next)."""
+        _, _, root, blob = call[:4]
+        live = self._current_release_blob()
+        candidate, changed = release.candidate((root / "baseline.tar").read_bytes(), blob, live, context_digest, allow_empty=True,
+                                               checkout=self._checkout_live())
+        return (*self._docs_index_candidate(candidate, changed), live)
+
+    def _early_run(self, handle, call):
+        """The early job's own thread: build the source, record the job, run the release's compile-and-test step."""
+        threading.Thread(target=self._early_watch, args=(handle,), name="early-release-watch", daemon=True).start()
+        error = job = None
+        try:
+            candidate, changed, live = self._early_source(call)
+            plan = self._release_plan(changed, changed, candidate, live, {"local_caller": True})
+            if plan["operation"] != "build_deploy":
+                raise executor_module.EarlyReleaseUnused("its release compiles nothing (%s)" % plan["operation"])
+            application = self.runner.execution_application_blob(candidate)
+            inputs = context_digest(application)[0]
+            files = {name: hashlib.sha256(body).hexdigest() for name, (_, body) in release.entries(application, context_digest).items()}
+            with self.lock:
+                if handle["event"].is_set():
+                    raise PermissionError("cancelled before it started")
+                now = time.time()
+                handle.update(inputs=inputs, files=files)
+                job = handle["job"] = {
+                    "job_id": handle["job_id"], "request_key": "early-release-" + handle["job_id"], "operation": "check",
+                    "check_task": "early_release", "status": "running", "phase": "early_release", "created_at": now, "started_at": now,
+                    "user_id": scheduler_module.MERGE_GROUP_OWNER, "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None,
+                    "isolated": False, "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64, "revoked": False,
+                    "release_mode": "dev", "inputs_sha256": inputs, "compiler_memory_cap": call[0].get("compiler_memory_cap"),
+                    "dependency_fetch_allowed": True, "summary": "Early compile and full tests for the pending release of task %s" % handle["task"],
+                    "early_release": {"check": handle["check"], "task": handle["task"], "state": "running"}}
+                self.jobs[job["job_id"]] = job
+                self.requests[job["request_key"]] = job["job_id"]
+                self.job_cancellations[job["job_id"]] = handle["event"]
+                self._save(job)
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job, self.runner.job_context.event = job, handle["event"]
+            _, log = self.runner.executor.engine(job, candidate, lambda path, data: release.extract(path, data, context_digest),
+                                                 lambda data: context_digest(data)[0])
+            job["log"] = scrub(log, self.runner.secrets)[-MAX_LOG:]
+            handle["passed"] = True
+        except BaseException as caught:  # noqa: BLE001 - whatever ended it, the release builds itself as always
+            error = caught
+        finally:
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job = self.runner.job_context.event = None
+        try:
+            self._early_finish(handle, job, error)
+        finally:
+            with self.lock:
+                self._early_running, self._early_last = None, handle
+            handle["done"].set()
+
+    def _early_finish(self, handle, job, error):
+        """Record how the early job ended on its own receipt and on the check, in plain words."""
+        end = (job or {}).pop("early_end", None) or {}
+        with self.lock:
+            reason = None
+            if not handle["passed"]:
+                preempted = (job or {}).get("preempt_requeue")
+                reason = (end.get("reason") or handle["reason"]
+                          or ("stopped to free memory for release " + str(preempted.get("by"))[:8] if preempted else None)
+                          or str(error) or type(error).__name__)
+                reason = scrub(reason, self.runner.secrets)[:400]
+            handle["reason"] = reason
+            state = ("passed" if handle["passed"] else "tests_failed" if end.get("failing_tests")
+                     else "stopped" if isinstance(error, PermissionError) else "failed")
+            record = {"state": state, "job_id": handle["job_id"] if job else None, **({"reason": reason} if reason else {}),
+                      **({"failing_tests": end["failing_tests"]} if end.get("failing_tests") else {})}
+            check = self.jobs.get(handle["check"])
+            if check is not None:
+                check["early_release"] = record
+                self._save(check)
+            if job is not None:
+                self.job_cancellations.pop(job["job_id"], None)
+                job["early_release"].update(record)
+                job.update(status="completed" if handle["passed"] else "cancelled" if state == "stopped" else "failed", phase="finished",
+                           finished_at=time.time(), reason="kept for a release of exactly these inputs" if handle["passed"]
+                           else "not used: " + reason + "; the release compiles and tests itself")
+                self._save(job)
+        if end.get("failing_tests"):
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": handle["task"], "text": (
+                    "The early full test run for your pending release failed: " + ", ".join(end["failing_tests"])
+                    + ". Your check goes on; the release will run the full suite itself.")[:1000]})
+            except Exception:  # noqa: BLE001 - the receipts hold it
+                pass
+
+    def _early_join(self, job, inputs):
+        """A starting release (Executor.engine): wait for a running early job on exactly its inputs, at most
+        early_release_wait_seconds, and cancel any other. Returns the function that records what was used once the
+        release's own evidence checks have decided; None with the setting off."""
+        on, limit = self._early_setting()
+        if not on:
+            return None
+        record = job["early_release"] = {"decision": "not_used", "compile": "not_used", "tests": "not_used"}
+        with self.lock:
+            handle = self.__dict__.get("_early_running") or self.__dict__.get("_early_last")
+            check = self.jobs.get(self._early_check(job) or "") or {}
+        if handle is None or handle["check"] != check.get("job_id"):
+            told = check.get("early_release") or {}
+            record["reason"] = ("no early job was started: " + str(told["reason"]) if told.get("reason") else
+                                "no early job was started" if check.get("then_release") else "it was not requested with a check (then_release)")
+            if handle is not None and not handle["done"].is_set():
+                with self.lock:
+                    self._early_cancel(handle, "release %s started" % job["job_id"][:8])
+            return lambda: self._early_settle(job, None)
+        record["job_id"] = handle["job_id"]
+        if handle["inputs"] != inputs:
+            if not handle["done"].is_set():
+                with self.lock:
+                    self._early_cancel(handle, "the release's source differs")
+            return lambda: self._early_settle(job, handle, self._early_difference(handle, job))
+        started = time.monotonic()
+        event = self.job_cancellations.get(job["job_id"])
+        if not handle["done"].is_set():
+            record["decision"] = "waiting"
+            with self.lock:
+                self._save(job)
+        while not handle["done"].wait(0.5):
+            if job.get("revoked") or (event is not None and event.is_set()):
+                break
+            if time.monotonic() - started >= limit:
+                with self.lock:
+                    self._early_cancel(handle, "it was still running after the release waited %d s" % limit)
+                break
+        record.update(decision="not_used", waited_seconds=round(time.monotonic() - started, 1))
+        return lambda: self._early_settle(job, handle)
+
+    def _early_difference(self, handle, job):
+        """Which files of the release's source differ from what the early job built."""
+        try:
+            blob = self.runner.execution_application_blob((self.state / job["job_id"] / "candidate.tar").read_bytes())
+            mine = {name: hashlib.sha256(body).hexdigest() for name, (_, body) in release.entries(blob, context_digest).items()}
+            names = sorted(name for name in set(mine) | set(handle["files"]) if mine.get(name) != handle["files"].get(name))
+        except (OSError, ValueError, KeyError):
+            names = []
+        listed = ", ".join(name.removeprefix("v3/") for name in names[:3]) + (" and %d more" % (len(names) - 3) if len(names) > 3 else "")
+        return "the release's source differs from what the early job built" + (": " + listed if listed else "")
+
+    def _early_settle(self, job, handle, reason=None):
+        """What the release really reused, read from the evidence records its engine step wrote on the job."""
+        record = job["early_release"]
+        early = record.get("job_id")
+        compiled = early is not None and job.get("compiler_artifact_reuse") == early
+        tested = compiled and (job.get("test_reuse") or {}).get("source_job_id") == early
+        record.update(compile="used" if compiled else "not_used", tests="used" if tested else "not_used",
+                      decision="used" if tested else "compile_used" if compiled else "not_used")
+        if tested:
+            record.pop("reason", None)
+        else:
+            record["reason"] = (reason or (handle or {}).get("reason") or record.get("reason")
+                                or "its record did not match this release (recipe, broker version, kernel or stored files)")
 
     def _merge_fail_member(self, member, reason, fields, excerpt, **extra):
         """One member's own failure, from a merged build or its ahead-of-time check: only its own reason, failing tests
@@ -15501,7 +15762,7 @@ class Broker:
                                                "status": other.get("status"), "phase": other.get("phase")}
                                               for other in sorted(self.jobs.values(), key=lambda j: (j.get("status") != "running", self._start_order(j, first)))
                                               if other is not job and other.get("status") in {"queued", "running"}
-                                              and other.get("check_task") != "merge_precheck"
+                                              and other.get("check_task") not in AHEAD_TASKS
                                               and not (scheduler_module.merge_member(job) and scheduler_module.merge_member(other))
                                               and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.
@@ -16599,6 +16860,10 @@ class Broker:
                     self._save(job)
 
     def shutdown(self):
+        handle = self.__dict__.get("_early_running")
+        if handle is not None:  # nobody may use it any more; its containers and sidekick hold end with it
+            self._early_cancel(handle, "the broker is stopping")
+            handle["done"].wait(30)
         if hasattr(self,"resources"):self.resources.close()
         self.performance.shutdown()
         self.pool.shutdown(wait=True)

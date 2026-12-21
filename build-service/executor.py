@@ -477,6 +477,11 @@ class SidekickDeclined(ValueError):
     """The sidekick is busy or switched off; the job tests here without counting a failure."""
 
 
+class EarlyReleaseUnused(PermissionError):
+    """An early release job (README "Early release work") ends without a result. A PermissionError, so every step stops
+    and cleans up as for a cancel; the release then compiles and tests itself as always."""
+
+
 class PrecheckInconclusive(RuntimeError):
     """An ahead-of-time merged check that ended without evidence against any change (README "Merged releases")."""
 
@@ -853,6 +858,8 @@ class Executor:
         its suite and this server's check compile slot is busy; a release holding it, a
         switch that is off or anything failing sends the check to this server. Returns (settings, state) or None."""
         if not self.sidekick_checks_on(job):self.free_own_hold(job);return None
+        # Its early release job has the sidekick for the full suite; this check's compiles run here.
+        if (job.get("early_release")or{}).get("state")=="running":return None
         settings=self.sidekick(job)
         if not settings:self.free_own_hold(job);return None
         state={};deadline=time.monotonic()+SIDEKICK_CHECK_WAIT_SECONDS;since=time.time()
@@ -1931,6 +1938,8 @@ class Executor:
         return {"policy":"exact-source-tests-v1","source_sha256":self.verification_source(blob),"toolchain":RUST,
             "compiler_recipe":self.compiler_recipe(),"architecture":platform.machine(),"kernel":platform.release(),"executor_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "identities":{k:self.config.get(k)for k in ("service_uid","service_gid","app_uid","app_gid","worker_uid","worker_gid")},
+            # The suite may have run on the sidekick: its program sets that container's flags and environment.
+            "sidekick_program_sha256":self.ahead_program_sha256(),
             # The configured thread counts are part of how the suite ran.
             "test_threads":self.tuning("test_threads",TEST_THREADS),"suite_side_threads":self.tuning("suite_side_threads",SUITE_SIDE_THREADS)}
 
@@ -3503,6 +3512,7 @@ class Executor:
             restored,newer,own["sources"]=self.warm_sources(source,recorded,output/"target"if taken else None)
             stale=self.drop_stale_units(output/"target",self.runner.execution_entries(blob))if taken else 0
         except (OSError,ValueError)as error:
+            if own.get("early"):raise EarlyReleaseUnused("the warm folder copy could not be prepared: "+str(error)[:200])from error
             self.warm_owners.pop(job["job_id"],None)
             if self.warm_read(own["slot"]/"in-use.json").get("job_id")==job["job_id"]:(own["slot"]/"in-use.json").unlink(missing_ok=True)
             if taken:shutil.rmtree(output/"target",ignore_errors=True)
@@ -3624,12 +3634,101 @@ class Executor:
         text=getattr(error,"log",None)or str(error)
         return (isinstance(error,RuntimeError)and getattr(error,"exit_code",None)==101 and "could not compile"in text
             and not any(marker in text for marker in WARM_UNTRUSTED_COMPILE))
+    @staticmethod
+    def early_release_job(job):
+        """Whether job is an early release job (README "Early release work"): it writes the reuse record of a release
+        that may follow, never blocks one, and never falls back to running the suite here."""
+        return job.get("check_task")=="early_release"
+    def early_half_failed(self,job,sidekick,state,error,note):
+        """The early job's suite half did not pass: end the whole early job now (a release may be waiting for it), with
+        its plain reason in job["early_end"]. Nothing is retried or run again here; the release decides by itself."""
+        taken=self.preempted.pop(job["job_id"],None)
+        failed=taken is None and note(error)
+        self.sidekick_release(sidekick,job,"fallback")
+        tests=(job.get("sidekick")or{}).get("failing_tests")or[]
+        reason=("its full suite failed"+(": "+", ".join(tests)if tests else"")if failed else"release or check "+taken[:8]+" took the sidekick"if taken
+            else"the sidekick did not finish: "+self.sidekick_reason(error)[:200])
+        job["early_end"]={"reason":reason[:400],**({"failing_tests":tests}if failed else{})}
+        event=getattr(getattr(self.runner,"job_context",None),"event",None)
+        if event is not None:event.set()  # stops its compile, if that still runs
+        raise EarlyReleaseUnused(reason)from error
+    def early_target_state(self,job=None):
+        """(slot, None) when an early release job can start from the warm folder's backup copy, else (slot, reason).
+        It never takes the warm folder itself, so stopping it in mid compile costs the next release nothing."""
+        slot=self.warm_slot(job or{})
+        if not self.warm_enabled(job):return slot,"scheduler.warm_target_in_place is off"
+        if (slot/"in-use.json").exists():return slot,"another build is using the warm release folder"
+        backup=slot/"backup";state=self.warm_read(backup/"state.json")
+        if not(slot/"target").is_dir()or backup.is_symlink():return slot,"there is no warm release folder to copy"
+        if not(backup/"target").is_dir()or state.get("last_job_id")!=self.warm_read(slot/"state.json").get("last_job_id"):
+            # Missing, or older than the warm folder: copied (again) in the background unless a copy already runs.
+            if self.__dict__.get("warm_backups",{}).get(slot.name)is None:self.warm_backup_start(slot,{})
+            return slot,"the backup copy of the warm release folder is not ready (it is being copied)"
+        if not isinstance(state.get("created_at"),(int,float))or time.time()-state["created_at"]>self.tuning("warm_target_cold_rebuild_days",7)*86400:return slot,"the warm release folder is due for its periodic cold rebuild"
+        return slot,None
+    def early_target_take(self,job,output):
+        """Rename the backup copy into output/target; the warm folder stays in its slot for any release."""
+        started=time.monotonic();record=job["warm_target"]={}
+        with self.target_lock():
+            slot,reason=self.early_target_state(job);record["slot"]=slot.name
+            if reason is None and self.warm_inventory(slot/"backup/target")!=self.warm_read(slot/"backup/inventory.json").get("files"):
+                shutil.rmtree(slot/"backup");reason="the backup copy of the warm release folder was damaged"
+            if reason is not None:record.update(decision="unavailable",reason=reason);raise EarlyReleaseUnused(reason)
+            taken=output.parent/"early-target";os.rename(slot/"backup",taken);os.rename(taken/"target",output/"target")
+            state=self.warm_read(taken/"state.json")
+            self.__dict__.setdefault("warm_owners",{})[job["job_id"]]={"slot":slot,"output":output,"taken":True,"early":True,"sources_file":taken/"sources.json",
+                "base_job":state.get("last_job_id"),"created_at":state["created_at"],"builds":state.get("builds",0)}
+        record.update(decision="used_backup",reason="early release job",builds=state.get("builds",0),take_seconds=round(time.monotonic()-started,3))
+        return True
+    def early_target_return(self,job,own,error):
+        """After a sound end the early job's folder becomes the warm folder and the previous one its backup (renames), until
+        a fresh copy replaces that in the background: the release that follows compiles nothing, so no other build would
+        refresh it, and the next early job needs a backup of the current folder. Otherwise it is deleted, the warm folder stays as it was and its backup is copied again in the background."""
+        slot=own["slot"];target=own["output"]/"target";record=job["warm_target"];reason=None;started=time.monotonic()
+        try:
+            if error is not None and not self.warm_trusted_failure(error):reason="stopped"
+            elif any(str(a.get("recipe","")).startswith("engine:")for a in job.get("active_phases",[])):reason="compile_still_running"
+            elif "sources"not in own:reason="not_prepared"
+            elif target.is_symlink()or not target.is_dir():reason="target_missing"
+            if reason is None:
+                os.sync()
+                for folder in self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json")):shutil.rmtree(folder)
+            with self.target_lock():
+                marker=slot/"in-use.json"
+                if reason is None and (marker.exists()or self.warm_read(slot/"state.json").get("last_job_id")!=own["base_job"]):reason="a_release_used_the_warm_folder_meanwhile"
+                if reason is None:
+                    # The marker covers the renames: a crash between them leaves it, and the next job uses the backup or starts cold.
+                    self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
+                    previous=slot/("backup.new-"+uuid.uuid4().hex[:8]);previous.mkdir(mode=0o700)
+                    for name in ("target","state.json","sources.json","inventory.json"):os.rename(slot/name,previous/name)
+                    if (slot/"backup").exists():shutil.rmtree(slot/"backup")
+                    os.rename(previous,slot/"backup")
+                    self.warm_write(slot/"sources.json",own["sources"])
+                    self.warm_write(slot/"state.json",{"recipe":self.compiler_recipe(),"mode":job.get("release_mode","dev"),
+                        "created_at":own["created_at"],"builds":own["builds"]+1,"last_job_id":job["job_id"]})
+                    self.warm_write(slot/"inventory.json",{"files":self.warm_inventory(target)})
+                    os.rename(target,slot/"target");self.warm_sync_folder(slot)
+                    marker.unlink();self.warm_sync_folder(slot)
+                    record.update(returned="adopted",builds=own["builds"]+1)
+            if reason is None:self.warm_backup_start(slot,record)
+            else:
+                record.update(returned="discarded",return_reason=reason)
+                if not target.is_symlink()and target.is_dir():shutil.rmtree(target,ignore_errors=True)
+                with self.target_lock():copy=not(slot/"in-use.json").exists()and(slot/"target").is_dir()and not(slot/"backup").exists()
+                if copy:self.warm_backup_start(slot,record)
+        except (OSError,ValueError)as failure:
+            record.update(returned="error",return_error=(type(failure).__name__+": "+str(failure))[:300])
+            if not target.is_symlink():shutil.rmtree(target,ignore_errors=True)
+        finally:
+            self.warm_owners.pop(job["job_id"],None);shutil.rmtree(own["output"].parent/"early-target",ignore_errors=True)
+            record["return_seconds"]=round(time.monotonic()-started,3)
     def warm_target_return(self,job,error=None):
         """Give the target back to the slot after a sound end, or delete it; then clear the marker. No-op unless this
         job owns the slot; runs once. Order: compiled files synced to disk, state written, target renamed into the
         slot, marker removed last, so a crash at any point leaves the marker and the next job starts cold."""
         own=self.__dict__.get("warm_owners",{}).get(job["job_id"])
         if own is None:return
+        if own.get("early"):return self.early_target_return(job,own,error)
         slot=own["slot"];target=own["output"]/"target";record=job["warm_target"];reason=None;started=time.monotonic()
         try:
             if error is not None and not self.warm_trusted_failure(error):reason="failure_not_trusted"
@@ -4469,9 +4568,21 @@ exit 0
         finally:
             shutil.rmtree(temporary,ignore_errors=True)
     def engine(self,job,blob,extract,digest,defer_tests=False):
-        """_engine; a failure before its tests settle gives the warm target back or discards it (warm_target_return)."""
-        try:return self._engine(job,blob,extract,digest,defer_tests)
+        """_engine; a failure before its tests settle gives the warm target back or discards it (warm_target_return).
+        A release first joins an early release job for the same inputs (README "Early release work"; a hook the broker
+        sets): it only waits. What is reused is decided by _engine's own evidence checks, as for any other record."""
+        join=getattr(self.runner,"early_release_join",None)if job.get("operation")=="build_deploy"else None
+        joined=join(job,digest(self.runner.execution_application_blob(blob)))if callable(join)else None
+        try:
+            value=self._engine(job,blob,extract,digest,defer_tests)
+            if joined is None:return value
+            def result():
+                try:return value[1].result()
+                finally:joined()
+            if defer_tests:return value[0],types.SimpleNamespace(result=result)
+            joined();return value
         except BaseException as error:
+            if joined is not None:joined()
             self.warm_target_return(job,error);raise
     def _engine(self,job,blob,extract,digest,defer_tests=False):
         """Compile/test once, retain input attestations and produce the complete existing image artifact set.
@@ -4499,6 +4610,9 @@ exit 0
             manifest=self.test_manifest(artifacts)
             self.restore_test_support(output,artifacts,manifest)
             reused_tests=old.get("test_proof")==self.test_proof(blob)and isinstance(old.get("test_log"),str)
+            if self.early_release_job(job):
+                # Nothing to add: the release finds this record itself (and replays the tests when it has no test proof).
+                raise EarlyReleaseUnused("a finished build of these inputs is already kept (job "+old["job_id"][:8]+")")
             def verify(logs):
                 if reused_tests:
                     job["test_reuse"]={"source_job_id":old["job_id"],"binding":old["test_proof"],"decision":"reused_completed_workspace_suite"}
@@ -4563,14 +4677,16 @@ exit 0
         # target is prepared (seed copy up to 2.37 GB, snapshots: 244 s in 7d7b1e05). The half writes nothing into
         # this output folder until target_ready is set (wait_target): a fetch during the seed copy would fail the
         # copy or its hash check, or be overwritten by the previous job's test executables.
+        early_run=self.early_release_job(job)
         logs=self.dependencies(job,application,output,prepare=True)
         sidekick=self.sidekick(job)
+        if early_run and not sidekick:raise EarlyReleaseUnused("the sidekick is off or paused")
         target_ready=threading.Event()
         def prepare_target():
             """The server's own compile target: the seed copy, then the snapshots (or the stable clean)."""
             nonlocal logs
             # With scheduler.warm_target_in_place the warm target moves in instead of a seeded copy (off: today's seed).
-            seeded=self.warm_target_take(job,output)or self.seed_cargo_cache(job,blob,output)
+            seeded=self.early_target_take(job,output)if early_run else self.warm_target_take(job,output)or self.seed_cargo_cache(job,blob,output)
             seeded=self.warm_target_prepare(job,blob,source,output,seeded)
             if seeded and stable_release:logs+=self.phase(job,"dependency","dependency",application,output,["cargo","clean","--package","webagent-v3"],"engine:rust1.90:clean-root",600)
             else:logs+=self.dependency_snapshot(job,application,output);logs+=self.workspace_snapshot(job,application,output)
@@ -4602,14 +4718,14 @@ exit 0
             compiled=False
             try:
                 # Compiled ahead on the sidekick for exactly these inputs (scheduler.sidekick.compile_ahead "on"): adopt it.
-                ahead_source=self.runner.execution_compile_digest(source)if not stable_release and self.ahead_mode()in("on","observe")else None
-                adopted=self.ahead_adopt(job,ahead_source,application,output,legacy_automation)
+                ahead_source=self.runner.execution_compile_digest(source)if not stable_release and not early_run and self.ahead_mode()in("on","observe")else None
+                adopted=None if early_run else self.ahead_adopt(job,ahead_source,application,output,legacy_automation)
                 if adopted is not None:compiled=True;return adopted
                 started=time.monotonic()
                 result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
                 compiled=True
                 # "observe": compare the sidekick's result with this compile's; records only.
-                self.ahead_observe(job,ahead_source,application,output,legacy_automation,time.monotonic()-started)
+                if not early_run:self.ahead_observe(job,ahead_source,application,output,legacy_automation,time.monotonic()-started)
                 return result
             finally:
                 self.record_timings(job,output,"compile_release")
@@ -4626,6 +4742,9 @@ exit 0
             try:self.sidekick_claim(job,sidekick,state)
             except PermissionError:raise
             except Exception as error:
+                if early_run:
+                    self.sidekick_release(sidekick,job,"fallback")
+                    raise EarlyReleaseUnused("the sidekick was not free: "+self.sidekick_reason(error)[:200])from error
                 note_fallback(error);self.sidekick_release(sidekick,job,"fallback")
                 logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the test half runs here.\n"
                 sidekick=None
@@ -4645,6 +4764,7 @@ exit 0
                 try:result=self.sidekick_test_half(job,blob,application,output,sidekick,state)
                 except PermissionError:raise
                 except Exception as error:
+                    if early_run:self.early_half_failed(job,sidekick,state,error,note_fallback)
                     # Finish here at once, beside the release compile that is still running (once this server's
                     # own target is prepared: the local steps below write into it).
                     final=note_fallback(error);self.sidekick_release(sidekick,job,"fallback");self.wait_target(job,state)
