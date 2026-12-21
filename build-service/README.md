@@ -1330,6 +1330,60 @@ binaries are built exactly as before.
   older dependency sets never reach it. A third-party change only leaves unused
   objects behind until the periodic cold rebuild.
 
+## Warm check folders (off by default)
+
+`scheduler.warm_check_targets` (default `0`, at most `max_rust_checks`) keeps up to that
+many Cargo targets for combined checks under `<state_root>/check-targets/<recipe key>/<n>/`.
+With `0` every check compiles cold in its own empty target, as it always has (197 registry
+and 83 workspace crates, 210-374 s on the server, 12-21). Only `buildctl check --part ...`
+(combined checks) uses the folders, and only for their server compiles: the test build,
+compile:default's own command, and compile:live and compile:core when the sidekick does not
+take them.
+Standalone checks, the sidekick (already warm) and releases are unchanged.
+
+- **Take** (`warm_check_take`): a free folder is renamed into the check's
+  `output/target`. The same task's last folder is preferred, then the most recently
+  returned one. A check never waits: with every folder busy it compiles cold
+  (`warm_check_target.decision: unavailable, reason: no_folder_free`).
+- **Same rules as the release's warm target**: source mtimes follow the folder's own
+  record of the last build there (`warm_sources`: byte-identical files keep their mtime,
+  every other file becomes newer than every object, so Cargo rebuilds exactly what
+  changed), units of deleted files are dropped (`drop_stale_units`), and a leftover
+  `in-use.json` marker, an inventory mismatch or an age past
+  `warm_target_cold_rebuild_days` starts cold. There is no backup copy: a doubtful folder
+  costs one cold check, never a release.
+- **Freshness audit (mandatory)**: every warm compile writes Cargo's JSON messages
+  (`/output/cargo-messages/<name>.json`, reporting only). No unit Cargo reported fresh may
+  name, in its dep-info, a file whose bytes differ from the folder's record (the false-pass
+  case: a changed file with an old mtime). One such unit, or messages that cannot be read or
+  mapped, deletes the folder and reruns that compile cold in an empty target
+  (`audit: stale_fresh_unit` or `unreadable`, `reran_cold: true`). A certificate from a
+  warm check therefore always carries `audit: passed`, or comes from the cold rerun.
+- **Back before any test**: after the last compile, the test executables and the service
+  binaries integration tests spawn are copied out of the target (`retain_test_manifest`,
+  from the test build's own messages), the folder goes back, and the filters run the copies
+  from each package's directory with the same filter and harness arguments `cargo test`
+  passes (`warm_check_test_argv`). The check's `output/target` then holds only those
+  service binaries (`target/debug`) and `target/tmp`, as the sidekick's replay has them.
+  No test process can reach the kept folder. When the copies cannot be made, the tests run
+  as before against the target and that folder is not kept (`return_reason: seen_by_tests`).
+- **Return** (`warm_check_return`): kept after a sound end or a Rust compile error; deleted
+  after any other failure (cancellation, a killed compiler, a timeout), a failed audit, or
+  when keeping it would leave less than `disk_min_free_bytes` free. The size is recorded
+  (`size_bytes`). Kept folders count toward that disk floor: before a take, idle folders
+  are deleted, least recently used first, until a folder fits
+  (`dropped_for_disk`); otherwise the check compiles cold (`reason: disk_below_floor`).
+- **Receipt**: `warm_check_target` with `decision` (used, cold, unavailable), `reason`,
+  `folder`, `builds`, `last_job_id`, `last_task_id`, `same_task`, `age_seconds`,
+  `take_seconds`, `prepare_seconds`, `mtimes_restored`, `files_newer`,
+  `stale_units_removed`, `audit`, `audited` (fresh units per compile), `tests`
+  (copied_executables or in_target), `returned` (adopted or discarded), `return_reason`,
+  `size_bytes`, `return_seconds`.
+- **Disk**: about 6-8 GB per folder (debug deps, no incremental state; checks stay
+  non-incremental).
+- **Tests**: `tests/test_warm_check_target.py` (real folders, a fake Cargo that decides
+  freshness by file times as Cargo does, the real `combined_check`).
+
 ## Execution output pruning
 
 After an engine build passes its compile, suite and smokes (right after its cache
@@ -2031,7 +2085,10 @@ no request scans once the index is filled: the rescan (`Scheduler.journal_rescan
 broker's 60 s tick and once at start (thread `journal-fill`), outside the broker lock, and
 `write_record` calls made while it reads are replayed onto its result, so a request written
 between its folder listing and its refill is still seen. Only a `pending()` before the first
-fill completes scans inside the request. (12-21: the rescan inside heartbeats held the lock
+fill completes scans inside the request. Each full scan also saves the index beside the journal
+(`coordination/scheduler-requests.index.json`, with the scan's start time); after a restart that first
+`pending()` loads it and re-reads only the records changed since (a stat pass), and a missing, unreadable or
+other-folder file falls back to the scan (12-21 group K: the cold scan held the lock 30 s after each restart). (12-21: the rescan inside heartbeats held the lock
 2-37 s; the cold scan after a restart parses all ~207,000 records.)
 
 The Builds dashboard (`v3_build_dashboard`) is built outside the broker lock by one caller

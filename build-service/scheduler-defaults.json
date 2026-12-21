@@ -54,6 +54,7 @@
   "test_skip_shadow": false,
   "warm_target_in_place": false,
   "warm_target_cold_rebuild_days": 7,
+  "warm_check_targets": 0,
   "release_cpu_shares": 2,
   "early_confined": false,
   "early_confined_jobs": 4,

@@ -284,6 +284,8 @@ STABLE_FEATURE="stable-abilities"  # root feature a stable release adds to link 
 DEV_BOUNDARY_FEATURE="dev-boundaries"
 # Log text that makes a Cargo exit 101 a killed, crashed or starved compiler rather than a code error: the warm target
 # is then never handed on (warm_trusted_failure), since a unit may have been cut off mid-write.
+# What one kept check folder may need before its first return records its size (debug deps about 6 GB, 12-21).
+WARM_CHECK_FOLDER_BYTES=8*1024**3
 WARM_UNTRUSTED_COMPILE=("signal:","SIGKILL","SIGSEGV","internal compiler error","No space left","Cannot allocate memory","error: linking with")
 def declared_feature(source,name):
     """Whether the root Cargo.toml under source declares feature name (the stable release's guard style)."""
@@ -2193,6 +2195,17 @@ class Executor:
                 elif pending(part):rows[part].update(status="not_run",reason="the dependency step failed")
             raise
         if "dependencies"in rows:mark("dependencies","passed",started)
+        # A kept check folder (scheduler.warm_check_targets) for this check's server compiles; off: none, as before.
+        if tests or any(pending(part)for part in("compile:default","compile:live","compile:core")):self.warm_check_take(job,blob,source,output)
+        try:return self.combined_compiles_and_tests(job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left)
+        except BaseException as error:
+            # Still held here only on an unexpected end: kept only after a compile error (warm_trusted_failure).
+            self.warm_check_return(job,error);raise
+        finally:self.warm_check_return(job,None)
+    def combined_compiles_and_tests(self,job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left):
+        """combined_check after its dependency step. With a kept check folder (warm_check_take) every server compile
+        runs first and is audited, the folder goes back, then the test filters run the copied executables; without one
+        the order is as it always was (test build, tests, compile:default, then compile:live and compile:core)."""
         # compile:live, then compile:core (the release's core-features check: the root without server-bins), each beside
         # the test build on the sidekick when checks may use it; a part the sidekick hands back (None) runs here afterwards.
         side_parts=[part for part in("compile:live","compile:core")if pending(part)]
@@ -2211,7 +2224,7 @@ class Executor:
         if tests:
             started=time.monotonic()
             try:
-                build_log=self.phase(job,"compile_test","engine",application,output,build_argv,"engine:rust1.90:compile_test",left());build_ok=True
+                build_log=self.warm_check_compile(job,application,output,build_argv,"engine:rust1.90:compile_test","test_build",left());build_ok=True
                 logs.append(build_log)
             except PermissionError:raise
             except Exception as error:
@@ -2225,41 +2238,54 @@ class Executor:
                 mark("compile:default","passed"if build_ok else"failed",started,covered_by="test build",tests_compiled=bool(build_ok),
                      **({}if build_ok else{"reason":"the test build failed"}))
                 part_logs["compile:default"]=COMBINED_COVERED+"\n"+build_log[-4000:]
-        for part in tests if build_ok else[]:
-            selected=part[5:];listed=selected.split(",");started=time.monotonic()
-            argv=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
-            try:
-                text=self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",left())
-            except PermissionError:raise
-            except RuntimeError as error:
-                failed=[name for name in(getattr(error,"failed_tests",None)or[])if any(item in name for item in listed)]
-                if len(listed)<2 or not failed:
-                    mark(part,"failed",started,failing_tests=list(getattr(error,"failed_tests",None)or[])[:20],reason=str(error)[-300:]);logs.append(str(error));continue
-                # As a single check: side-by-side names count as failed only if they also fail alone.
-                try:text=str(error)+self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",left())
-                except RuntimeError as again:
-                    mark(part,"failed",started,failing_tests=list(getattr(again,"failed_tests",None)or failed)[:20],reason=str(again)[-300:]);logs.append(str(again));continue
-                rows[part]["rerun_passed_alone"]=failed
-            summary=test_summary(text)
-            if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test");logs.append(text+summary);continue
-            mark(part,"passed",started);part_logs[part]=text+summary;logs.append(text+summary)
-        if pending("compile:default"):
-            # No test build ran, or it was narrowed: the compile check's own command decides.
-            argv=check_argv("check","default");started=time.monotonic()
-            try:text=self.phase(job,"compile_test","engine",application,output,argv,"engine:rust1.90:check",left())
-            except PermissionError:raise
-            except Exception as error:mark("compile:default","failed",started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error))
-            else:mark("compile:default","passed",started,tests_compiled="--tests"in argv);part_logs["compile:default"]=text;logs.append(text)
-        for part,(remote,error,started)in(side.result()if side is not None else{}).items():
-            argv,recipe=side_argv[part]
-            if error is not None:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="sidekick");logs.append(str(error));continue
-            if remote is None:
-                try:remote=self.phase(job,"compile_test","engine",application,output,argv,recipe,left())
+        def run_tests(run_argv):
+            for part in tests if build_ok else[]:
+                selected=part[5:];listed=selected.split(",");started=time.monotonic()
+                argv=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
+                try:
+                    text=self.phase(job,"test","test",application,output,run_argv(argv),"engine:rust1.90:test",left())
                 except PermissionError:raise
-                except Exception as error:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="server");logs.append(str(error));continue
-                rows[part]["where"]="server"
-            else:rows[part]["where"]="sidekick"
-            mark(part,"passed",started,tests_compiled="--tests"in argv);part_logs[part]=remote;logs.append(remote)
+                except RuntimeError as error:
+                    failed=[name for name in(getattr(error,"failed_tests",None)or[])if any(item in name for item in listed)]
+                    if len(listed)<2 or not failed:
+                        mark(part,"failed",started,failing_tests=list(getattr(error,"failed_tests",None)or[])[:20],reason=str(error)[-300:]);logs.append(str(error));continue
+                    # As a single check: side-by-side names count as failed only if they also fail alone.
+                    try:text=str(error)+self.phase(job,"test","test",application,output,run_argv(test_run_argv(selected,1,failed)),"engine:rust1.90:test",left())
+                    except RuntimeError as again:
+                        mark(part,"failed",started,failing_tests=list(getattr(again,"failed_tests",None)or failed)[:20],reason=str(again)[-300:]);logs.append(str(again));continue
+                    rows[part]["rerun_passed_alone"]=failed
+                summary=test_summary(text)
+                if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test");logs.append(text+summary);continue
+                mark(part,"passed",started);part_logs[part]=text+summary;logs.append(text+summary)
+        def run_default():
+            if pending("compile:default"):
+                # No test build ran, or it was narrowed: the compile check's own command decides.
+                argv=check_argv("check","default");started=time.monotonic()
+                try:text=self.warm_check_compile(job,application,output,argv,"engine:rust1.90:check","compile_default",left())
+                except PermissionError:raise
+                except Exception as error:mark("compile:default","failed",started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error))
+                else:mark("compile:default","passed",started,tests_compiled="--tests"in argv);part_logs["compile:default"]=text;logs.append(text)
+        def finish_side():
+            for part,(remote,error,started)in(side.result()if side is not None else{}).items():
+                argv,recipe=side_argv[part]
+                if error is not None:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="sidekick");logs.append(str(error));continue
+                if remote is None:
+                    try:remote=self.warm_check_compile(job,application,output,argv,recipe,part.replace(":","_"),left())
+                    except PermissionError:raise
+                    except Exception as error:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="server");logs.append(str(error));continue
+                    rows[part]["where"]="server"
+                else:rows[part]["where"]="sidekick"
+                mark(part,"passed",started,tests_compiled="--tests"in argv);part_logs[part]=remote;logs.append(remote)
+        if job["job_id"]in self.__dict__.get("warm_check_owners",{}):
+            # Warm: every compile first (each audited), then the folder goes back before any test process starts.
+            run_default();finish_side()
+            runner=None
+            if build_ok and tests:runner=self.warm_check_tests(job,output,"test_build")
+            # No test will run (none asked, or the test build failed on its code): the folder goes back now.
+            else:self.warm_check_return(job,None)
+            run_tests((lambda argv:self.warm_check_test_argv(runner,argv))if runner is not None else(lambda argv:argv))
+        else:
+            run_tests(lambda argv:argv);run_default();finish_side()
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         for part,(binding,key)in bindings.items():
             if rows[part]["status"]=="passed":self.record_check_result(job,binding,key,part_logs.get(part,""))
@@ -3628,6 +3654,270 @@ class Executor:
             record.update(returned="error",return_error=(type(failure).__name__+": "+str(failure))[:300])
         finally:
             self.warm_owners.pop(job["job_id"],None);record["return_seconds"]=round(time.monotonic()-started,3)
+    # --- Warm compile folders for checks (scheduler.warm_check_targets, default 0; README "Warm check folders") ---
+    # A pool of N kept Cargo targets per compiler recipe under <state_root>/check-targets/<key>/<n>/ (target/, state.json,
+    # sources.json, inventory.json, in-use.json), used only by a combined check's server compiles. Same rules as the
+    # release's warm target (warm_target_take): the folder is renamed in, source mtimes follow the folder's own record
+    # (warm_sources), stale units are dropped, a leftover marker or an inventory mismatch starts cold, and a folder is
+    # rebuilt cold after warm_target_cold_rebuild_days. Added for checks: a check never waits (every folder busy: cold,
+    # as before), every warm compile writes Cargo's JSON messages and is audited (no unit Cargo called fresh may name
+    # a file this check changed; otherwise the compile reruns cold and the folder is dropped), the folder goes back
+    # before any test runs (tests run the copied executables), and a folder a test could have written is never kept.
+    def warm_check_count(self):
+        """How many check folders the pool keeps (0, the default, is off)."""
+        value=self.tuning("warm_check_targets",0)
+        return value if type(value)is int and value>0 else 0
+    def warm_check_pool(self):
+        key=hashlib.sha256(json.dumps([self.compiler_recipe(),"check"]).encode()).hexdigest()[:24]
+        return Path(self.config["state_root"])/"check-targets"/key
+    def warm_check_take(self,job,blob,source,output):
+        """Move a free kept folder into output/target and prepare it; True when the check compiles warm. Never waits
+        and never fails a check: any error records the reason and the check compiles cold as before."""
+        count=self.warm_check_count()
+        if not count:return False
+        started=time.monotonic();record=job["warm_check_target"]={}
+        owners=self.__dict__.setdefault("warm_check_owners",{})
+        try:
+            if (output/"target").exists():record.update(decision="unavailable",reason="private_target_present");return False
+            pool=self.warm_check_pool()
+            with self.target_lock():
+                for path in (pool.parent,pool):
+                    if path.is_symlink():raise ValueError("Check folder symlink")
+                pool.mkdir(mode=0o700,parents=True,exist_ok=True)
+                busy={own["folder"]for own in owners.values()}
+                # Pools of another compiler recipe can never be warm again.
+                for other in pool.parent.iterdir():
+                    if other!=pool and other.is_dir()and not other.is_symlink()and not any(own["folder"].parent==other for own in owners.values()):
+                        shutil.rmtree(other);record.setdefault("other_recipe_pools_removed",[]).append(other.name)
+                folders=[pool/str(n)for n in range(1,count+1)]
+                # Folders beyond the configured count (the setting was lowered) are dropped when idle.
+                for extra in pool.iterdir():
+                    if extra.is_dir()and not extra.is_symlink()and extra not in folders and extra not in busy:shutil.rmtree(extra)
+                free=[folder for folder in folders if folder not in busy and not folder.is_symlink()]
+                if not free:record.update(decision="unavailable",reason="no_folder_free");return False
+                states={folder:self.warm_read(folder/"state.json")for folder in free}
+                # Same task first (its own last check: the smallest rebuild), then the most recently returned folder.
+                chosen=max(free,key=lambda f:(states[f].get("last_task_id")==job.get("task_id")and(f/"target").is_dir(),
+                    (f/"target").is_dir(),states[f].get("returned_at")or 0))
+                floor=int(self.tuning("disk_min_free_bytes",5*1024**3))
+                need=max([int(s.get("size_bytes")or 0)for s in states.values()]+[WARM_CHECK_FOLDER_BYTES])
+                dropped=[]
+                # Kept folders count toward the disk floor: idle ones go first, least recently used first.
+                for idle in sorted(free,key=lambda f:states[f].get("returned_at")or 0):
+                    if shutil.disk_usage(pool).free-floor>=need:break
+                    if idle!=chosen and (idle/"target").exists():shutil.rmtree(idle/"target");dropped.append(idle.name)
+                if dropped:record["dropped_for_disk"]=dropped
+                if shutil.disk_usage(pool).free-floor<need:
+                    if (chosen/"target").exists():shutil.rmtree(chosen/"target")
+                    record.update(decision="unavailable",reason="disk_below_floor");return False
+                chosen.mkdir(mode=0o700,exist_ok=True);target=chosen/"target";marker=chosen/"in-use.json"
+                for path in (target,marker,chosen/"state.json",chosen/"sources.json",chosen/"inventory.json"):
+                    if path.is_symlink():raise ValueError("Check folder symlink")
+                state=states[chosen];days=self.tuning("warm_target_cold_rebuild_days",7)
+                if marker.exists():reason="interrupted_previous_build"
+                elif not target.is_dir():reason="no_warm_target"
+                elif not isinstance(state.get("created_at"),(int,float))or time.time()-state["created_at"]>days*86400:reason="periodic_cold_rebuild"
+                elif self.warm_inventory(target)!=self.warm_read(chosen/"inventory.json").get("files"):reason="target_damaged"
+                else:reason=None
+                self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
+                own=owners[job["job_id"]]={"folder":chosen,"output":output,"taken":reason is None,"audit":"passed","seen_by_tests":False,
+                    "created_at":state["created_at"]if reason is None else time.time(),"builds":state.get("builds",0)if reason is None else 0}
+                record.update(folder=chosen.name,folders=count)
+                if reason is None:
+                    os.rename(target,output/"target")
+                    record.update(decision="used",builds=state.get("builds",0),last_job_id=state.get("last_job_id"),last_task_id=state.get("last_task_id"),
+                        same_task=state.get("last_task_id")==job.get("task_id"),age_seconds=round(time.time()-state["created_at"]))
+                else:
+                    for stale in (target,chosen/"sources.json",chosen/"state.json",chosen/"inventory.json"):
+                        if stale.is_dir():shutil.rmtree(stale)
+                        elif stale.exists():stale.unlink()
+                    record.update(decision="cold",reason=reason)
+            # Outside the lock: hash the source and give each file its mtime (warm_sources), drop stale units.
+            prepared=time.monotonic()
+            recorded=self.warm_read(chosen/"sources.json")if own["taken"]else{}
+            restored,newer,own["sources"]=self.warm_sources(source,recorded,output/"target"if own["taken"]else None)
+            own["changed"]={path for path,(digest,_)in own["sources"].items()if not(isinstance(recorded.get(path),list)and recorded[path][:1]==[digest])}
+            stale=self.drop_stale_units(output/"target",self.runner.execution_entries(blob))if own["taken"]else 0
+            record.update(mtimes_restored=restored,files_newer=newer,stale_units_removed=stale,prepare_seconds=round(time.monotonic()-prepared,3))
+            return own["taken"]
+        except (OSError,ValueError)as error:
+            own=owners.pop(job["job_id"],None)
+            if own is not None:
+                if self.warm_read(own["folder"]/"in-use.json").get("job_id")==job["job_id"]:(own["folder"]/"in-use.json").unlink(missing_ok=True)
+                if own["taken"]:shutil.rmtree(output/"target",ignore_errors=True)
+            record.update(decision="unavailable",reason="error: "+type(error).__name__+": "+str(error)[:200])
+            return False
+        finally:record["take_seconds"]=round(time.monotonic()-started,3)
+    def warm_check_argv(self,job,argv,name):
+        """argv unchanged unless this check owns a folder; then the cargo command also writes Cargo's JSON messages to
+        /output/cargo-messages/<name>.json (reporting only, as warm_argv: same flags, profile and features; rendered
+        diagnostics stay on stderr) for the freshness audit and the copied test executables."""
+        if job["job_id"]not in self.__dict__.get("warm_check_owners",{})or not argv or argv[0]!="cargo"or any(a.startswith("--message-format")for a in argv):return argv
+        path="/output/cargo-messages/"+name+".json"
+        return ["sh","-c","set -e\nmkdir -p /output/cargo-messages\nrm -f "+path+"\n"+shlex.join(argv+["--message-format=json-render-diagnostics"])+" > "+path]
+    @staticmethod
+    def warm_check_fresh_infos(target,messages):
+        """The dep-info files of every unit one Cargo run reported fresh, from its JSON messages; None when one cannot
+        be mapped. A deps/ file maps to its own <stem>.d; an uplifted file (target/<profile>/<name>, a hard link of its
+        deps/ unit, written once per Cargo run) maps by inode; failing that, to every dep-info of the crate (strict)."""
+        infos=set();inodes={}
+        for line in messages.read_text(errors="replace").splitlines():
+            if not line.startswith("{"):continue
+            value=json.loads(line)
+            if not isinstance(value,dict)or value.get("reason")!="compiler-artifact"or value.get("fresh")is not True:continue
+            kind=value.get("target")or{}
+            if "custom-build"in(kind.get("kind")or[]):continue
+            crate=kind.get("name").replace("-","_")if isinstance(kind.get("name"),str)else None
+            for name in value.get("filenames")or[]:
+                if not isinstance(name,str)or not name.startswith("/output/target/")or ".."in name.split("/"):return None
+                file=target/name.removeprefix("/output/target/")
+                if file.parent.name=="deps":
+                    stem=file.name
+                    for suffix in (".rlib",".rmeta",".so",".a"):
+                        if stem.endswith(suffix):stem=stem[:-len(suffix)].removeprefix("lib");break
+                    info=file.parent/(stem+".d")
+                    if info.is_symlink()or not info.is_file():return None
+                    infos.add(info);continue
+                deps=file.parent/"deps"
+                if deps not in inodes:
+                    inodes[deps]={(p.lstat().st_dev,p.lstat().st_ino):p for p in deps.iterdir()if p.suffix!=".d"and p.is_file()and not p.is_symlink()}if deps.is_dir()else{}
+                linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))if file.is_file()and not file.is_symlink()else None
+                info=linked.with_name(linked.name.removeprefix("lib").split(".")[0]+".d")if linked is not None else None
+                if info is not None and info.is_file()and not info.is_symlink():infos.add(info);continue
+                variants={p for p in deps.glob((crate or"")+"-*.d")if p.is_file()and not p.is_symlink()}if crate else set()
+                if not variants:return None
+                infos|=variants
+        return infos
+    def warm_check_audit(self,job,output,name):
+        """True when no unit Cargo reported fresh names a file this check changed (the false-pass case: a changed file
+        that kept an old mtime). False: the caller drops the folder and reruns that compile cold. A check without a
+        folder passes; a message file that cannot be read or mapped never claims a pass it cannot prove."""
+        own=self.__dict__.get("warm_check_owners",{}).get(job["job_id"])
+        if own is None:return True
+        record=job["warm_check_target"];messages=output/"cargo-messages"/(name+".json");stale=[]
+        try:
+            if messages.is_symlink()or not messages.is_file():raise ValueError("messages missing")
+            infos=self.warm_check_fresh_infos(output/"target",messages)
+            if infos is None:raise ValueError("a fresh unit without its dep-info")
+            for info in sorted(infos):
+                names=set()
+                for row in info.read_text().replace(chr(92)+chr(10)," ").splitlines():
+                    if not row.lstrip().startswith("#")and ":"in row:names.update(shlex.split(row.split(":",1)[1]))
+                hit=sorted(({self.local_dependency(n)for n in names}-{None})&own["changed"])
+                if hit:stale.append({"unit":info.name,"files":hit[:5]})
+        except (OSError,ValueError)as error:
+            own["audit"]="unreadable";record.update(audit="unreadable",audit_error=(type(error).__name__+": "+str(error))[:200]);return False
+        record.setdefault("audited",{})[name]={"fresh_units":len(infos)}
+        if stale:
+            own["audit"]="stale_fresh_unit";record.update(audit="stale_fresh_unit",stale_units=stale[:10]);return False
+        record["audit"]="passed"
+        return True
+    def warm_check_drop(self,job,output,reason):
+        """Give up the folder after a failed audit: its target is deleted, the marker cleared, and this check carries
+        on cold in a new empty output/target (the caller reruns the compile)."""
+        own=self.__dict__.get("warm_check_owners",{}).pop(job["job_id"],None)
+        if own is None:return
+        shutil.rmtree(output/"target",ignore_errors=True);(output/"target").mkdir()
+        with self.target_lock():
+            if self.warm_read(own["folder"]/"in-use.json").get("job_id")==job["job_id"]:(own["folder"]/"in-use.json").unlink(missing_ok=True)
+        job["warm_check_target"].update(returned="discarded",return_reason=reason,reran_cold=True)
+    def warm_check_compile(self,job,application,output,argv,recipe,name,timeout):
+        """One server compile of a combined check: warm when the check owns a folder, audited, and rerun cold once when
+        the audit fails. Without a folder it is exactly self.phase(..., argv, ...)."""
+        if job["job_id"]not in self.__dict__.get("warm_check_owners",{}):
+            return self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout)
+        try:log=self.phase(job,"compile_test","engine",application,output,self.warm_check_argv(job,argv,name),recipe,timeout)
+        except Exception as error:
+            # A compile error leaves sound units; the messages still prove what Cargo called fresh up to there.
+            if Executor.warm_trusted_failure(error)and self.warm_check_audit(job,output,name):raise
+            if not Executor.warm_trusted_failure(error):self.warm_check_return(job,error);raise
+            self.warm_check_drop(job,output,"audit_"+job["warm_check_target"].get("audit","failed"))
+            return self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout)
+        if self.warm_check_audit(job,output,name):
+            return log+"Warm check folder "+job["warm_check_target"]["folder"]+": freshness audit passed for "+name+".\n"
+        self.warm_check_drop(job,output,"audit_"+job["warm_check_target"].get("audit","failed"))
+        return self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout)
+    def warm_check_tests(self,job,output,messages_name):
+        """Before any test runs: copy the test executables and service binaries out of the target (retain_test_manifest,
+        from the test build's own messages), hand the folder back, and leave a fresh output/target holding only the
+        service binaries (target/debug) and target/tmp, as the sidekick's replay does. Returns {file: directory} of the
+        executables to run, or None: then the tests run as before against the kept target and the folder is never kept
+        (marked seen by tests)."""
+        own=self.__dict__.get("warm_check_owners",{}).get(job["job_id"])
+        if own is None:return None
+        record=job["warm_check_target"]
+        try:
+            messages=output/"cargo-messages"/(messages_name+".json")
+            if messages.is_symlink()or not messages.is_file():raise ValueError("test build messages missing")
+            shutil.copyfile(messages,output/"test-artifacts.json")
+            artifacts=output/"artifacts"
+            if artifacts.exists():shutil.rmtree(artifacts)
+            artifacts.mkdir()
+            manifest=self.retain_test_manifest(output,artifacts)
+            metadata=self.metadata_receipt(output/"dependency-metadata.json")
+            directories={p.get("id"):posixpath.dirname(p.get("manifest_path",""))for p in metadata.get("packages",[])if p.get("source")is None}
+            runner={}
+            for row in manifest["tests"]:
+                directory=directories.get(row.get("package_id"),"")
+                if not directory.startswith("/build")or ".."in directory.split("/"):raise ValueError("test package directory")
+                runner[row["file"]]=directory
+        except (OSError,ValueError,KeyError)as error:
+            own["seen_by_tests"]=True;record.update(tests="in_target",tests_reason=(type(error).__name__+": "+str(error))[:200])
+            return None
+        # Handed back (or, when it cannot be kept, deleted) before any test process starts.
+        self.warm_check_return(job,None)
+        support=[manifest["support"],*manifest.get("additional_support",[])]
+        debug=output/"target"/"debug";debug.mkdir(parents=True,exist_ok=True);(output/"target"/"tmp").mkdir(exist_ok=True)
+        for item in support:
+            destination=output/item["destination"];shutil.copyfile(artifacts/item["file"],destination);destination.chmod(0o555)
+        record["tests"]="copied_executables";record["test_executables"]=len(runner)
+        return runner
+    @staticmethod
+    def warm_check_test_argv(runner,argv):
+        """test_run_argv's cargo test as the run cargo would make: each test executable, from its package directory,
+        with the filter (before --) and the harness options (after --). set -e stops at the first failing executable,
+        as cargo test does without --no-fail-fast."""
+        rest=list(argv[4:])
+        args=rest[:rest.index("--")]+rest[rest.index("--")+1:]if "--"in rest else rest
+        export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
+        lines=["set -e",export]+["cd "+shlex.quote(directory)+" && /output/artifacts/"+file+" "+shlex.join(args)for file,directory in sorted(runner.items())]
+        return ["sh","-c","\n".join(lines)]
+    def warm_check_return(self,job,error=None):
+        """Give the folder back after a sound end, or delete it; then clear the marker. No-op unless this check owns a
+        folder; runs once. Never kept: a folder a test could have written, a failed audit, a failure that is not a
+        compile error (warm_trusted_failure), a target below the disk floor. Order as warm_target_return: synced,
+        records written, renamed into the folder, marker removed last."""
+        owners=self.__dict__.get("warm_check_owners",{});own=owners.get(job["job_id"])
+        if own is None:return
+        folder=own["folder"];target=own["output"]/"target";record=job["warm_check_target"];reason=None;started=time.monotonic()
+        try:
+            if own["seen_by_tests"]:reason="seen_by_tests"
+            elif own["audit"]!="passed":reason="audit_"+own["audit"]
+            elif error is not None and not self.warm_trusted_failure(error):reason="failure_not_trusted"
+            elif "sources"not in own:reason="not_prepared"
+            elif target.is_symlink()or not target.is_dir():reason="target_missing"
+            if reason is None:
+                os.sync()
+                inventory=self.warm_inventory(target);size=sum(inventory.values())
+                if shutil.disk_usage(folder).free-int(self.tuning("disk_min_free_bytes",5*1024**3))<0:reason="disk_below_floor"
+            with self.target_lock():
+                if self.warm_read(folder/"in-use.json").get("job_id")!=job["job_id"]:reason=reason or"marker_changed"
+                elif reason is None and (folder/"target").exists():reason="folder_occupied"
+                if reason is None:
+                    self.warm_write(folder/"sources.json",own["sources"])
+                    self.warm_write(folder/"state.json",{"recipe":self.compiler_recipe(),"created_at":own["created_at"],"builds":own["builds"]+1,
+                        "last_job_id":job["job_id"],"last_task_id":job.get("task_id"),"returned_at":time.time(),"size_bytes":size})
+                    self.warm_write(folder/"inventory.json",{"files":inventory})
+                    os.rename(target,folder/"target");self.warm_sync_folder(folder)
+                    record.update(returned="adopted",builds=own["builds"]+1,size_bytes=size)
+                if self.warm_read(folder/"in-use.json").get("job_id")==job["job_id"]:(folder/"in-use.json").unlink(missing_ok=True);self.warm_sync_folder(folder)
+            if reason is not None:
+                record.update(returned="discarded",return_reason=reason)
+                if not target.is_symlink()and target.is_dir():shutil.rmtree(target,ignore_errors=True)
+        except (OSError,ValueError)as failure:
+            record.update(returned="error",return_error=(type(failure).__name__+": "+str(failure))[:300])
+        finally:
+            owners.pop(job["job_id"],None);record["return_seconds"]=round(time.monotonic()-started,3)
     def retain_engine(self,job,blob,dependencies,hashes,log=None):
         """Publish a content-addressed cache receipt only after tests, source and every output are verified."""
         files=self.runner.execution_entries(blob);inputs={}

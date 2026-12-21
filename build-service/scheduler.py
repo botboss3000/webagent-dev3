@@ -405,6 +405,10 @@ class JournalIndex:
     def filled(self,folder):
         """Whether a completed scan of folder backs the index (any age: write_record keeps it current)."""
         with self.lock:return self.folder==str(folder)
+    def load(self,folder,pending):
+        """A saved index (Scheduler._load_saved_index): fills it without ending a scan in progress."""
+        with self.lock:
+            if self.folder!=str(folder):self.folder=str(folder);self.scanned=0.;self.pending=dict(pending)
     def begin_scan(self):
         with self.lock:self.scanning=True;self.during=[]
     def refill(self,folder,pending):
@@ -1524,8 +1528,23 @@ class Scheduler:
         # each heartbeat. The index is filled by one scan and kept current by write_record, the only writer. Once
         # filled it answers every call: the periodic rescan (journal_rescan) runs on the broker tick and at start,
         # outside the broker lock (12-21 group J: the 60 s rescan inside a heartbeat held the lock 2-37 s).
-        if JOURNAL_INDEX.filled(folder):return JOURNAL_INDEX.first_pending(key,except_path)
+        if JOURNAL_INDEX.filled(folder)or self._load_saved_index(folder):return JOURNAL_INDEX.first_pending(key,except_path)
         return self._pending_scan(folder,key,except_path)
+    def _load_saved_index(self,folder):
+        """Before the first fill after a start: the index the last scan saved, corrected by the records changed since
+        that scan began (a stat pass, ~0.5 s, instead of parsing ~207,000 records under the broker lock, 30 s; 12-21
+        group K). A missing, unreadable or other-folder file returns False and the caller scans."""
+        try:
+            saved=json.loads((folder.parent/"scheduler-requests.index.json").read_text())
+            if saved.get("folder")!=str(folder)or not isinstance(saved.get("since"),(int,float)):return False
+            pending={p:tuple(v)for p,v in saved["pending"].items()}
+            for entry in os.scandir(folder):
+                if entry.name.endswith(".json")and entry.stat().st_mtime>=saved["since"]-2:
+                    record=json.loads(Path(entry.path).read_text())
+                    if record.get("state")=="pending":pending[entry.path]=(record.get("task_key"),record.get("request_id"))
+                    else:pending.pop(entry.path,None)
+        except (OSError,ValueError,TypeError,AttributeError,KeyError):return False
+        JOURNAL_INDEX.load(folder,pending);return True
     def journal_rescan(self):
         """The periodic full journal scan, called without the broker lock (tick and startup); it notices records
         changed by anything other than write_record. Returns whether it scanned."""
@@ -1567,8 +1586,15 @@ class Scheduler:
     def _pending_scan(self,folder,key,except_path=None):
         """The full journal scan (the previous pending()), which also refills JOURNAL_INDEX. One scan at a time."""
         with JOURNAL_INDEX.scan_lock:
-            JOURNAL_INDEX.begin_scan()
-            try:return self._pending_scan_locked(folder,key,except_path)
+            JOURNAL_INDEX.begin_scan();since=time.time()
+            try:
+                found=self._pending_scan_locked(folder,key,except_path)
+                # Saved for the next start (_load_saved_index); no fsync: a torn file only means a full scan.
+                with JOURNAL_INDEX.lock:pending={p:list(v)for p,v in JOURNAL_INDEX.pending.items()}
+                saved=folder.parent/"scheduler-requests.index.json";temporary=saved.with_suffix(".tmp")
+                try:temporary.write_text(json.dumps({"folder":str(folder),"since":since,"pending":pending}));os.replace(temporary,saved)
+                except OSError:pass
+                return found
             finally:
                 with JOURNAL_INDEX.lock:JOURNAL_INDEX.scanning=False
     def _pending_scan_locked(self,folder,key,except_path=None):

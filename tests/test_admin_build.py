@@ -1016,6 +1016,28 @@ class BuildTests(unittest.TestCase):
             self.assertIsNone(scheduler.pending("k6"))
         self.assertFalse(index.scanning); self.assertEqual(index.during, [])
 
+    def test_after_a_restart_the_saved_index_answers_without_a_scan_and_a_bad_file_falls_back(self):
+        """12-21 group K: the first pending() after a start must not parse the whole journal under the broker lock."""
+        scheduler = self.broker.scheduler
+        index = type(scheduler).pending.__globals__["JOURNAL_INDEX"]
+        folder = self.broker.work_dir / "scheduler-requests"; folder.mkdir(parents=True, exist_ok=True)
+        early, late, settles = (folder / (c * 64 + ".json") for c in "123")
+        scheduler.write_record(early, {"state": "pending", "task_key": "r1", "request_id": "before-save"})
+        scheduler.write_record(settles, {"state": "pending", "task_key": "r3", "request_id": "settles"})
+        index.scanned = 0.0; self.assertTrue(scheduler.journal_rescan())  # saves the index
+        saved = folder.parent / "scheduler-requests.index.json"; self.assertTrue(saved.is_file())
+        def restart():
+            index.folder = None; index.pending = {}; index.scanned = 0.0
+        restart()  # the broker restarts; records changed since the save are read by mtime
+        scheduler.write_record(late, {"state": "pending", "task_key": "r2", "request_id": "after-save"})
+        scheduler.write_record(settles, {"state": "done", "task_key": "r3", "request_id": "settles"})
+        with patch.object(type(scheduler), "_pending_scan", side_effect=AssertionError("full scan in a request")):
+            self.assertEqual((scheduler.pending("r1"), scheduler.pending("r2"), scheduler.pending("r3")), ("before-save", "after-save", None))
+        for bad in ("{not json", json.dumps({"folder": "/elsewhere", "since": 0, "pending": {}})):
+            restart(); saved.write_text(bad)
+            with patch.object(type(scheduler), "_pending_scan", return_value="scanned") as scan:
+                self.assertEqual(scheduler.pending("r1"), "scanned"); scan.assert_called_once()
+
     def test_two_schedulers_share_the_pending_index_without_a_rescan(self):
         import copy
         first = self.broker.scheduler; second = copy.copy(first)
