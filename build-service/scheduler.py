@@ -290,6 +290,34 @@ def rust_check(job):
     """A check that compiles the Rust workspace in its own output folder."""
     return job.get("operation")=="check"and job.get("check_task")not in RUST_FREE_CHECKS
 
+class JournalIndex:
+    """Pending scheduler journal records (path -> (task_key, request_id)), shared by every Scheduler of the process."""
+    RESCAN_SECONDS=60
+    def __init__(self):
+        self.lock=threading.Lock();self.folder=None;self.scanned=0.;self.pending={}
+    def fresh(self,folder):
+        with self.lock:return self.folder==str(folder)and time.monotonic()-self.scanned<self.RESCAN_SECONDS
+    def refill(self,folder,pending):
+        with self.lock:self.folder=str(folder);self.scanned=time.monotonic();self.pending=dict(pending)
+    def note(self,path,value):
+        """write_record's update: a record becomes or stops being pending."""
+        with self.lock:
+            if self.folder!=str(path.parent):return
+            if isinstance(value,dict)and value.get("state")=="pending":self.pending[str(path)]=(value.get("task_key"),value.get("request_id"))
+            else:self.pending.pop(str(path),None)
+    def first_pending(self,key,except_path=None):
+        """The same answer as the full scan: the first pending record of key in file-name order."""
+        with self.lock:matches=sorted(p for p,(task_key,_)in self.pending.items()if task_key==key)
+        for path in matches:
+            if except_path is not None and Path(path)==Path(except_path):continue
+            with self.lock:entry=self.pending.get(path)
+            if entry:return entry[1]
+        return None
+
+
+JOURNAL_INDEX=JournalIndex()
+
+
 class Scheduler:
     """Derive authority and scope from the broker; caller assertions never certify a release."""
     actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","rebase","note","notes","note_remove"}
@@ -757,7 +785,7 @@ class Scheduler:
                                          item["ownership_epoch"],inputs,token)
         item["source_generation"]=current["generation"];item["ownership_revision"]=current["revision"]
         item["ownership_inputs_sha256"]=inputs;self.broker._save_work()
-    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None,paths=None):
+    def list(self,trusted,workspace,administrator=False,offset=0,limit=20,task_id=None,paths=None,housekeeping=True):
         """Expose reservation metadata only; private source, evidence bodies and chat text stay private.
 
         A task_id selects that task's rows with complete scope lists; paths narrows to holders
@@ -771,7 +799,8 @@ class Scheduler:
             for path in paths:
                 source=ownership.source_path(path)
                 filtered.add("path:"+source)
-        self.housekeeping();rows=self.store.list()
+        if housekeeping:self.housekeeping()
+        rows=self.store.list()
         result=[]
         now=self.store.clock()
         for r in rows:
@@ -1305,25 +1334,35 @@ class Scheduler:
         fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
         try:os.fsync(fd)
         finally:os.close(fd)
+        if path.parent.name=="scheduler-requests"and path.name.endswith(".json"):
+            JOURNAL_INDEX.note(path,value)
     def pending(self,key,except_path=None):
         """Fence edits while a previous ownership transition needs exact-request recovery."""
         folder=self.broker.work_dir/"scheduler-requests"
         if not folder.exists():return None
+        # The journal holds every request ever made (about 194,000 files); scanning it took the broker lock for
+        # each heartbeat. The index is filled by one scan and kept current by write_record, the only writer; a
+        # full rescan at most every JournalIndex.RESCAN_SECONDS still notices any other change.
+        if JOURNAL_INDEX.fresh(folder):return JOURNAL_INDEX.first_pending(key,except_path)
+        found=self._pending_scan(folder,key,except_path)
+        return found
+    def _pending_scan(self,folder,key,except_path=None):
+        """The full journal scan (the previous pending()), which also refills JOURNAL_INDEX."""
         # Journals accumulate for idempotency; reparse only records whose inode, mtime or size changed.
         cache=self.__dict__.setdefault("_journal_states",{})
-        entries=sorted((e for e in os.scandir(folder)if e.name.endswith(".json")),key=lambda e:e.name)
+        entries=sorted((e for e in os.scandir(folder)if e.name.endswith(".json")),key=lambda e:e.name);pending={}
         cache_keys={e.path for e in entries}
         for gone in set(cache)-cache_keys:cache.pop(gone,None)
         for entry in entries:
-            if Path(entry.path)==except_path:continue
             info=entry.stat()
             stamp=(info.st_ino,info.st_mtime_ns,info.st_size)
             if cache.get(entry.path,(None,))[0]!=stamp:
                 value=json.loads(Path(entry.path).read_text())
                 cache[entry.path]=(stamp,value.get("task_key"),value["state"],value.get("request_id"))
             _,task_key,state,request_id=cache[entry.path]
-            if task_key==key and state=="pending":return request_id
-        return None
+            if state=="pending":pending[entry.path]=(task_key,request_id)
+        JOURNAL_INDEX.refill(folder,pending)
+        return JOURNAL_INDEX.first_pending(key,except_path)
     def handle(self,args,trusted,workspace):
         """Journal mutations so retries survive both ownership and filesystem transition crashes."""
         self.broker._incoming_lease(trusted)

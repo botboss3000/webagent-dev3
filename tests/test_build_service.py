@@ -2515,6 +2515,10 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
   _,allowed=fixtures.host.Broker.host_source_scope(None)
   self.assertIn("v3/tests/test_engine_components.py",allowed)
   self.assertIn("v3/tests/test_build_lifecycle_entry.py",allowed)
+ def test_a_sidekick_only_broker_change_publishes_through_the_host_lane(self):
+  # 12-20: sidekick.py is installed with the broker; a change to it alone must not rebuild app images.
+  review,allowed=fixtures.host.Broker.host_source_scope(None)
+  self.assertIn("sidekick.py",review);self.assertIn("v3/build-service/sidekick.py",allowed)
  def test_receipt_save_retries_a_snapshot_changed_by_an_overlapping_phase(self):
   from unittest.mock import patch
   with tempfile.TemporaryDirectory()as folder:

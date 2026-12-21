@@ -194,8 +194,10 @@ class StaleTreeGuardTests(unittest.TestCase):
     def test_install_checks_the_live_config_against_the_new_release(self):
         """12-18 outage: a tree whose config.py rejected a live setting crash-looped the broker after install."""
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
-        check=source.index('module("reviewed_config",reviewed/"config.py").validate(dict(value))')
+        check=source.index('reviewed_config.validate(dict(value))')
         self.assertLess(check,source.index("atomic(config_path,value)"))
+        # 12-20: the live keys the new release keeps are carried over first, then it validates, then the write.
+        self.assertLess(source.index("carry_live_keys(value,reviewed_config,args.config)"),check)
     def test_install_refuses_unless_explicitly_overridden(self):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)

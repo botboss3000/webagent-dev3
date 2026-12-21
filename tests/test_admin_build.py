@@ -972,6 +972,33 @@ class BuildTests(unittest.TestCase):
         self.assertIsNone(scheduler.pending("k"))
         path.unlink(); self.assertIsNone(scheduler.pending("k"))
 
+    def test_pending_index_follows_write_record_and_rescans_for_outside_changes(self):
+        scheduler = self.broker.scheduler
+        index = type(scheduler).pending.__globals__["JOURNAL_INDEX"]
+        folder = self.broker.work_dir / "scheduler-requests"; folder.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(scheduler.pending("k2"))  # first call scans and fills the index
+        path = folder / ("e" * 64 + ".json")
+        scheduler.write_record(path, {"state": "pending", "task_key": "k2", "request_id": "via-write"})
+        self.assertEqual(scheduler.pending("k2"), "via-write")  # no rescan needed
+        outside = folder / ("d" * 64 + ".json")
+        outside.write_text('{"state":"pending","task_key":"k3","request_id":"outside"}')
+        index.scanned = 0.0  # the periodic rescan
+        self.assertEqual(scheduler.pending("k3"), "outside")
+        scheduler.write_record(path, {"state": "done", "task_key": "k2", "request_id": "via-write"})
+        self.assertIsNone(scheduler.pending("k2"))
+
+    def test_two_schedulers_share_the_pending_index_without_a_rescan(self):
+        import copy
+        first = self.broker.scheduler; second = copy.copy(first)
+        self.assertIsNot(first, second)
+        index = type(first).pending.__globals__["JOURNAL_INDEX"]
+        folder = self.broker.work_dir / "scheduler-requests"; folder.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(second.pending("k4"))  # one scan fills the shared index
+        scanned = index.scanned
+        second.write_record(folder / ("c" * 64 + ".json"), {"state": "pending", "task_key": "k4", "request_id": "shared"})
+        self.assertEqual(first.pending("k4"), "shared")
+        self.assertEqual(index.scanned, scanned)  # answered from the index, no rescan
+
     def wait(self, job):
         for _ in range(100):
             value = self.call("v3_worker_job", {"job_id": job["job_id"]})

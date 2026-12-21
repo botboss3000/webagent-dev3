@@ -106,6 +106,22 @@ class EvidenceTestTests(unittest.TestCase):
         job={"job_id":str(uuid.uuid4()),"operation":"check","test_filter":"store::","lease_until":0}
         worker.check(job,b"",'test',600,extract)
         self.assertEqual(worker.evidence_test.call_count,1);self.assertNotIn("evidence_check",job)
+    def test_a_check_headed_for_the_sidekick_fetches_beside_the_server_check_slot(self):
+        # K5 (12-20): the offline dependency step does not wait for or hold engine-check when the compiles go there.
+        for to_sidekick in (True,False):
+            worker,_=self.worker(sidekick=to_sidekick)
+            seen=[]
+            def dependencies(job,*args,**kwargs):seen.append(job["artifact_component"]);return "deps\n"
+            worker.dependencies=dependencies;worker.sidekick_checks_on=lambda job=None:True
+            worker.cached_check_result=Mock(return_value=("k",None));worker.verification_binding=Mock(return_value={})
+            worker.record_check_result=Mock();worker.evidence_test=Mock(return_value="evidence\n")
+            worker.runner.execution_application_blob=lambda blob:blob
+            extract=lambda root,blob:(root/"v3").mkdir(parents=True,exist_ok=True)
+            job={"job_id":str(uuid.uuid4()),"operation":"check","lease_until":0}
+            worker.check(job,b"",'test',3600,extract)
+            self.assertEqual(seen,["check-dependencies:"+job["job_id"]]if to_sidekick else["engine-check"])
+            # Its compiles, here or on a fallback, take the server check slot again.
+            self.assertEqual(job["artifact_component"],"engine-check")
 
 
 if __name__=="__main__":unittest.main()

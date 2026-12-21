@@ -472,6 +472,15 @@ def board_note(value,task,text):
    connection.sendall(json.dumps({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]}).encode()+b"\n")
    connection.makefile("rb").readline(65536)
  except (OSError,ValueError,KeyError):pass
+def carry_live_keys(value,reviewed_config,config_path):
+ """The installer runs the RUNNING release's config.py, which builds the config this install writes and the new
+ release starts with. A key that copy drops (retired there, still read by the new release) was lost from that
+ config, so the new release refused it and no install could ever go through (12-20: worker_control under the
+ first C1 text blocked every install). The new release's own load() reads the live file, and each top-level
+ key it keeps that the installer's view lacks is carried over; the installer's own values stay as they are."""
+ if not config_path or not Path(config_path).exists():return dict(value)
+ live=reviewed_config.load(str(config_path))
+ return {**{k:v for k,v in live.items() if k not in value},**value}
 def ensure_trial(value,code,tree_dir,settings,config_path):
  """Run the trial for this exact broker code unless a passing receipt for the same bytes is under 6 h old.
  Starts as root, runs the stages as the service account, keeps a root-owned receipt; refuses the install on failure,
@@ -718,7 +727,8 @@ def install(args):
  digest.update(b"compiler.Dockerfile\0"+(reviewed/"compiler.Dockerfile").read_bytes())
  release=digest.hexdigest();value["service_dir"]=str(install_root/"releases"/release);cfg.validate(value)
  # The new release must accept the live config it will start with: refuse now instead of crash-looping the broker.
- try:module("reviewed_config",reviewed/"config.py").validate(dict(value))
+ reviewed_config=module("reviewed_config",reviewed/"config.py")
+ try:value=carry_live_keys(value,reviewed_config,args.config);reviewed_config.validate(dict(value))
  except Exception as error:raise RuntimeError("The new release rejects the live broker config (remove or rename the setting first): "+str(error)[:300]) from None
  boot=boot_pin(value);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
  if boot:secure_dirs(boot_home)

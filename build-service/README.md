@@ -184,6 +184,16 @@ the live checkout or containers by hand. All commands below run **on the server*
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
+   The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`): queued
+   releases keep starting and it waits for those too, until nothing a restart would cut runs (seen twice 5 s
+   apart); after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
+   what it waits for (`install_wait`) and the task gets one board note. A check past its compile is never
+   thrown away: it is waited for past the check cap, up to 30 minutes (`checks_past_compile_requeued` names
+   one that runs longer). These install-path rules live in the root host helper, which a broker install does
+   not update: Host Admin `supervisor_update` does. The broker compares the running helper
+   (`/usr/local/lib/webagent-host/host_helper.py`) with its own release's copy and, when they differ, raises the
+   Steward incident `helper_outdated` (Builds page) and adds "host helper is older than the broker ..." to the
+   broker release's result (`host_helper`).
    The Host Admin `broker_install` waits after its drain for running release jobs and production releases to end and
    never kills them. It also waits for running checks, for at most `scheduler.park_after_minutes` (the install
    queue's front timeout, 15 min; `host_helper.running_checks`); only checks still running after that are cut off
@@ -546,7 +556,9 @@ broker, its other files alone choose the lane (a broker + UI task publishes as
 ui_deploy); the changed paths still list every file. Host-lane files are the listed
 broker modules, docs and tests plus any top-level `tests/test_*.py` (`in_host_scope`):
 Python tests never enter app images, so a new broker test file no longer sends a
-broker-only change to build_deploy and its plugin compile. Any other release touching
+broker-only change to build_deploy and its plugin compile. The sidekick program
+(`sidekick.py`) ships with the broker and is in this lane too (12-20: a sidekick-only change
+went to build_deploy). Any other release touching
 build-service/ records broker_install.required, and a host_service_deploy
 records the installed service_dir. The local operator and administrator sessions
 both use this lane: once a Host Admin `broker_install` has installed a task's tree,
@@ -1627,6 +1639,26 @@ so a machine needs only SSH access:
 
 The heartbeat runs detached under `~/.cache/webagent-buildctl/TASK/` and renews ownership every 20 seconds
 until `heartbeat TASK stop` or a completing `close`.
+
+## Scheduler request journal and its pending index
+
+Every journaled scheduler action (heartbeat, acquire, release_claims and the rest) writes
+an intent record and then a done or rejected record to
+`coordination/scheduler-requests/<sha256>.json` (`Scheduler.write_record`), so a retried
+request ID returns its first result. Before acting, the scheduler checks whether an earlier
+transition of the same task is still `pending` (it then needs exact-request recovery).
+That check answers from an in-memory index of pending records shared by every Scheduler
+object in the broker process (`JOURNAL_INDEX`): one full scan fills it and
+`write_record`, the only code that writes this folder, keeps it current. The index
+trusts that: a record written or changed by anything else is seen at the next full
+rescan, at most 60 s later (`JournalIndex.RESCAN_SECONDS`). Until 12-20 every heartbeat
+scanned and stat-ed every journal file (about 194,000) under the broker lock.
+
+The Builds dashboard (`v3_build_dashboard`) is built outside the broker lock by one caller
+at a time and shared for `READ_CACHE_SECONDS`; it takes the broker lock only while it
+copies broker state (job views, work items, leftovers, queue hold, parked jobs, the
+scheduler rows, the steward card and the release it compares). Scheduler housekeeping
+runs on the broker's 60 s tick instead of on every dashboard read.
 
 ## Explicit owner claim release
 

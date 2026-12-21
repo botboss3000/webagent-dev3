@@ -749,16 +749,17 @@ class SupervisorTests(unittest.TestCase):
     def test_a_job_running_past_the_cap_is_waited_for_never_killed_and_logged(self):
         import json
         config = json.loads(self.config.read_text())
-        config["scheduler"] = {"install_drain_seconds": 10}
+        # The gap phase gives up after park_after_minutes (5 here); the drain then waits past its own cap (10 s).
+        config["scheduler"] = {"install_drain_seconds": 10, "park_after_minutes": 5}
         self.config.write_text(json.dumps(config))
         job = self.state_root / "job2.json"
         job.write_text(json.dumps({"status": "running"}))
-        ticks = iter(range(1000, 10**6, 5))
+        ticks = iter(range(1000, 10**6, 60))
         self.helper.clock = lambda: next(ticks)
         sleeps = []
         def sleep(_):
             sleeps.append(1)
-            if len(sleeps) == 4:  # the release build ends on its own, long after the cap
+            if len(sleeps) == 12:  # the release build ends on its own, long after both caps
                 job.write_text(json.dumps({"status": "completed"}))
             self.assertFalse(any("install" in c for c in self.commands))
         request, install = self.install()
@@ -809,7 +810,7 @@ class SupervisorTests(unittest.TestCase):
         with mock.patch.object(helper_module.time, "sleep", sleep):
             result = install()
         self.assertEqual("new", result["installed_release"])
-        self.assertEqual((["job2.json"], [], 900), (result["drain"]["waited_on"], result["drain"]["checks_requeued"],
+        self.assertEqual((["job2.json"], [], 900), (result["drain"]["gap"]["waited_on"], result["drain"]["checks_requeued"],
                                                     result["drain"]["check_cap_seconds"]))
 
     def test_a_check_past_the_install_queue_timeout_is_requeued_and_named(self):
@@ -826,6 +827,79 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual("new", result["installed_release"])
         self.assertEqual((["job2.json"], 60), (result["drain"]["checks_requeued"], result["drain"]["check_cap_seconds"]))
         self.assertGreaterEqual(result["drain"]["waited_seconds"], 60)
+
+    def test_an_install_waits_for_a_gap_without_draining(self):
+        """DRAIN IDLE (12-20: a drain that only waited kept the Rust slot empty 15:14-15:35): while a release runs the
+        install does not drain, so queued releases keep starting; it drains only at the first gap."""
+        import json
+        job = self.state_root / "job2.json"
+        job.write_text(json.dumps({"status": "running", "operation": "build_deploy"}))
+        drains = []
+        real = self.helper.maintenance
+        def maintenance(action, task):
+            drains.append((action, job.read_text()));return real(action, task)
+        self.helper.maintenance = maintenance
+        ticks = iter(range(1000, 10**6, 5))
+        self.helper.clock = lambda: next(ticks)
+        sleeps = []
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 3:
+                job.write_text(json.dumps({"status": "completed", "operation": "build_deploy"}))
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", sleep):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertTrue(result["drain"]["gap"]["found"])
+        # The drain came only once the release had ended.
+        self.assertIn('"completed"', [text for action, text in drains if action == "drain"][0])
+        wait = self.helper.load(request["id"]).get("install_wait") or {}
+        self.assertEqual(("draining", True), (wait.get("phase"), wait.get("gap")))
+
+    def test_a_check_past_its_compile_is_never_thrown_away(self):
+        """12-20 check 4498366b was sent back to its start by three installs in a row. Past the check cap, a check whose
+        compile has finished is still waited for; one still compiling is queued again and named."""
+        import json
+        config = json.loads(self.config.read_text())
+        config["scheduler"] = {"park_after_minutes": 5}
+        self.config.write_text(json.dumps(config))
+        compiled = self.state_root / "job2.json"
+        compiled.write_text(json.dumps({"status": "running", "operation": "check",
+                                        "phase_timings": [{"phase": "compile_test", "outcome": "completed"}]}))
+        compiling = self.state_root / "job3.json"
+        compiling.write_text(json.dumps({"status": "running", "operation": "check",
+                                         "active_phases": [{"phase": "compile_test"}]}))
+        ticks = iter(range(1000, 10**6, 10))
+        self.helper.clock = lambda: next(ticks)
+        sleeps = []
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 20:  # past the 5-minute check cap, inside the 30-minute past-compile cap
+                compiled.write_text(json.dumps({"status": "completed", "operation": "check"}))
+            self.assertFalse(any("install" in c for c in self.commands))
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", sleep):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertGreaterEqual(len(sleeps), 20)
+        self.assertEqual(["job3.json"], result["drain"]["checks_requeued"])
+        self.assertEqual([], result["drain"]["checks_past_compile_requeued"])
+
+    def test_a_check_past_its_compile_is_waited_for_at_most_30_minutes(self):
+        """Planning review 18:32: an install never sits an hour behind one check; past 30 minutes it is named."""
+        import json
+        config = json.loads(self.config.read_text())
+        config["scheduler"] = {"park_after_minutes": 5}
+        self.config.write_text(json.dumps(config))
+        (self.state_root / "job2.json").write_text(json.dumps({"status": "running", "operation": "check",
+                                                               "active_phases": [{"phase": "test"}]}))
+        ticks = iter(range(1000, 10**7, 60))
+        self.helper.clock = lambda: next(ticks)
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        self.assertEqual(["job2.json"], result["drain"]["checks_past_compile_requeued"])
 
     def test_parked_decisions_hold_the_drain_only_after_effects_started(self):
         import json
@@ -998,8 +1072,10 @@ class SupervisorTests(unittest.TestCase):
         request, install = self.install()
         with mock.patch.object(helper_module.time, "sleep", sleep):
             result = install()
-        self.assertEqual((2, "new"), (len(sleeps), result["installed_release"]))
-        self.assertEqual((["job2.json"], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
+        # DRAIN IDLE: it waits for the gap before draining; the drain then finds nothing running.
+        self.assertEqual("new", result["installed_release"])
+        self.assertEqual((["job2.json"], True), (result["drain"]["gap"]["waited_on"], result["drain"]["gap"]["found"]))
+        self.assertEqual(([], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
 
 
 if __name__ == "__main__":

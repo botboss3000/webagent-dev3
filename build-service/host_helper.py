@@ -553,10 +553,14 @@ class Helper:
         """Try the new broker first, then drain only once approved, so the broker keeps building while the request
         waits for a decision and while the trial runs."""
         trial = self.install_trial(args, request_id)
+        # Wait for a gap without draining, so queued releases keep starting meanwhile (12-20 DRAIN IDLE: a drain that
+        # only waited kept the Rust slot empty 21 min); then drain, and wait for whatever slipped in as before.
+        gap = self.wait_for_gap(request_id, args["task_id"])
         self.maintenance("drain", args["task_id"])
         failure = None
         try:
             drain = self.wait_for_running_jobs(request_id)
+            drain["gap"] = gap
             result = self.install_drained(args, request_id, run)
             result["drain"] = drain
             result["trial"] = trial
@@ -596,6 +600,74 @@ class Helper:
                 names.append(path.name)
         return sorted(names)
 
+    PAST_COMPILE_CAP_SECONDS = 1800
+
+    def checks_past_compile(self):
+        """Running checks whose test compile has finished (or whose tests run): a restart would throw that work away
+        and send them back to the start, so an install waits for them past the check cap too, for at most
+        PAST_COMPILE_CAP_SECONDS (30 min) from the start of the wait; one still running then is queued again and
+        named (checks_past_compile_requeued)."""
+        root = Path(self.build_config()["state_root"])
+        names = []
+        for name in self.running_checks():
+            try:
+                receipt = json.loads((root / name).read_text())
+            except (OSError, ValueError):
+                continue
+            compiled = any(p.get("phase") == "compile_test" and p.get("outcome") == "completed"
+                           for p in receipt.get("phase_timings") or [])
+            testing = any(p.get("phase") == "test" for p in receipt.get("active_phases") or [])
+            if compiled or testing:
+                names.append(name)
+        return names
+
+    def wait_for_gap(self, request_id, task_id):
+        """Before draining: wait, never kill, for the first moment nothing a restart would cut runs (release work and,
+        within park_after_minutes, running checks), seen twice 5 s apart. The queue keeps admitting releases meanwhile,
+        and the install waits for those too. Past scheduler.park_after_minutes (the install queue's front timeout,
+        15 min) it stops looking and the caller drains as before, so an install never starves. What it waits for is kept on
+        the request (install_wait) and noted once on the task's board."""
+        scheduler = self.build_config().get("scheduler") or {}
+        check_cap = 60 * int(scheduler.get("park_after_minutes", 15))
+        cap = check_cap
+        started, waited_on, noted = self.clock(), [], False
+        def holding():
+            elapsed = self.clock() - started
+            return self.busy() + (self.running_checks() if elapsed < check_cap
+                                  else self.checks_past_compile() if elapsed < self.PAST_COMPILE_CAP_SECONDS else [])
+        while self.clock() - started < cap:
+            busy = holding()
+            if not busy:
+                time.sleep(5)
+                busy = holding()
+                if not busy:
+                    break
+            new = [name for name in busy if name not in waited_on]
+            if new:
+                waited_on += new
+                self.note_install_wait(request_id, {"phase": "gap", "waiting_on": busy, "since": started})
+                if not noted:
+                    noted = True
+                    self.board_note(task_id, "Automatic: your broker install waits for a gap (nothing is drained, queued "
+                                    "releases keep starting): running " + ", ".join(n[:8] for n in busy[:4])
+                                    + ". After %d min it drains and waits as before." % (cap // 60))
+            time.sleep(5)
+        found = self.clock() - started < cap
+        gap = {"found": found, "waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap}
+        self.log({"event": "broker_install_gap", "id": request_id, **gap})
+        self.note_install_wait(request_id, {"phase": "draining", "gap": found, "since": started})
+        return gap
+
+    def note_install_wait(self, request_id, value):
+        """Best effort: what a waiting install waits for, on its request record (Host Admin, buildctl host status)."""
+        try:
+            with self.lock:
+                record = self.load(request_id)
+                record["install_wait"] = {**value, "at": self.clock()}
+                self.save(record)
+        except Exception:
+            pass
+
     def wait_for_running_jobs(self, request_id):
         """Wait, never kill, until no job is running. Past scheduler.install_drain_seconds (default 600) it
         keeps waiting and logs what it waits on once; returns how long it waited and for which jobs.
@@ -608,7 +680,10 @@ class Helper:
         check_cap = 60 * int(scheduler.get("park_after_minutes", 15))
         started, waited_on, past_cap = self.clock(), [], False
         def holding():
-            checks = self.running_checks() if self.clock() - started < check_cap else []
+            # Past the check cap, a check that has finished its compile is still waited for, up to 30 minutes.
+            elapsed = self.clock() - started
+            checks = (self.running_checks() if elapsed < check_cap
+                      else self.checks_past_compile() if elapsed < self.PAST_COMPILE_CAP_SECONDS else [])
             return self.busy() + checks
         while True:
             busy = holding()
@@ -625,7 +700,8 @@ class Helper:
                           "waited_seconds": int(self.clock() - started), "cap_seconds": cap})
             time.sleep(5)
         drain = {"waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap,
-                 "past_cap": past_cap, "check_cap_seconds": check_cap, "checks_requeued": self.running_checks()}
+                 "past_cap": past_cap, "check_cap_seconds": check_cap, "checks_requeued": self.running_checks(),
+                 "checks_past_compile_requeued": self.checks_past_compile()}
         self.log({"event": "broker_install_drained", "id": request_id, **drain})
         return drain
 

@@ -1954,7 +1954,13 @@ class Executor:
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
             self.record_check_result(job,binding,key,log)
             return log
-        log=self.dependencies(job,application,output,prepare=task=="dependencies"or fetch_allowed(job),timeout=min(timeout,600))
+        # K5 (12-20): a full test check headed for the sidekick runs its offline dependency step under its own
+        # component, not the server's single check slot (engine-check): check 582ebfb3 waited 145 s there for another
+        # task's compile although its compiles went to the sidekick. A fallback to this server takes the slot again.
+        evidence=task=="test"and not job.get("test_filter")
+        if evidence and self.sidekick_checks_on(job)and self.sidekick(job):job["artifact_component"]="check-dependencies:"+job["job_id"]
+        try:log=self.dependencies(job,application,output,prepare=task=="dependencies"or fetch_allowed(job),timeout=min(timeout,600))
+        finally:job["artifact_component"]="engine-check"
         if task=="dependencies":return log
         if task=="test"and not job.get("test_filter"):
             # A full check=test is release-grade evidence: it tests the way a release does (evidence_test).

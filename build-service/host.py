@@ -5242,6 +5242,8 @@ class Broker:
                                  self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
                 try:found.update(self._uncertain_incidents(now))
                 except Exception:pass  # noqa: BLE001 - the queue-hold incident is advisory; the other rules stand
+                try:found.update(self._helper_incidents(now))
+                except Exception:pass  # noqa: BLE001 - advisory, like the others
                 return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             return []
@@ -6787,6 +6789,98 @@ class Broker:
             try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
             except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
 
+    def _build_dashboard(self, trusted, workspace):
+        """The administrator Builds page answer, shared for READ_CACHE_SECONDS. Built outside the broker lock: one
+        caller builds while the others wait for that answer, and only the reads of broker state below take the lock.
+        Container state, the checkout drift report, Git status and resource figures need no broker state."""
+        guard = self.__dict__.setdefault("_dashboard_guard", threading.Lock())
+        with guard:
+            cached = getattr(self, "_dashboard_cache", None)
+            if cached and time.monotonic() - cached[0] < READ_CACHE_SECONDS:
+                return json.loads(cached[1])
+            with self.lock:
+                tasks = {item.get("job_id"): item for item in self.work.values() if item.get("job_id")}
+                by_task = {item.get("task_id"): item for item in self.work.values() if item.get("task_id")}
+                jobs = []
+                # Adopted releases remain addressable by ID but are no longer pending in the queue.
+                recent = (job for job in self.jobs.values() if not job.get("operator_adopted_at"))
+                ordered = sorted(recent, key=lambda row: row["created_at"], reverse=True)
+                for job in [job for index, job in enumerate(ordered)
+                            if index < DASHBOARD_JOBS or job["status"] in ("queued", "running", "needs_decision")]:
+                    view = self._view(job, administrator=True)
+                    # Keep compiler/cache artifacts on the per-job detail endpoint.
+                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
+                    view["log"] = view["log"][-2048:]
+                    view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
+                    summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
+                    if job["operation"] in HOT_OPERATIONS:
+                        summary = "Fast release · " + (summary or job["job_id"])
+                    elif job.get("batch_parent") or job.get("batch_members"):
+                        summary = "Shared build · " + (summary or job["job_id"])
+                    elif scheduler_module.merge_member(job) and job["merge"].get("size", 0) > 1:
+                        summary = "Merged with %d others · " % (job["merge"]["size"] - 1) + (summary or job["job_id"])
+                    view["summary"] = summary
+                    view["origin"] = scheduler_module.operator_origin(job["user_id"], summary)
+                    # The owning session's name and ID from the task's provenance, for the card's session link.
+                    # Every job of a task finds it by task ID, not only the task's latest job.
+                    owner_item = (tasks.get(job["job_id"]) or by_task.get(view["task_id"])
+                                  or self.work.get(job.get("ownership_id")) or {})
+                    owner_provenance = owner_item.get("provenance") or {}
+                    view["session_name"] = task_session(owner_item)
+                    # A WebAgent task's workspace is its session ID; operator tasks have no chat to link.
+                    view["session_id"] = owner_provenance.get("session_id") or (
+                        owner_item.get("workspace") if owner_provenance.get("origin") == "webagent" else None)
+                    view["started_at"] = job.get("started_at")
+                    view["finished_at"] = job.get("finished_at")
+                    view["phase_history"] = job.get("phase_history", [])[-32:]
+                    if job["status"] == "queued" and job.get("waiting_reason"):
+                        view["waiting_reason"] = job["waiting_reason"]
+                    if job["operation"] in HOT_OPERATIONS:
+                        legacy_tests = {"status": "not_required",
+                            "summary": "Compatible assets/plugin; no core Rust build required"}
+                    elif job["status"] == "completed" and job.get("images", {}).get("api"):
+                        legacy_tests = {"status": "passed",
+                            "summary": "Confirmed by successful tested API image; detailed test output was not retained"}
+                    elif job["status"] in ("queued", "running"):
+                        legacy_tests = {"status": "not_started"}
+                    else:
+                        legacy_tests = {"status": "unavailable",
+                            "summary": "Structured test result was not recorded; inspect the failure reason"}
+                    view["rust_tests"] = job.get("rust_tests") or legacy_tests
+                    jobs.append(view)
+                policy = self._reconcile_leftover_state()
+                leftovers = self._leftover_views(administrator=True)
+                live = self._current_release_blob()
+                busy = self.active is not None or self.active_ui is not None
+                queue_hold = self._queue_hold(serving=True)
+                parked = self._parked_views()
+                # Housekeeping runs on the broker's 60 s tick (scheduler_housekeeping), not on every page read.
+                scheduler_rows = self.scheduler.list(trusted, workspace, True, housekeeping=False)
+                steward = self.steward_card()
+            containers = {}
+            for role, target in zip(("api", "loop"), TARGETS):
+                try:
+                    state = self.runner.inspect(target)["State"]
+                    containers[role] = {"state": state["Status"],
+                                        "health": state.get("Health", {}).get("Status", "unknown")}
+                except Exception:
+                    containers[role] = {"state": "unavailable", "health": "unknown"}
+            source_status_snapshot = scheduler_module.sibling("source_status").snapshot
+            value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
+                     "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
+                     "jobs": jobs, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
+                     "containers": containers, "synchronization": self._sync_report(live, live, ()),
+                     "scheduler": scheduler_rows, "resources": self.resources.snapshot(), "steward": steward}
+            # Each caller gets its own copy, decoded from the cached JSON, so nobody shares or mutates the cache.
+            self._dashboard_cache = (time.monotonic(), json.dumps(value))
+            return value
+
+    def scheduler_housekeeping(self):
+        """The scheduler's housekeeping (orphans, settled claims, registry trim, board) on the broker's 60 s tick, under
+        the broker lock; page reads such as the Builds dashboard no longer run it on every call."""
+        with self.lock:
+            self.scheduler.housekeeping()
+
     def _start_next(self):
         self.scheduler.housekeeping()
         self._precheck_ensure_watch()
@@ -7314,7 +7408,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -9591,6 +9685,36 @@ class Broker:
         broker_log("queue held %d min by uncertain release %s; %d builds wait" % (held // 60, job["job_id"], hold.get("waiting", 0)))
         return job["job_id"]
 
+    RUNNING_HELPER = Path("/usr/local/lib/webagent-host/host_helper.py")
+
+    def helper_drift(self):
+        """Whether the running root host helper is older than this broker release: a broker install does not update
+        it (only Host Admin supervisor_update does), so install-path changes (waits for checks, the gap before the
+        drain) are not active until then (12-20: they were not, unnoticed). None when the two cannot be compared."""
+        release = Path(__file__).with_name("host_helper.py")
+        try:
+            running = hashlib.sha256(self.RUNNING_HELPER.read_bytes()).hexdigest()
+            ours = hashlib.sha256(release.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        if running == ours:
+            return {"current": True, "sha256": ours}
+        return {"current": False, "running_sha256": running, "release_sha256": ours,
+                "running_mtime": int(self.RUNNING_HELPER.stat().st_mtime),
+                "text": "host helper is older than the broker; changes to install behaviour are not active "
+                        "(Host Admin supervisor_update installs it)"}
+
+    def _helper_incidents(self, now):
+        """The Steward incident for a running host helper older than this broker release (Builds page Steward card)."""
+        drift = self.helper_drift()
+        if not drift or drift["current"]:
+            return {}
+        key = "helper_outdated:" + drift["release_sha256"][:16]
+        return {key: {"rule": "helper_outdated", "key": key, "since": drift["running_mtime"], "summary": drift["text"],
+                      "task": None, "session_name": None, "session_id": None, "timer": None,
+                      "detail": {k: drift[k] for k in ("running_sha256", "release_sha256", "running_mtime")},
+                      "waiting_on_user": True}}
+
     def _uncertain_incidents(self, now):
         """The Steward incident for a hold past the alert time (shown on the Builds page Steward card)."""
         policy = self._uncertain_policy()
@@ -10366,7 +10490,10 @@ class Broker:
 
     def host_source_scope(self):
         """Broker modules and their docs/tests that the host-only lane may publish."""
-        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py"}
+        review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py",
+                        # 12-20: the sidekick program ships with the broker (installed beside it); a sidekick-only
+                        # broker change was classified build_deploy and rebuilt app images (sidekick-checks-k).
+                        "sidekick.py"}
         allowed={"v3/tests/test_broker_events.py","v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
                  "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
@@ -11718,6 +11845,16 @@ class Broker:
         if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
+        if name=="build_service_maintenance"and args.get("action")=="stacks":
+            # Taken before the broker lock, so it shows what the other threads are doing, not them waiting on it.
+            if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator stack dump only")
+            return write_thread_stacks(self.work_dir/"diagnostics")
+        if name == "v3_build_dashboard":
+            # Before any broker-lock hold (broker_arguments below takes it for every request): the page is built by _build_dashboard, which takes the lock only for broker state.
+            if args or not self.administrator(trusted):
+                raise PermissionError("administrator build dashboard denied")
+            self._incoming_lease(trusted)
+            return self._build_dashboard(trusted, workspace)
         # The normalized recursive call carries legacy task_id and cannot create/select again.
         with self.lock:
             normalized,context=self.broker_arguments(request,args)
@@ -11772,10 +11909,6 @@ class Broker:
             result=dict(self.ui_publication.rollback_preview(request,args))
             result["patch"]=checked_git_modes(result["patch"])
             return result
-        if name=="build_service_maintenance"and args.get("action")=="stacks":
-            # Taken before the broker lock, so it shows what the other threads are doing, not them waiting on it.
-            if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator stack dump only")
-            return write_thread_stacks(self.work_dir/"diagnostics")
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
@@ -11909,83 +12042,6 @@ class Broker:
                     raise PermissionError("administrator supply-chain report denied")
                 self._incoming_lease(trusted)
                 return supply_chain_summary()
-            if name == "v3_build_dashboard":
-                if args or not self.administrator(trusted):
-                    raise PermissionError("administrator build dashboard denied")
-                self._incoming_lease(trusted)
-                cached = getattr(self, "_dashboard_cache", None)
-                if cached and time.monotonic() - cached[0] < READ_CACHE_SECONDS:
-                    return copy.deepcopy(cached[1])
-                tasks = {item.get("job_id"): item for item in self.work.values() if item.get("job_id")}
-                by_task = {item.get("task_id"): item for item in self.work.values() if item.get("task_id")}
-                jobs = []
-                # Adopted releases remain addressable by ID but are no longer pending in the queue.
-                recent = (job for job in self.jobs.values() if not job.get("operator_adopted_at"))
-                ordered = sorted(recent, key=lambda row: row["created_at"], reverse=True)
-                for job in [job for index, job in enumerate(ordered)
-                            if index < DASHBOARD_JOBS or job["status"] in ("queued", "running", "needs_decision")]:
-                    view = self._view(job, administrator=True)
-                    # Keep compiler/cache artifacts on the per-job detail endpoint.
-                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
-                    view["log"] = view["log"][-2048:]
-                    view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
-                    summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
-                    if job["operation"] in HOT_OPERATIONS:
-                        summary = "Fast release · " + (summary or job["job_id"])
-                    elif job.get("batch_parent") or job.get("batch_members"):
-                        summary = "Shared build · " + (summary or job["job_id"])
-                    elif scheduler_module.merge_member(job) and job["merge"].get("size", 0) > 1:
-                        summary = "Merged with %d others · " % (job["merge"]["size"] - 1) + (summary or job["job_id"])
-                    view["summary"] = summary
-                    view["origin"] = scheduler_module.operator_origin(job["user_id"], summary)
-                    # The owning session's name and ID from the task's provenance, for the card's session link.
-                    # Every job of a task finds it by task ID, not only the task's latest job.
-                    owner_item = (tasks.get(job["job_id"]) or by_task.get(view["task_id"])
-                                  or self.work.get(job.get("ownership_id")) or {})
-                    owner_provenance = owner_item.get("provenance") or {}
-                    view["session_name"] = task_session(owner_item)
-                    # A WebAgent task's workspace is its session ID; operator tasks have no chat to link.
-                    view["session_id"] = owner_provenance.get("session_id") or (
-                        owner_item.get("workspace") if owner_provenance.get("origin") == "webagent" else None)
-                    view["started_at"] = job.get("started_at")
-                    view["finished_at"] = job.get("finished_at")
-                    view["phase_history"] = job.get("phase_history", [])[-32:]
-                    if job["status"] == "queued" and job.get("waiting_reason"):
-                        view["waiting_reason"] = job["waiting_reason"]
-                    if job["operation"] in HOT_OPERATIONS:
-                        legacy_tests = {"status": "not_required",
-                            "summary": "Compatible assets/plugin; no core Rust build required"}
-                    elif job["status"] == "completed" and job.get("images", {}).get("api"):
-                        legacy_tests = {"status": "passed",
-                            "summary": "Confirmed by successful tested API image; detailed test output was not retained"}
-                    elif job["status"] in ("queued", "running"):
-                        legacy_tests = {"status": "not_started"}
-                    else:
-                        legacy_tests = {"status": "unavailable",
-                            "summary": "Structured test result was not recorded; inspect the failure reason"}
-                    view["rust_tests"] = job.get("rust_tests") or legacy_tests
-                    jobs.append(view)
-                containers = {}
-                for role, target in zip(("api", "loop"), TARGETS):
-                    try:
-                        state = self.runner.inspect(target)["State"]
-                        containers[role] = {"state": state["Status"],
-                                            "health": state.get("Health", {}).get("Status", "unknown")}
-                    except Exception:
-                        containers[role] = {"state": "unavailable", "health": "unknown"}
-                policy = self._reconcile_leftover_state()
-                leftovers = self._leftover_views(administrator=True)
-                live = self._current_release_blob()
-                source_status_snapshot = scheduler_module.sibling("source_status").snapshot
-                value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
-                        "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
-                        "jobs": jobs, "busy": self.active is not None or self.active_ui is not None,
-                        "queue_hold": self._queue_hold(serving=True), "parked": self._parked_views(), "now": time.time(),
-                        "containers": containers, "synchronization": self._sync_report(live, live, ()),
-                        "scheduler":self.scheduler.list(trusted,workspace,True),"resources":self.resources.snapshot(),
-                        "steward":self.steward_card()}
-                self._dashboard_cache = (time.monotonic(), value)
-                return copy.deepcopy(value)
             if name == "v3_build_result":
                 if (not self.administrator(trusted)
                         or set(args) != {"job_id"}
@@ -13677,7 +13733,10 @@ class Broker:
         job["synchronization"] = self._sync_report(blob, blob, ())
         with self.lock:
             self._batch_lease(job)
-            job.update(status="completed", phase="finished", reason="Installed host service source published; application images unchanged" if job["operation"]=="host_service_deploy" else "Ability assets and packages published; application images unchanged" if job["operation"]=="plugin_deploy" else "Standalone monitoring artifact published; activation deferred" if monitoring_component.only_paths(job.get("changed_paths",[])) else "UI assets served from frozen release",
+            drift = self.helper_drift() if job["operation"]=="host_service_deploy" else None
+            if drift and not drift["current"]:job["host_helper"]=drift
+            job.update(status="completed", phase="finished", reason=("Installed host service source published; application images unchanged"
+                       + ("; " + drift["text"] if drift and not drift["current"] else "")) if job["operation"]=="host_service_deploy" else "Ability assets and packages published; application images unchanged" if job["operation"]=="plugin_deploy" else "Standalone monitoring artifact published; activation deferred" if monitoring_component.only_paths(job.get("changed_paths",[])) else "UI assets served from frozen release",
                        finished_at=time.time())
             job.setdefault("phase_history", []).append(
                 {"phase": "finished", "at": job["finished_at"]})
@@ -14469,6 +14528,10 @@ def main():
                         print("Live file edits committed as " + commit[:12], flush=True)
                 except Exception:
                     print("Live file commit deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "scheduler_housekeeping", broker.scheduler_housekeeping)
+                except Exception:
+                    print("Scheduler housekeeping deferred", flush=True)
                 try:
                     await asyncio.to_thread(call_labelled, "steward_tick", broker.steward_tick)
                 except Exception:
