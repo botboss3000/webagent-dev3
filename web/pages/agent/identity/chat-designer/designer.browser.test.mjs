@@ -56,11 +56,27 @@ try{
    register.present();register.open('chat-designer');
   });
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  // Each step waits for the state it needs, never for a fixed time: on a loaded machine a fixed sleep
+  // runs short (the designer's own settle timers fire late), and that made this fixture flaky.
+  const until=async(check,message)=>{const end=Date.now()+8000;let last;
+   for(;;){try{last=await check();if(last)return last;}catch(error){last=error;}
+    if(Date.now()>end)assert.fail((message||'condition')+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await wait(25);}};
+  // The sample has redrawn after the last edit (designer.js keeps it aria-busy until then).
+  const idle=()=>page.locator('.cd-device:not([aria-busy])').waitFor({state:'attached'});
+  // A box that has stopped moving: smooth scrolls, sheet slides and the designer's 220 ms settle are over.
+  const still=async locator=>{await idle();return until(async()=>{const a=await locator.boundingBox();await wait(250);const b=await locator.boundingBox();
+   return a&&b&&['x','y','width','height'].every(k=>Math.abs(a[k]-b[k])<0.5)&&b;},'a still box');};
   const shelf=page.locator('[data-chat-designer] .save-shelf');
   const pop=page.locator('.cd-pop');
+  const shut=()=>pop.waitFor({state:'hidden'});
   // The popover closes first: on a phone its sheet covers the page, as a dialog does.
-  const save=async()=>{if(await pop.isVisible()){await page.keyboard.press('Escape');await wait(320);}await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
-  const openPart=async title=>{const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
+  const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
+   const sent=await page.evaluate(()=>stub.calls.length);
+   await shelf.getByRole('button',{name:'Save',exact:true}).click();
+   await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');
+   // Saved (the shelf goes with the draft) or refused (the conflict banner loses its hidden attribute).
+   await until(async()=>await shelf.isHidden()||await page.locator('.cd-banner:not([hidden])').count()>0,'the save settles');await idle();};
+  const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
    await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
@@ -85,7 +101,7 @@ try{
   // On a phone the sheet is the app's shared shelf from the bottom edge, sliding up as it opens;
   // wider, a plain pop-up.
   if(touch){
-   await page.keyboard.press('Escape');await wait(320);
+   await page.keyboard.press('Escape');await shut();
    const slid=await page.evaluate(()=>new Promise(resolve=>{const pop=document.querySelector('.cd-pop');const seen=[];
     const tick=()=>{seen.push(pop.getBoundingClientRect().top);if(seen.length<12)requestAnimationFrame(tick);else resolve(seen);};
     const select=document.querySelector('.cd-part-select');select.value=[...select.options].find(o=>o.textContent.includes('Your messages')).value;
@@ -98,9 +114,11 @@ try{
   // Every option starts as one Common row; ticking Mobile splits it into two rows.
   const fill=block('bubble.user:user.surface.fill');
   assert.equal(await fill.locator('.cd-row').count(),1);
-  await fill.locator('.cd-row').first().locator('input[data-layer="mobile"]').check();await wait(150);
+  await fill.locator('.cd-row').first().locator('input[data-layer="mobile"]').check();
+  await until(async()=>await fill.locator('.cd-row').count()===2);
   assert.equal(await fill.locator('.cd-row').count(),2,'Mobile gets its own row');
-  await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');await wait(150);
+  await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');
+  await until(async()=>/1 unsaved change/.test(await shelf.locator('.save-shelf-count').textContent()));
   assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/);
   assert.equal(await page.evaluate(()=>stub.calls.length),0,'an edit sends nothing');
   await save();
@@ -109,65 +127,78 @@ try{
   // Ticking Common on the Mobile row makes its value everyone's: Common takes it, Mobile's own goes.
   await openPart('Your messages');
   assert.equal(await fill.locator('.cd-row').count(),2,'the saved split shows as its own row');
-  await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();await wait(150);
+  await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();
+  await until(async()=>await fill.locator('.cd-row').count()===1);
   assert.equal(await fill.locator('.cd-row').count(),1);
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
   assert.equal(await pop.isHidden(),true,'Escape closes the popover');
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 
   // The parts drop-down sits over the sample; a pick lights the part and opens its options.
   assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
-  await openPart('Message box button: Send');await wait(900);
+  await openPart('Message box button: Send');
   assert.equal(await pop.getAttribute('data-part'),'composer-control');
-  const lit=await page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
+  await idle();
+  const litNow=()=>page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
    const e=document.querySelector('.cd-host footer.composer [data-composer-control="send"]').getBoundingClientRect();return {hidden:c.hidden,dx:Math.abs(o.left-e.left),dy:Math.abs(o.top-e.top),value:document.querySelector('.cd-part-select').value};});
+  // The outline follows the part once the sample has scrolled it into view.
+  const lit=await until(async()=>{const v=await litNow();return !v.hidden&&v.dx<2&&v.dy<2&&v;}).catch(()=>litNow());
   assert.ok(!lit.hidden&&lit.dx<2&&lit.dy<2,'the picked part is lit '+JSON.stringify(lit));
   assert.equal(lit.value,'composer-control|send','the drop-down shows the picked part');
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
+  await until(async()=>await page.locator('.cd-part-select').inputValue()==='');
   assert.equal(await page.locator('.cd-part-select').inputValue(),'','closing clears the drop-down');
   // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
   // the header and the message box, and the message is scrolled into that room.
   assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
   const message=page.locator('.cd-host .bubble-user').last();
-  await message.scrollIntoViewIfNeeded();await message.click();await pop.waitFor();await wait(900);
-  const glow=await page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
+  await idle();await message.scrollIntoViewIfNeeded();await message.click();await pop.waitFor();
+  const glowNow=()=>page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
    const head=document.querySelector('.cd-host .chat-panel-head').getBoundingClientRect();const foot=document.querySelector('.cd-host footer.composer').getBoundingClientRect();
    const els=document.querySelectorAll('.cd-host .bubble-user');const m=els[els.length-1].getBoundingClientRect();
    return {hidden:clip.hidden,animation:getComputedStyle(document.querySelector('.cd-outline.is-picked')).animationName,
     clipTop:c.top,clipBottom:c.bottom,head:head.bottom,foot:foot.top,top:m.top,bottom:m.bottom};});
+  // The glow is drawn and the message has scrolled whole into the room between header and footer.
+  const glow=await until(async()=>{const g=await glowNow();return !g.hidden&&g.animation==='cd-hue, cd-glow'&&g.clipTop>=g.head-1&&g.clipBottom<=g.foot+1
+   &&g.top>=g.clipTop-1&&g.bottom<=g.clipBottom+1&&g;}).catch(()=>glowNow());
   assert.equal(glow.hidden,false,'the picked message glows');
   assert.equal(glow.animation,'cd-hue, cd-glow');
   assert.ok(glow.clipTop>=glow.head-1&&glow.clipBottom<=glow.foot+1,'the glow stays off the header and message box '+JSON.stringify(glow));
   assert.ok(glow.top>=glow.clipTop-1&&glow.bottom<=glow.clipBottom+1,'the picked message shows whole '+JSON.stringify(glow));
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
+  await page.locator('.cd-clip').waitFor({state:'hidden'}).catch(()=>{});
   assert.equal(await page.locator('.cd-clip').isHidden(),true,'closing takes the glow away');
 
   const composer=page.locator('.cd-host .composer-surface, .cd-host footer.composer').first();
   await composer.scrollIntoViewIfNeeded();
-  const box=await composer.boundingBox();
+  const box=await still(composer);
   await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await pop.waitFor();
   assert.equal(await pop.getAttribute('data-part'),'composer');
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
   // The first press on a control in the footer or header picks the whole bar; the next picks the control.
   const send=page.locator('.cd-host footer.composer [data-composer-control="send"]').first();
-  const sendBox=await send.boundingBox();
-  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);await pop.waitFor();await wait(900);
+  const sendBox=await still(send);
+  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);await pop.waitFor();
+  await until(async()=>await pop.getAttribute('data-part')==='composer');
   assert.equal(await pop.getAttribute('data-part'),'composer','the first press picks the whole footer');
   // (A phone's sheet can sit over the stubbed footer here, so the second press goes to the control itself.)
-  await send.dispatchEvent('click');await wait(300);
+  await send.dispatchEvent('click');
+  await until(async()=>await pop.getAttribute('data-part')==='composer-control');
   assert.equal(await pop.getAttribute('data-part'),'composer-control','the second press picks the control');
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
   const headControl=page.locator('.cd-host .chat-panel-head [data-chat-control]').first();
-  await headControl.scrollIntoViewIfNeeded();const headBox=await headControl.boundingBox();
-  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);await pop.waitFor();await wait(900);
+  await headControl.scrollIntoViewIfNeeded();const headBox=await still(headControl);
+  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);await pop.waitFor();
+  await until(async()=>await pop.getAttribute('data-part')==='header');
   assert.equal(await pop.getAttribute('data-part'),'header','the first press picks the whole header');
-  await headControl.dispatchEvent('click');await wait(300);
+  await headControl.dispatchEvent('click');
+  await until(async()=>await pop.getAttribute('data-part')==='header-control');
   assert.equal(await pop.getAttribute('data-part'),'header-control','the second press picks the header control');
-  await page.keyboard.press('Escape');await wait(320);
+  await page.keyboard.press('Escape');await shut();
 
   // A recipe lays its look over the draft.
-  await page.locator('.cd-recipe[data-look="night"]').click();await wait(150);
+  await page.locator('.cd-recipe[data-look="night"]').click();await shelf.waitFor();
   await save();
   assert.deepEqual((await lastCall()).body.patch,{composer:{common:{surface:{style:'glass'}}}});
 
@@ -177,37 +208,41 @@ try{
    'Halftone Paper Co.','Marlow Hair Studio','Fernhill Animal Clinic','Juniper Hale','Ridgeline Outfitters','Northgate Lofts',
    'Paper Kite Press','Cedar & Pine Bookkeeping','Bayview Community Library','Kestrel Web Studio','Night']);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'Night','the saved look reads as its template');
-  await pop.locator('.cd-template[data-template="default"]').click();await wait(150);
+  await pop.locator('.cd-template[data-template="default"]').click();
+  await until(async()=>await pop.locator('.cd-template[aria-checked="true"]').textContent()==='App look');
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'App look');
   assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'App look clears the part');
   if(touch){
-   await wait(300);
    // The sheet sits above the save shelf, so Save stays in reach while it is open.
+   await still(pop);
    const reach=await shelf.getByRole('button',{name:'Save',exact:true}).evaluate(b=>{const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;});
    assert.equal(reach,true,'Save is not under the sheet');
    assert.equal(await pop.getAttribute('data-snap'),'low');
    const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
    assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
    // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
-   const swipe=async dy=>{const g=await pop.locator('.cd-grip').boundingBox();const x=g.x+g.width/2,y=g.y+g.height/2;
-    await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();await wait(350);};
-   await swipe(-320);assert.equal(await pop.getAttribute('data-snap'),'tall');
-   await swipe(300);assert.equal(await pop.getAttribute('data-snap'),'low');
-   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
-   await swipe(400);await wait(300);assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
+   // (The 25 ms steps pace the finger: the sheet reads its speed from them.)
+   const swipe=async dy=>{const g=await still(pop.locator('.cd-grip'));const x=g.x+g.width/2,y=g.y+g.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();};
+   await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');
+   await swipe(300);await until(async()=>await pop.getAttribute('data-snap')==='low');assert.equal(await pop.getAttribute('data-snap'),'low');
+   // Night is the saved look: the save shelf goes, and the sheet settles lower before the swipe.
+   await still(pop);await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor({state:'hidden'});
+   await swipe(400);await shut().catch(()=>{});assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
    assert.equal(await pop.evaluate(n=>n.classList.contains('shelf')),false,'the shelf lets it go once it is down');
   }else{
-   await pop.locator('.cd-template[data-template="night"]').click();await wait(150);
-   await page.keyboard.press('Escape');await wait(320);
+   await pop.locator('.cd-template[data-template="night"]').click();
+   await page.keyboard.press('Escape');await shut();
   }
+  await shelf.waitFor({state:'hidden'}).catch(()=>{});
   assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
 
   // Another tab saves first: a 409 shows the banner, and the draft stays until Reload.
   await page.evaluate(()=>{stub.web.revision+=5;});
-  await page.locator('.cd-recipe[data-look="default"]').click();await wait(150);
+  await page.locator('.cd-recipe[data-look="default"]').click();await shelf.waitFor();
   await save();
   assert.equal(await page.locator('.cd-banner').isVisible(),true);
-  await page.locator('.cd-banner button',{hasText:'Reload'}).click();await wait(400);
+  await page.locator('.cd-banner button',{hasText:'Reload'}).click();await page.locator('.cd-banner[hidden]').waitFor({state:'attached'});
   await save();
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{common:null},composer:{common:null}},expected_revision:10},'Default clears the agent look; saving works again after reload');
   // The Profile page's whole-chat templates sit above the sample; one pick replaces the draft and
@@ -218,7 +253,9 @@ try{
   const userBubble=page.locator('.cd-host .bubble-user').first();
   const before=await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft);
   const callsBefore=await page.evaluate(()=>stub.calls.length);
-  await page.locator('.cd-chat-template[data-chat-template="basil-ember"]').click();await wait(900);
+  await page.locator('.cd-chat-template[data-chat-template="basil-ember"]').click();await idle();
+  await until(async()=>await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template')==='basil-ember'
+   &&await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft)!==before);
   assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'basil-ember');
   assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
   assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
@@ -226,7 +263,8 @@ try{
   assert.equal(await block('bubble.user:user.surface.padding_px').locator('input').first().inputValue(),'10 14');
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').getAttribute('data-template'),'template:basil-ember');
   await block('bubble.user:user.surface.padding_px').locator('input').first().fill('6 20');
-  await block('bubble.user:user.surface.padding_px').locator('input').first().press('Enter');await wait(200);
+  await block('bubble.user:user.surface.padding_px').locator('input').first().press('Enter');
+  await until(async()=>await pop.locator('.cd-template[aria-checked="true"]').count()===0);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').count(),0,'an edit leaves the template');
   assert.equal(await pop.locator('.cd-template-custom').textContent(),'Custom');
   assert.match(await page.locator('.cd-chat-template-note').textContent(),/Custom: Basil & Ember with your changes/);
@@ -235,15 +273,19 @@ try{
   assert.deepEqual(sent['bubble.user'].common.user.surface.padding_px,[6,20]);
   assert.ok(sent.header&&sent.composer&&sent.controls,'the template\'s other parts go in the same save');
   // Back to the app's look, saved, so the footer's layout starts from the app's rows.
-  await page.locator('.cd-chat-template[data-chat-template="default"]').click();await wait(150);
+  await page.locator('.cd-chat-template[data-chat-template="default"]').click();await shelf.waitFor();
   await save();
   await openPart('Message box');
   // The footer has a Design and a Content mode. Content turns the sample's footer into its grid: a
   // cell takes a control, a placed control opens its own options, and Back steps out again.
   assert.deepEqual(await pop.locator('.cd-mode').evaluateAll(n=>n.map(e=>e.textContent+':'+e.getAttribute('aria-checked'))),['Design:true','Content:false']);
   assert.equal(await pop.locator('[data-option="composer:idle.rows"]').count(),0,'Design leaves the row lists to Content');
-  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
   const board=page.locator('.cd-board');
+  // Content mode: the grid shows and the sample's footer has faded out under it.
+  const content=async bar=>{await idle();await pop.locator('.cd-mode[data-mode="content"]').click();await board.waitFor();
+   await until(async()=>await page.locator(bar).evaluate(e=>getComputedStyle(e).opacity)==='0'
+    &&await board.evaluate(b=>b.getAnimations({subtree:true}).every(a=>a.playState!=='running')),'the bar fades under its grown grid');};
+  await content('.cd-host footer.composer');
   assert.equal(await board.isVisible(),true,'the grid shows in the sample');
   assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'0','the footer gives way to its grid');
   const chips=key=>board.locator(`.cd-cell[data-cell="${key}"] .cd-chip[data-control]`).evaluateAll(n=>n.map(e=>e.dataset.control));
@@ -253,21 +295,29 @@ try{
    return {grid:h('.cd-board .cd-bar-grid'),left:h('.cd-board .cd-zone[data-zone="left"] > .cd-cell:last-child'),right:h('.cd-board .cd-zone[data-zone="right"] > .cd-cell:last-child')};});
   for (const side of ['left','right']) assert.ok(Math.abs(heights[side].bottom-heights.grid.bottom)<2&&heights[side].top<=heights.grid.top+1,
    'the '+side+' column spans the composer rows '+JSON.stringify(heights));
-  await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();await wait(150);
+  await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();
+  await until(async()=>await pop.locator('.cd-cell-title').textContent()==='Composer, row 2, right');
   assert.equal(await pop.locator('.cd-cell-title').textContent(),'Composer, row 2, right');
-  await pop.locator('.cd-add-control[data-control="attach"]').click();await wait(200);
+  await pop.locator('.cd-add-control[data-control="attach"]').click();
+  await until(async()=>JSON.stringify(await chips('bar:2:right'))==='["send","attach"]');
   assert.deepEqual(await chips('bar:2:right'),['send','attach'],'a control goes in the picked cell');
-  await pop.locator('.cd-add-control[data-control="chat-options"]').click();await wait(200);
+  await pop.locator('.cd-add-control[data-control="chat-options"]').click();
+  await until(async()=>(await chips('bar:2:right')).includes('chat-options'));
   assert.deepEqual([await chips('bar:2:left'),await chips('bar:2:right')],[[],['send','attach','chat-options']],'a placed control moves');
-  await pop.locator('.cd-placed-row[data-control="chat-options"] button',{hasText:'Remove'}).click();await wait(200);
+  await pop.locator('.cd-placed-row[data-control="chat-options"] button',{hasText:'Remove'}).click();
+  await until(async()=>!(await chips('bar:2:right')).includes('chat-options'));
   assert.deepEqual(await chips('bar:2:right'),['send','attach']);
-  await board.locator('.cd-chip[data-control="attach"]').click();await wait(200);
+  await board.locator('.cd-chip[data-control="attach"]').click();
+  await until(async()=>await pop.getAttribute('data-part')==='composer-control'&&await page.locator('.cd-clip').isVisible());
   assert.equal(await pop.getAttribute('data-part'),'composer-control','a placed control opens its own options');
   assert.equal(await pop.getAttribute('aria-label'),'Attach');
   assert.equal(await page.locator('.cd-clip').isVisible(),true,'the picked control glows');
-  await pop.locator('.cd-back').click();await wait(200);
+  await pop.locator('.cd-back').click();
+  await until(async()=>await pop.getAttribute('data-mode')==='content');
   assert.equal(await pop.getAttribute('data-mode'),'content','Back from a control returns to the grid');
-  await pop.locator('.cd-back').click();await wait(350);
+  await pop.locator('.cd-back').click();
+  await until(async()=>await pop.getAttribute('data-mode')==='design'&&await board.isHidden()
+   &&await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity)==='1');
   assert.equal(await pop.getAttribute('data-mode'),'design','Back from the grid shows the sample as it is');
   assert.equal(await board.isHidden(),true);
   assert.equal(await page.locator('.cd-host footer.composer').evaluate(e=>getComputedStyle(e).opacity),'1');
@@ -275,22 +325,23 @@ try{
   assert.deepEqual((await lastCall()).body.patch.composer.common.idle.rows,{'2':{left:[],right:['send','attach']}});
   // The header has the same two modes, with its three rows of three cells.
   await openPart('Header');
-  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  await content('.cd-host .chat-panel-head');
   assert.equal(await board.locator('.cd-cell').count(),9);
-  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await wait(150);
-  await pop.locator('.cd-add-control[data-control="agent-name"]').click();await wait(200);
+  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await pop.locator('.cd-add-control[data-control="agent-name"]').waitFor();
+  await pop.locator('.cd-add-control[data-control="agent-name"]').click();
+  await until(async()=>JSON.stringify(await chips('bar:1:center'))==='["agent-name"]');
   assert.deepEqual(await chips('bar:1:center'),['agent-name']);
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
   await openPart('Header');
-  await pop.locator('.cd-mode[data-mode="content"]').click();await wait(350);
+  await content('.cd-host .chat-panel-head');
   // Press, hold and drag moves a control: here the title, from the right to the left of row 1.
-  const dragTo=async(id,key,before)=>{await wait(400);await board.locator(`.cd-chip[data-control="${id}"]`).scrollIntoViewIfNeeded();await wait(300);const from=await board.locator(`.cd-chip[data-control="${id}"]`).boundingBox();
-   const to=await board.locator(before?`.cd-chip[data-control="${before}"]`:`.cd-cell[data-cell="${key}"]`).boundingBox();
+  const dragTo=async(id,key,before)=>{await board.locator(`.cd-chip[data-control="${id}"]`).scrollIntoViewIfNeeded();const from=await still(board.locator(`.cd-chip[data-control="${id}"]`));
+   const to=await still(board.locator(before?`.cd-chip[data-control="${before}"]`:`.cd-cell[data-cell="${key}"]`));
    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
    await page.mouse.move(from.x+from.width/2+8,from.y+from.height/2,{steps:3});await page.mouse.move(to.x+4,to.y+to.height/2,{steps:6});
    assert.equal(await page.locator('.cd-chip-ghost').count(),1,'the control lifts while it is dragged');
-   await page.mouse.up();await wait(250);};
+   await page.mouse.up();await page.locator('.cd-chip-ghost').waitFor({state:'detached'});};
   await dragTo('session-title','bar:1:left');
   assert.equal(await page.locator('.cd-chip-ghost').count(),0);
   assert.deepEqual([await chips('bar:1:left'),await chips('bar:1:right')],[['session-title'],[]],'a dragged control moves to the cell it is dropped on');
@@ -299,17 +350,19 @@ try{
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
   // A picked part moves with a drag, which sets its margin, and resizes with Ctrl and the wheel.
-  await page.keyboard.press('Escape');await wait(300);
-  await openPart('Header');await wait(500);
-  const head=await page.locator('.cd-host .chat-panel-head').boundingBox();
+  await page.keyboard.press('Escape');await shut();
+  await openPart('Header');
+  const head=await still(page.locator('.cd-host .chat-panel-head'));
   await page.mouse.move(head.x+head.width/2,head.y+head.height/2);await page.mouse.down();
   await page.mouse.move(head.x+head.width/2+20,head.y+head.height/2+15,{steps:6});
   assert.match(await page.locator('.cd-gesture-tip').textContent(),/^Margin \d+ \d+ \d+ \d+ px$/,'the drag shows the margin it sets');
-  await page.mouse.up();await wait(400);
+  await page.mouse.up();await page.locator('.cd-gesture-tip').waitFor({state:'hidden'}).catch(()=>{});await idle();
   assert.equal(await page.locator('.cd-gesture-tip').isHidden(),true);
   assert.equal(await pop.getAttribute('data-part'),'header','letting go picks nothing else');
   await page.mouse.move(head.x+head.width/2,head.y+head.height/2);
-  await page.keyboard.down('Control');await page.mouse.wheel(0,-80);await page.keyboard.up('Control');await wait(700);
+  await idle();await page.keyboard.down('Control');await page.mouse.wheel(0,-80);await page.keyboard.up('Control');
+  // The wheel's resize is written when it stops (450 ms after the last turn).
+  await until(()=>page.evaluate(()=>!document.querySelector('.cd-host .is-gesturing')&&document.querySelector('.cd-gesture-tip').hidden),'the wheel resize ends');
   await save();
   const band=(await lastCall()).body.patch.header.common;
   assert.ok(Array.isArray(band.band.surface.margin_px)&&band.band.surface.margin_px[0]>=15&&band.band.surface.margin_px[3]>=20,'the drag writes the margin');
@@ -317,20 +370,21 @@ try{
   // With a mouse the picked part's edges are handles: a drag moves one side, a click opens its option.
   if(touch)assert.equal(await page.locator('.cd-edges').isHidden(),true,'a touch screen shows no edge handles');
   else{
-  await page.keyboard.press('Escape');await wait(300);
-  await openPart('Header');await wait(600);
-  const edge=async side=>page.locator(`.cd-edge[data-side="${side}"]`).boundingBox();
+  await page.keyboard.press('Escape');await shut();
+  await openPart('Header');
+  const edge=async side=>still(page.locator(`.cd-edge[data-side="${side}"]`));
   const left=await edge('left');
   assert.ok(left&&left.height>10,'the picked part shows its edge handles');
   const leftBefore=(await page.locator('.cd-host .chat-panel-head').boundingBox()).x;
   await page.mouse.move(left.x+left.width/2,left.y+left.height/2);await page.mouse.down();
   await page.mouse.move(left.x+left.width/2+30,left.y+left.height/2,{steps:6});
   assert.match(await page.locator('.cd-gesture-tip').textContent(),/^Margin left \d+ px$/,'an edge drag names the side it sets');
-  await page.mouse.up();await wait(500);
-  assert.ok((await page.locator('.cd-host .chat-panel-head').boundingBox()).x>leftBefore,'only the left edge moved in');
+  await page.mouse.up();await idle();
+  await until(async()=>(await page.locator('.cd-host .chat-panel-head').boundingBox())?.x>leftBefore).catch(()=>{});
+  assert.ok((await page.locator('.cd-host .chat-panel-head').boundingBox())?.x>leftBefore,'only the left edge moved in');
   assert.equal(await pop.getAttribute('data-part'),'header','an edge drag picks nothing else');
   const top=await edge('top');
-  await page.mouse.click(top.x+top.width/2,top.y+top.height/2);await wait(600);
+  await page.mouse.click(top.x+top.width/2,top.y+top.height/2);await page.locator('.cd-option.is-found').waitFor();
   assert.equal(await page.locator('.cd-option.is-found').getAttribute('data-option'),'header:band.surface.margin_px','a click on an edge opens its option');
   await save();
   const moved=(await lastCall()).body.patch.header.common.band.surface.margin_px;

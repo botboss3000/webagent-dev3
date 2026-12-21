@@ -1176,9 +1176,18 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   const meta = () => ({name: document.querySelector('.identity-profile-name')?.textContent || agentId, avatar_color: ''});
   let previewTimer = 0;
   let drawing = Promise.resolve();
+  let drawsQueued = 0;
+  // The sample is aria-busy from an edit until its redraw shows (debounced, then drawn in turn), so
+  // assistive technology and the page's browser test can wait for the redrawn sample.
   function schedulePreview(delay = 250) {
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => { drawing = drawing.then(drawPreview).catch(failure => { status.textContent = 'The sample chat could not draw: ' + failure.message; }); }, delay);
+    device.setAttribute('aria-busy', 'true');
+    previewTimer = setTimeout(() => {
+      previewTimer = 0;
+      drawsQueued++;
+      drawing = drawing.then(drawPreview).catch(failure => { status.textContent = 'The sample chat could not draw: ' + failure.message; })
+        .finally(() => { if (--drawsQueued === 0 && !previewTimer) device.removeAttribute('aria-busy'); });
+    }, delay);
   }
   async function drawPreview() {
     if (!web || !body.isConnected) return;
