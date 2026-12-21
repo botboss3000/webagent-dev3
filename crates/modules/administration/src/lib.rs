@@ -14,6 +14,7 @@ pub mod find_ranking;
 pub mod notices;
 pub mod opt_in_tests;
 pub mod queue_hold;
+pub mod renewal;
 pub mod schemas;
 pub mod steward;
 pub mod supply_chain;

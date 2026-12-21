@@ -1,0 +1,52 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "administration.job_renewal.renew_seconds",
+      "description": "Seconds between broker lease renewals for a session whose build jobs are running. At least three renewals fit in one 180 s lease; authority is still checked every 5 s.",
+      "type": "integer",
+      "pointer": "/renew_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "renew build job leases every 20 seconds",
+        "how often running build jobs are kept alive",
+        "lease renewal interval for admitted builds"
+      ],
+      "areas": [
+        "administration",
+        "builds"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 60,
+      "bounds": "validator"
+    },
+    {
+      "id": "administration.job_renewal.idle_renew_seconds",
+      "description": "Seconds between broker lease renewals for a session whose last renewal found no running build job. It still keeps the session's open build tasks owned; at most 120 s so a newly started job renews before its lease ends.",
+      "type": "integer",
+      "pointer": "/idle_renew_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "renew idle build sessions every two minutes",
+        "how often sessions without running builds renew",
+        "slow down lease calls for idle sessions"
+      ],
+      "areas": [
+        "administration",
+        "builds"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 120,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version."
+  }
+}

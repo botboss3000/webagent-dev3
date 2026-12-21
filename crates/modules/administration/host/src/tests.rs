@@ -584,6 +584,199 @@ async fn renewal_skips_a_job_whose_authority_lookup_is_unavailable() {
     assert!(lease > webagent_host_core::now() + crate::LEASE_SECONDS - 10);
 }
 
+/// Lease calls sent by `watch::renew_jobs_at` passes every 5 s from `from` to `to` seconds.
+async fn lease_times(host: &Fake, from: u64, to: u64) -> Vec<u64> {
+    let mut times = Vec::new();
+    for at in (from..to).step_by(5) {
+        let before = host.sent().len();
+        watch::renew_jobs_at(host, at).await.unwrap();
+        if host.sent()[before..]
+            .iter()
+            .any(|s| s.name == "administrator_host_lease")
+        {
+            times.push(at);
+        }
+    }
+    times
+}
+
+fn renewal_record() -> Value {
+    json!({"session_id":SID,"run_id":RUN,"tool_name":"build_work",
+        "access_fingerprint":"authority:build_work","registered_at":1})
+}
+
+#[tokio::test]
+async fn a_running_job_renews_every_renew_seconds_and_never_lapses() {
+    // 12-21: one lease per record every 5 s was ~4.8 broker calls a second. A job running
+    // longer than a lease (10 minutes here) still renews well inside every 180 s lease.
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"success","output":{"updated":1}});
+    host.store
+        .put(&format!("administrator_host:{SID}"), &renewal_record())
+        .await
+        .unwrap();
+    let times = lease_times(&host, 1000, 1600).await;
+    assert_eq!(times.first(), Some(&1000), "the first pass renews at once");
+    let gaps: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.iter().all(|gap| *gap == 30), "{gaps:?}");
+    assert!(*gaps.iter().max().unwrap() < crate::LEASE_SECONDS / 3 + 1);
+    assert!(
+        1600 - times.last().unwrap() < crate::LEASE_SECONDS,
+        "lease still live at the end"
+    );
+}
+
+#[tokio::test]
+async fn an_idle_session_renews_slowly_and_a_new_build_call_at_once() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"success","output":{"updated":0}});
+    host.store
+        .put(&format!("administrator_host:{SID}"), &renewal_record())
+        .await
+        .unwrap();
+    let times = lease_times(&host, 1000, 1400).await;
+    assert_eq!(
+        times,
+        vec![1000, 1120, 1240, 1360],
+        "idle: every 120 s (keeps open tasks owned)"
+    );
+    // A new build call rewrites the record (registered_at): renewed on the next pass.
+    let mut changed = renewal_record();
+    changed["registered_at"] = json!(1401);
+    host.store
+        .put(&format!("administrator_host:{SID}"), &changed)
+        .await
+        .unwrap();
+    assert_eq!(lease_times(&host, 1405, 1410).await, vec![1405]);
+}
+
+#[tokio::test]
+async fn throttled_renewal_still_revokes_on_the_next_pass_and_drops_its_state() {
+    // Authority is checked on every 5 s pass; the throttle never delays a revoke.
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"success","output":{"updated":1}});
+    host.store
+        .put(&format!("administrator_host:{SID}"), &renewal_record())
+        .await
+        .unwrap();
+    watch::renew_jobs_at(&host, 1000).await.unwrap();
+    watch::renew_jobs_at(&host, 1005).await.unwrap();
+    assert_eq!(
+        host.sent().len(),
+        1,
+        "second pass inside renew_seconds sends nothing"
+    );
+    host.refuse = Some("revoked");
+    watch::renew_jobs_at(&host, 1010).await.unwrap();
+    assert_eq!(host.sent()[1].name, "administrator_host_revoke");
+    for key in [
+        format!("administrator_host:{SID}"),
+        format!("administrator_renewed:{SID}"),
+    ] {
+        assert!(host.store.get(&key).await.unwrap().is_none(), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn a_33rd_session_with_a_running_job_is_renewed_and_the_longest_idle_record_dropped() {
+    // Until 12-21 the watcher leased only the first 32 records listed: a 33rd session (here the
+    // one that sorts last) with a running build was never renewed and its job lapsed at 180 s.
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"success","output":{"updated":1}});
+    let record = |sid: &str| {
+        json!({"session_id":sid,"run_id":RUN,"tool_name":"build_work",
+            "access_fingerprint":"authority:build_work","registered_at":1})
+    };
+    for n in 0..32u64 {
+        let sid = format!("00000000-0000-4000-8000-{n:012}");
+        host.store
+            .put(&format!("administrator_host:{sid}"), &record(&sid))
+            .await
+            .unwrap();
+        // Idle and leased a moment ago (not due); idle since 100 + n, so n = 0 is idle longest.
+        let state = json!({"record":record(&sid),"at":1990,"idle":true,"idle_since":100 + n});
+        host.store
+            .put(&format!("administrator_renewed:{sid}"), &state)
+            .await
+            .unwrap();
+    }
+    let running = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    host.store
+        .put(&format!("administrator_host:{running}"), &record(running))
+        .await
+        .unwrap();
+    watch::renew_jobs_at(&host, 2000).await.unwrap();
+    let leased: Vec<String> = host
+        .sent()
+        .iter()
+        .filter(|s| s.name == "administrator_host_lease")
+        .map(|s| {
+            s.trusted.as_ref().unwrap()["session_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        leased,
+        vec![running.to_owned()],
+        "the running session is renewed"
+    );
+    assert_eq!(
+        host.store.list("administrator_host:").await.unwrap().len(),
+        32
+    );
+    let longest = "00000000-0000-4000-8000-000000000000";
+    for key in [
+        format!("administrator_host:{longest}"),
+        format!("administrator_renewed:{longest}"),
+    ] {
+        assert!(
+            host.store.get(&key).await.unwrap().is_none(),
+            "{key} dropped"
+        );
+    }
+    assert!(host
+        .store
+        .get("administrator_host:00000000-0000-4000-8000-000000000001")
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn lease_state_of_a_record_removed_elsewhere_is_dropped() {
+    let dir = root();
+    let host = Fake::new(dir.path()).await;
+    host.store
+        .put(&format!("administrator_host:{SID}"), &renewal_record())
+        .await
+        .unwrap();
+    watch::renew_jobs_at(&host, 1000).await.unwrap();
+    assert!(host
+        .store
+        .get(&format!("administrator_renewed:{SID}"))
+        .await
+        .unwrap()
+        .is_some());
+    // A session stop deletes the renewal record (app-runs); the next pass drops its state.
+    host.store
+        .delete(&format!("administrator_host:{SID}"))
+        .await
+        .unwrap();
+    watch::renew_jobs_at(&host, 1005).await.unwrap();
+    assert!(host
+        .store
+        .get(&format!("administrator_renewed:{SID}"))
+        .await
+        .unwrap()
+        .is_none());
+}
+
 #[tokio::test]
 async fn dashboard_requests_are_checked_before_the_broker() {
     let dir = root();

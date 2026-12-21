@@ -17,6 +17,8 @@
     "config/accounts/*.settings.json",
     "config/accounts/authentication.json",
     "config/accounts/test-accounts.json",
+    "config/administration/*.settings.json",
+    "config/administration/job-renewal.json",
     "config/agents/*.settings.json",
     "config/browser/*.settings.json",
     "config/browser/browser-limits.json",

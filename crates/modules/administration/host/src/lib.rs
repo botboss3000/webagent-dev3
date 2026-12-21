@@ -43,7 +43,7 @@ impl std::fmt::Display for Unavailable {
 
 /// Seconds a broker job's lease runs ahead of each renewal: long enough to outlive a short
 /// application restart, within the broker's 200-second bound for app callers.
-pub const LEASE_SECONDS: u64 = 180;
+pub const LEASE_SECONDS: u64 = webagent_administration::renewal::LEASE_SECONDS;
 
 /// The caller's live access in one session: one decision per requested tool and a
 /// fingerprint of every control the decisions read, so a caller can detect a change

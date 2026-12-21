@@ -1,0 +1,6 @@
+{
+  "_instructions": "How often the app renews the broker lease of a session's admitted build jobs (crates/modules/administration/src/renewal.rs, read live). The renewal watcher still checks each session's authority every 5 s and revokes at once when it changed; these settings space out only the lease call. renew_seconds: seconds between leases while the session's last lease renewed at least one job (5 to 60: at least three leases per 180 s lease). idle_renew_seconds: seconds between leases while its last lease renewed nothing (renew_seconds to 120, two thirds of a lease, so a job that starts in an idle session still renews in time; each lease also keeps the session's open broker tasks owned, which the broker orphans after 300 s without one). A new build call is renewed at once.",
+  "schema_version": 1,
+  "renew_seconds": 30,
+  "idle_renew_seconds": 120
+}

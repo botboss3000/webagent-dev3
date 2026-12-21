@@ -9,23 +9,75 @@ use tokio_util::sync::CancellationToken;
 use webagent_access::Permission;
 use webagent_host_core::now;
 
+/// Where the lease state of one session's renewal record is kept (`renewal::sent`).
+fn renewed_key(sid: &str) -> String {
+    format!("administrator_renewed:{sid}")
+}
+
 /// Renew each admitted job whose authority fingerprint is unchanged; revoke the rest and
 /// drop their renewal records. A lookup that is only unavailable skips the job this pass.
+/// Authority is checked on every pass; the lease call itself goes out only when
+/// `webagent_administration::renewal::due` says so (config/administration/job-renewal.json).
 pub fn renew_jobs(
     host: &dyn AdministrationHost,
 ) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
-    webagent_boundary::future(renew_jobs_body(host))
+    webagent_boundary::future(renew_jobs_body(host, now()))
 }
-async fn renew_jobs_body(host: &dyn AdministrationHost) -> Result<()> {
+
+/// `renew_jobs` at a given time (seconds); tests step it past a lease.
+pub(crate) async fn renew_jobs_at(host: &dyn AdministrationHost, at: u64) -> Result<()> {
+    renew_jobs_body(host, at).await
+}
+
+async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
+    use webagent_administration::renewal;
     let started = std::time::Instant::now();
     let store = host.store();
     let empty = json!({});
-    for record in store
-        .list("administrator_host:")
-        .await?
-        .into_iter()
-        .take(32)
-    {
+    let config = renewal::Config::live();
+    let mut records = store.list("administrator_host:").await?;
+    // Lease state of a record that is gone (revoked, or its session stopped) is dropped.
+    let live: std::collections::HashSet<String> = records
+        .iter()
+        .filter_map(|r| r["session_id"].as_str().map(str::to_owned))
+        .collect();
+    for state in store.list("administrator_renewed:").await? {
+        if let Some(sid) = state["record"]["session_id"]
+            .as_str()
+            .filter(|sid| !live.contains(*sid))
+        {
+            store.delete(&renewed_key(sid)).await?;
+        }
+    }
+    // Over the cap, drop the records idle longest (never one whose last lease renewed a job, nor a
+    // new one); every record left is renewed, so a running build is never starved by the cap.
+    if records.len() > renewal::CAP {
+        let mut states = Vec::with_capacity(records.len());
+        for record in &records {
+            if let Some(sid) = record["session_id"].as_str() {
+                states.push((sid.to_owned(), store.get(&renewed_key(sid)).await?));
+            }
+        }
+        let drop = renewal::over_cap(&states, renewal::CAP);
+        let mut dropped = std::collections::HashSet::new();
+        for sid in &drop {
+            let key = format!("administrator_host:{sid}");
+            let listed = records.iter().find(|r| r["session_id"] == sid.as_str());
+            // Re-read first: a build call that rewrote the record meanwhile keeps it.
+            if store.get(&key).await?.as_ref() == listed {
+                store.delete(&key).await?;
+                store.delete(&renewed_key(sid)).await?;
+                dropped.insert(sid.clone());
+                tracing::warn!(sid, "renewal record dropped at the cap: idle longest");
+            }
+        }
+        records.retain(|r| {
+            r["session_id"]
+                .as_str()
+                .is_none_or(|sid| !dropped.contains(sid))
+        });
+    }
+    for record in records {
         let (Some(sid), Some(run_id), Some(name)) = (
             record["session_id"].as_str(),
             record["run_id"].as_str(),
@@ -54,6 +106,15 @@ async fn renew_jobs_body(host: &dyn AdministrationHost) -> Result<()> {
             &record["access_fingerprint"],
             false,
         );
+        let renewed = renewed_key(sid);
+        let previous = if valid {
+            store.get(&renewed).await?
+        } else {
+            None
+        };
+        if valid && !renewal::due(previous.as_ref(), &record, at, &config) {
+            continue;
+        }
         let command = if valid {
             "administrator_host_lease"
         } else {
@@ -68,12 +129,27 @@ async fn renew_jobs_body(host: &dyn AdministrationHost) -> Result<()> {
             CancellationToken::new(),
         );
         let sent = tokio::time::timeout(Duration::from_secs(2), request).await;
-        if !matches!(sent, Ok(Ok(_))) {
-            tracing::warn!(sid, command, "renewal request failed");
+        match &sent {
+            // A lease that reached the broker sets the next due time; a failed one stays due.
+            Ok(Ok(reply)) if valid => {
+                let updated = reply["output"]["updated"]
+                    .as_u64()
+                    .or_else(|| reply["updated"].as_u64())
+                    .unwrap_or(1);
+                store
+                    .put(
+                        &renewed,
+                        &renewal::sent(&record, at, updated, previous.as_ref()),
+                    )
+                    .await?;
+            }
+            Ok(Ok(_)) => {}
+            _ => tracing::warn!(sid, command, "renewal request failed"),
         }
         if !valid {
             tracing::warn!(sid, reason, "authority changed: jobs revoked");
             store.delete(&format!("administrator_host:{sid}")).await?;
+            store.delete(&renewed).await?;
         }
     }
     // A pass slower than a fraction of the lease risks letting jobs lapse.

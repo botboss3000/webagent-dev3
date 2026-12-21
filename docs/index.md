@@ -122,6 +122,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Access-check switch B5: counter comparison instead of full validation (parked 2026-12-02)](roadmap/access-check-b5.md) | Access-check switch B5 (parked 2026-12-02) - counter comparison instead of full validation; how the shadow works | parked |
+| [Remove renewal records of finished sessions](roadmap/administrator-renewal-records-cleanup.md) | Renewal records (administrator_host:<sid>) of finished sessions are never removed; they keep an idle lease every 120 s | roadmap |
 | [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) | Roadmap, not scheduled. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site. | planned |
 | [Agent-written skills (own skills) and one skill argument](roadmap/agent-own-skills.md) | Shipped feature (kept under roadmap/ only for its open questions) - agent-written skills (own skills) and the single skill argument for load_skill, how versioning works without a catalog version; only the Not decided items are open | current |
 | [Android app: own the edge swipes (2026-12-03)](roadmap/android-edge-swipes.md) | Android app owns the left and right edge swipes (2026-12-03); waits on the Android app work | roadmap |

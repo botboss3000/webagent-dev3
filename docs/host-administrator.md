@@ -223,6 +223,21 @@ BUILD-5), resource and memory reloads, compiler and package caps, resource probe
 groups, UI test runtime provisioning, and production promotion decisions. Maintenance drain and
 the sidekick switch accept the operator or an administrator.
 
+### Job leases from the app
+
+A long build call (finish, check and the like) admitted for a session writes a renewal record
+(`administrator_host:<sid>`), and the app's renewal watcher keeps that session's broker jobs
+leased (180 s per lease) while its authority holds. The watcher passes every 5 s and checks each
+record's authority on every pass, revoking the jobs at once when it changed. The lease call
+itself is spaced out (`config/administration/job-renewal.json`, read live): every
+`renew_seconds` (30) while the last lease renewed a job, every `idle_renew_seconds` (120) while
+it renewed nothing, which still keeps the session's open broker tasks owned (the broker orphans
+a task after 300 s without a lease), and at once after a new build call rewrites the record. The
+idle bound (two thirds of a lease) means a job that starts without the record changing still
+renews in time. The state behind it is one `administrator_renewed:<sid>` row per record, dropped
+with the record. Until 12-21 every record leased every 5 s: about 4.8 broker calls a second,
+18 % of the broker lock's time.
+
 ### Dependency bases
 
 Release images are built offline from prepared runtime bases (OCI images built from

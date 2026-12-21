@@ -370,8 +370,9 @@ async fn register_renewal(
     authority: &str,
     fingerprint: &str,
 ) -> Result<()> {
+    // registered_at makes each build call a changed record, which the watcher renews at once.
     let record = json!({"session_id":sid,"run_id":run_id,"tool_name":authority,
-        "access_fingerprint":fingerprint});
+        "access_fingerprint":fingerprint,"registered_at":webagent_host_core::now()});
     host.store().put(&renewal_key(sid), &record).await
 }
 
