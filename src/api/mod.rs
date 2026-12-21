@@ -9,6 +9,10 @@ pub(crate) mod chat_sessions;
 #[path = "../../crates/modules/chat/host/api/conversation_history.rs"]
 pub(crate) mod conversation_history;
 pub(crate) mod credential_routes;
+#[cfg(test)]
+mod route_guard_table;
+#[cfg(test)]
+mod route_guard_tests;
 pub(crate) mod embed;
 pub(crate) mod loop_stall;
 mod optional_auth;
