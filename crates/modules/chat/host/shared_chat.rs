@@ -1,5 +1,5 @@
 //! Shared conversation access keeps actor and storage-owner identities separate.
-use crate::store::StoreRootExt;
+use crate::store::participation::ParticipationStoreExt;
 use crate::{key, store::Store, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
@@ -290,11 +290,11 @@ mod guard_tests {
 
 #[derive(Clone)]
 pub(crate) struct EngineChat;
-impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
+impl webagent_engine::runtime::ports::ChatAuthority<crate::store::PortStore> for EngineChat {
     type Binding = SessionAccess;
     fn resolve<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Self::Binding>> + Send + 'a {
@@ -302,7 +302,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
     }
     fn live_access<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         user: &'a str,
         sid: &'a str,
         agent: &'a str,
@@ -312,7 +312,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
     }
     fn operation<'a, T: Send + 'a, F: std::future::Future<Output = Result<T>> + Send + 'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         cancel: CancellationToken,
         operation: F,
@@ -321,7 +321,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
     }
     fn agent_id<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<String>> + Send + 'a {
         async move {
@@ -344,7 +344,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
 
     fn participation_allows_run<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         store.participation_allows_run(run)

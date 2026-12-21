@@ -9,6 +9,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_actions_host_storage::ActionStore;
 use webagent_chat_host_storage::SharedChatStore;
 
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
 use webagent_chat::messaging::{
     authority_changed, checked_text, stable_id, AuthorityChanged, MessageArgs, StartArgs,
@@ -1022,9 +1023,9 @@ pub(crate) async fn routes(app: &App, sid: &str) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::store::session::FollowupQueueStoreExt;
     use crate::store::session::SessionMessagingStoreExt;
-    use super::*;
     async fn prepared(
         app: &App,
         name: &str,

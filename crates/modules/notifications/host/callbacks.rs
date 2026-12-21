@@ -7,7 +7,6 @@ use tokio::sync::Notify;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::{callback_storage, callbacks};
 
-use crate::store::StoreRootExt;
 use crate::{access, bad, conflict, now, Api, ApiError, App};
 
 static CALLBACK_WAKE: OnceLock<Notify> = OnceLock::new();

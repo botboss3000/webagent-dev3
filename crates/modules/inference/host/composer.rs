@@ -24,6 +24,7 @@ use webagent_inference::matcher::Setting;
 use webagent_inference::values;
 
 use super::inference::ask;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::StoreRootExt;
 use crate::{bad, conflict, Api, ApiError, App, State};
 

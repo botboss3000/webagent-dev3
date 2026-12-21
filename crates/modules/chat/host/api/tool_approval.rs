@@ -5,6 +5,7 @@ use super::{
     session_ability_state, session_agent_abilities, session_mode, status, Api, ApiError, App, Json,
     Path, State, StatusCode, SystemTime, Uuid, Value, UNIX_EPOCH,
 };
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
 
 pub(crate) async fn approval(

@@ -11,7 +11,7 @@ use webagent_accounts_host::AccountsStore;
 async fn configuration(Extension(app): Extension<crate::App>) -> crate::Api {
     Ok(Json(package::background::configuration(
         RECORDER.get(),
-        &app.store,
+        crate::store::PortStore::of(&app.store),
     )))
 }
 async fn report(
@@ -21,9 +21,13 @@ async fn report(
 ) -> crate::Api {
     authorize(&app, &identity).await?;
     Ok(Json(
-        package::background::report(RECORDER.get(), &app.store, body)
-            .await
-            .map_err(api_error)?,
+        package::background::report(
+            RECORDER.get(),
+            crate::store::PortStore::of(&app.store),
+            body,
+        )
+        .await
+        .map_err(api_error)?,
     ))
 }
 pub(super) fn router() -> Router<crate::App> {

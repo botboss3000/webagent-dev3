@@ -665,7 +665,11 @@ pub(crate) async fn panel_list(
 /// administrator and Agent Operator audit views. Callers authorize first.
 pub(crate) async fn audit_list(base: &Store, agent: Option<&str>) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
-    for user in webagent_engine::runtime::ports::ScopedStorage::all_user_ids(base).await? {
+    for user in webagent_engine::runtime::ports::ScopedStorage::all_user_ids(
+        crate::store::PortStore::of(base),
+    )
+    .await?
+    {
         rows.extend(panel_list(&base.for_user(&user).await?, None, agent).await?);
     }
     rows.sort_by_key(|row| {
@@ -735,7 +739,9 @@ pub(crate) async fn interrupt_run_on(base: &Store, run: &Value) -> Result<()> {
     Ok(())
 }
 
-impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution::NativeActions {
+impl webagent_engine::runtime::actions::Actions<crate::store::PortStore>
+    for crate::tool_execution::NativeActions
+{
     fn strip(args: &Value) -> Value {
         strip(args)
     }
@@ -747,21 +753,21 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn ledger<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
-    ) -> impl std::future::Future<Output = Result<Store>> + Send + 'a {
-        ledger_on(store, run)
+    ) -> impl std::future::Future<Output = Result<crate::store::PortStore>> + Send + 'a {
+        async move { Ok(crate::store::PortStore(ledger_on(store, run).await?)) }
     }
     fn list_for_agent<'a>(
         &'a self,
-        ledger: &'a Store,
+        ledger: &'a crate::store::PortStore,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
         async move { ledger.action_list(&format!("agent:{agent}")).await }
     }
     fn prepare<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         name: &'a str,
         args: &'a Value,
@@ -772,7 +778,7 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn preflight<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a mut Value,
         name: &'a str,
         args: &'a Value,
@@ -782,7 +788,7 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn claim<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         pending: &'a Value,
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
@@ -790,7 +796,7 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn finish<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         action: &'a Value,
         result: &'a Result<Value>,
@@ -799,7 +805,7 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn reconcile<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         action: &'a Value,
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
@@ -807,7 +813,7 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn not_dispatched<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         pending: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
@@ -815,14 +821,14 @@ impl webagent_engine::runtime::actions::Actions<Store> for crate::tool_execution
     }
     fn recover_results<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a mut Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         recover_results_on(store, run)
     }
     fn interrupt_run<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         interrupt_run_on(store, run)

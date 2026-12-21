@@ -1,5 +1,7 @@
 //! Atomic cross-session queue admission and owner-controlled route revocation.
 use super::*;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use anyhow::bail;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -41,6 +43,13 @@ pub(crate) trait SessionMessagingStoreExt {
         revision: u64,
         request: &str,
     ) -> Result<Value>;
+    /// Stage one background notice for the parent when a run of a session armed for notices ends or waits on an
+    /// approval. It shares the run save transaction, so every committed outcome keeps its notice.
+    async fn stage_session_notice(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+    ) -> Result<()>;
 }
 impl SessionMessagingStoreExt for Store {
     /// [`Store::live_session_count`] on the caller's connection only (here the commit's own
@@ -440,13 +449,9 @@ impl SessionMessagingStoreExt for Store {
         tx.commit().await?;
         Ok(r)
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
     /// Stage one background notice for the parent when a run of a session armed for notices ends or waits on an
     /// approval. It shares the run save transaction, so every committed outcome keeps its notice.
-    pub(crate) async fn stage_session_notice(
+    async fn stage_session_notice(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
@@ -528,8 +533,8 @@ fn end_reason(run: &Value) -> Value {
 
 #[cfg(test)]
 mod core_spawn_tests {
-    use crate::store::session::SessionMessagingStoreExt;
     use super::*;
+    use crate::store::session::SessionMessagingStoreExt;
     #[tokio::test]
     async fn transaction_capacity_counts_queued_children_and_frees_settled_slots() {
         let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
@@ -583,8 +588,8 @@ mod core_spawn_tests {
 
 #[cfg(test)]
 mod notice_tests {
-    use crate::store::session::SessionMessagingStoreExt;
     use super::*;
+    use crate::store::session::SessionMessagingStoreExt;
 
     /// A notice carries the reply's image captures, bounded, and nothing that is not one.
     #[test]

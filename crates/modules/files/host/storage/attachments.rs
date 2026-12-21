@@ -27,6 +27,8 @@ pub(crate) trait AttachmentStoreExt {
         ids: Vec<String>,
     ) -> Result<u64>;
     async fn delete_pending_upload(&self, sid: &str, aid: &str) -> Result<()>;
+    /// The record with its bytes in `data` (memory only). Schema 1 and 2 records already carry them.
+    async fn attachment_with_data(&self, record: Value) -> Result<Value>;
 }
 impl AttachmentStoreExt for Store {
     fn blob_dir(&self) -> std::path::PathBuf {
@@ -215,12 +217,8 @@ impl AttachmentStoreExt for Store {
         self.remove_blobs([aid]);
         Ok(())
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
     /// The record with its bytes in `data` (memory only). Schema 1 and 2 records already carry them.
-    pub(crate) async fn attachment_with_data(&self, mut record: Value) -> Result<Value> {
+    async fn attachment_with_data(&self, mut record: Value) -> Result<Value> {
         if record["schema_version"] == 3 {
             let aid = record["id"]
                 .as_str()

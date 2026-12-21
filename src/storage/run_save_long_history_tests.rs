@@ -294,7 +294,7 @@ async fn a_held_run_is_reused_only_while_its_counter_is_current() {
     // Counter unchanged: the held copy is reused, and it is what a fresh read decodes.
     let held = HeldRun::after_save(run.clone(), counter).unwrap();
     let reused = held
-        .if_current(ScopedStorage::run_counter(&store, "r").await)
+        .if_current(ScopedStorage::run_counter(crate::store::PortStore::of(&store), "r").await)
         .expect("counter unchanged: reused");
     assert_eq!(reused, fresh(&root, "run:r").await);
     assert_eq!(reused, store.get("run:r").await.unwrap().unwrap());
@@ -307,10 +307,13 @@ async fn a_held_run_is_reused_only_while_its_counter_is_current() {
         .await
         .unwrap();
     assert!(held
-        .if_current(ScopedStorage::run_counter(&store, "r").await)
+        .if_current(ScopedStorage::run_counter(crate::store::PortStore::of(&store), "r").await)
         .is_none());
     // A counter that cannot be read (here: no such run) is never a match.
-    assert_eq!(ScopedStorage::run_counter(&store, "missing").await, None);
+    assert_eq!(
+        ScopedStorage::run_counter(crate::store::PortStore::of(&store), "missing").await,
+        None
+    );
     let held = HeldRun::after_save(run.clone(), counter).unwrap();
     assert!(held.if_current(None).is_none());
     // A save that wrote nothing returns no counter, so nothing is held.
@@ -344,7 +347,7 @@ async fn a_counted_save_holds_only_an_exact_unfinished_copy() {
     assert_eq!(run["context_assets_revision"], 1, "revision recorded");
     if let Some(held) = HeldRun::after_save(run.clone(), counter) {
         let reused = held
-            .if_current(ScopedStorage::run_counter(&store, "r").await)
+            .if_current(ScopedStorage::run_counter(crate::store::PortStore::of(&store), "r").await)
             .expect("counter unchanged");
         assert_eq!(reused, fresh(&root, "run:r").await);
     }

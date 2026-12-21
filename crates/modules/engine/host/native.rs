@@ -24,7 +24,7 @@ fn argument_refusal(result: Result<Value>) -> Result<Value> {
 }
 impl
     NativeDispatch<
-        Store,
+        crate::store::PortStore,
         loop_runtime::NativeSchemas,
         abilities::Catalog,
         shared_chat::SessionAccess,
@@ -34,7 +34,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -533,7 +533,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -549,7 +549,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -575,7 +575,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -594,7 +594,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -611,7 +611,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -627,7 +627,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -646,7 +646,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -664,7 +664,7 @@ impl
         &self,
         view: View<
             '_,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -676,7 +676,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -708,7 +708,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -720,7 +720,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -732,7 +732,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -744,7 +744,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
@@ -757,7 +757,7 @@ impl
         &'a self,
         view: View<
             'a,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,

@@ -25,7 +25,9 @@ mod dedup_tests {
     #[tokio::test]
     async fn lifetime_policy_is_disabled_by_the_shipped_live_file() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let policy = effective(&app.store, "shared_default").await.unwrap();
+        let policy = effective(crate::store::PortStore::of(&app.store), "shared_default")
+            .await
+            .unwrap();
         assert!(!policy.enabled);
         // The duplicate-result placeholder is a required live prompt file.
         assert!(!dedup_template(&app.store.root).unwrap().is_empty());

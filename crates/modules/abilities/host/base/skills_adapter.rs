@@ -3,6 +3,7 @@
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 // Native current-source skill reads and identity-only conversation receipts.
+#[cfg(test)]
 use crate::store::StoreRootExt;
 use crate::{ability_controls, live_tool_decision, session_agent_id, session_mode, App};
 use anyhow::{bail, Context, Result};

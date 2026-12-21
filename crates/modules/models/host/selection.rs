@@ -23,6 +23,11 @@ pub(crate) trait ModelSelectionStoreExt {
     async fn put_model_credential(&self, owner: &str, reference: &str, value: &Value)
         -> Result<()>;
     async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>>;
+    /// Credential `reference` of a model connection, read only from `owner`'s own model
+    /// database. Callers pass the owner of the partition the connection came from.
+    async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>>;
+    /// The models `agent` can use: its owner's partition and its own roster.
+    async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog>;
 }
 impl ModelSelectionStoreExt for Store {
     #[cfg(test)]
@@ -62,13 +67,9 @@ impl ModelSelectionStoreExt for Store {
             .remove_agent_from_catalog(agent)
             .await
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
     /// Credential `reference` of a model connection, read only from `owner`'s own model
     /// database. Callers pass the owner of the partition the connection came from.
-    pub async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>> {
+    async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>> {
         self.models_repository()
             .user_models(owner)
             .await?
@@ -76,14 +77,14 @@ impl Store {
             .await
     }
     /// The models `agent` can use: its owner's partition and its own roster.
-    pub async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog> {
+    async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog> {
         self.models_repository().agent_model_catalog(agent).await
     }
 }
 #[cfg(test)]
 mod tests {
-    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
+    use crate::model_selection::ModelSelectionStoreExt;
     const CATALOG_KEY: &str = "model_selection:catalog:v1";
     async fn prepared(store: &Store) -> &Store {
         let owner: Option<String> =

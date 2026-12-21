@@ -7,7 +7,7 @@ use package::ui_trace::Trace;
 async fn configuration(Extension(app): Extension<crate::App>) -> crate::Api {
     Ok(Json(package::ui_trace::configuration(
         RECORDER.get(),
-        &app.store,
+        crate::store::PortStore::of(&app.store),
     )))
 }
 async fn report(
@@ -17,9 +17,13 @@ async fn report(
 ) -> crate::Api {
     authorize(&app, &identity).await?;
     Ok(Json(
-        package::ui_trace::report(RECORDER.get(), &app.store, body)
-            .await
-            .map_err(api_error)?,
+        package::ui_trace::report(
+            RECORDER.get(),
+            crate::store::PortStore::of(&app.store),
+            body,
+        )
+        .await
+        .map_err(api_error)?,
     ))
 }
 pub(super) fn router() -> Router<crate::App> {

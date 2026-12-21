@@ -13,7 +13,6 @@ pub(crate) use crate::account_authentication::{
     revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
     update_session_policy,
 };
-use crate::store::StoreRootExt;
 use axum::response::IntoResponse;
 use std::sync::Arc;
 use webagent_access_host_storage::AccessRepositoryStore;

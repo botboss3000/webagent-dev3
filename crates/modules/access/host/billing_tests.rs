@@ -5,7 +5,6 @@
 use super::*;
 use crate::access::{AccountStatus, Tier};
 use crate::runtime_tests::fixture;
-use crate::store::StoreRootExt;
 use std::os::unix::fs::MetadataExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;

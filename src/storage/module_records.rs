@@ -1,5 +1,6 @@
 //! Optional package data belongs to the authenticated user, always AEAD sealed.
 use super::*;
+use crate::store::session::MainNotesStoreExt;
 pub(crate) trait ModuleRecordsStoreExt {
     /// Only failed work with no consequential calls can retry as a new occurrence attempt.
     /// Read trusted private interactions from this user/run, never inherited history.

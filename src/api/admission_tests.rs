@@ -7,6 +7,7 @@
 //! never to finish in time.
 use super::*;
 use crate::runtime_tests::fixture;
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
 use axum::{body::Body, http::Request};
 use std::time::Duration;

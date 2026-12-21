@@ -19,6 +19,8 @@ use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::{SessionSearch, SharedChatStore};
 use webagent_platform::fs::{MetadataExt, PermissionsExt};
 // The package registry (paths, manifests, availability, schemas) lives in its own crate.
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
 #[cfg(test)]
 use crate::ManagerStoreExt;

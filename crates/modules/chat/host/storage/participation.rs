@@ -1,5 +1,7 @@
 //! Persistent participation and follow-up admission share the conversation writer.
 use super::*;
+use crate::store::naming::SessionNamingStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 /// Log the database kind and driver text of a database error from the message admission
 /// write, without changing the error: its text, type and chain, and so the answer the send
@@ -70,6 +72,29 @@ pub(crate) trait ParticipationStoreExt {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
     ) -> Result<()>;
+    async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool>;
+    async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value>;
+    async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool>;
+    async fn participation_state(&self, sid: &str) -> Result<Value>;
+    async fn participation_allows_run(&self, run: &Value) -> Result<bool>;
+    async fn require_participation(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+    ) -> Result<()>;
+    /// Admit one message in the chat owner's account database. A database error from it is
+    /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
+    /// sends failed with "database is locked" after the 5 s busy timeout, and the log did not
+    /// say which database).
+    async fn admit_shared_message(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value>;
+    /// Returns whether any session had queued messages (work the pass found).
+    async fn drain_message_queues(&self) -> Result<bool>;
 }
 impl ParticipationStoreExt for Store {
     async fn shared_model_context(&self, sid: &str) -> Result<Vec<Value>> {
@@ -585,11 +610,7 @@ impl ParticipationStoreExt for Store {
             .await?;
         Ok(())
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
-    pub(crate) async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
+    async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
         if self
             .get(&format!("message_meta:{rid}"))
             .await?
@@ -604,7 +625,7 @@ impl Store {
             .flatten()
             .any(|entry| entry["id"] == rid && entry["status"] != "delivered"))
     }
-    pub(crate) async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value> {
+    async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value> {
         let mut page = self.chat_page(sid, after, limit).await?;
         if let Some(rows) = page["messages"].as_array_mut() {
             for row in rows.iter_mut() {
@@ -619,7 +640,7 @@ impl Store {
         }
         Ok(page)
     }
-    pub(crate) async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool> {
+    async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool> {
         let Some(seq) = hit["seq"].as_i64() else {
             return Ok(true);
         };
@@ -640,7 +661,7 @@ impl Store {
         }
         self.model_message_allowed(sid, &rid).await
     }
-    pub(crate) async fn participation_state(&self, sid: &str) -> Result<Value> {
+    async fn participation_state(&self, sid: &str) -> Result<Value> {
         Ok(state(
             &self
                 .get(&format!("session:{sid}"))
@@ -648,7 +669,7 @@ impl Store {
                 .ok_or_else(|| anyhow!("Session not found"))?,
         ))
     }
-    pub(crate) async fn participation_allows_run(&self, run: &Value) -> Result<bool> {
+    async fn participation_allows_run(&self, run: &Value) -> Result<bool> {
         let current = self
             .participation_state(
                 run["session_id"]
@@ -660,7 +681,7 @@ impl Store {
             && current["generation"].as_u64().unwrap_or(0)
                 == run["participation_generation"].as_u64().unwrap_or(0))
     }
-    pub(crate) async fn require_participation(
+    async fn require_participation(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
@@ -671,7 +692,7 @@ impl Store {
     /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
     /// sends failed with "database is locked" after the 5 s busy timeout, and the log did not
     /// say which database).
-    pub(crate) async fn admit_shared_message(
+    async fn admit_shared_message(
         &self,
         docs: Vec<(String, Value)>,
         sid: &str,
@@ -683,7 +704,7 @@ impl Store {
             .inspect_err(note_admission_database_error)
     }
     /// Returns whether any session had queued messages (work the pass found).
-    pub(crate) async fn drain_message_queues(&self) -> Result<bool> {
+    async fn drain_message_queues(&self) -> Result<bool> {
         let sessions = self.queued_sessions().await?;
         let found = !sessions.is_empty();
         for sid in sessions {
@@ -790,8 +811,8 @@ const QUEUED_END: &str = "message_queued;";
 
 #[cfg(test)]
 mod tests {
-    use crate::store::participation::ParticipationStoreExt;
     use super::*;
+    use crate::store::participation::ParticipationStoreExt;
     use axum::{extract::Path, Json};
     async fn fixture() -> (tempfile::TempDir, Store) {
         let root = tempfile::tempdir().unwrap();
@@ -1170,8 +1191,8 @@ mod tests {
 
 #[cfg(test)]
 mod dispatch_work_tests {
-    use crate::store::participation::ParticipationStoreExt;
     use super::*;
+    use crate::store::participation::ParticipationStoreExt;
 
     /// P1: the scheduler's plain read counts each record its follow-up tick and message-queue
     /// drain act on (a queued-message marker, a follow-up ledger, a staged background notice),
@@ -1208,8 +1229,8 @@ mod dispatch_work_tests {
 
 #[cfg(test)]
 mod dispatch_work_table_tests {
-    use crate::store::session::FollowupQueueStoreExt;
     use super::*;
+    use crate::store::session::FollowupQueueStoreExt;
 
     /// The storage crate's `dispatch_work` triggers name the same key prefixes the chat
     /// writers use.

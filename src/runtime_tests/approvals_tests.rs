@@ -1,6 +1,7 @@
 //! Runtime acceptance tests: Approvals, saved approvals, tool policy gates, parallel batches and the critical tool guard.
-use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;

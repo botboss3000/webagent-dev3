@@ -4,12 +4,12 @@ use axum::{extract::Query, routing::get, Extension, Json, Router};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 use webagent_diagnostics::{self as package, Recorder};
-static RECORDER: OnceLock<Recorder<Store>> = OnceLock::new();
+static RECORDER: OnceLock<Recorder<crate::store::PortStore>> = OnceLock::new();
 mod background;
 #[cfg(test)]
 mod tests;
 mod ui_trace;
-impl package::SnapshotStore for Store {
+impl package::SnapshotStore for crate::store::PortStore {
     fn current_user_id(&self) -> &str {
         crate::store::StoreCore::current_user_id(self)
     }
@@ -39,15 +39,21 @@ pub(crate) fn lifecycle(message: &str, fields: Value) {
     package::lifecycle(RECORDER.get(), message, fields)
 }
 pub(crate) fn provider_enabled(store: &Store) -> bool {
-    package::provider_enabled(RECORDER.get(), store)
+    package::provider_enabled(RECORDER.get(), crate::store::PortStore::of(store))
 }
 pub(crate) fn failure(store: &Store, run: &Value, error: &anyhow::Error, action: &str) {
-    package::failure(RECORDER.get(), store, run, error, action)
+    package::failure(
+        RECORDER.get(),
+        crate::store::PortStore::of(store),
+        run,
+        error,
+        action,
+    )
 }
 pub(crate) fn committed(store: &Store, run: &Value, kind: &str, recovery: bool) {
     package::committed(
         RECORDER.get(),
-        store,
+        crate::store::PortStore::of(store),
         run,
         kind,
         recovery,
@@ -67,7 +73,13 @@ pub(crate) fn assembly(
     request: &Request<'_>,
     prepared: &anyhow::Result<Prepared<'_>>,
 ) -> Option<Value> {
-    package::assembly(RECORDER.get(), store, run, request, prepared)
+    package::assembly(
+        RECORDER.get(),
+        crate::store::PortStore::of(store),
+        run,
+        request,
+        prepared,
+    )
 }
 pub(crate) fn summary(
     store: &Store,
@@ -75,7 +87,13 @@ pub(crate) fn summary(
     request: &Request<'_>,
     result: &anyhow::Result<()>,
 ) -> Option<Value> {
-    package::summary(RECORDER.get(), store, run, request, result)
+    package::summary(
+        RECORDER.get(),
+        crate::store::PortStore::of(store),
+        run,
+        request,
+        result,
+    )
 }
 pub(crate) fn validation(
     store: &Store,
@@ -83,7 +101,13 @@ pub(crate) fn validation(
     code: &'static str,
     stage: &'static str,
 ) -> Option<Value> {
-    package::validation(RECORDER.get(), store, run, code, stage)
+    package::validation(
+        RECORDER.get(),
+        crate::store::PortStore::of(store),
+        run,
+        code,
+        stage,
+    )
 }
 pub(crate) async fn context(
     store: &Store,
@@ -91,9 +115,15 @@ pub(crate) async fn context(
     rid: &str,
     attempt: &str,
 ) -> Result<Value, crate::ApiError> {
-    package::context(RECORDER.get(), store, sid, rid, attempt)
-        .await
-        .map_err(api_error)
+    package::context(
+        RECORDER.get(),
+        crate::store::PortStore::of(store),
+        sid,
+        rid,
+        attempt,
+    )
+    .await
+    .map_err(api_error)
 }
 async fn authorize(app: &crate::App, identity: &Value) -> Result<(), crate::ApiError> {
     if !scope(&app.store) {
@@ -213,7 +243,7 @@ pub(crate) fn background_router() -> Router<crate::App> {
     background::router().merge(ui_trace::router())
 }
 fn scope(store: &Store) -> bool {
-    package::scope(store)
+    package::scope(crate::store::PortStore::of(store))
 }
 #[cfg(test)]
 fn settings() -> Option<package::Settings> {
@@ -246,7 +276,13 @@ async fn read_snapshot(
     rid: &str,
     attempt: &str,
 ) -> Result<Value, crate::ApiError> {
-    package::test_support::read_snapshot(pool, store, sid, rid, attempt)
-        .await
-        .map_err(api_error)
+    package::test_support::read_snapshot(
+        pool,
+        crate::store::PortStore::of(store),
+        sid,
+        rid,
+        attempt,
+    )
+    .await
+    .map_err(api_error)
 }

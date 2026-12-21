@@ -1,7 +1,6 @@
 //! Role compatibility for actual Engine restart/reconciliation logic.
 use super::*;
 use crate::engine_runtime::Engine;
-use crate::store::StoreRootExt;
 #[cfg(test)]
 pub(crate) fn reconcile_late_tool_result(run: &mut Value, result: Result<Value>) -> Result<bool> {
     Engine::reconcile_late_tool_result(run, result)

@@ -1,6 +1,5 @@
 //! Private bounded webhook inbox routes. Bearer setup stays in the authenticated human page;
 //! the webhook tools are `webagent_native_tools::webhooks`.
-use crate::store::StoreRootExt;
 use crate::*;
 use axum::{
     body::Bytes,

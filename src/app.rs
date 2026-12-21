@@ -1385,7 +1385,7 @@ impl App {
     ) -> webagent_models::backup_policy::BackupPolicy {
         self.models_runtime().backup_policy(agent).await
     }
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, Store> {
+    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::PortStore> {
         webagent_models::runtime::Runtime::new(
             self.store.models_repository(),
             self.provider.transport(),
@@ -1421,14 +1421,14 @@ impl EngineHostState {
         &self,
         view: webagent_engine::runtime::native::View<
             '_,
-            Store,
+            crate::store::PortStore,
             loop_runtime::NativeSchemas,
             abilities::Catalog,
             shared_chat::SessionAccess,
         >,
     ) -> App {
         App {
-            store: view.store.clone(),
+            store: view.store.0.clone(),
             abilities: view.catalog.clone(),
             chat_actor: view.actor.map(str::to_owned),
             chat_access: view.binding.cloned(),
@@ -1477,7 +1477,7 @@ mod engine_host_tests {
             stop: current.stop.clone(),
         };
         let reconstructed = host.app(webagent_engine::runtime::native::View {
-            store: &current.store,
+            store: crate::store::PortStore::of(&current.store),
             catalog: &current.abilities,
             actor: Some("current-actor"),
             binding: None,

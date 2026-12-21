@@ -48,6 +48,10 @@ pub(crate) trait MainNotesStoreExt {
     ) -> Result<Value>
     where
         F: FnOnce(&mut Value) -> Result<Value>;
+    /// The agents whose Main Notes this user has: the ones they own and the ones they opened
+    /// a Main Chat with (`main_chat_users`).
+    async fn main_chat_agent_ids(&self) -> Result<Vec<String>>;
+    async fn main_chat_state(&self) -> Result<Value>;
 }
 impl MainNotesStoreExt for Store {
     /// This user's notes keys for the bound agent (one indexed read of the agent's owner).
@@ -408,13 +412,9 @@ impl MainNotesStoreExt for Store {
         Box::pin(self.reconcile_main_chat()).await?;
         Ok(result)
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
     /// The agents whose Main Notes this user has: the ones they own and the ones they opened
     /// a Main Chat with (`main_chat_users`).
-    pub(crate) async fn main_chat_agent_ids(&self) -> Result<Vec<String>> {
+    async fn main_chat_agent_ids(&self) -> Result<Vec<String>> {
         main_chat_users_schema(&self.app_pool).await?;
         Ok(sqlx::query_scalar(
             "SELECT id FROM agent_directory WHERE owner_id=?1
@@ -424,7 +424,7 @@ impl Store {
         .fetch_all(&self.app_pool)
         .await?)
     }
-    pub(crate) async fn main_chat_state(&self) -> Result<Value> {
+    async fn main_chat_state(&self) -> Result<Value> {
         // Statement reduction S2 item 7: the pending-journal marker, the state and the notes
         // high-water mark in one statement (one committed snapshot) instead of three or four.
         // When no journal is pending and no notes wait to be emitted, that snapshot is the

@@ -43,6 +43,12 @@ pub(crate) trait AccountModelsStoreExt {
     async fn agent_model_adoptions(&self, user: &str, agent: &str) -> Result<Value>;
     #[cfg(test)]
     async fn pin_platform_source(&self, user: &str, source: &Source) -> Result<PlatformPin>;
+    async fn platform_dispatch_tokens(
+        &self,
+        user: &str,
+        agent: &str,
+        pin: &PlatformPin,
+    ) -> Result<Value>;
 }
 impl AccountModelsStoreExt for Store {
     #[cfg(test)]
@@ -111,11 +117,7 @@ impl AccountModelsStoreExt for Store {
             .pin_platform_source(user, source)
             .await
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
-    pub(crate) async fn platform_dispatch_tokens(
+    async fn platform_dispatch_tokens(
         &self,
         user: &str,
         agent: &str,
@@ -130,9 +132,9 @@ impl Store {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
     use crate::model_selection::ModelSelectionStoreExt;
-    use super::*;
     #[tokio::test]
     async fn unsaved_catalog_exposes_nothing_and_forged_preferences_fail() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -199,10 +201,10 @@ mod tests {
 }
 #[cfg(test)]
 mod source_tests {
+    use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
     use crate::model_selection::ModelSelectionStoreExt;
     use crate::platform_catalog::PlatformModelsStoreExt;
-    use super::*;
     #[tokio::test]
     async fn sources_rehydrate_live_identity_and_never_trust_client_transport() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -342,10 +344,10 @@ mod source_tests {
 }
 #[cfg(test)]
 mod adoption_tests {
+    use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
     use crate::agent_storage::AgentStorageStoreExt;
     use crate::model_selection::ModelSelectionStoreExt;
-    use super::*;
     #[tokio::test]
     async fn byo_adoption_is_atomic_fenced_and_role_free() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -434,9 +436,9 @@ mod adoption_tests {
 }
 #[cfg(test)]
 mod platform_pin_tests {
+    use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
     use crate::platform_catalog::PlatformModelsStoreExt;
-    use super::*;
     #[tokio::test]
     async fn platform_pin_rechecks_entitlement_and_key_generation() {
         use crate::platform_catalog::{Entry, Mutation};

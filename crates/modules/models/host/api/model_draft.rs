@@ -3,10 +3,10 @@
 //! roster and thresholds until Publish applies both. A replacement API key is sealed in the
 //! owner's credential store at once; the draft holds only its reference, and Publish makes it
 //! live. Keys never enter the draft, its view or events.
-use crate::model_selection::ModelSelectionStoreExt;
-use crate::platform_catalog::PlatformModelsStoreExt;
 use super::{authority, denied};
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};
+use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App, State};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
@@ -85,10 +85,11 @@ async fn load_live(app: &App, identity: &Value, agent: &str) -> Result<Live, Api
         .await?
         .and_then(|roster| roster.published().cloned());
     let store = app.store.for_agent(agent).await?;
-    let compaction = crate::context_compaction::agent_thresholds(&store, agent)
-        .await?
-        .map(|thresholds| thresholds.agent_wide())
-        .unwrap_or_default();
+    let compaction =
+        crate::context_compaction::agent_thresholds(crate::store::PortStore::of(&store), agent)
+            .await?
+            .map(|thresholds| thresholds.agent_wide())
+            .unwrap_or_default();
     Ok(Live {
         view,
         draft: ModelDraft {
@@ -575,8 +576,8 @@ pub(super) async fn discard(
 
 #[cfg(test)]
 mod tests {
-    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
+    use crate::model_selection::ModelSelectionStoreExt;
     use crate::model_selection::{ModelRole, RoleAssignment, Transport};
     use crate::runtime_tests::{fixture, selection_fixture};
     use webagent_accounts_host::AccountsStore;
@@ -737,10 +738,11 @@ mod tests {
         assert_eq!(roster.compaction["two"].trigger_tokens, Some(100_000));
         assert_eq!(roster.revision, live_roster.revision + 1);
         let store = app.store.for_agent(AGENT).await.unwrap();
-        let thresholds = crate::context_compaction::agent_thresholds(&store, AGENT)
-            .await
-            .unwrap()
-            .unwrap();
+        let thresholds =
+            crate::context_compaction::agent_thresholds(crate::store::PortStore::of(&store), AGENT)
+                .await
+                .unwrap()
+                .unwrap();
         assert_eq!(thresholds.tail_tokens, 30_000);
         assert!(!thresholds.fold_when_cache_lost);
         assert!(send(&app, 2, publish_action).await.is_err(), "nothing left");

@@ -20,7 +20,6 @@ use serde_json::Value;
 
 use axum::Router;
 
-use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App, State};
 
 /// `/admin/supply-chain` behind the 404-on-refusal administrator check; the caller adds the

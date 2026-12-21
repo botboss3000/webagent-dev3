@@ -334,7 +334,7 @@ mod background_retry_tests {
             .await
             .unwrap();
         webagent_engine::components::fixture_background_failure_for(
-            webagent_engine::ports::AgentMetadata::root(&app.store),
+            webagent_engine::ports::AgentMetadata::root(crate::store::PortStore::of(&app.store)),
             Duration::from_millis(200),
         );
         let service = tokio::spawn(crate::background_tasks::service(app.clone()));

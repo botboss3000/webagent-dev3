@@ -1,5 +1,4 @@
 //! HTTP handlers for chat operations.
-use crate::store::session::FollowupQueueStoreExt;
 use super::{
     access, append_tool, bad, conflict, digest, json, key, loop_runtime, marker, memory,
     model_selection, now, parallel_batch, public_run, required, scanned_user_ids, session_agent_id,
@@ -7,6 +6,10 @@ use super::{
     HashMap, HeaderMap, Infallible, Json, KeepAlive, Path, Query, Result, Sse, State, StatusCode,
     SystemTime, Uuid, Value, UNIX_EPOCH,
 };
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
 use webagent_accounts_host::AccountsStore;
 use webagent_chat_host_storage::SharedChatStore;

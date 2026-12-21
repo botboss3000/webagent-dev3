@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Authenticated HTTP routes: auth, CSRF, sessions, messaging, diagnostics and state views.
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 
@@ -1453,7 +1454,10 @@ async fn workflow_policy_is_authenticated_validated_and_live() {
     .await
     .is_err());
     assert_eq!(
-        current_workflow_policy(&app).await.unwrap().max_publication_bytes,
+        current_workflow_policy(&app)
+            .await
+            .unwrap()
+            .max_publication_bytes,
         2048
     );
     assert_eq!(

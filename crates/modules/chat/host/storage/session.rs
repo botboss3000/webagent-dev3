@@ -116,7 +116,7 @@ pub(crate) enum Erase {
 
 /// Chat repositories receive the Store codec; user-plane writes keep the owner's
 /// administrator-plaintext policy while `seal` always encrypts.
-impl webagent_chat::RecordCodec for Store {
+impl webagent_chat::RecordCodec for crate::store::PortStore {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
         StoreCore::seal(self, value)
     }
@@ -190,6 +190,14 @@ pub(crate) trait ChatSessionStoreExt {
         body: &SessionLifecycle,
         mode: Erase,
     ) -> Result<SessionPatchOutcome>;
+    /// Read one session's public metadata.
+    async fn session_read_summary(&self, sid: &str) -> Result<Value>;
+    /// Check under the caller's write transaction, never a cached snapshot.
+    async fn require_active_session(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()>;
 }
 impl ChatSessionStoreExt for Store {
     /// Called only after a newly inserted public chat row, in its transaction.
@@ -1308,12 +1316,8 @@ impl ChatSessionStoreExt for Store {
             .invalidate(&self.context_cache_key(sid));
         Ok(SessionPatchOutcome::Saved(result))
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
     /// Read one session's public metadata.
-    pub async fn session_read_summary(&self, sid: &str) -> Result<Value> {
+    async fn session_read_summary(&self, sid: &str) -> Result<Value> {
         let session = self
             .session_record(sid)
             .await?
@@ -1321,7 +1325,7 @@ impl Store {
         self.summary_in(&session)
     }
     /// Check under the caller's write transaction, never a cached snapshot.
-    pub(super) async fn require_active_session(
+    async fn require_active_session(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
@@ -1332,8 +1336,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::session::ChatSessionStoreExt;
     use super::*;
+    use crate::store::session::ChatSessionStoreExt;
 
     /// Build a typed session metadata request with an explicit retry identity and expected revision.
     fn patch(

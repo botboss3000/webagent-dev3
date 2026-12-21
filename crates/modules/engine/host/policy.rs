@@ -1,5 +1,7 @@
 //! Composition of existing Agents and Chat policy data for Engine enforcement.
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
+use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
 use crate::{abilities, access_policy, tools, App, Store, DEFAULT_AGENT_MODEL};
 use anyhow::Result;
@@ -19,13 +21,13 @@ impl NativePolicy {
         }
     }
 }
-impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::AgentPolicy<crate::store::PortStore> for NativePolicy {
     fn default_model() -> &'static str {
         DEFAULT_AGENT_MODEL
     }
     fn selection<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
     ) -> impl std::future::Future<Output = Result<webagent_models::provider::ProviderSelection>>
            + Send
            + 'a {
@@ -36,7 +38,7 @@ impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
     }
     fn modes<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         crate::agents_api::modes_config(store, agent)
@@ -49,14 +51,14 @@ impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
     }
     fn abilities<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         store.agent_abilities_for(agent)
     }
     fn main_chat_schedule_approval<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
@@ -75,7 +77,7 @@ impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
     }
     fn unresolved_model_roles<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
         roles: &'a [String],
     ) -> impl std::future::Future<Output = Result<Vec<String>>> + Send + 'a {
@@ -97,13 +99,13 @@ impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
 }
 impl webagent_engine::runtime::ports::NativePolicy for NativePolicy {}
 
-impl webagent_engine::runtime::ports::CredentialBindings<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::CredentialBindings<crate::store::PortStore> for NativePolicy {
     fn declares(name: &str) -> bool {
         crate::credential_authorization::declaration(name).is_some()
     }
     fn valid<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         pending: &'a Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
@@ -111,7 +113,7 @@ impl webagent_engine::runtime::ports::CredentialBindings<Store> for NativePolicy
     }
     fn resolve<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         run: &'a Value,
         name: &'a str,
         args: &'a Value,
@@ -120,10 +122,10 @@ impl webagent_engine::runtime::ports::CredentialBindings<Store> for NativePolicy
     }
 }
 
-impl webagent_engine::runtime::ports::SkillSources<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::SkillSources<crate::store::PortStore> for NativePolicy {
     fn own_skills<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         store.list_own_skills()
     }
@@ -134,19 +136,19 @@ impl webagent_engine::runtime::ports::SkillSources<Store> for NativePolicy {
         tools::core_skills::apply_selection(run, result)
     }
 }
-impl webagent_engine::runtime::ports::PromptSlots<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::PromptSlots<crate::store::PortStore> for NativePolicy {
     fn prompt_slots<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
         store.list_agent_prompt_slots(agent)
     }
 }
-impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::MainGuidance<crate::store::PortStore> for NativePolicy {
     fn main_guidance<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
@@ -154,7 +156,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn main_notes<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         agent: &'a str,
         sid: &'a str,
         requester: &'a str,
@@ -165,7 +167,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn session_tasks<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         basis: &'a str,
     ) -> impl std::future::Future<Output = Result<webagent_engine::runtime::ports::TaskContext>>
@@ -175,7 +177,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn session_tasks_end<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         rid: &'a str,
         reply: Option<&'a str>,
@@ -184,7 +186,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn session_tasks_left<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         worked: bool,
         n: u64,
@@ -194,7 +196,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn guard_messages<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         rid: &'a str,
         count: usize,
@@ -203,7 +205,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
     fn session_task_gate<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         rid: &'a str,
         pending_id: &'a str,
@@ -218,7 +220,7 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
             Ok(())
         }
     }
-    fn steward_event(&self, store: &Store, sid: &str, kind: &str, source: Value) {
+    fn steward_event(&self, store: &crate::store::PortStore, sid: &str, kind: &str, source: Value) {
         // A build without the administrator feature has no broker steward.
         #[cfg(not(feature = "administrator"))]
         let _ = (store, sid, kind, source);
@@ -239,14 +241,20 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     }
 }
 
-impl webagent_engine::runtime::ports::ModelDiagnostics<Store> for NativePolicy {
-    fn provider_enabled(&self, store: &Store) -> bool {
+impl webagent_engine::runtime::ports::ModelDiagnostics<crate::store::PortStore> for NativePolicy {
+    fn provider_enabled(&self, store: &crate::store::PortStore) -> bool {
         crate::diagnostics::provider_enabled(store)
     }
-    fn failure(&self, store: &Store, evidence: &Value, error: &anyhow::Error, action: &str) {
+    fn failure(
+        &self,
+        store: &crate::store::PortStore,
+        evidence: &Value,
+        error: &anyhow::Error,
+        action: &str,
+    ) {
         crate::diagnostics::failure(store, evidence, error, action)
     }
-    fn provider_stop(&self, store: &Store, run: &Value, error: &anyhow::Error) {
+    fn provider_stop(&self, store: &crate::store::PortStore, run: &Value, error: &anyhow::Error) {
         // A build without the administrator feature has no broker steward.
         #[cfg(not(feature = "administrator"))]
         let _ = (store, run, error);
@@ -262,10 +270,10 @@ impl webagent_engine::runtime::ports::ModelDiagnostics<Store> for NativePolicy {
     }
 }
 
-impl webagent_engine::runtime::ports::InstallationAccess<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::InstallationAccess<crate::store::PortStore> for NativePolicy {
     fn installation_access<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         user: &'a str,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<access_policy::LiveAccess>> + Send + 'a {
@@ -273,10 +281,10 @@ impl webagent_engine::runtime::ports::InstallationAccess<Store> for NativePolicy
     }
 }
 
-impl webagent_engine::runtime::ports::ContextDiagnostics<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::ContextDiagnostics<crate::store::PortStore> for NativePolicy {
     fn assembly(
         &self,
-        store: &Store,
+        store: &crate::store::PortStore,
         run: &Value,
         request: &crate::context_input::Request<'_>,
         result: &Result<crate::context_assembly::Prepared<'_>>,
@@ -285,7 +293,7 @@ impl webagent_engine::runtime::ports::ContextDiagnostics<Store> for NativePolicy
     }
     fn validation(
         &self,
-        store: &Store,
+        store: &crate::store::PortStore,
         run: &Value,
         code: &'static str,
         stage: &'static str,
@@ -294,7 +302,7 @@ impl webagent_engine::runtime::ports::ContextDiagnostics<Store> for NativePolicy
     }
     fn summary(
         &self,
-        store: &Store,
+        store: &crate::store::PortStore,
         run: &Value,
         request: &crate::context_input::Request<'_>,
         result: &Result<()>,
@@ -309,19 +317,26 @@ impl webagent_engine::runtime::ports::ProviderUsage for NativePolicy {
     }
 }
 
-impl webagent_engine::runtime::ports::StartupPolicy<Store> for NativePolicy {
+impl webagent_engine::runtime::ports::StartupPolicy<crate::store::PortStore> for NativePolicy {
     fn startup_resume<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         crate::services::startup_resume_enabled(store)
     }
 }
 
-impl webagent_engine::runtime::ports::PublicationObservation<Store, abilities::Catalog>
-    for NativePolicy
+impl
+    webagent_engine::runtime::ports::PublicationObservation<
+        crate::store::PortStore,
+        abilities::Catalog,
+    > for NativePolicy
 {
-    fn record_source_adoption(&self, store: &Store, catalog: &Arc<abilities::Catalog>) {
+    fn record_source_adoption(
+        &self,
+        store: &crate::store::PortStore,
+        catalog: &Arc<abilities::Catalog>,
+    ) {
         match crate::live_assets::catalog(catalog) {
             Ok(snapshot) => {
                 let _ = crate::live_assets::record_adoption(&store.root, "loop", &snapshot);
@@ -331,24 +346,24 @@ impl webagent_engine::runtime::ports::PublicationObservation<Store, abilities::C
     }
 }
 
-impl webagent_engine::runtime::followup::FollowupQueue<Store> for NativePolicy {
+impl webagent_engine::runtime::followup::FollowupQueue<crate::store::PortStore> for NativePolicy {
     fn followup_queue<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         store.followup_queue(sid)
     }
     fn followup_revision<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<[Option<i64>; 2]>>> + Send + 'a {
         async move { store.followup_revision(sid).await.map(Some) }
     }
     fn followup_consume<'a>(
         &'a self,
-        store: &'a Store,
+        store: &'a crate::store::PortStore,
         sid: &'a str,
         choice: &'a str,
         run: &'a mut Value,

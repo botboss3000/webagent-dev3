@@ -26,6 +26,13 @@ pub(crate) trait SessionNamingStoreExt {
     async fn naming_owned(&self, sid: &str, claim: &str) -> Result<bool>;
     async fn naming_renew(&self, sid: &str, claim: &str) -> Result<bool>;
     async fn naming_finish(&self, sid: &str, claim: &str, title: Option<&str>) -> Result<bool>;
+    async fn begin_session_naming(
+        &self,
+        tx: &mut Tx<'_>,
+        sid: &str,
+        rid: &str,
+        message: &Value,
+    ) -> Result<()>;
 }
 impl SessionNamingStoreExt for Store {
     async fn naming_session(&self, tx: &mut Tx<'_>, sid: &str) -> Result<Option<Value>> {
@@ -290,11 +297,7 @@ impl SessionNamingStoreExt for Store {
         tx.commit().await?;
         Ok(true)
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
-    pub(super) async fn begin_session_naming(
+    async fn begin_session_naming(
         &self,
         tx: &mut Tx<'_>,
         sid: &str,

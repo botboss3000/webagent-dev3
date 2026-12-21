@@ -1,13 +1,11 @@
 //! Agent-scoped model administration. Installation oversight never implies credential ownership.
-#[cfg(test)]
-use crate::account_catalog::AccountModelsStoreExt;
-use crate::model_selection::ModelSelectionStoreExt;
-use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::access::Principal;
 use crate::access::Relationship;
-use crate::model_selection::Catalog;
 #[cfg(test)]
-use crate::store::StoreRootExt;
+use crate::account_catalog::AccountModelsStoreExt;
+use crate::model_selection::Catalog;
+use crate::model_selection::ModelSelectionStoreExt;
+use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::State;
 use crate::{Api, ApiError, App};
 use axum::{
@@ -416,11 +414,11 @@ pub fn router() -> Router<App> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
+    use crate::agents_api::{create_agent, NewAgent};
     use crate::model_selection::ModelSelectionStoreExt;
     use crate::platform_catalog::PlatformModelsStoreExt;
-    use super::*;
-    use crate::agents_api::{create_agent, NewAgent};
     use crate::runtime_tests::{fixture, selection_fixture};
     #[tokio::test]
     async fn authorization_reset_is_owner_scoped_and_cancels_only_its_flow() {

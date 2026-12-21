@@ -103,30 +103,24 @@ pub(crate) use webagent_storage::settings::{
     admin_encryption_enabled, read_settings, settings_path,
 };
 
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::naming::SessionNamingStoreExt;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+#[cfg(test)]
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::session_messaging::SessionMessagingStoreExt;
 use webagent_storage_host::prompt_slots::{
     PROMPT_SLOT_CONTENT_MAX, PROMPT_SLOT_COUNT_MAX, PROMPT_SLOT_TOTAL_MAX,
 };
 
-/// The root storage handle. Its storage-owned record methods are [`StorageStore`]'s
-/// (`webagent-storage-host`) and its resources and primitives the shared [`StoreCore`], both
-/// reached through `Deref`; module host crates extend `StoreCore`.
-#[derive(Clone)]
-pub struct Store {
-    storage: StorageStore,
-}
+/// The root storage handle: `webagent-storage-host`'s [`StorageStore`], whose resources and
+/// primitives are the shared [`StoreCore`] reached through `Deref`. Root-only record methods are
+/// the root-local extension traits below; foreign port traits are implemented for [`PortStore`].
+pub type Store = StorageStore;
 
-impl std::ops::Deref for Store {
-    type Target = StorageStore;
-    fn deref(&self) -> &StorageStore {
-        &self.storage
-    }
-}
-
-impl std::ops::DerefMut for Store {
-    fn deref_mut(&mut self) -> &mut StorageStore {
-        &mut self.storage
-    }
-}
+mod port_store;
+pub use port_store::PortStore;
 
 pub(crate) use background_tasks::BackgroundTaskStoreExt;
 pub(crate) use context_assets::ContextAssetsStoreExt;
@@ -138,12 +132,6 @@ pub(crate) use webagent_storage_host::open_pool;
 pub(crate) trait StoreRootExt: Sized {
     /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
     async fn open(root: &Path) -> Result<Self>;
-    /// Select an existing account database while sharing cache budgets and retaining active invalidation gates.
-    async fn for_user(&self, user_id: &str) -> Result<Self>;
-    /// `for_user` for a request's caller (see `StorageStore::for_identity`).
-    async fn for_identity(&self, identity: &access::identity::Identity) -> Result<Self>;
-    /// Select a registered agent database without changing the canonical conversation user authority.
-    async fn for_agent(&self, agent_id: &str) -> Result<Self>;
     /// Abilities seeds absent connections without overriding saved choices.
     async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()>;
     /// Read ability controls for the agent already selected by this handle.
@@ -156,7 +144,9 @@ pub(crate) trait StoreRootExt: Sized {
     async fn save_agent_abilities(&self, value: &Value, expected_revision: u64) -> Result<()>;
     /// C7: whether the selected agent's settings opt into repository notices (plain flag).
     async fn repository_notices_opted_in(&self) -> Result<bool>;
-    fn ability_controls(&self) -> webagent_abilities::controls::Repository<'_, Store>;
+    fn ability_controls(
+        &self,
+    ) -> webagent_abilities::controls::Repository<'_, crate::store::PortStore>;
     /// Create or revise a prompt slot through the shared validated transaction without an action receipt.
     async fn upsert_prompt_slot(
         &self,
@@ -315,8 +305,12 @@ pub(crate) trait StoreRootExt: Sized {
         created: Option<&Value>,
         override_fence: bool,
     ) -> Result<()>;
-    fn access_repository(&self) -> webagent_access::storage::Repository<'_, Store>;
-    fn models_repository(&self) -> webagent_models::storage::Repository<'_, Store>;
+    fn access_repository(
+        &self,
+    ) -> webagent_access::storage::Repository<'_, crate::store::PortStore>;
+    fn models_repository(
+        &self,
+    ) -> webagent_models::storage::Repository<'_, crate::store::PortStore>;
 }
 impl StoreRootExt for Store {
     /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
@@ -394,28 +388,26 @@ impl StoreRootExt for Store {
         )
         .execute(&app_pool)
         .await?;
-        let mut store = Self {
-            storage: StorageStore {
-                core: StoreCore {
-                    app_pool,
-                    models_pool,
-                    models_cipher,
-                    user_models: Arc::default(),
-                    pool: admin_state.pool.clone(),
-                    agent_pool: shared_agent_pool,
-                    review_pool,
-                    root: root.to_owned(),
-                    user_id: "admin".to_owned(),
-                    agent_id: "shared_default".to_owned(),
-                    user_states: Arc::new(RwLock::new(user_states)),
-                    agent_states: Arc::new(RwLock::new(agent_states)),
-                    codec,
-                    agent_cipher: None,
-                    agent_keys: AgentKeys::default(),
-                    context_cache: admin_state.context_cache,
-                    context_gate: admin_state.context_gate,
-                    plane_use: None,
-                },
+        let mut store = StorageStore {
+            core: StoreCore {
+                app_pool,
+                models_pool,
+                models_cipher,
+                user_models: Arc::default(),
+                pool: admin_state.pool.clone(),
+                agent_pool: shared_agent_pool,
+                review_pool,
+                root: root.to_owned(),
+                user_id: "admin".to_owned(),
+                agent_id: "shared_default".to_owned(),
+                user_states: Arc::new(RwLock::new(user_states)),
+                agent_states: Arc::new(RwLock::new(agent_states)),
+                codec,
+                agent_cipher: None,
+                agent_keys: AgentKeys::default(),
+                context_cache: admin_state.context_cache,
+                context_gate: admin_state.context_gate,
+                plane_use: None,
             },
         };
         sqlx::raw_sql(
@@ -484,24 +476,6 @@ impl StoreRootExt for Store {
             .await?;
         Ok(store)
     }
-    /// Select an existing account database while sharing cache budgets and retaining active invalidation gates.
-    async fn for_user(&self, user_id: &str) -> Result<Self> {
-        Ok(Self {
-            storage: self.storage.for_user(user_id).await?,
-        })
-    }
-    /// `for_user` for a request's caller (see `StorageStore::for_identity`).
-    async fn for_identity(&self, identity: &access::identity::Identity) -> Result<Self> {
-        Ok(Self {
-            storage: self.storage.for_identity(identity).await?,
-        })
-    }
-    /// Select a registered agent database without changing the canonical conversation user authority.
-    async fn for_agent(&self, agent_id: &str) -> Result<Self> {
-        Ok(Self {
-            storage: self.storage.for_agent(agent_id).await?,
-        })
-    }
     /// Abilities seeds absent connections without overriding saved choices.
     async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()> {
         self.ability_controls()
@@ -530,12 +504,14 @@ impl StoreRootExt for Store {
     async fn repository_notices_opted_in(&self) -> Result<bool> {
         self.ability_controls().repository_notices_opted_in().await
     }
-    fn ability_controls(&self) -> webagent_abilities::controls::Repository<'_, Store> {
+    fn ability_controls(
+        &self,
+    ) -> webagent_abilities::controls::Repository<'_, crate::store::PortStore> {
         webagent_abilities::controls::Repository::new(
             &self.agent_pool,
             &self.agent_id,
             self.current_user_id(),
-            self,
+            PortStore::of(self),
         )
     }
     /// Create or revise a prompt slot through the shared validated transaction without an action receipt.
@@ -764,7 +740,8 @@ impl StoreRootExt for Store {
     }
     /// Copy and verify the legacy single database into the split authorities once.
     async fn migrate_legacy(&self, root: &Path) -> Result<()> {
-        webagent_storage::migration::migrate_legacy_split(root, self.planes(), self).await
+        webagent_storage::migration::migrate_legacy_split(root, self.planes(), PortStore::of(self))
+            .await
     }
     /// Write a document; run documents also update the run index in the same
     /// transaction. Every other key goes through `StoreCore::put`.
@@ -1294,24 +1271,28 @@ impl StoreRootExt for Store {
         }
         Ok(())
     }
-    fn access_repository(&self) -> webagent_access::storage::Repository<'_, Store> {
+    fn access_repository(
+        &self,
+    ) -> webagent_access::storage::Repository<'_, crate::store::PortStore> {
         webagent_access::storage::Repository::new(
             &self.root,
             &self.app_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,
-            self,
+            PortStore::of(self),
         )
     }
-    fn models_repository(&self) -> webagent_models::storage::Repository<'_, Store> {
+    fn models_repository(
+        &self,
+    ) -> webagent_models::storage::Repository<'_, crate::store::PortStore> {
         webagent_models::storage::Repository::new(
             &self.root,
             &self.app_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,
-            self,
+            PortStore::of(self),
         )
     }
 }
@@ -3458,7 +3439,7 @@ mod admin_storage_policy_tests {
 }
 
 // Storage primitives decode through this handle's agent key and plaintext policy.
-impl webagent_storage::ScopedCodec for Store {
+impl webagent_storage::ScopedCodec for PortStore {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
         StoreCore::seal(self, value)
     }
@@ -3471,7 +3452,7 @@ impl webagent_storage::ScopedCodec for Store {
 }
 
 // The codec itself lives on StoreCore in host-core; Store forwards for modules bound to it.
-impl webagent_access::storage::RecordCodec for Store {
+impl webagent_access::storage::RecordCodec for PortStore {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
         self.core.seal(value)
     }
@@ -3502,7 +3483,7 @@ impl webagent_access::storage::RecordCodec for Store {
     }
 }
 
-impl webagent_models::storage::RuntimeStorage for Store {
+impl webagent_models::storage::RuntimeStorage for PortStore {
     fn models_pool(&self) -> &SqlitePool {
         &self.models_pool
     }
@@ -3566,7 +3547,7 @@ impl webagent_models::storage::RuntimeStorage for Store {
     }
 }
 
-impl webagent_manager::storage::RecordEffects for Store {
+impl webagent_manager::storage::RecordEffects for PortStore {
     fn unseal_agent(&self, agent: &str, bytes: &[u8]) -> Result<Value> {
         StoreCore::unseal_agent_for(self, agent, bytes)
     }
@@ -3663,7 +3644,7 @@ impl webagent_manager::storage::RecordEffects for Store {
     }
 }
 
-impl webagent_webapp::preferences::RecordCodec for Store {
+impl webagent_webapp::preferences::RecordCodec for PortStore {
     fn encode_user_record(&self, value: &Value) -> Result<Vec<u8>> {
         StoreCore::encode_user_record(self, value)
     }

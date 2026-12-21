@@ -299,6 +299,7 @@ pub(crate) trait AgentStorageStoreExt {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()>;
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
+    async fn ensure_default_agent_directory(&self) -> Result<()>;
 }
 impl AgentStorageStoreExt for Store {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()> {
@@ -469,11 +470,7 @@ impl AgentStorageStoreExt for Store {
             _ => Ok(()),
         }
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
-    pub async fn ensure_default_agent_directory(&self) -> Result<()> {
+    async fn ensure_default_agent_directory(&self) -> Result<()> {
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS agent_directory(
             id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)",

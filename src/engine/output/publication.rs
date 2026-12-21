@@ -10,7 +10,7 @@ pub async fn terminal(
     policy: &workflow::Policy,
 ) -> Result<()> {
     webagent_engine::publication::terminal(
-        &webagent_engine::runtime::Scope::new(store.clone()),
+        &webagent_engine::runtime::Scope::new(crate::store::PortStore(store.clone())),
         run,
         output,
         text,

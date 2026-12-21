@@ -10,7 +10,6 @@
 //! browsers are refused (the credential table refuses the last two before this code runs).
 //! Both take the request's `App` extension, whose store the authentication middleware scoped
 //! to the caller's own database (the router state's store is not the caller's).
-use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App};
 use axum::{extract::Path, http::StatusCode, routing::get, Extension, Json, Router};
 use serde_json::{json, Value};

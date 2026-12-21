@@ -1,7 +1,7 @@
 //! Tests of `webagent_storage_host::requester_quota` that open the whole app's `Store`.
+use super::*;
 use crate::agent_storage::AgentStorageStoreExt;
 use crate::store::session::ChatSessionStoreExt;
-use super::*;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
 use webagent_storage_host::requester_quota::{reconcile_flight, LEFT_BEHIND_SECONDS};
 
@@ -73,9 +73,9 @@ mod slot_index_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::agent_storage::AgentStorageStoreExt;
     use crate::store::session::ChatSessionStoreExt;
-    use super::*;
     async fn setup() -> (tempfile::TempDir, Store, Store, String) {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
@@ -133,12 +133,19 @@ mod tests {
     async fn a_chats_accounts_are_named_by_its_run_slots() {
         use webagent_engine::runtime::ports::ScopedStorage as _;
         let (_root, one, two, actor) = setup().await;
-        assert!(one.session_accounts("s").await.unwrap().is_empty());
+        assert!(crate::store::PortStore::of(&one)
+            .session_accounts("s")
+            .await
+            .unwrap()
+            .is_empty());
         one.reserve_requester_run(&run("first", &actor))
             .await
             .unwrap();
         assert_eq!(
-            two.session_accounts("s").await.unwrap(),
+            crate::store::PortStore::of(&two)
+                .session_accounts("s")
+                .await
+                .unwrap(),
             [one.current_user_id()]
         );
         // A second run of the chat stored in another account names that account too.
@@ -147,8 +154,18 @@ mod tests {
             .unwrap();
         let mut both = vec![one.current_user_id(), two.current_user_id()];
         both.sort_unstable();
-        assert_eq!(one.session_accounts("s").await.unwrap(), both);
-        assert!(one.session_accounts("other").await.unwrap().is_empty());
+        assert_eq!(
+            crate::store::PortStore::of(&one)
+                .session_accounts("s")
+                .await
+                .unwrap(),
+            both
+        );
+        assert!(crate::store::PortStore::of(&one)
+            .session_accounts("other")
+            .await
+            .unwrap()
+            .is_empty());
     }
     #[tokio::test]
     async fn concurrent_cross_owner_reservations_enforce_requester_cap_and_retry_after_reopen() {

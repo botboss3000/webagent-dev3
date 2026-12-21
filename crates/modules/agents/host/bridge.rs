@@ -17,7 +17,7 @@ pub(super) struct Bridge<'a> {
     pub app: &'a App,
     pub identity: &'a Value,
 }
-impl webagent_agents::service::Storage for Store {
+impl webagent_agents::service::Storage for crate::store::PortStore {
     async fn agent_ids(&self) -> Result<Vec<String>> {
         crate::store::StorageStore::agent_ids(self).await
     }
@@ -114,7 +114,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             "INSERT INTO events(session_id,kind,payload) VALUES('','agent_status_changed',?)",
         )
         .bind(webagent_access::storage::RecordCodec::encode_application(
-            &self.app.store,
+            crate::store::PortStore::of(&self.app.store),
             &payload,
         )?)
         .execute(&self.app.store.app_pool)

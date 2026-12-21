@@ -75,6 +75,16 @@ pub(crate) trait FollowupQueueStoreExt {
         previous: &Value,
     ) -> Result<()>;
     async fn followup_consume(&self, s: &str, choice: &str, run: &mut Value) -> Result<bool>;
+    async fn followup_queue(&self, s: &str) -> Result<Value>;
+    async fn followup_submit(
+        &self,
+        s: &str,
+        e: Value,
+        docs: Vec<(String, Value)>,
+        request: &str,
+        digest: &str,
+        result: &Value,
+    ) -> Result<Value>;
 }
 impl FollowupQueueStoreExt for Store {
     async fn legacy_followup_fence(
@@ -586,17 +596,13 @@ impl FollowupQueueStoreExt for Store {
             .invalidate(&self.context_cache_key(s));
         Ok(true)
     }
-}
-/// Still inherent: called from files another root-split release changes at the same time;
-/// they move into the trait above in a follow-up release.
-impl Store {
-    pub(crate) async fn followup_queue(&self, s: &str) -> Result<Value> {
+    async fn followup_queue(&self, s: &str) -> Result<Value> {
         let mut t = self.pool.begin().await?;
         let q = self.queue_read_tx(&mut t, s).await?;
         t.commit().await?;
         Ok(q)
     }
-    pub(crate) async fn followup_submit(
+    async fn followup_submit(
         &self,
         s: &str,
         e: Value,

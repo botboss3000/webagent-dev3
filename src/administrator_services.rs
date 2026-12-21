@@ -2,7 +2,6 @@
 //! jobs, and record content-free repository notices. Neither executes model
 //! instructions or creates assistant replies; the passes live in the Administration
 //! module and this drives them.
-use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
 use crate::App;
 use std::sync::atomic::Ordering;

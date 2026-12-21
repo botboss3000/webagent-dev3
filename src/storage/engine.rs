@@ -1,10 +1,20 @@
 //! Root composition for existing Storage/Chat/Access/Notifications/Usage owners.
 //! Engine owns all checkpoint and lease decisions; these adapters keep existing resources.
-use crate::store::storage_limits::HistoryRetentionStoreExt;
 use super::*;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session_messaging::SessionMessagingStoreExt;
+use crate::store::storage_limits::AttachmentStoreExt;
+use crate::store::storage_limits::HistoryRetentionStoreExt;
 use webagent_engine::ports::*;
-pub(crate) type EngineRepository<'a> =
-    webagent_engine::repository::Repository<'a, Store, Store, Store, Store, Store>;
+pub(crate) type EngineRepository<'a> = webagent_engine::repository::Repository<
+    'a,
+    PortStore,
+    PortStore,
+    PortStore,
+    PortStore,
+    PortStore,
+>;
 pub(crate) trait EngineRepositoryExt {
     fn engine_repository(&self) -> EngineRepository<'_>;
 }
@@ -15,15 +25,15 @@ impl EngineRepositoryExt for Store {
             &self.pool,
             &self.app_pool,
             &self.agent_id,
-            self,
-            self,
-            self,
-            self,
-            self,
+            PortStore::of(self),
+            PortStore::of(self),
+            PortStore::of(self),
+            PortStore::of(self),
+            PortStore::of(self),
         )
     }
 }
-impl Records for Store {
+impl Records for PortStore {
     fn current_user_id(&self) -> &str {
         StoreCore::current_user_id(self)
     }
@@ -85,8 +95,8 @@ impl Records for Store {
         self.log_run_health(run)
     }
 }
-impl AgentMetadata for Store {
-    type Agent = Store;
+impl AgentMetadata for PortStore {
+    type Agent = PortStore;
     fn agent_pool(&self) -> &SqlitePool {
         &self.agent_pool
     }
@@ -97,10 +107,10 @@ impl AgentMetadata for Store {
         &'a self,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Self::Agent>> + Send + 'a {
-        StoreRootExt::for_agent(self, agent)
+        async move { Ok(PortStore(StorageStore::for_agent(self, agent).await?)) }
     }
 }
-impl ChatEffects for Store {
+impl ChatEffects for PortStore {
     fn require_active_session<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
@@ -217,7 +227,9 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        <Store as crate::store::session::SessionNamingStoreExt>::queue_session_naming(self, tx, sid, run)
+        <Store as crate::store::session::SessionNamingStoreExt>::queue_session_naming(
+            self, tx, sid, run,
+        )
     }
     fn followup_publication_guard<'a, 'c>(
         &'a self,
@@ -227,11 +239,13 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        <Store as crate::store::session::FollowupQueueStoreExt>::followup_publication_guard(self, tx, sid)
+        <Store as crate::store::session::FollowupQueueStoreExt>::followup_publication_guard(
+            self, tx, sid,
+        )
     }
 }
 
-impl AdmissionEffects for Store {
+impl AdmissionEffects for PortStore {
     fn requester_claim_ready<'a>(
         &'a self,
         run: &'a Value,
@@ -270,7 +284,7 @@ impl AdmissionEffects for Store {
         StorageStore::retake_requester_slot(self, run)
     }
 }
-impl NotificationEffects for Store {
+impl NotificationEffects for PortStore {
     fn stage_run_notification<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
@@ -299,7 +313,7 @@ impl NotificationEffects for Store {
         StoreCore::stage_notification(self, tx, event_key, kind, sid, rid, status)
     }
 }
-impl UsageEffects for Store {
+impl UsageEffects for PortStore {
     fn stage_run_usage_in<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
@@ -311,7 +325,7 @@ impl UsageEffects for Store {
         webagent_usage::stage_session_total(self, tx, run)
     }
 }
-impl webagent_usage::SessionRecords for Store {
+impl webagent_usage::SessionRecords for PortStore {
     async fn previous_run_usage(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -351,7 +365,7 @@ impl webagent_usage::SessionRecords for Store {
     fn invalidate_total(&self, _sid: &str) {}
 }
 
-impl webagent_engine::runtime::ports::ScopedStorage for Store {
+impl webagent_engine::runtime::ports::ScopedStorage for PortStore {
     fn user_pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -385,7 +399,7 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Self>> + Send + 'a {
-        StoreRootExt::for_user(self, user)
+        async move { Ok(PortStore(StorageStore::for_user(self, user).await?)) }
     }
     fn all_user_ids(&self) -> impl std::future::Future<Output = Result<Vec<String>>> + Send {
         <StoreCore as webagent_accounts_host::AccountsStore>::all_user_ids(self)
@@ -450,7 +464,7 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         key: &'a str,
         value: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        StoreRootExt::put(self, key, value)
+        <Store as StoreRootExt>::put(self, key, value)
     }
     fn delete<'a>(
         &'a self,
@@ -474,13 +488,13 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         StoreCore::core_native_fence(self, sid, rid, pending, generation)
     }
 }
-impl webagent_engine::runtime::ports::RunPresentation for Store {
+impl webagent_engine::runtime::ports::RunPresentation for PortStore {
     fn present_run(&self, run: &Value) -> Value {
         crate::public_run(run)
     }
 }
 
-impl webagent_engine::runtime::models::ModelRecords for Store {
+impl webagent_engine::runtime::models::ModelRecords for PortStore {
     fn application_pool(&self) -> &sqlx::SqlitePool {
         &self.app_pool
     }
@@ -489,7 +503,7 @@ impl webagent_engine::runtime::models::ModelRecords for Store {
     }
 }
 
-impl ToolJournal for Store {
+impl ToolJournal for PortStore {
     fn tool_result<'a>(
         &'a self,
         sid: &'a str,
@@ -515,7 +529,7 @@ impl ToolJournal for Store {
     }
 }
 
-impl webagent_engine::runtime::ports::SessionRecords for Store {
+impl webagent_engine::runtime::ports::SessionRecords for PortStore {
     fn context<'a>(
         &'a self,
         sid: &'a str,
@@ -526,7 +540,9 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
         &'a self,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        <Store as crate::store::participation::ParticipationStoreExt>::shared_model_context(self, sid)
+        <Store as crate::store::participation::ParticipationStoreExt>::shared_model_context(
+            self, sid,
+        )
     }
     fn drain_message_queues(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         Store::drain_message_queues(self)

@@ -3,6 +3,7 @@ use super::{
     anyhow, bad, conflict, context_compaction, gate_registry, json, loop_runtime, required,
     tool_output, Api, App, Json, Path, PathBuf, Result, State, Value,
 };
+#[cfg(test)]
 use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;

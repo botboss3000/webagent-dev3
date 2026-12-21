@@ -1,7 +1,9 @@
 //! Root compatibility delegates; Manager owns all review SQL and transitions.
 use super::*;
 pub(crate) trait ManagerStoreExt {
-    fn manager_repository(&self) -> webagent_manager::storage::Repository<'_, Store>;
+    fn manager_repository(
+        &self,
+    ) -> webagent_manager::storage::Repository<'_, crate::store::PortStore>;
     #[cfg(test)]
     async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>>;
     #[cfg(test)]
@@ -13,8 +15,10 @@ pub(crate) trait ManagerStoreExt {
     ) -> Result<bool>;
 }
 impl ManagerStoreExt for Store {
-    fn manager_repository(&self) -> webagent_manager::storage::Repository<'_, Store> {
-        webagent_manager::storage::Repository::new(&self.pool, self)
+    fn manager_repository(
+        &self,
+    ) -> webagent_manager::storage::Repository<'_, crate::store::PortStore> {
+        webagent_manager::storage::Repository::new(&self.pool, crate::store::PortStore::of(self))
     }
     #[cfg(test)]
     async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>> {

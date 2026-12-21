@@ -1,7 +1,6 @@
 //! The caller's sidebar agent order, starred agents, starred-only filter and personally archived
 //! agents, in their own database.
 use super::*;
-use crate::store::StoreRootExt;
 use axum::Extension;
 use webagent_webapp::preferences::validate_agent_ids;
 #[derive(serde::Deserialize)]

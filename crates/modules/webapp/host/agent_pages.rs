@@ -1,6 +1,5 @@
 //! Caller-owned global Agents page favorites, stored in the user's database.
 use super::*;
-use crate::store::StoreRootExt;
 use axum::Extension;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

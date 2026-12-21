@@ -297,13 +297,17 @@ pub(crate) async fn cancel(app: &App, sid: &str, task_id: &str) -> Api {
         .as_ref()
         .is_ok_and(|reply| reply["output"]["state"] == "abandoned")
     {
-        webagent_engine::runtime::build_tasks::update(&app.store, sid, |record| {
-            for task in record["tasks"].as_array_mut().into_iter().flatten() {
-                if task["task_id"] == task_id {
-                    task["abandoned"] = json!(true);
+        webagent_engine::runtime::build_tasks::update(
+            crate::store::PortStore::of(&app.store),
+            sid,
+            |record| {
+                for task in record["tasks"].as_array_mut().into_iter().flatten() {
+                    if task["task_id"] == task_id {
+                        task["abandoned"] = json!(true);
+                    }
                 }
-            }
-        })
+            },
+        )
         .await?;
     }
     answer(reply)

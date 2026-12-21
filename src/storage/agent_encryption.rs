@@ -5,8 +5,8 @@ use crate::agent_storage::AgentStorageStoreExt;
 
 #[cfg(test)]
 mod tests {
-    use crate::agent_storage::AgentStorageStoreExt;
     use super::super::*;
+    use crate::agent_storage::AgentStorageStoreExt;
     async fn second_agent(store: &Store) -> Store {
         let id = "key_isolation_test";
         let pool = crate::agent_storage::open_agent_pool(&store.root, id)
@@ -65,7 +65,10 @@ mod tests {
         }
         let pool = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            webagent_models::storage::RuntimeStorage::agent_pool(&store, "key_isolation_test"),
+            webagent_models::storage::RuntimeStorage::agent_pool(
+                crate::store::PortStore::of(&store),
+                "key_isolation_test",
+            ),
         )
         .await
         .expect("agent routing must not wait for another app connection")

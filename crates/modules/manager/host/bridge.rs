@@ -15,12 +15,12 @@ impl SessionAuthority for Authority {
         SessionAuthority::live_access(&authority, user, session, agent).await
     }
 }
-impl ReviewAuthority<Store> for Authority {
+impl ReviewAuthority<crate::store::PortStore> for Authority {
     async fn session_scope<'a>(
         &'a self,
         sid: &'a str,
         requester: &'a str,
-    ) -> Result<SessionScope<Store, Self>> {
+    ) -> Result<SessionScope<crate::store::PortStore, Self>> {
         let mut actor = self.0.clone();
         actor.chat_actor = Some(requester.to_owned());
         let scoped = crate::shared_chat::scope(actor, sid).await?;
@@ -34,7 +34,7 @@ impl ReviewAuthority<Store> for Authority {
         let can_write = access.can_write();
         let actor = crate::shared_chat::actor(&scoped).to_owned();
         Ok(SessionScope {
-            storage: scoped.store.clone(),
+            storage: crate::store::PortStore(scoped.store.clone()),
             user_pool: scoped.store.pool.clone(),
             agent_pool: scoped.store.agent_pool.clone(),
             owner_id,
@@ -87,7 +87,7 @@ impl Engine for EnginePort {
             ))
     }
 }
-pub(super) type ManagerRuntime = Runtime<Store, Authority, EnginePort>;
+pub(super) type ManagerRuntime = Runtime<crate::store::PortStore, Authority, EnginePort>;
 pub(super) fn runtime(app: &App) -> ManagerRuntime {
     Runtime {
         root: app.store.root.clone(),
@@ -98,7 +98,7 @@ pub(super) fn runtime(app: &App) -> ManagerRuntime {
         agent: app.store.current_agent_id().to_owned(),
         actor: crate::shared_chat::actor(app).to_owned(),
         session: app.chat_access.as_ref().map(|a| a.session_id.clone()),
-        storage: app.store.clone(),
+        storage: crate::store::PortStore(app.store.clone()),
         authority: Authority(app.clone()),
         engine: EnginePort(app.store.root.clone()),
         provider: app.provider.transport().clone(),
@@ -111,7 +111,9 @@ pub(super) fn runtime(app: &App) -> ManagerRuntime {
 }
 #[derive(Clone)]
 pub(super) struct Owners(pub App);
-impl webagent_manager::scheduler::OwnerSources<Store, Authority, EnginePort> for Owners {
+impl webagent_manager::scheduler::OwnerSources<crate::store::PortStore, Authority, EnginePort>
+    for Owners
+{
     type Mark = crate::store::WriteMarks;
     /// C8: the scanned accounts written since this scheduler last finished them (see `StorageStore::looked`).
     async fn user_ids(&self) -> Result<Vec<(String, Self::Mark)>> {

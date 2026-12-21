@@ -1,7 +1,7 @@
 //! Agent API composition: neighbors validate their settings; Agents owns identity/revisions/SQL.
+use crate::access::Principal;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::storage_limits::StorageUsageStoreExt;
-use crate::access::Principal;
 use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App, State};
 use axum::{
@@ -72,9 +72,13 @@ pub(crate) async fn status_value(
     store: &crate::store::Store,
     agent: &str,
 ) -> anyhow::Result<Value> {
-    webagent_agents::repository::Repository::new(&store.agent_pool, agent, store)?
-        .status()
-        .await
+    webagent_agents::repository::Repository::new(
+        &store.agent_pool,
+        agent,
+        crate::store::PortStore::of(store),
+    )?
+    .status()
+    .await
 }
 /// The agent's voice output setting; Media's voice routes read it per request.
 pub(crate) async fn voice_output(
@@ -114,9 +118,13 @@ async fn agents(
             continue;
         };
         let view = app.store.for_agent(&id).await?;
-        let mut value = webagent_agents::repository::Repository::new(&view.agent_pool, &id, &view)?
-            .summary()
-            .await?;
+        let mut value = webagent_agents::repository::Repository::new(
+            &view.agent_pool,
+            &id,
+            crate::store::PortStore::of(&view),
+        )?
+        .summary()
+        .await?;
         if webagent_agents::archived(&value) != query.archived
             || (query.archived && rights["owner_id"] != caller.user_id.as_str())
         {
@@ -141,13 +149,19 @@ async fn identity_get(
 ) -> Api {
     let rights = authority(&app, &identity, &id, true).await?;
     let store = app.store.for_agent(&id).await?;
-    let owned = webagent_agents::repository::Repository::new(&store.agent_pool, &id, &store)?
-        .identity()
-        .await?;
+    let owned = webagent_agents::repository::Repository::new(
+        &store.agent_pool,
+        &id,
+        crate::store::PortStore::of(&store),
+    )?
+    .identity()
+    .await?;
     let metadata = agent_metadata(&store, &id).await?;
     let config = webagent_agents::modes::config(&metadata)?;
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
-    let override_settings = crate::context_compaction::agent_thresholds(&store, &id).await?;
+    let override_settings =
+        crate::context_compaction::agent_thresholds(crate::store::PortStore::of(&store), &id)
+            .await?;
     // Keep Identity readable if a later app-default edit invalidates an override.
     let effective = override_settings
         .clone()
@@ -156,7 +170,8 @@ async fn identity_get(
     // Model page row; Identity keeps only the agent-wide settings.
     let compaction_valid = effective.planning(&defaults).is_ok();
     let tool_output_defaults = crate::tool_output::Policy::live()?;
-    let tool_output_override = crate::tool_output::agent_override(&store, &id).await?;
+    let tool_output_override =
+        crate::tool_output::agent_override(crate::store::PortStore::of(&store), &id).await?;
     let tool_output_overridden = tool_output_override.is_some();
     let tool_output_policy = match tool_output_override {
         Some(value) => serde_json::from_value::<crate::tool_output::Policy>(value)
@@ -165,8 +180,10 @@ async fn identity_get(
     };
     tool_output_policy.validate()?;
     let tool_output_eligible_tools = crate::tool_output::eligible_tools();
-    let settings = crate::gate_controls::agent_visibility(&store, &id).await?;
-    let closing = crate::gate_controls::agent_closing(&store, &id).await?;
+    let settings =
+        crate::gate_controls::agent_visibility(crate::store::PortStore::of(&store), &id).await?;
+    let closing =
+        crate::gate_controls::agent_closing(crate::store::PortStore::of(&store), &id).await?;
     let manager = crate::manager::config::incoming(&store, &id).await?;
     let closing_protocol = crate::gate_registry::closing_config()?;
     let voice_output = voice_output(&store, &id).await?;
@@ -180,7 +197,7 @@ async fn identity_get(
         json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"tail_tokens":effective.tail_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_source_bytes":effective.max_source_bytes,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_tokens":effective.merge_tokens,"merge_percent":effective.merge_percent,"min_fold_tokens":effective.min_fold_tokens,"tool_result_preview_bytes":effective.tool_result_preview_bytes,"keep_alive":effective.keep_alive,"fold_tasks_retained":effective.fold_tasks_retained},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_tokens":defaults.tail_tokens,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_source_bytes":defaults.max_source_bytes,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_tokens":defaults.merge_tokens,"merge_percent":defaults.merge_percent,"min_fold_tokens":defaults.min_fold_tokens,"tool_result_preview_bytes":defaults.tool_result_preview_bytes,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
-        "tool_result_deduplication":crate::tool_output::dedup_policy(&store,&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
+        "tool_result_deduplication":crate::tool_output::dedup_policy(crate::store::PortStore::of(&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
         "tool_output_overridden":tool_output_overridden,"tool_output_eligible_tools":tool_output_eligible_tools,
         "compaction_overridden":override_settings.is_some(),"compaction_valid":compaction_valid,
         "description":owned["description"],"revision":owned["revision"],
@@ -478,15 +495,19 @@ async fn identity_put(
         .begin()
         .await
         .map_err(anyhow::Error::from)?;
-    webagent_agents::repository::Repository::new(&store.agent_pool, &id, &store)?
-        .save_in(
-            &mut transaction,
-            &own_update,
-            &metadata,
-            crate::now() as i64,
-        )
-        .await
-        .map_err(|_| crate::conflict("Identity changed; reload before saving"))?;
+    webagent_agents::repository::Repository::new(
+        &store.agent_pool,
+        &id,
+        crate::store::PortStore::of(&store),
+    )?
+    .save_in(
+        &mut transaction,
+        &own_update,
+        &metadata,
+        crate::now() as i64,
+    )
+    .await
+    .map_err(|_| crate::conflict("Identity changed; reload before saving"))?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     identity_get(State(app.clone()), Extension(identity), Path(id)).await
 }
@@ -498,10 +519,12 @@ pub(crate) async fn agent_compaction(
     id: &str,
 ) -> anyhow::Result<webagent_models::compaction::AgentCompaction> {
     let store = app.store.for_agent(id).await?;
-    Ok(crate::context_compaction::agent_thresholds(&store, id)
-        .await?
-        .map(|thresholds| thresholds.agent_wide())
-        .unwrap_or_default())
+    Ok(
+        crate::context_compaction::agent_thresholds(crate::store::PortStore::of(&store), id)
+            .await?
+            .map(|thresholds| thresholds.agent_wide())
+            .unwrap_or_default(),
+    )
 }
 
 /// Store the agent-wide compaction settings a Model page Publish carries. Returns the record
@@ -585,10 +608,14 @@ async fn update_compaction_thresholds<T>(
         .begin()
         .await
         .map_err(anyhow::Error::from)?;
-    webagent_agents::repository::Repository::new(&store.agent_pool, id, &store)?
-        .save_in(&mut transaction, &update, &metadata, crate::now() as i64)
-        .await
-        .map_err(|_| crate::conflict("Agent settings changed; try again"))?;
+    webagent_agents::repository::Repository::new(
+        &store.agent_pool,
+        id,
+        crate::store::PortStore::of(&store),
+    )?
+    .save_in(&mut transaction, &update, &metadata, crate::now() as i64)
+    .await
+    .map_err(|_| crate::conflict("Agent settings changed; try again"))?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     Ok(result)
 }
@@ -636,7 +663,7 @@ async fn change_agent_status(
         identity: &identity,
     };
     let service = webagent_agents::service::Service {
-        storage: &app.store,
+        storage: crate::store::PortStore::of(&app.store),
         access: &bridge,
         effects: &bridge,
         gate: app.gate.as_ref(),
@@ -694,7 +721,7 @@ pub(crate) async fn create_agent(
         identity: &identity,
     };
     let service = webagent_agents::service::Service {
-        storage: &app.store,
+        storage: crate::store::PortStore::of(&app.store),
         access: &bridge,
         effects: &bridge,
         gate: app.gate.as_ref(),
@@ -732,7 +759,7 @@ enum Change {
 async fn change(app: &App, identity: &Value, id: &str, expected: u64, change: Change) -> Api {
     let bridge = super_bridge::Bridge { app, identity };
     let service = webagent_agents::service::Service {
-        storage: &app.store,
+        storage: crate::store::PortStore::of(&app.store),
         access: &bridge,
         effects: &bridge,
         gate: app.gate.as_ref(),
@@ -815,8 +842,8 @@ pub fn admin_router() -> Router<App> {
 }
 #[cfg(test)]
 mod tests {
-    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
+    use crate::model_selection::ModelSelectionStoreExt;
     use crate::runtime_tests::{fixture, selection_fixture};
     async fn tenant_user(app: &App, name: &str) -> String {
         let account = app
@@ -1160,9 +1187,12 @@ mod tests {
         .unwrap();
         assert_eq!(saved["message_visibility"]["mode"], "auto");
         assert!(saved["message_visibility"].get("format").is_none());
-        let settings = crate::gate_controls::agent_visibility(&app.store, "shared_default")
-            .await
-            .unwrap();
+        let settings = crate::gate_controls::agent_visibility(
+            crate::store::PortStore::of(&app.store),
+            "shared_default",
+        )
+        .await
+        .unwrap();
         assert_eq!(settings.mode, crate::gate_controls::PromotionMode::Auto);
         assert_eq!(settings.guidance, "Keep progress concise");
         let Json(reloaded) = identity_get(
@@ -1317,9 +1347,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let final_policy = crate::tool_output::dedup_policy(&app.store, &id)
-            .await
-            .unwrap();
+        let final_policy =
+            crate::tool_output::dedup_policy(crate::store::PortStore::of(&app.store), &id)
+                .await
+                .unwrap();
         assert!(!final_policy.enabled);
         let final_tools = app.store.agent_abilities().await.unwrap();
         assert_eq!(final_tools["tool_result_deduplication"]["file_read"], true);
@@ -1406,11 +1437,13 @@ mod tests {
         // The Identity page shows the saved Fold boundary.
         assert_eq!(saved["compaction_thresholds"]["fold_tasks_retained"], 1);
         let store = app.store.for_agent("shared_default").await.unwrap();
-        let override_settings =
-            crate::context_compaction::agent_thresholds(&store, "shared_default")
-                .await
-                .unwrap()
-                .unwrap();
+        let override_settings = crate::context_compaction::agent_thresholds(
+            crate::store::PortStore::of(&store),
+            "shared_default",
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(override_settings.tail_tokens, tail);
         assert_eq!(
             identity_put(
@@ -1450,12 +1483,13 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(restored["compaction_overridden"], false);
-        assert!(
-            crate::context_compaction::agent_thresholds(&store, "shared_default")
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(crate::context_compaction::agent_thresholds(
+            crate::store::PortStore::of(&store),
+            "shared_default"
+        )
+        .await
+        .unwrap()
+        .is_none());
         let outsider = tenant_user(&app, "compaction-outsider").await;
         assert_eq!(
             identity_put(
@@ -1710,7 +1744,7 @@ mod tests {
         assert_eq!(reloaded, reset);
         let store = app.store.for_agent("shared_default").await.unwrap();
         assert_eq!(
-            crate::tool_output::effective(&store, "shared_default")
+            crate::tool_output::effective(crate::store::PortStore::of(&store), "shared_default")
                 .await
                 .unwrap(),
             defaults
@@ -2443,8 +2477,8 @@ mod manager_identity_tests {
 
 #[cfg(test)]
 mod manager_disabled_prompt_tests {
-    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
+    use crate::model_selection::ModelSelectionStoreExt;
     #[tokio::test]
     async fn save_criteria_while_off_without_system_model_and_reload_from_the_agent_record() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -2520,7 +2554,7 @@ pub(crate) async fn ensure_test_agent(app: &App, user: &str) -> anyhow::Result<S
         identity: &identity,
     };
     let service = webagent_agents::service::Service {
-        storage: &app.store,
+        storage: crate::store::PortStore::of(&app.store),
         access: &bridge,
         effects: &bridge,
         gate: app.gate.as_ref(),

@@ -1,4 +1,5 @@
 //! Durable followup admission and safe delivery at Rust execution boundaries.
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use crate::*;

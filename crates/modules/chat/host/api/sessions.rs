@@ -1,6 +1,7 @@
 //! Chat-owned session HTTP handlers: search, list, create, metadata, mode selection, read cursor and lifecycle.
-use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
@@ -1364,8 +1365,8 @@ mod session_list_page_tests {
 
 #[cfg(test)]
 mod silent_session_tests {
-    use crate::store::session::ChatSessionStoreExt;
     use super::*;
+    use crate::store::session::ChatSessionStoreExt;
     #[tokio::test]
     async fn private_execution_does_not_create_visible_or_searchable_chat() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -1418,8 +1419,8 @@ mod silent_session_tests {
 
 #[cfg(test)]
 mod session_creation_recovery_tests {
-    use crate::store::session::ChatSessionStoreExt;
     use super::*;
+    use crate::store::session::ChatSessionStoreExt;
     #[tokio::test]
     async fn saved_shared_default_creation_retries_directory_without_duplicate_session_or_event() {
         let (_root, app) = crate::runtime_tests::fixture().await;
