@@ -471,13 +471,14 @@ class Scheduler:
                 else:self.steward_log("claim_released",item,{"via":_name,**scopes(args[4]if len(args)>4 else kwargs.get("scopes"))})
                 return result
             setattr(self.store,name,logged)
-    def log_wait_cycles(self):
-        """Log each wait cycle (tasks queued behind each other) once when it appears or changes."""
+    def log_wait_cycles(self,tasks=None):
+        """Log each wait cycle (tasks queued behind each other) once when it appears or changes. tasks: a
+        tasks_snapshot() read once by housekeeping."""
         seen={}
         for key,item in list(self.broker.work.items()):
             if item.get("mode")!="isolated":continue
             try:
-                if not self.store.get(key)["requested"]:continue
+                if not(tasks[key]if tasks is not None else self.store.get(key))["requested"]:continue
                 cycles=self.broker.wait_cycles(key)
             except Exception:continue  # noqa: BLE001 - evidence only
             if not cycles:continue
@@ -1121,14 +1122,27 @@ class Scheduler:
             raise ValueError("Task "+label+" has finished (completed, abandoned or its release submitted); its board takes no new notes."+where)
         if not found:raise ValueError("No open task "+label)
         return max(found,key=lambda i:i.get("created_at",0))
-    def holds_queue(self,item):
-        """Whether this task's uncertain release holds the release queue until it is reconciled."""
+    def holds_queue(self,item,unresolved=None):
+        """Whether this task's uncertain release holds the release queue until it is reconciled. unresolved: the
+        task IDs of unresolved releases, computed once by a caller looping over every task."""
+        if unresolved is not None:return item.get("task_id")in unresolved
         try:return any(j.get("task_id")==item.get("task_id")for j in self.broker._unresolved_releases())
         except Exception:return False  # noqa: BLE001 - reachability only; never refuse a note over it
-    def live(self,key):
-        """A task that has not completed or been abandoned keeps its notes."""
+    def unresolved_tasks(self):
+        """The task IDs holding the release queue with an unresolved release (one scan of the jobs)."""
+        try:return {j.get("task_id")for j in self.broker._unresolved_releases()}
+        except Exception:return set()  # noqa: BLE001 - reachability only
+    def tasks_snapshot(self):
+        """Every ownership row by ID, read with one connection (the registry holds at most 1,000)."""
+        return {r["id"]:r for r in self.store.list()}
+    def live(self,key,tasks=None):
+        """A task that has not completed or been abandoned keeps its notes. tasks: a tasks_snapshot() a caller
+        looping over every task read once, instead of one database connection per task."""
         item=self.broker.work.get(key)
         if item is None or item.get("status")=="abandoned":return False
+        if tasks is not None:
+            value=tasks.get(key)
+            return item.get("status")=="open"if value is None else value["state"]not in {"complete","abandoned"}
         try:return self.store.get(key)["state"]not in {"complete","abandoned"}
         except ValueError:return item.get("status")=="open"
     def author(self,item):
@@ -1200,20 +1214,30 @@ class Scheduler:
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry();self.release_orphan_claims();self.log_wait_cycles();self.maybe_retention()
+        self.settle();self.trim_registry()
+        # One read of the tasks table per pass, not one connection per task in each of the loops below: three
+        # loops over ~750 tasks opened ~2,200 SQLite connections per 60 s tick and held the broker lock 8-17 s
+        # (12-21). The second read follows release_orphan_claims, which changes rows.
+        self.release_orphan_claims(self.tasks_snapshot());tasks=self.tasks_snapshot()
+        self.log_wait_cycles(tasks);self.maybe_retention();unresolved=self.unresolved_tasks()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())
-                         if self.live(i.get("key"))or self.holds_queue(i)])
+                         if self.live(i.get("key"),tasks)or self.holds_queue(i,unresolved)])
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
     ORPHAN_GRACE=300
-    def release_orphan_claims(self):
-        """Free contested claims of an unreachable orphaned owner after the delivered notice's window."""
+    def release_orphan_claims(self,tasks=None):
+        """Free contested claims of an unreachable orphaned owner after the delivered notice's window. tasks: a
+        tasks_snapshot() read once by housekeeping (a row it lacks is skipped, as a missing task was)."""
         now=self.store.clock()
         for item in list(self.broker.work.values()):
             if item.get("mode")!="isolated":continue
-            try:value=self.store.get(item["key"])
-            except ValueError:continue
+            if tasks is not None:
+                value=tasks.get(item["key"])
+                if value is None:continue
+            else:
+                try:value=self.store.get(item["key"])
+                except ValueError:continue
             if value["state"]!="orphaned"or not value["scopes"]:
                 if value["state"]in {"owned","validating","complete","abandoned","waiting"}and(item.get("orphan_notice")or item.get("orphan_release")):
                     item.pop("orphan_notice",None);item.pop("orphan_release",None);item.pop("builder_state",None);self.broker._save_work()

@@ -171,6 +171,41 @@ class SchedulerBrokerTests(unittest.TestCase):
         print("\nheartbeat x100: longest %.1f ms, median %.1f ms; removed journal writes per heartbeat: longest %.1f ms, median %.1f ms"
               %(max(times)*1000,sorted(times)[50]*1000,max(removed)*1000,sorted(removed)[50]*1000))
         self.assertEqual(len(times),100)
+    def test_housekeeping_reads_the_tasks_table_once_per_pass_not_once_per_task(self):
+        """12-21: three loops over ~750 tasks opened ~2,200 SQLite connections per tick under the broker lock."""
+        scheduler=self.broker.scheduler;store=scheduler.store
+        for n in range(40):self.begin("housekeeping-task-%02d"%n)
+        expected=sorted(i["task_id"]for i in self.broker.work.values()if scheduler.live(i.get("key"))or scheduler.holds_queue(i))
+        pushed=[];opened=[];original=store.connect
+        def connect(*a,**k):
+            opened.append(1);return original(*a,**k)
+        with patch.object(store,"connect",side_effect=connect),patch.object(scheduler.board,"push",side_effect=pushed.append):
+            started=time.perf_counter();scheduler.housekeeping();took=time.perf_counter()-started
+        self.assertEqual(sorted(e["label"]for e in pushed[0]),expected)
+        print("\nhousekeeping with %d tasks: %d connections, %.1f ms"%(len(self.broker.work),len(opened),took*1000))
+        self.assertLess(len(opened),len(self.broker.work))
+    def test_housekeeping_opens_no_connection_per_closed_task_and_picks_up_a_reopened_one(self):
+        """Closed tasks cost nothing per pass; an open task is still on the board; a reopened one comes back."""
+        scheduler=self.broker.scheduler;store=scheduler.store
+        closed=[self.finished("housekeeping-closed-%02d"%n)for n in range(30)]
+        open_item=self.begin("housekeeping-open");again=self.begin("housekeeping-reopened")
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='complete' WHERE id=?",(again["key"],))
+        again["status"]="closed"
+        def one_pass():
+            pushed=[];opened=[];original=store.connect
+            def connect(*a,**k):
+                opened.append(1);return original(*a,**k)
+            with patch.object(store,"connect",side_effect=connect),patch.object(scheduler.board,"push",side_effect=pushed.append):
+                scheduler.housekeeping()
+            return {e["label"]for e in pushed[0]},len(opened)
+        board,opened=one_pass()
+        self.assertIn("housekeeping-open",board);self.assertNotIn("housekeeping-reopened",board)
+        self.assertFalse(board&{"housekeeping-closed-%02d"%n for n in range(30)})
+        self.assertLess(opened,10)  # constant, not one per closed task (32 tasks here)
+        # Reopened: the next pass reads the table again and puts it back on the board.
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='owned' WHERE id=?",(again["key"],))
+        again["status"]="open"
+        self.assertIn("housekeeping-reopened",one_pass()[0])
     def test_registry_trim_forgets_only_finished_pruned_tasks(self):
         """Old finished tasks leave both registries; open, tree-holding and newest-kept tasks stay."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=1

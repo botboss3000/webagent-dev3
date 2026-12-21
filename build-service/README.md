@@ -1959,6 +1959,14 @@ card keeps only the fields the page shows. A finished job's `v3_build_progress` 
 Builds page (session `ADMIN_WORKSPACE`) is kept for `FINAL_PROGRESS_SECONDS` (60) and answered
 before any broker lock; every other caller's read takes the lock as before.
 
+The shared answer is rebuilt only when the page could show something new: a job's status, phase, reason,
+waiting reason, phase count, finish time, stop request or effects changed (`dashboard_mark`, counted on every job
+save), or a work item changed (`_save_work`); never more often than `READ_CACHE_SECONDS`. Otherwise it is reused
+for up to `DASHBOARD_MAX_AGE` (30 s), which bounds how stale container health, Git status, scheduler rows and the
+steward card can be; each reused answer carries its own `now`. The checkout drift report is reused for
+`DASHBOARD_SYNC_SECONDS` (60 s) while the published release (`_release_id`) stays the same, and rows without a
+log excerpt are projected without the log scrub. Scheduler rows carry the work item's `last_activity_at`.
+
 ## Explicit owner claim release
 
 Operators may use `buildctl schedule --input request.json` with action

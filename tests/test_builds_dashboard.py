@@ -88,7 +88,8 @@ class BlockTests(unittest.TestCase):
         self.assertIsNone(host.dashboard_steward(None))
 
 
-class BrokerTests(unittest.TestCase):
+class BrokerFixture(unittest.TestCase):
+    """A broker from test_admin_build's fixture, read as the Builds page (ADMIN_WORKSPACE)."""
     def setUp(self):
         self.fixture = fixtures.BuildTests()
         self.fixture.setUp()
@@ -101,6 +102,8 @@ class BrokerTests(unittest.TestCase):
     def call(self, name, args=None):
         return self.fixture.call(name, args, trusted=self.trusted, workspace=self.trusted["session_id"])
 
+
+class BrokerTests(BrokerFixture):
     def test_check_rows_name_their_kind_and_finished_rows_carry_no_log(self):
         check = job("t", "completed", time.time() - 50, "check", check_task="check", feature_profile="live",
                     test_filter="storage::", phase="finished", user_id="codex-local", workspace=self.fixture.workspace,
@@ -171,6 +174,84 @@ class BrokerTests(unittest.TestCase):
         self.broker.jobs[live["job_id"]] = live
         self.call("v3_build_progress", {"job_id": live["job_id"]})
         self.assertNotIn(live["job_id"], getattr(self.broker, "_final_progress", {}))
+
+
+class RebuildTests(BrokerFixture):
+    """The page answer is rebuilt only when something it shows changed (or it is DASHBOARD_MAX_AGE old)."""
+
+    def add(self, status="running", **extra):
+        row = job("t", status, time.time() - 10, phase="building_api", user_id="codex-local",
+                  workspace=self.fixture.workspace, access_fingerprint="f" * 64, **extra)
+        self.broker.jobs[row["job_id"]] = row
+        self.broker._save(row)
+        return row
+
+    def age(self, seconds):
+        stamp, value, changes = self.broker._dashboard_cache
+        self.broker._dashboard_cache = (stamp - seconds, value, changes)
+
+    def test_a_state_change_shows_on_the_next_read_after_the_floor(self):
+        row = self.add()
+        first = {r["job_id"]: r for r in self.call("v3_build_dashboard")["jobs"]}
+        self.assertEqual(first[row["job_id"]]["status"], "running")
+        row.update(status="failed", phase="finished", finished_at=time.time(), reason="compile failed")
+        self.broker._save(row)
+        self.age(host.READ_CACHE_SECONDS + 0.1)
+        second = {r["job_id"]: r for r in self.call("v3_build_dashboard")["jobs"]}
+        self.assertEqual(second[row["job_id"]]["status"], "failed")
+
+    def test_without_a_change_the_shared_copy_is_reused_until_max_age(self):
+        self.add()
+        self.call("v3_build_dashboard")
+        built = self.broker._dashboard_cache[0]
+        self.age(host.READ_CACHE_SECONDS + 1)
+        answer = self.call("v3_build_dashboard")
+        self.assertEqual(self.broker._dashboard_cache[0], built - host.READ_CACHE_SECONDS - 1)  # not rebuilt
+        # The reused copy carries this answer's server clock, not the build's.
+        self.assertLess(abs(answer["now"] - time.time()), 2)
+        self.age(host.DASHBOARD_MAX_AGE)
+        self.call("v3_build_dashboard")
+        self.assertGreater(self.broker._dashboard_cache[0], built - 1)  # rebuilt after max age
+
+    def test_progress_inside_a_step_does_not_count_as_a_change(self):
+        row = self.add()
+        self.call("v3_build_dashboard")
+        changes = self.broker._dashboard_changes
+        row["execution_observation"] = {"state": "executing", "events": [{"cursor": 1, "text": "Compiling x"}]}
+        self.broker._save(row)
+        self.assertEqual(self.broker._dashboard_changes, changes)
+        row.update(phase="building_loop", phase_history=[{"phase": "building_loop", "at": time.time()}])
+        self.broker._save(row)
+        self.assertEqual(self.broker._dashboard_changes, changes + 1)
+
+    def test_the_drift_report_is_reused_while_the_release_is_the_same(self):
+        calls = []
+        original = self.broker._sync_report
+        self.broker._sync_report = lambda *args, **kwargs: calls.append(1) or original(*args, **kwargs)
+        self.add()
+        self.call("v3_build_dashboard")
+        self.age(host.DASHBOARD_MAX_AGE)
+        self.call("v3_build_dashboard")
+        self.assertEqual(len(calls), 1)
+        stamp, release, value = self.broker._dashboard_sync_kept
+        self.broker._dashboard_sync_kept = (stamp, "another-release", value)
+        self.age(host.DASHBOARD_MAX_AGE)
+        self.call("v3_build_dashboard")
+        self.assertEqual(len(calls), 2)
+
+    def test_finished_rows_skip_the_log_scrub_and_tasks_carry_their_last_activity(self):
+        done = self.add("completed", log="SECRET-LOOKING LOG " * 50, finished_at=time.time())
+        seen = []
+        original = self.broker._view
+        self.broker._view = lambda job, *args, **kwargs: seen.append((job["job_id"], job.get("log"))) or original(job, *args, **kwargs)
+        self.broker.work["k-open"] = {"key": "k-open", "task_id": "open-task", "status": "open", "mode": "isolated",
+                                      "last_activity_at": 1234.5}
+        self.call("v3_build_dashboard")
+        self.assertIn((done["job_id"], ""), seen)
+        tasks = (self.call("v3_build_dashboard")["scheduler"] or {}).get("tasks", [])
+        for row in tasks:
+            if row.get("label") == "open-task":
+                self.assertEqual(row["last_activity_at"], 1234.5)
 
 
 if __name__ == "__main__":

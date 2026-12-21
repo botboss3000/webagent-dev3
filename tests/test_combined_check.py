@@ -201,6 +201,44 @@ class DashboardPartsTests(unittest.TestCase):
         self.assertEqual([], broker_tests.fixtures.host.check_parts_view(None))
 
 
+class CombinedCliEntryTests(unittest.TestCase):
+    """The request the CLI really sends, through the entry it really reaches (12-21: `buildctl check --part` was refused
+    by the build_work check entry's own allow-list while cargo_request, which the earlier tests called, accepted it)."""
+    setUp = broker_tests.SchedulerBrokerTests.setUp
+    tearDown = broker_tests.SchedulerBrokerTests.tearDown
+    call = broker_tests.SchedulerBrokerTests.call
+    begin = broker_tests.SchedulerBrokerTests.begin
+
+    def cli_request(self, *argv):
+        import io
+        from test_buildctl_wait import client
+        with patch("sys.argv", ["buildctl", "check", *argv]), patch.object(client, "call", return_value={"status": "queued"}) as sent, \
+                patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(0, client.main())
+        name, request = sent.call_args.args[:2]
+        self.assertEqual("build_work", name)
+        return request
+
+    def test_buildctl_check_with_parts_reaches_the_broker_and_queues_a_combined_check(self):
+        item = self.begin("combined-cli")
+        tree = Path(item["workspace_path"]).parent
+        digest = self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))
+        request = self.cli_request(item["task_id"], "--expected", digest, "--request-id", "combined-cli-request",
+                                   "--part", "dependencies", "--part", "compile:default", "--part", "test:storage")
+        self.assertEqual(("check", "combined", ["dependencies", "compile:default", "test:storage"]),
+                         (request["action"], request["check"], request["parts"]))
+        with patch.object(self.broker.resources, "enabled", True), patch.object(self.broker, "_start_next"):
+            result = self.call("build_work", request)
+        job = self.broker.jobs[result["job_id"]]
+        self.assertEqual(("combined", ["dependencies", "compile:default", "test:storage"]), (job["check_task"], job["check_parts"]))
+
+    def test_the_operator_check_entry_still_refuses_unknown_arguments(self):
+        item = self.begin("combined-cli-unknown")
+        with self.assertRaisesRegex(ValueError, "Unsupported check arguments: shards"):
+            self.call("build_work", {"action": "check", "task_id": item["task_id"], "check": "combined",
+                                     "expected_inputs_sha256": "a" * 64, "parts": ["compile:default"], "shards": 2})
+
+
 class CombinedFinishTests(unittest.TestCase):
     from test_merge_light_route import FinishEvidenceTests as _evidence
     setUp = _evidence.setUp

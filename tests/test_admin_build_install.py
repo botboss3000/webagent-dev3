@@ -40,7 +40,7 @@ class InstallTests(unittest.TestCase):
         (self.source / "install.py").write_bytes(b"# fixture bootstrap\n")
         (self.source / "release.py").write_bytes(b"# fixture release\n")
         (self.source / "performance.py").write_bytes(b"# fixture protected performance\n")
-        for name in ("config.py","workspace.py","workspace_support.py","workspace_executor.py","executor_worker.py","lifecycle.py","reconfigure.py","deploy.py","buildctl.py","ownership.py","scheduler.py","retention.py","audit.py","resources.py","resource_control.py","docker_retention.py","docker_guard_dispatch.py","executor.py","engine_components.py","source_status.py","monitoring_component.py","boot_host.py","board_host.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","ui_policy.py","ui_publication.py","artifact_prune.py","operator_shell.py","host_helper.py","host_files.py","sidekick.py","production.py","docs_index.py","supply_chain_scan.py","ui-test.Dockerfile","compiler.Dockerfile"):
+        for name in installer.INSTALLED_MODULES:
             (self.source/name).write_bytes(b"# fixture module\n")
         (self.source/"scheduler-defaults.json").write_text("{}")
         self.fake = FakePrivileges()
@@ -71,7 +71,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(b"# fixture protected performance\n").hexdigest(), result["performance_sha256"])
         self.assertEqual(0o644,(service/"performance.py").stat().st_mode & 0o777)
         self.assertEqual(0,self.fake.owner((service/"performance.py").stat()))
-        for name in ("ownership.py","scheduler.py","retention.py","audit.py","resources.py","resource_control.py","docker_retention.py","docker_guard_dispatch.py","executor.py","engine_components.py","source_status.py","monitoring_component.py","boot_host.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","ui_policy.py","ui_publication.py","ui-test.Dockerfile","compiler.Dockerfile","docs_index.py","scheduler-defaults.json"):
+        for name in installer.INSTALLED_MODULES:
             self.assertEqual(hashlib.sha256((self.source/name).read_bytes()).hexdigest(),result["modules"][name])
             self.assertEqual((self.source/name).read_bytes(),(service/name).read_bytes())
         self.assertEqual(result, installer.install())
@@ -398,3 +398,27 @@ class WorkspaceInitializationTests(unittest.TestCase):
                 with self.assertRaises(OSError):installer.workspace_directory(other)
                 with patch.dict(installer.CONFIG,{"worker_uid":os.getuid()+1}):
                     with self.assertRaises(PermissionError):installer.workspace_directory(sid)
+
+
+class InstalledModulesListTests(unittest.TestCase):
+    """12-21: retention.py was added to build-service/ but not to the installer's copy list, so the release it was
+    installed into could not start; the fixture lists here were a third copy and missed it too."""
+    # Files the installer publishes by name, and files that are never installed into the broker release.
+    NAMED = {"host.py", "install.py", "release.py", "performance.py"}
+    NOT_INSTALLED = {
+        "local_models_relay.py",  # root host service of its own (installed by hand, not the broker)
+        "sidekick_bootstrap.py",  # the sidekick's fixed SSH forced command, kept up to date by hand
+    }
+
+    def test_every_build_service_file_is_installed_or_named_as_not_installed(self):
+        folder = PATH.parent
+        files = {p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".md")}
+        missing = sorted(files - set(installer.INSTALLED_MODULES) - self.NAMED - self.NOT_INSTALLED)
+        self.assertEqual(missing, [], "add each to install.py INSTALLED_MODULES, or to NOT_INSTALLED here with the reason")
+        self.assertEqual(sorted(set(installer.INSTALLED_MODULES) - files), [])
+        self.assertEqual(len(installer.INSTALLED_MODULES), len(set(installer.INSTALLED_MODULES)))
+
+    def test_the_installer_copies_exactly_that_list(self):
+        source = PATH.read_text()
+        self.assertIn("for name in INSTALLED_MODULES:", source)
+        self.assertEqual(source.count('"scheduler.py"'), 1)

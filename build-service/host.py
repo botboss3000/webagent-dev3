@@ -457,6 +457,12 @@ DASHBOARD_RECENT_RELEASES = 3
 DASHBOARD_OLDER_INDEX = 30
 # A finished job's progress read for the Builds page is kept this long and served before the broker lock.
 FINAL_PROGRESS_SECONDS = 60
+# The Builds page answer is rebuilt only when a job's visible state or a work item changed (dashboard_mark) and the
+# last build is at least READ_CACHE_SECONDS old, or when it is DASHBOARD_MAX_AGE old (container health, Git status,
+# scheduler rows and the steward card change on their own). The checkout drift report is reused for
+# DASHBOARD_SYNC_SECONDS while the published release stays the same.
+DASHBOARD_MAX_AGE = 30
+DASHBOARD_SYNC_SECONDS = 60
 # Report folder the host supply-chain scanner (supply_chain_scan.py, run by its timer as the
 # checkout owner) writes beside the checkout; read only through supply_chain_scan.read_summary.
 SUPPLY_CHAIN_ROOT = SOURCE.parent / "supply-chain"
@@ -4999,6 +5005,14 @@ def dashboard_selection(ordered, open_tasks, task_of):
     return chosen, older
 
 
+def dashboard_mark(job):
+    """The parts of a job the Builds page draws from its row; a change in any of them makes the next page read rebuild
+    the answer (Broker.dashboard_changed). Progress inside a running step does not count: the page reads that per card."""
+    history = job.get("phase_history") or []
+    return (job.get("status"), job.get("phase"), job.get("reason"), job.get("waiting_reason"), len(history),
+            job.get("finished_at"), bool(job.get("cancel_request")), job.get("effects_started"))
+
+
 def dashboard_index_row(view):
     """One light row of the older-releases index: identity, state, times, names and the first line of its reason."""
     reason = next((line.strip() for line in str(view.get("reason") or "").splitlines() if line.strip()), "")
@@ -5307,6 +5321,7 @@ class Broker:
             os.fsync(directory)
         finally:
             os.close(directory)
+        Broker.dashboard_changed(self, job)
         # Called on the class so a bare broker without the event log (tests, tools) still saves.
         Broker._job_event(self, job)
 
@@ -5574,6 +5589,7 @@ class Broker:
                 item["last_activity_at"] = time.time()
                 item.pop("leftover_notice", None)
                 self.work_activity[key] = content
+                self._dashboard_changes = getattr(self, "_dashboard_changes", 0) + 1
         temporary = self.work_dir / "items.tmp"
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as stream:
@@ -7039,6 +7055,26 @@ class Broker:
             try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
             except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
 
+    def dashboard_changed(self, job):
+        """Counts a change the Builds page shows (dashboard_mark) so its next read rebuilds the answer."""
+        marks = self.__dict__.setdefault("_dashboard_marks", {})
+        mark = dashboard_mark(job)
+        if marks.get(job["job_id"]) != mark:
+            marks[job["job_id"]] = mark
+            self._dashboard_changes = getattr(self, "_dashboard_changes", 0) + 1
+
+    def _dashboard_sync(self, release_id):
+        """The checkout drift report for the page, reused for DASHBOARD_SYNC_SECONDS while the published release is the
+        same: it walks the checkout and reads the release archive, the slowest part of a rebuild."""
+        kept = getattr(self, "_dashboard_sync_kept", None)
+        if kept and kept[1] == release_id and time.monotonic() - kept[0] < DASHBOARD_SYNC_SECONDS:
+            return json.loads(kept[2])
+        with self.lock:
+            live = self._current_release_blob()
+        value = self._sync_report(live, live, ())
+        self._dashboard_sync_kept = (time.monotonic(), release_id, json.dumps(value))
+        return value
+
     def _build_dashboard(self, trusted, workspace):
         """The administrator Builds page answer, shared for READ_CACHE_SECONDS. Built outside the broker lock: one
         caller builds while the others wait for that answer, and only the reads of broker state below take the lock.
@@ -7046,8 +7082,14 @@ class Broker:
         guard = self.__dict__.setdefault("_dashboard_guard", threading.Lock())
         with guard:
             cached = getattr(self, "_dashboard_cache", None)
-            if cached and time.monotonic() - cached[0] < READ_CACHE_SECONDS:
-                return json.loads(cached[1])
+            changes = getattr(self, "_dashboard_changes", 0)
+            if cached:
+                age = time.monotonic() - cached[0]
+                if age < READ_CACHE_SECONDS or (age < DASHBOARD_MAX_AGE and cached[2] == changes):
+                    # The shared copy, with the server clock of this answer (the page counts from it).
+                    value = json.loads(cached[1])
+                    value["now"] = time.time()
+                    return value
             with self.lock:
                 tasks = {item.get("job_id"): item for item in self.work.values() if item.get("job_id")}
                 by_task = {item.get("task_id"): item for item in self.work.values() if item.get("task_id")}
@@ -7061,7 +7103,8 @@ class Broker:
                               if item.get("task_id") and item.get("status") == "open"}
                 selected, older_jobs = dashboard_selection(ordered, open_tasks, task_of)
                 for job in selected + older_jobs:
-                    view = self._view(job, administrator=True)
+                    # A row without a log excerpt skips the log scrub (the slow part of _view for a finished job).
+                    view = self._view(job if job["status"] in DASHBOARD_LIVE else {**job, "log": ""}, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
                     view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
                     # The log excerpt only for live jobs; a finished job's full report has it (…/result).
@@ -7119,12 +7162,16 @@ class Broker:
                 jobs = jobs[:len(selected)]
                 policy = self._reconcile_leftover_state()
                 leftovers = self._leftover_views(administrator=True)
-                live = self._current_release_blob()
+                release_id = self._release_id()
                 busy = self.active is not None or self.active_ui is not None
                 queue_hold = self._queue_hold(serving=True)
                 parked = self._parked_views()
                 # Housekeeping runs on the broker's 60 s tick (scheduler_housekeeping), not on every page read.
                 scheduler_rows = self.scheduler.list(trusted, workspace, True, housekeeping=False)
+                # Each open task's last real change (work item content), for the page's Coming rows: the rows'
+                # heartbeat and idle_seconds only say the owner is alive.
+                for row in (scheduler_rows or {}).get("tasks", []) if isinstance(scheduler_rows, dict) else []:
+                    row["last_activity_at"] = by_task.get(row.get("label"), {}).get("last_activity_at")
                 steward = dashboard_steward(self.steward_card())
             containers = {}
             for role, target in zip(("api", "loop"), TARGETS):
@@ -7138,10 +7185,11 @@ class Broker:
             value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                      "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                      "jobs": jobs, "older": older, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
-                     "containers": containers, "synchronization": self._sync_report(live, live, ()),
+                     "containers": containers, "synchronization": self._dashboard_sync(release_id),
                      "scheduler": scheduler_rows, "resources": dashboard_resources(self.resources.snapshot()), "steward": steward}
-            # Each caller gets its own copy, decoded from the cached JSON, so nobody shares or mutates the cache.
-            self._dashboard_cache = (time.monotonic(), json.dumps(value))
+            # Each caller gets its own copy, decoded from the cached JSON, so nobody shares or mutates the cache. The change
+            # count read before the build: a change during the build makes the next read rebuild again.
+            self._dashboard_cache = (time.monotonic(), json.dumps(value), changes)
             return value
 
     def _final_progress_keep(self, job, workspace, value):
@@ -13038,9 +13086,12 @@ class Broker:
         if name=="build_work"and args.get("action")=="docs_daily":return self.docs_daily_request(args,trusted)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
-            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:
-                raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"})))
-            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})},trusted,workspace)
+            # The operator entry (buildctl check, broker-cycle): every argument cargo_request takes, parts included
+            # (README "Combined checks"; 12-21 --part was refused here while cargo_request accepted it).
+            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts"}
+            if set(args)-allowed:
+                raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-allowed)))
+            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{})},trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":
                 if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume","hold"}:raise PermissionError("Operator or administrator maintenance required")
