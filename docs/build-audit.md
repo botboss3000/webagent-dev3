@@ -663,12 +663,13 @@ machine and never holds or blocks a build. After a deploying release completes, 
 the docs pages whose `covers` front matter matches the release's changed code paths and queues
 one launch asking the reviewer to report stale or missing text and broken file and symbol
 pointers as one follow-up issue. A daily timer queues one more launch that asks the reviewer to
-fix open docs follow-up issues in a docs-only release. Launches use their own queue, not the
+fix open docs follow-up issues in a docs-only release; its request is retried for up to 5 minutes
+while the broker is restarting. Launches use their own queue, not the
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
 The app starts the reviewer's chat from that queue.
 
 Tests: `tests/test_docs_launches.py` (covering-doc matching, the launch queue, the release
-and daily messages and the daily timer).
+and daily messages, the daily timer and its retry).
 
 Limits:
 

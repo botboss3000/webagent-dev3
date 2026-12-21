@@ -109,6 +109,19 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
     return summary
 
 
+def docs_daily():
+    """Ask the broker for today's docs reviewer run, retrying for 5 minutes while it is unreachable (an install
+    restarts it). The one request ID a day makes asking again return the day's launch instead of queueing a second."""
+    arguments={"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}
+    deadline=time.monotonic()+300
+    while True:
+        try:return call("build_work",arguments)
+        except OSError as error:
+            if time.monotonic()>=deadline:raise
+            print("broker unreachable ("+str(error)[:120]+"); retrying in 10 s",file=sys.stderr)
+            time.sleep(10)
+
+
 class BrokerUnresponsive(TimeoutError):
     """The broker accepted the request but sent no reply; distinct from a slow build stage."""
 
@@ -1017,8 +1030,7 @@ def main():
     if args.command=="nightly-tests":
         summary=nightly_tests();print(json.dumps(summary,sort_keys=True));return 0 if summary["status"]!="failed"else 1
     if args.command=="docs-daily":
-        # One request ID a day: asking again the same day returns the day's launch instead of queueing a second.
-        print(json.dumps(call("build_work",{"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}),sort_keys=True));return 0
+        print(json.dumps(docs_daily(),sort_keys=True));return 0
     if args.command=="check":
         if not 1<=args.timeout<=600:parser.error("--timeout must be between 1 and 600 seconds")
         if args.part and args.check not in("check","combined"):parser.error("--part goes with --check combined (or no --check)")

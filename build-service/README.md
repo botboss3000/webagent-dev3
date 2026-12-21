@@ -572,7 +572,8 @@ audit state machine and never holds or blocks a build. Launches sit in their own
 - **Daily:** `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
   beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
   That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
-  day. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
+  day. A broker that cannot be reached (an install restarts it) is asked again every 10 seconds for
+  up to 5 minutes; only then does the unit fail. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
 - **Delivery:** the app's audit watcher polls `docs_pending`, starts the agent's chat and
   acknowledges it with `docs_ack`. A launch that fails to start stays pending and is retried.
   No docs agent assigned means nothing is queued.

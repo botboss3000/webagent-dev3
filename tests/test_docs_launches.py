@@ -1,9 +1,13 @@
 """Tests for the docs reviewer launch queue and its daily timer."""
+import contextlib
 import importlib.util
+import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SERVICE = Path(__file__).resolve().parents[1] / "build-service"
 
@@ -111,6 +115,41 @@ class DocsTimerTests(unittest.TestCase):
         self.assertEqual(result["timer"], "webagent-dev-opt-in-tests.timer")
         enabled = [call[-1] for call in calls if call[:3] == ["systemctl", "enable", "--now"]]
         self.assertEqual(enabled, ["webagent-dev-opt-in-tests.timer", "webagent-dev-docs-review.timer"])
+
+
+class DocsDailyRetryTests(unittest.TestCase):
+    """The daily request survives a broker that an install is restarting."""
+
+    def setUp(self):
+        self.buildctl = _load("buildctl")
+
+    def test_docs_daily_retries_a_refused_connection(self):
+        reply = {"status": "queued"}
+        output = io.StringIO()
+        with mock.patch.object(self.buildctl, "call", side_effect=[ConnectionRefusedError(111, "Connection refused"), reply]) as call, \
+                mock.patch.object(self.buildctl.time, "sleep") as sleep, \
+                mock.patch.object(sys, "argv", ["buildctl.py", "docs-daily"]), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.buildctl.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), reply)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args_list[0], call.call_args_list[1])
+        sleep.assert_called_once_with(10)
+
+    def test_docs_daily_fails_after_the_time_limit(self):
+        now = [0]
+        with mock.patch.object(self.buildctl, "call", side_effect=ConnectionRefusedError(111, "Connection refused")), \
+                mock.patch.object(self.buildctl.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(self.buildctl.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(ConnectionRefusedError):
+            self.buildctl.docs_daily()
+        self.assertEqual(now[0], 300)
+
+    def test_docs_daily_does_not_retry_a_broker_refusal(self):
+        with mock.patch.object(self.buildctl, "call", side_effect=RuntimeError("requires the local operator")) as call, \
+                self.assertRaises(RuntimeError):
+            self.buildctl.docs_daily()
+        call.assert_called_once()
 
 
 if __name__ == "__main__":
