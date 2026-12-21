@@ -56,9 +56,13 @@ export function comingRow(task, group, now) {
   const modules = scopes.filter(scope => scope.startsWith('module:')).map(scope => scope.slice(7));
   const paths = scopes.filter(scope => scope.startsWith('path:')).length;
   const last = group?.jobs?.[0];
-  const heartbeat = Number(task.heartbeat) || 0;
-  const lastActive = Math.max(heartbeat, last?.finished_at || 0, last?.created_at || 0) || Number(task.created) || 0;
-  return {label: task.label, session: task.session || last?.session_name || '', summary: task.summary || last?.summary || '',
+  // Last real activity: the broker's idle_seconds (edits, applies, jobs); the heartbeat is only a keep-alive
+  // that every open task sends each minute, so it would make every task look active now.
+  const lastActive = Number.isFinite(task.idle_seconds) ? now - task.idle_seconds
+    : Math.max(last?.finished_at || 0, last?.created_at || 0) || Number(task.created) || 0;
+  // A check job's summary is the check's own ("Isolated Cargo check"), not the task's.
+  const summary = task.summary || (last && !isCheck(last) ? last.summary : '') || '';
+  return {label: task.label, session: task.session || last?.session_name || '', summary,
     modules, paths, state: comingState(task, last), opened: Number(task.created) || null, lastActive,
     idle: lastActive ? Math.max(0, now - lastActive) : null, dim: lastActive ? now - lastActive > IDLE_DIM_SECONDS : false,
     jobId: last?.job_id || null};
