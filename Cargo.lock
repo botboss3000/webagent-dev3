@@ -2462,10 +2462,13 @@ dependencies = [
  "tracing",
  "uuid",
  "webagent-access",
+ "webagent-access-host-storage",
  "webagent-accounts-host",
  "webagent-app-state",
  "webagent-engine",
  "webagent-host-core",
+ "webagent-native-catalog",
+ "webagent-store-host",
 ]
 
 [[package]]
@@ -2484,6 +2487,7 @@ dependencies = [
  "webagent-gate",
  "webagent-host-core",
  "webagent-native-catalog",
+ "webagent-run-presentation",
  "webagent-storage-host",
  "webagent-store-host",
 ]

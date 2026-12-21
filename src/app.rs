@@ -533,8 +533,6 @@ pub(crate) trait AppExt {
         cancel: CancellationToken,
         operation: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T>;
-    async fn save(&self, run: &mut Value) -> Result<()>;
-    async fn save_override(&self, run: &mut Value) -> Result<()>;
     async fn selection(&self) -> Result<provider::ProviderSelection>;
     /// Rehydrate published platform metadata at admission, then freeze it for this run.
     async fn pin_model_plan(&self, plan: &mut model_selection::SelectionPlan) -> Result<()>;
@@ -559,28 +557,6 @@ impl AppExt for App {
         operation: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
         crate::shared_chat::guard_operation(&self.store, sid, cancel, operation).await
-    }
-    async fn save(&self, run: &mut Value) -> Result<()> {
-        // Terminal documents are immutable in storage. Preserve their last
-        // timestamp so an idempotent save remains identical across seconds.
-        if !matches!(
-            run["status"].as_str(),
-            Some("completed" | "cancelled" | "failed")
-        ) || run["updated_at"].is_null()
-        {
-            run["updated_at"] = json!(now());
-        }
-        let public = public_run(run);
-        self.store
-            .save_run_observed(run, "run_status", &public)
-            .await
-    }
-    async fn save_override(&self, run: &mut Value) -> Result<()> {
-        run["updated_at"] = json!(now());
-        let public = public_run(run);
-        self.store
-            .save_run_override_observed(run, "run_status", &public)
-            .await
     }
     async fn selection(&self) -> Result<provider::ProviderSelection> {
         let value = self.store.agent_model().await?;

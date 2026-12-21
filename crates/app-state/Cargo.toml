@@ -19,6 +19,7 @@ webagent-engine = { path = "../modules/engine", default-features = false }
 webagent-gate = { path = "../gate" }
 webagent-host-core = { path = "../host-core" }
 webagent-native-catalog = { path = "../modules/abilities/catalog" }
+webagent-run-presentation = { path = "../modules/engine/run-presentation" }
 webagent-storage-host = { path = "../modules/storage/host" }
 webagent-store-host = { path = "../store-host" }
 

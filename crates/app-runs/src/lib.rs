@@ -1,11 +1,13 @@
-//! Session resource shutdown and the administrator check, below the root package (root split
-//! T3.1). The run-stopping functions that save runs stay in the root until the diagnostics
-//! save hook (`ObservedRunSave`) leaves it.
+//! Run control below the root package: stopping runs when access changes, session resource
+//! shutdown and the administrator check (root split T3.1, T3.2).
 use axum::http::StatusCode;
 use serde_json::{json, Value};
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
+use webagent_native_catalog::tool_execution::NativeActions;
+use webagent_store_host::store::StoreExt;
 
 fn invalid(message: &str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, message.into())
@@ -186,4 +188,148 @@ pub async fn sweep_browser_folders(app: App) {
         }
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
     }
+}
+
+/// Stop `caller`'s active runs in `statuses` (for `agent_filter` only, when given). An
+/// in-flight or uncertain write goes to recovery instead, so its effect can be reconciled.
+/// `cause` names the change in the run's message, for example "this agent's tool permissions
+/// changed"; a stop that only withdraws approvals says so instead of blaming access.
+pub async fn stop_runs(
+    caller: &App,
+    agent_filter: Option<&str>,
+    statuses: &[&str],
+    cause: &str,
+) -> Result<(), ApiError> {
+    let approvals_only = statuses == ["waiting_approval"];
+    for view in caller.store.active_runs().await? {
+        let id = view["id"].as_str().unwrap_or("");
+        let mut run = caller.run(id).await?;
+        let agent_id = run["agent_id"].as_str().unwrap_or("shared_default");
+        if agent_filter.is_some_and(|filter| filter != agent_id) {
+            continue;
+        }
+        if !statuses.contains(&run["status"].as_str().unwrap_or("failed")) {
+            continue;
+        }
+        if let Some(token) = caller.active.lock().await.get(id) {
+            token.cancel();
+        }
+        // Low-risk parallel writes settle as outcome unknown; only high-risk ones need review.
+        if run["uncertain"] == true
+            || (run["pending"]["state"] == "executing"
+                && !webagent_native_catalog::is_read(run["pending"]["name"].as_str().unwrap_or(""))
+                && run["pending"]["external_job"]["kind"] != "v3_build")
+            || (webagent_engine::runtime::batch::executing_write::<NativeActions>(&run)
+                && webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(&mut run))
+        {
+            run["status"] = json!("recovery");
+            run["uncertain"] = json!(true);
+            // Access revocation preserves reconciliation for every in-flight write.
+            webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(&mut run);
+            run["error"] = json!(format!(
+                "Access changed ({cause}) during an uncertain tool effect; review required"
+            ));
+        } else if approvals_only {
+            run["status"] = json!("stopped");
+            run["error"] = json!(format!(
+                "Approval withdrawn: {cause} while it was waiting; send a message to continue"
+            ));
+        } else {
+            run["status"] = json!("stopped");
+            run["error"] = json!(format!(
+                "Access changed: {cause}; review permissions before resuming"
+            ));
+        }
+        caller.save_override(&mut run).await?;
+    }
+    Ok(())
+}
+
+/// Called while holding App.gate after an access mutation.
+pub async fn stop_user_runs(
+    app: &App,
+    user_id: &str,
+    agent_filter: Option<&str>,
+    cause: &str,
+) -> Result<(), ApiError> {
+    stop_runs_now(app, user_id, agent_filter, cause, false).await
+}
+
+/// Stop `user_id`'s work on the agent(s) and close their session resources. With
+/// `in_flight` (a connection or credential change, whose call may be using it) running work
+/// stops too; without it (an access change) a running run finishes the call it is in and its
+/// next model call or tool call re-reads the access and is refused.
+pub async fn stop_runs_now(
+    app: &App,
+    user_id: &str,
+    agent_filter: Option<&str>,
+    cause: &str,
+    in_flight: bool,
+) -> Result<(), ApiError> {
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(user_id).await?;
+    let statuses: &[&str] = if in_flight {
+        &["queued", "running", "waiting_approval", "waiting_external"]
+    } else {
+        &["queued", "waiting_approval", "waiting_external"]
+    };
+    stop_runs(&caller, agent_filter, statuses, cause).await?;
+    let mut closure_error = None;
+    for session in caller.store.list("session:").await? {
+        let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+        if agent_filter.is_some_and(|filter| filter != agent) {
+            continue;
+        }
+        if let Some(sid) = session["id"]
+            .as_str()
+            .filter(|sid| uuid::Uuid::parse_str(sid).is_ok())
+        {
+            if let Err(error) = stop_session_runs(&caller, sid).await {
+                closure_error = Some(error);
+            }
+        }
+    }
+    if let Some(error) = closure_error {
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub async fn stop_agent_runs(
+    app: &App,
+    agent_id: &str,
+    cause: &str,
+) -> Result<(), ApiError> {
+    let mut closure_error = None;
+    for user_id in app.store.all_user_ids().await? {
+        if let Err(error) = stop_runs_now(app, &user_id, Some(agent_id), cause, true).await {
+            closure_error = Some(error);
+        }
+    }
+    if let Some(error) = closure_error {
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub async fn stop_tier_runs(app: &App, tier_id: &str) -> Result<(), ApiError> {
+    let cause = format!("account tier \"{tier_id}\" changed");
+    let policy = app.store.read_access_policy()?;
+    let order = webagent_access::account_ladder::order(&policy)?;
+    let index = order
+        .iter()
+        .position(|id| id == tier_id)
+        .ok_or_else(|| invalid("Tier not found"))?;
+    let mut error = None;
+    for tier in &order[index..] {
+        for user in app.store.access_repository().tier_user_ids(tier).await? {
+            if let Err(failure) = stop_user_runs(app, &user, None, &cause).await {
+                error = Some(failure);
+            }
+        }
+    }
+    if let Some(error) = error {
+        return Err(error);
+    }
+    Ok(())
 }

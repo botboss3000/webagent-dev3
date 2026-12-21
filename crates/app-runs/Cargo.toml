@@ -7,15 +7,18 @@ edition = "2021"
 [dependencies]
 axum = "0.8"
 serde_json = "1"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["sync", "time"] }
 tokio-util = "0.7"
 tracing = "0.1"
 uuid = "1"
 webagent-access = { path = "../modules/access" }
+webagent-access-host-storage = { path = "../modules/access/host-storage" }
 webagent-accounts-host = { path = "../modules/accounts/host" }
 webagent-app-state = { path = "../app-state" }
 webagent-engine = { path = "../modules/engine", default-features = false }
 webagent-host-core = { path = "../host-core" }
+webagent-native-catalog = { path = "../modules/abilities/catalog" }
+webagent-store-host = { path = "../store-host" }
 
 [lints]
 workspace = true

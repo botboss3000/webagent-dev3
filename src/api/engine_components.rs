@@ -1,5 +1,4 @@
 //! Installation-administrator controls fence stale edits without granting module authority.
-use crate::AppExt;
 use super::{bad, conflict, Api, App, Deserialize, Json, Path, State};
 use crate::store::StoreRootExt;
 use crate::BackgroundTaskStoreExt;

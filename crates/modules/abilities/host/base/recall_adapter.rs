@@ -1,6 +1,5 @@
 //! Root-fixture tests of compacted recall; the tool lives in `webagent_native_tools::recall`.
 #![cfg(test)]
-use crate::AppExt;
 use crate::store::StoreRootExt;
 use crate::App;
 use serde_json::{json, Value};

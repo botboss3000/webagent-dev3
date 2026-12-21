@@ -2,7 +2,6 @@
 //! socket: grants through the account writer (refused for unknown, Free and Administrator
 //! tiers, applied once per reference), the two grant sources, the catalog switch, fixed
 //! notices, plan summaries, usage reading, link requests and the peer and line checks.
-use crate::AppExt;
 use super::*;
 use crate::access::{AccountStatus, Tier};
 use crate::runtime_tests::fixture;

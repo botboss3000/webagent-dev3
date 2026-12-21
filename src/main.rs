@@ -190,7 +190,7 @@ use std::{
 };
 use store::Store;
 // Root-local Store extension traits (inherent impl blocks that still need root code).
-use diagnostics::ObservedRunSave;
+use webagent_store_host::run_observation::ObservedRunSave;
 use store::{
     BackgroundTaskStoreExt, ContextAssetsStoreExt, EngineRepositoryExt, ManagerStoreExt,
     ModuleRecordsStoreExt,

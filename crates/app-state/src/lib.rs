@@ -11,6 +11,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 use webagent_chat::shared::AccessKind;
 use webagent_host_core::key;
+use webagent_store_host::run_observation::ObservedRunSave;
 use webagent_store_host::Store;
 
 /// Resolved conversation binding: who acts, whose storage holds the session, and how.
@@ -77,6 +78,30 @@ pub struct App {
 }
 
 impl App {
+    /// Save the run and its public projection, telling the run observer about the write.
+    pub async fn save(&self, run: &mut Value) -> Result<()> {
+        // Terminal documents are immutable in storage. Preserve their last
+        // timestamp so an idempotent save remains identical across seconds.
+        if !matches!(
+            run["status"].as_str(),
+            Some("completed" | "cancelled" | "failed")
+        ) || run["updated_at"].is_null()
+        {
+            run["updated_at"] = json!(webagent_host_core::now());
+        }
+        let public = webagent_run_presentation::public_run(run);
+        self.store
+            .save_run_observed(run, "run_status", &public)
+            .await
+    }
+    /// As [`App::save`], for a recovery (override) save.
+    pub async fn save_override(&self, run: &mut Value) -> Result<()> {
+        run["updated_at"] = json!(webagent_host_core::now());
+        let public = webagent_run_presentation::public_run(run);
+        self.store
+            .save_run_override_observed(run, "run_status", &public)
+            .await
+    }
     pub async fn run(&self, id: &str) -> Result<Value> {
         self.store
             .get(&key("run", id))
