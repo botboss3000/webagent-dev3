@@ -10,7 +10,11 @@ class CacheRetentionTests(unittest.TestCase):
         def command(argv, **kwargs):
             if argv[0]=="ps": return self.processes
             if argv[:2]==["docker","ps"]: return "fixture"
-            if argv[:2]==["docker","inspect"]: return json.dumps([{"Mounts":self.mounts}])
+            # container_mounts asks for --format '{{json .Mounts}}': one JSON list of mounts per container. The fake
+            # returned a whole inspect body, which that reader ignores, so the mount-pin assertion failed (12-21).
+            if argv[:2]==["docker","inspect"]:
+                assert "{{json .Mounts}}" in argv, argv
+                return json.dumps(self.mounts)
             if argv[0]=="du": return "1024 " + argv[-1]
             raise AssertionError(argv)
         self.runner.command=command

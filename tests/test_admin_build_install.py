@@ -50,7 +50,11 @@ class InstallTests(unittest.TestCase):
                         patch.object(installer, "SOURCE", self.source),
                         patch.object(installer, "SERVICE", self.v3 / "host-build-service"),
                         patch.object(installer, "JOBS", self.v3 / "build-jobs"),
-                        patch.object(installer, "ARCHIVES", self.v3 / "rollback/administrator")]
+                        patch.object(installer, "ARCHIVES", self.v3 / "rollback/administrator"),
+                        # The fixtures own everything as uid 1000 (FakePrivileges' default owner, the server's ar). The
+                        # installer's CONFIG resolves the service account where the tests run: 1000 on the server, but
+                        # 1100 in the broker's check container, which failed five tests on every release (12-21).
+                        patch.dict(installer.CONFIG, {"service_uid": 1000, "service_gid": 1000, "source_uid": 1000})]
         for item in self.patches: item.start()
 
     def tearDown(self):

@@ -85,8 +85,8 @@ class TrialTests(unittest.TestCase):
 
     def test_stages_follow_the_changed_broker_files(self):
         self.assertEqual(lifecycle.trial_stages(["README.md"]), [])
-        self.assertEqual(lifecycle.trial_stages(["ui_publication.py"]), ["stage_assets", "ui_mount", "deploy_dry_run"])
-        self.assertEqual(lifecycle.trial_stages(["executor.py"]), ["stage_assets", "deploy_dry_run"])
+        self.assertEqual(lifecycle.trial_stages(["ui_publication.py"]), ["startup", "stage_assets", "ui_mount", "deploy_dry_run"])
+        self.assertEqual(lifecycle.trial_stages(["executor.py"]), ["startup", "stage_assets", "deploy_dry_run"])
         # Broker code no stage list names (scheduler.py) runs every stage.
         self.assertEqual(lifecycle.trial_stages(["scheduler.py", "README.md"]), list(lifecycle.TRIAL_STAGES))
 
@@ -97,8 +97,10 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(set(defaults), set(lifecycle.SAFETY_DEFAULTS))
 
     def test_a_passing_trial_freezes_mounts_runs_one_fixture_and_dry_runs_a_deploy(self):
-        report, commands = self.trial(list(lifecycle.TRIAL_STAGES))
-        self.assertEqual(set(report), set(lifecycle.TRIAL_STAGES))
+        # The start-up stage needs a whole broker folder (StartupCheckTests); this code folder holds release.py only.
+        stages = [s for s in lifecycle.TRIAL_STAGES if s != "startup"]
+        report, commands = self.trial(stages)
+        self.assertEqual(set(report), set(stages))
         command = commands[0]
         self.assertEqual(command[-1], "/candidate/v3/web/shell/signed-out.browser.test.mjs")
         self.assertIn("sha256:" + "e" * 64, command)
@@ -505,3 +507,114 @@ class BrokerSideTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StartupCheckTests(unittest.TestCase):
+    """12-21: release cc2b8b55 passed both config dry runs but crashed at every start for two minutes: the running
+    installer did not copy the new retention.py, which scheduler.py loaded at import. The trial now refuses it first."""
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: lifecycle.remove_tree(self.root))
+        self.code = self.root / "code"
+        shutil.copytree(ROOT / "build-service", self.code, ignore=shutil.ignore_patterns("__pycache__"))
+        self.installer = self.root / "running-installer.py"
+
+    def running_installer(self, without=()):
+        text = (ROOT / "build-service/install.py").read_text()
+        for name in without:
+            text = text.replace('"' + name + '",', "")
+        self.installer.write_text(text)
+        return self.installer
+
+    def test_the_installer_list_is_read_from_the_constant_and_the_old_copy_loop(self):
+        names = lifecycle.installer_files((ROOT / "build-service/install.py").read_text())
+        self.assertTrue({"host.py", "bootstrap.py", "release.py", "performance.py", "scheduler.py", "retention.py"} <= names)
+        old = 'publish(service, "host.py", host)\n        for name in ("config.py","scheduler.py"):\n'
+        self.assertEqual(lifecycle.installer_files(old), {"host.py", "config.py", "scheduler.py"})
+
+    def test_the_current_tree_starts(self):
+        check = lifecycle.startup_check(self.running_installer(), self.code, self.root / "scratch")
+        self.assertEqual((check["unguarded"], check["load"]), ({}, "ok"))
+        self.assertFalse((self.root / "scratch").exists())
+
+    def test_a_guarded_module_the_running_installer_does_not_copy_is_allowed(self):
+        check = lifecycle.startup_check(self.running_installer(without=["retention.py"]), self.code, self.root / "scratch")
+        self.assertEqual(check["missing"], {"retention.py": ["scheduler.py"]})
+        self.assertEqual((check["unguarded"], check["load"]), ({}, "ok"))
+
+    def test_the_incident_tree_is_refused(self):
+        scheduler = self.code / "scheduler.py"
+        text = scheduler.read_text()
+        guarded = 'try:retention=sibling("retention")\nexcept FileNotFoundError:retention=None'
+        self.assertIn(guarded, text)
+        scheduler.write_text(text.replace(guarded, 'retention=sibling("retention")'))
+        check = lifecycle.startup_check(self.running_installer(without=["retention.py"]), self.code, self.root / "scratch")
+        self.assertEqual(check["unguarded"], {"retention.py": ["scheduler.py"]})
+        self.assertTrue(check["load"].startswith("FileNotFoundError"), check["load"])
+
+    def test_the_trial_stage_refuses_before_any_other_stage(self):
+        scheduler = self.code / "scheduler.py"
+        scheduler.write_text(scheduler.read_text().replace('try:retention=sibling("retention")\nexcept FileNotFoundError:retention=None', 'retention=sibling("retention")'))
+        with patch.object(lifecycle, "installation_entry", lambda folder: self.running_installer(without=["retention.py"])):
+            with self.assertRaisesRegex(RuntimeError, "^startup: RuntimeError: the new release would not start: modules the running installer does not copy: .*retention.py"):
+                lifecycle.run_trial(self.code, {}, SETTINGS, ["startup", "stage_assets"], self.root / "scratch")
+
+
+class ConfigDryRunTests(unittest.TestCase):
+    """installdry (12-21) as part of every install: the config the install would write, checked by both releases."""
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        # validate() looks up the service and source accounts; the broker's check container has neither
+        # (bc43d613: KeyError getpwnam 'webagent-build'), so every test gets stand-ins, as StewardConfigTests does.
+        uids = {}
+        def account(name):
+            return types.SimpleNamespace(pw_name=name, pw_uid=uids.setdefault(name, 2300 + len(uids)), pw_gid=2300, pw_dir="/srv/build-home")
+        patcher = patch.object(lifecycle.cfg.pwd, "getpwnam", side_effect=account)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.config = self.root / "build-service.json"
+        live = lifecycle.cfg.defaults(self.root / "checkout")
+        live["scheduler"] = dict(live.get("scheduler") or {}, ui_test_concurrency=4)
+        self.config.write_text(json.dumps(live))
+        # load() wants a root-owned file; the tests read it as validate() does after that check.
+        self.running = types.SimpleNamespace(**{k: getattr(lifecycle.cfg, k) for k in ("defaults", "validate", "IGNORED_SCHEDULER_KEYS", "DERIVED_KEYS")},
+                                             load=lambda path: lifecycle.cfg.validate(json.loads(Path(path).read_text())))
+        self.reviewed = types.SimpleNamespace(**vars(self.running))
+
+    def dry(self):
+        return lifecycle.config_dry_run(self.config, self.root, running=self.running, reviewed=self.reviewed)
+
+    def test_the_current_config_passes_and_is_counted(self):
+        report = self.dry()
+        self.assertEqual(report["top"][0], report["top"][1])
+        # validate() fills in scheduler defaults the file does not name; nothing is lost.
+        self.assertGreaterEqual(report["scheduler"][1], report["scheduler"][0])
+        self.assertEqual(len(report["added"]), report["scheduler"][1] - report["scheduler"][0])
+
+    def test_a_new_release_that_rejects_the_config_refuses(self):
+        def strict(value):
+            if "ui_test_concurrency" in (value.get("scheduler") or {}):
+                raise ValueError("Unknown scheduler setting ui_test_concurrency")
+            return lifecycle.cfg.validate(value)
+        self.reviewed.validate = strict
+        with self.assertRaisesRegex(RuntimeError, "the new release rejects the config it would start with: Unknown scheduler setting"):
+            self.dry()
+
+    def test_derived_account_keys_would_be_refused(self):
+        self.reviewed.load = lambda path: dict(lifecycle.cfg.validate(json.loads(Path(path).read_text())))
+        self.reviewed.DERIVED_KEYS = ()
+        with self.assertRaisesRegex(RuntimeError, "derived account keys would be written: service_gid"):
+            self.dry()
+
+    def test_a_lost_scheduler_setting_refuses(self):
+        live = json.loads(self.config.read_text())
+        live["scheduler"]["warm_target_in_place"] = True
+        self.config.write_text(json.dumps(live))
+        def drop(value):
+            value = lifecycle.cfg.validate(value)
+            value["scheduler"].pop("warm_target_in_place", None)
+            return value
+        self.running.load = lambda path: drop(json.loads(Path(path).read_text()))
+        with self.assertRaisesRegex(RuntimeError, "live scheduler settings would be lost: warm_target_in_place"):
+            self.dry()

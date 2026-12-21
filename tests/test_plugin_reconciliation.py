@@ -10,6 +10,9 @@ class ReconciliationTests(unittest.TestCase):
   self.broker.runner=Mock();self.runner=self.broker.runner
   self.broker._phase=lambda job,phase:job.update(phase=phase)
   self.broker._save=Mock();self.broker._start_next=Mock()
+  # A completed reconciliation now runs the release close-out (commit and claim release, _rebuild_closeout), which
+  # this bare broker has no task records for; these tests are about effects not being replayed (12-21).
+  self.broker._rebuild_closeout=Mock()
   self.broker._sync_report=Mock(return_value={"status":"synchronized"})
   self.blob=fixtures.context();self.broker._current_release_blob=lambda:self.blob
   ident=str(uuid.uuid4());(self.root/ident).mkdir();(self.root/ident/"candidate.tar").write_bytes(self.blob)

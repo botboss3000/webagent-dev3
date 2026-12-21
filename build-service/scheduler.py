@@ -114,6 +114,16 @@ def merge_eligible(job):
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
         and(job.get("check_evidence")or{}).get("status")=="passed"
         and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS))
+def merge_ineligible_reason(job):
+    """Why merge_eligible(job) is false, in words for a receipt, or None when it is eligible."""
+    if job.get("operation")!="build_deploy"or job.get("isolated")is not True:return"it is not an isolated release"
+    if job.get("status")!="queued":return"it is not queued"
+    if(job.get("check_evidence")or{}).get("status")!="passed":
+        why=(job.get("evidence_choice")or{}).get("reason")
+        return"it has no passed check evidence"+(": "+why if why else" (finish with if_checked after a passing check=check, check=test or full ui_test)")
+    if(job.get("merge")or{}).get("alone"):return"it builds alone after a merged build failed"
+    blocker=next((key for key in MERGE_BLOCKERS if job.get(key)),None)
+    return"it is a "+blocker.replace("_"," ")+" release, which always builds alone"if blocker else None
 def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True):
     """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
     session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
@@ -419,6 +429,8 @@ class Scheduler:
         policy=config.get("scheduler",{})
         self.mode=policy.get("mode","observe")
         self.orphan_after=policy.get("orphan_after_seconds",300)
+        # Requests run the non-essential housekeeping parts at most this often; the 60 s tick always runs them.
+        self.housekeeping_full_seconds=policy.get("housekeeping_full_seconds",30);self.full_pass_at=0.
         # park_after_minutes is the broker's one waiting limit: a failed release keeps its claims that long too.
         self.failure_grace=policy.get("park_after_minutes",15)*60
         self.closeout_grace=policy.get("closeout_grace_seconds",604800)
@@ -878,7 +890,7 @@ class Scheduler:
         """Enforced writes require ownership; observe mode records no implicit conflicting claims."""
         if self.mode!="enforce":return
         if item.get("mode")!="isolated":raise ValueError("Legacy shared work must be reconciled into an isolated task")
-        self.housekeeping()
+        self.housekeeping(full=False)
         if self.pending(item["key"]):raise ValueError("Scheduler transition requires exact-request recovery before editing")
         value=self.reserve(item,trusted,workspace,paths,patch=patch)
         scopes=self.components(item).scopes(paths,patch)if patch is not None else self.components(item).scopes(paths)
@@ -919,7 +931,7 @@ class Scheduler:
             for path in paths:
                 source=ownership.source_path(path)
                 filtered.add("path:"+source)
-        if housekeeping:self.housekeeping()
+        if housekeeping:self.housekeeping(full=False)
         rows=self.store.list()
         result=[]
         now=self.store.clock()
@@ -1206,19 +1218,28 @@ class Scheduler:
         note=self.board.call({"action":"post","author":self.author(author),"verified":True,"to_task":target["task_id"],
                               "from_task":author["task_id"],"session":self.session(author["key"]),"text":args.get("reason")})
         return {"status":"posted","note":note}
-    def housekeeping(self):
-        """Keep authorized delegated execution active; orphaned source never becomes available automatically."""
+    def housekeeping(self,full=True):
+        """Keep authorized delegated execution active; orphaned source never becomes available automatically.
+
+        Every pass runs what a claim decision depends on: leases of running jobs, lapsed owners, settled claims and
+        contested orphan claims. full=False (a guarded request or a listing) adds the rest (registry trim, wait-cycle
+        log, retention, board, queued patch fits) at most once per scheduler.housekeeping_full_seconds; the 60 s tick
+        always runs it. Before 12-21 every guarded request ran the whole pass under the broker lock (6-20 s each)."""
         if self.mode!="enforce":return
         for job in self.broker.jobs.values():
             if job.get("ownership_id")and job["status"]in {"queued","running"}and not job.get("revoked")and job.get("lease_until",0)>time.time():
                 self.store.touch(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
         # Scope holders get a 30-minute floor: local checks and commit close-out make no broker call.
         self.store.orphan(self.orphan_after,max(self.orphan_after,1800))
-        self.settle();self.trim_registry()
+        self.settle()
         # One read of the tasks table per pass, not one connection per task in each of the loops below: three
         # loops over ~750 tasks opened ~2,200 SQLite connections per 60 s tick and held the broker lock 8-17 s
         # (12-21). The second read follows release_orphan_claims, which changes rows.
-        self.release_orphan_claims(self.tasks_snapshot());tasks=self.tasks_snapshot()
+        self.release_orphan_claims(self.tasks_snapshot())
+        now=time.monotonic()
+        if not full and now-self.full_pass_at<self.housekeeping_full_seconds:return
+        self.full_pass_at=now
+        self.trim_registry();tasks=self.tasks_snapshot()
         self.log_wait_cycles(tasks);self.maybe_retention();unresolved=self.unresolved_tasks()
         self.board.push([{"label":i["task_id"],"session":self.session(i["key"]),**self.board_owner(i)}for i in list(self.broker.work.values())
                          if self.live(i.get("key"),tasks)or self.holds_queue(i,unresolved)])

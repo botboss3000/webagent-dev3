@@ -1,0 +1,121 @@
+"""A release left out of a merged build says why on its own receipt (merge_note; planner rule 12-21). Case of
+12-21 09:56: root-split-a1 (no check evidence) started alone and combined-check-inapp, queued with passed evidence,
+only read "waits for build deploy ..." with no word on why it was not merged."""
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import test_queue_merge as qm
+
+host = qm.host
+scheduler = qm.scheduler
+
+
+class LeftOutNoteTests(unittest.TestCase):
+    setUp = qm.QueueMergeTests.setUp
+    tearDown = qm.QueueMergeTests.tearDown
+    queued = qm.QueueMergeTests.queued
+    start = qm.QueueMergeTests.start
+    group_of = qm.QueueMergeTests.group_of
+
+    def test_a_head_without_evidence_builds_alone_and_the_waiting_release_is_told_why(self):
+        head = self.queued({"v3/crates/a/src/lib.rs": "a"}, session="a1", check_evidence=None)
+        waiting = self.queued({"v3/crates/c/src/lib.rs": "c"}, session="inapp")
+        calls = self.start()
+        self.assertIs(head, calls[0][1][0])                      # alone, as designed
+        note = waiting["merge_note"]
+        self.assertEqual(head["job_id"], note["head"])
+        self.assertIn("no passed check evidence", note["reason"])
+        self.assertIn(head["task_id"], note["reason"])
+        self.assertNotIn("merge_note", head)
+
+    def test_a_release_that_does_not_fit_is_told_why(self):
+        head = self.queued({"v3/crates/a/src/lib.rs": "a1"}, session="one")
+        overlap = self.queued({"v3/crates/a/src/lib.rs": "a2"}, session="two")   # same file: cannot join
+        self.start()
+        self.assertIn("did not fit the group headed by " + head["task_id"], overlap["merge_note"]["reason"])
+
+    def test_members_of_a_formed_group_carry_no_note(self):
+        a = self.queued({"v3/crates/a/src/lib.rs": "a"}, session="one")
+        c = self.queued({"v3/crates/c/src/lib.rs": "c"}, session="two")
+        c["merge_note"] = {"reason": "not merged: an earlier start"}
+        self.start()
+        self.assertEqual([a["job_id"], c["job_id"]], self.group_of(a)["merge_members"])
+        self.assertNotIn("merge_note", c)
+
+    def test_merging_off_writes_nothing(self):
+        self.queued({"v3/crates/a/src/lib.rs": "a"}, session="a1", check_evidence=None)
+        waiting = self.queued({"v3/crates/c/src/lib.rs": "c"}, session="inapp")
+        with patch.dict(host.CONFIG["scheduler"], {"merge_queued_releases": False}):
+            self.start()
+        self.assertNotIn("merge_note", waiting)
+
+    def test_the_reason_names_what_is_missing(self):
+        base = {"operation": "build_deploy", "isolated": True, "status": "queued", "check_evidence": {"status": "passed"}}
+        self.assertIsNone(scheduler.merge_ineligible_reason(base))
+        self.assertIn("no passed check evidence", scheduler.merge_ineligible_reason({**base, "check_evidence": None}))
+        self.assertIn("builds alone after a merged build failed", scheduler.merge_ineligible_reason({**base, "merge": {"alone": True}}))
+        self.assertIn("retry of", scheduler.merge_ineligible_reason({**base, "retry_of": "x"}))
+        self.assertEqual("it is not an isolated release", scheduler.merge_ineligible_reason({**base, "isolated": False}))
+
+
+class EvidenceChoiceTests(unittest.TestCase):
+    """finish says which check evidence it used or why none (12-21: root-split-a1's check=test evidence was refused
+    because one import moved after the check passed, and nothing on its receipt said so)."""
+    from test_merge_light_route import FinishEvidenceTests as _evidence
+    setUp = _evidence.setUp
+    tearDown = _evidence.tearDown
+    call = _evidence.call
+    begin = _evidence.begin
+    action = _evidence.action
+    write = _evidence.write
+    checked = _evidence.checked
+
+    def finish(self, item, digest, **extra):
+        return self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest, **extra})
+
+    def stale(self, label):
+        """A passed check=test whose kept source holds the README before one more edit."""
+        item, digest = self.checked(label, check_task="test", rust_tests={"status": "passed"})
+        check = self.broker.jobs[item["last_check_job_id"]]
+        kept = self.broker.state / "checks" / check["job_id"] / "source" / "v3"
+        kept.mkdir(parents=True)
+        (kept / "README.md").write_text(label + "\n")
+        check["changed_paths"] = ["v3/README.md"]
+        self.write(item, "README.md", label + " moved import\n")
+        tree = Path(item["workspace_path"]).parent
+        return item, self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree)), check
+
+    def test_if_checked_names_the_files_changed_after_the_check(self):
+        item, digest, check = self.stale("evidence-stale-strict")
+        with self.assertRaisesRegex(ValueError, "inputs changed after check " + check["job_id"][:8]
+                                    + r" \(1 file differs: v3/README.md\)"):
+            self.finish(item, digest, if_checked=True)
+
+    def test_without_the_flag_the_release_queues_and_its_receipt_says_why(self):
+        item, digest, check = self.stale("evidence-stale-plain")
+        result = self.finish(item, digest)
+        job = self.broker.jobs[result["job_id"]]
+        self.assertNotIn("check_evidence", job)
+        self.assertEqual("none", job["evidence_choice"]["source"])
+        self.assertIn("inputs changed after check " + check["job_id"][:8], job["evidence_choice"]["reason"])
+        self.assertEqual(job["evidence_choice"], result["evidence_choice"])
+        # The merge note of a release queued behind it quotes that reason.
+        self.assertIn("inputs changed after check", scheduler.merge_ineligible_reason(job))
+
+    def test_an_operator_finish_without_the_flag_attaches_nothing_and_says_it_would_have(self):
+        item, digest = self.checked("evidence-plain-ok", check_task="test", rust_tests={"status": "passed"})
+        job = self.broker.jobs[self.finish(item, digest)["job_id"]]
+        self.assertNotIn("check_evidence", job)
+        self.assertIn("would have qualified", job["evidence_choice"]["reason"])
+
+    def test_an_in_app_finish_that_omits_the_flag_uses_matching_evidence(self):
+        item, digest = self.checked("evidence-in-app", check_task="test", rust_tests={"status": "passed"})
+        self.trusted = {**self.trusted, "local_caller": False}
+        job = self.broker.jobs[self.finish(item, digest)["job_id"]]
+        self.assertEqual(("passed", "test"), (job["check_evidence"]["status"], job["check_evidence"]["route"]))
+        self.assertEqual("if_checked_default", job["evidence_choice"]["source"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -37,14 +37,15 @@ def diff(path,before,after,new=False,mode=None):
 class QueueRebaseTests(unittest.TestCase):
     tearDown=base.SchedulerBrokerTests.tearDown
     def setUp(self):
-        # These fixtures contest docs/shared.md as an ordinary claimed file; docs normally never claim.
-        held=patch.object(fixtures.host.scheduler_module.ownership,"mergeable_doc",lambda path:False)
-        held.start();self.addCleanup(held.stop)
+        # A queued apply needs an exclusive claim. Since drafts-instead-of-locks only shared build files and binaries keep
+        # one (ownership.WORKSPACE_FILES, BINARY_SUFFIXES); every other text file merges at release and never queues, so
+        # these fixtures contest build.rs and config/fixture.bin. They contested docs/shared.md and docs/*.md and failed
+        # on every release with "Conflict not raised" (12-21).
         base.SchedulerBrokerTests.setUp(self)
     call=base.SchedulerBrokerTests.call;begin=base.SchedulerBrokerTests.begin
     write=base.SchedulerBrokerTests.write;board=base.SchedulerBrokerTests.board
     def prepare(self):
-        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/shared.md":SHARED})
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/build.rs":SHARED})
     def tree(self,item):return Path(item["workspace_path"]).parent
     def digest(self,item):return self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(self.tree(item)))
     def read(self,item,path):return (self.tree(item)/"v3"/path).read_text()
@@ -66,67 +67,67 @@ class QueueRebaseTests(unittest.TestCase):
 
     def test_unchanged_base_applies_without_rebase(self):
         self.prepare();first=self.begin("rb-first-a");waiter=self.begin("rb-waiter-a")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
-        expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-a")
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        expected,_=self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-a")
         first["status"]="abandoned";self.broker.scheduler.store.retire(first["key"],"Dropped unreleased",abandon=True)
-        result=self.apply(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-a",expected)
+        result=self.apply(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-a",expected)
         self.assertEqual(result["status"],"success");self.assertNotIn("rebased",result)
         self.assertNotIn("queued_patch",waiter)
 
     def test_unrelated_hunk_is_rebased_and_receipted(self):
         self.prepare();first=self.begin("rb-first-b");waiter=self.begin("rb-waiter-b")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
-        text=diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter"))
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        text=diff("build.rs",SHARED,edited(SHARED,30,"waiter"))
         expected,_=self.queued(waiter,text,"rb-wait-b")
         # The same request replayed before the grant queues again without a receipt.
         with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.apply(waiter,text,"rb-wait-b",expected)
         self.assertNotIn("rb-wait-b",waiter.get("applies",{}))
         self.release(first)
-        live=self.root/"live";(live/"docs").mkdir(parents=True);(live/"docs/shared.md").write_text(edited(SHARED,2,"first"))
+        live=self.root/"live";(live/"docs").mkdir(parents=True);(live/"build.rs").write_text(edited(SHARED,2,"first"))
         def git(*args):subprocess.run(["git","-C",str(live),*args],capture_output=True,check=True)
         git("init","-q");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
-        git("add","docs/shared.md");git("commit","-qm","Upstream fixture change")
+        git("add","build.rs");git("commit","-qm","Upstream fixture change")
         self.runner.source=live
         result=self.apply(waiter,text,"rb-wait-b",expected)
         self.assertEqual([c.split(" ",1)[1]for c in result["base_commits"]],["Upstream fixture change"])
-        self.assertEqual((result["status"],result["rebased"],result["base_changed_paths"]),("success",True,["docs/shared.md"]))
+        self.assertEqual((result["status"],result["rebased"],result["base_changed_paths"]),("success",True,["build.rs"]))
         self.assertIn("different base",result["check_evidence"])
-        self.assertEqual(self.read(waiter,"docs/shared.md"),edited(edited(SHARED,2,"first"),30,"waiter"))
-        self.assertIn("path:docs/shared.md",self.claims(waiter))
+        self.assertEqual(self.read(waiter,"build.rs"),edited(edited(SHARED,2,"first"),30,"waiter"))
+        self.assertIn("path:build.rs",self.claims(waiter))
         # The same request after the grant returns the first receipt.
         self.assertEqual(self.apply(waiter,text,"rb-wait-b",expected),result)
         self.assertEqual(waiter["rebased"]["request_id"],"rb-wait-b")
         # A second apply on the rebased task is judged against the current digest only.
-        second=diff("docs/shared.md",self.read(waiter,"docs/shared.md"),edited(self.read(waiter,"docs/shared.md"),35,"again"))
+        second=diff("build.rs",self.read(waiter,"build.rs"),edited(self.read(waiter,"build.rs"),35,"again"))
         with self.assertRaisesRegex(ValueError,"stale source inputs"):self.apply(waiter,second,"rb-second-b",expected)
         self.assertEqual(self.apply(waiter,second,"rb-second-b")["status"],"success")
         self.assertNotIn("rebased",waiter["applies"]["rb-second-b"])
 
     def test_same_hunk_is_refused_with_paths_named_and_claims_held(self):
         self.prepare();first=self.begin("rb-first-c");waiter=self.begin("rb-waiter-c")
-        self.write(first,"docs/shared.md",edited(SHARED,30,"first"))
-        expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c")
+        self.write(first,"build.rs",edited(SHARED,30,"first"))
+        expected,_=self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c")
         self.release(first)
-        with self.assertRaisesRegex(ValueError,r"Queued task refreshed to current source; the patch no longer fits: docs/shared.md \(changed upstream"):
-            self.apply(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c",expected)
-        self.assertIn("path:docs/shared.md",self.claims(waiter))
-        self.assertEqual(self.read(waiter,"docs/shared.md"),edited(SHARED,30,"first"))
+        with self.assertRaisesRegex(ValueError,r"Queued task refreshed to current source; the patch no longer fits: build.rs \(changed upstream"):
+            self.apply(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c",expected)
+        self.assertIn("path:build.rs",self.claims(waiter))
+        self.assertEqual(self.read(waiter,"build.rs"),edited(SHARED,30,"first"))
         self.assertNotIn("queued_patch",waiter)
         # The refused request is not receipted; replaying its old digest is now stale.
         with self.assertRaisesRegex(ValueError,"stale source inputs"):
-            self.apply(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c",expected)
-        current=self.read(waiter,"docs/shared.md")
-        fixed=self.apply(waiter,diff("docs/shared.md",current,edited(current,30,"both")),"rb-fixed-c")
+            self.apply(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-c",expected)
+        current=self.read(waiter,"build.rs")
+        fixed=self.apply(waiter,diff("build.rs",current,edited(current,30,"both")),"rb-fixed-c")
         self.assertEqual(fixed["status"],"success");self.assertNotIn("rebased",fixed)
 
     def test_claims_kept_after_a_refusal_stay_when_the_heartbeat_lapses(self):
         """No timer frees refused claims; the owner or an administrator takes over or abandons."""
         self.prepare();first=self.begin("rb-first-d");waiter=self.begin("rb-waiter-d")
-        self.write(first,"docs/shared.md",edited(SHARED,30,"first"))
-        expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d")
+        self.write(first,"build.rs",edited(SHARED,30,"first"))
+        expected,_=self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d")
         self.release(first)
         with self.assertRaisesRegex(ValueError,"no longer fits"):
-            self.apply(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d",expected)
+            self.apply(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d",expected)
         scheduler=self.broker.scheduler;self.assertTrue(self.claims(waiter))
         kept=self.claims(waiter);later=time.time()+86400
         with patch.object(scheduler.store,"clock",lambda:later):
@@ -135,15 +136,15 @@ class QueueRebaseTests(unittest.TestCase):
 
     def test_refuses_rather_than_guesses(self):
         cases={
-            "deleted":(lambda f:self.call("file_write",{"task_id":f["task_id"],"path":"docs/shared.md","delete":True,
+            "deleted":(lambda f:self.call("file_write",{"task_id":f["task_id"],"path":"build.rs","delete":True,
                         "expected_inputs_sha256":self.digest(f),"request_id":"rb-delete-up"}),
-                       lambda:diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"deleted or renamed upstream"),
-            "exists":(lambda f:self.write(f,"docs/new.md","theirs\n"),
-                      lambda:diff("docs/new.md","","mine\n",new=True),"added upstream"),
-            "mode":(lambda f:self.write(f,"docs/shared.md",edited(SHARED,2,"first")),
-                    lambda:diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter"),mode="100755"),"the patch changes the file mode"),
-            "mixed":(lambda f:self.write(f,"docs/shared.md",edited(SHARED,2,"first")),
-                     lambda:diff("build-service/fixture_tool.py","","x = 1\n",new=True)+diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),
+                       lambda:diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"deleted or renamed upstream"),
+            "exists":(lambda f:self.write(f,"config/fixture.bin","theirs\n"),
+                      lambda:diff("config/fixture.bin","","mine\n",new=True),"added upstream"),
+            "mode":(lambda f:self.write(f,"build.rs",edited(SHARED,2,"first")),
+                    lambda:diff("build.rs",SHARED,edited(SHARED,30,"waiter"),mode="100755"),"the patch changes the file mode"),
+            "mixed":(lambda f:self.write(f,"build.rs",edited(SHARED,2,"first")),
+                     lambda:diff("build-service/fixture_tool.py","","x = 1\n",new=True)+diff("build.rs",SHARED,edited(SHARED,30,"waiter")),
                      "build-service/ mixed with other files"),
         }
         for name,(upstream,make,reason)in cases.items():
@@ -159,49 +160,49 @@ class QueueRebaseTests(unittest.TestCase):
 
     def test_a_mode_only_difference_is_not_a_base_change(self):
         """Archives and trees keep modes inconsistently (0o700 vs 0o775): only bytes decide."""
-        source=Path(self.root/"fit");(source/"docs").mkdir(parents=True);(source/"docs/shared.md").write_text(SHARED)
-        text=diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter"))
+        source=Path(self.root/"fit");(source/"docs").mkdir(parents=True);(source/"build.rs").write_text(SHARED)
+        text=diff("build.rs",SHARED,edited(SHARED,30,"waiter"))
         digest=fixtures.host.hashlib.sha256(SHARED.encode()).hexdigest()
-        changed,reasons=fixtures.host.queued_patch_fit(source,text,["docs/shared.md"],
-            {"docs/shared.md":[0o775,digest]},{"docs/shared.md":[0o700,digest]})
+        changed,reasons=fixtures.host.queued_patch_fit(source,text,["build.rs"],
+            {"build.rs":[0o775,digest]},{"build.rs":[0o700,digest]})
         self.assertEqual((changed,reasons),([],{}))
 
     def test_a_patch_already_in_the_refreshed_file_says_so(self):
         source=Path(self.root/"fit-done");(source/"docs").mkdir(parents=True)
-        done=edited(SHARED,30,"waiter");(source/"docs/shared.md").write_text(done)
-        text=diff("docs/shared.md",SHARED,done)
+        done=edited(SHARED,30,"waiter");(source/"build.rs").write_text(done)
+        text=diff("build.rs",SHARED,done)
         sha=lambda s:fixtures.host.hashlib.sha256(s.encode()).hexdigest()
-        changed,reasons=fixtures.host.queued_patch_fit(source,text,["docs/shared.md"],
-            {"docs/shared.md":[0o644,sha(SHARED)]},{"docs/shared.md":[0o644,sha(done)]})
-        self.assertEqual(changed,["docs/shared.md"])
-        self.assertIn("already contains this patch's change",reasons["docs/shared.md"])
+        changed,reasons=fixtures.host.queued_patch_fit(source,text,["build.rs"],
+            {"build.rs":[0o644,sha(SHARED)]},{"build.rs":[0o644,sha(done)]})
+        self.assertEqual(changed,["build.rs"])
+        self.assertIn("already contains this patch's change",reasons["build.rs"])
 
     def test_prepared_path_is_rebased_too(self):
         self.prepare();first=self.begin("rb-first-p");waiter=self.begin("rb-waiter-p")
-        self.write(first,"docs/fresh.md","first\n");self.write(first,"README.md","released\n")
-        tree=self.tree(first);(tree/"v3/docs/fresh.md").unlink()  # first holds the claim but publishes only README.md
+        self.write(first,"config/fixture.bin","first\n");self.write(first,"README.md","released\n")
+        tree=self.tree(first);(tree/"v3/config/fixture.bin").unlink()  # first holds the claim but publishes only README.md
         expected=self.digest(waiter)
-        prepared=self.call("v3_source_prepare",{"task_id":waiter["task_id"],"files":[{"path":"docs/fresh.md","content":"mine\n"}],
+        prepared=self.call("v3_source_prepare",{"task_id":waiter["task_id"],"files":[{"path":"config/fixture.bin","content":"mine\n"}],
             "expected_inputs_sha256":expected})
         args={"task_id":waiter["task_id"],"request_id":"rb-prepared","prepared_id":prepared["prepared_id"],"expected_inputs_sha256":expected}
         with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.call("v3_source_apply_prepared",args)
         self.release(first)
         result=self.call("v3_source_apply_prepared",args)
         self.assertEqual((result["status"],result["rebased"],result["base_changed_paths"]),("success",True,[]))
-        self.assertEqual((self.read(waiter,"docs/fresh.md"),self.read(waiter,"README.md")),("mine\n","released\n"))
+        self.assertEqual((self.read(waiter,"config/fixture.bin"),self.read(waiter,"README.md")),("mine\n","released\n"))
 
     def test_stored_request_alone_may_use_its_pre_refresh_digest_once(self):
         """Another call took the grant: only the exact stored request applies with the old digest."""
         self.prepare();first=self.begin("rb-first-s");waiter=self.begin("rb-waiter-s")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
-        text=diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter"))
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        text=diff("build.rs",SHARED,edited(SHARED,30,"waiter"))
         expected,_=self.queued(waiter,text,"rb-wait-s")
         self.release(first)
         value=self.broker.scheduler.store.get(waiter["key"])
-        granted=self.call("build_work",{"action":"reserve","task_id":waiter["task_id"],"paths":["docs/shared.md"],
+        granted=self.call("build_work",{"action":"reserve","task_id":waiter["task_id"],"paths":["build.rs"],
             "request_id":"rb-reserve-s","expected_revision":value["revision"],"expected_epoch":value["epoch"]})
         self.assertTrue(granted["acquired"])
-        other=diff("docs/shared.md",SHARED,edited(SHARED,31,"other"))
+        other=diff("build.rs",SHARED,edited(SHARED,31,"other"))
         with self.assertRaisesRegex(ValueError,"stale source inputs"):self.apply(waiter,other,"rb-other-s",expected)
         result=self.apply(waiter,text,"rb-wait-s",expected)
         self.assertEqual((result["status"],result["rebased"]),("success",True))
@@ -211,14 +212,14 @@ class QueueRebaseTests(unittest.TestCase):
     def test_finish_names_a_queued_patch_before_closing_the_task(self):
         """A queued edit is never dropped in silence: finish names its request and paths and keeps it on the record."""
         self.prepare();first=self.begin("rb-first-finish");waiter=self.begin("rb-waiter-finish")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
         self.write(waiter,"docs/own.md","mine\n")
-        expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-finish-q")
+        expected,_=self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-finish-q")
         reply=self.call("build_work",{"action":"finish","task_id":waiter["task_id"],
             "expected_inputs_sha256":expected})
         self.assertEqual(reply["status"],"closed",reply)
         self.assertEqual(reply["queued_patch"]["request_id"],"rb-finish-q")
-        self.assertEqual(reply["queued_patch"]["paths"],["docs/shared.md"])
+        self.assertEqual(reply["queued_patch"]["paths"],["build.rs"])
         self.assertIn("not applied",reply["queued_patch"]["warning"])
         self.assertEqual(waiter["dropped_queued_patch"]["request_id"],"rb-finish-q")
 
@@ -226,7 +227,7 @@ class QueueRebaseTests(unittest.TestCase):
         """12-20 root-split-1 apply-4: the dry run used the published file, which lacks the task's own earlier edits,
         so every release posted a false "no longer fits" note. It now checks the draft moved onto the release."""
         # build.rs keeps the exclusive module:workspace claim, so the waiter really queues behind first.
-        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/shared.md":SHARED,"v3/build.rs":SHARED})
+        self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/build.rs":SHARED,"v3/build.rs":SHARED})
         self.board()
         first=self.begin("rb-first-e");waiter=self.begin("rb-waiter-e")
         own="".join(f"own {i}\n" for i in range(1,21))
@@ -244,8 +245,8 @@ class QueueRebaseTests(unittest.TestCase):
         self.prepare();self.board()
         first=self.begin("rb-first-p");waiter=self.begin("rb-waiter-p")
         same=edited(SHARED,30,"same change")
-        self.write(first,"docs/shared.md",same)
-        self.queued(waiter,diff("docs/shared.md",SHARED,same),"rb-wait-p")
+        self.write(first,"build.rs",same)
+        self.queued(waiter,diff("build.rs",SHARED,same),"rb-wait-p")
         self.release(first,free=False);self.broker.queued_patch_fits()
         fit=waiter["queued_patch"]["fit"]
         self.assertEqual((fit["fits"],fit.get("already_published")),(False,True))
@@ -262,23 +263,23 @@ class QueueRebaseTests(unittest.TestCase):
     def test_dry_run_after_release_notes_the_waiter_and_a_replacement_keeps_its_place(self):
         self.prepare();self.board()
         first=self.begin("rb-first-n");waiter=self.begin("rb-waiter-n");later=self.begin("rb-later-n")
-        self.write(first,"docs/shared.md",edited(SHARED,30,"first"))
-        expected,details=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-n")
+        self.write(first,"build.rs",edited(SHARED,30,"first"))
+        expected,details=self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-n")
         self.assertTrue(details["queued_patch"]["fit"]["fits"])
-        self.queued(later,diff("docs/shared.md",SHARED,edited(SHARED,5,"later")),"rb-later-n")
+        self.queued(later,diff("build.rs",SHARED,edited(SHARED,5,"later")),"rb-later-n")
         # first's release is published but it still holds its claims (commit pending).
         self.release(first,free=False);self.broker.queued_patch_fits()
         fit=waiter["queued_patch"]["fit"]
-        self.assertEqual((fit["fits"],sorted(fit["reasons"])),(False,["docs/shared.md"]))
+        self.assertEqual((fit["fits"],sorted(fit["reasons"])),(False,["build.rs"]))
         self.assertTrue(later["queued_patch"]["fit"]["fits"])
         notes=self.broker.scheduler.board.notes("rb-waiter-n")["notes"];notes=[n for n in notes if not n["text"].startswith("Automatic: task ")]
-        self.assertEqual(len(notes),1);self.assertIn("docs/shared.md",notes[0]["text"]);self.assertIn("keeps your place",notes[0]["text"])
+        self.assertEqual(len(notes),1);self.assertIn("build.rs",notes[0]["text"]);self.assertIn("keeps your place",notes[0]["text"])
         self.assertEqual(self.broker.scheduler.board.notes("rb-later-n")["notes"],[])
         self.broker.queued_patch_fits()  # Once per release: no second note.
         self.assertEqual(len([n for n in self.broker.scheduler.board.notes("rb-waiter-n")["notes"]if not n["text"].startswith("Automatic: task ")]),1)
         # Releasing task's preflight names the waiting tasks it will move.
         published=edited(SHARED,30,"first")
-        replacement=diff("docs/shared.md",published,edited(published,30,"first and waiter"))
+        replacement=diff("build.rs",published,edited(published,30,"first and waiter"))
         created=self.broker.scheduler.store.get(waiter["key"])["created"]
         _,details=self.queued(waiter,replacement,"rb-replace-n")
         self.assertTrue(details["queued_patch"]["fit"]["fits"])
@@ -286,24 +287,24 @@ class QueueRebaseTests(unittest.TestCase):
         self.assertEqual(waiter["queued_patch"]["request_id"],"rb-replace-n")
         first["status"]="abandoned";self.broker.scheduler.store.retire(first["key"],"Fixture release",abandon=True)
         # The waiter is ahead of later in the queue: later still waits behind it.
-        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.apply(later,diff("docs/shared.md",SHARED,edited(SHARED,5,"later")),"rb-later-n")
+        with self.assertRaises(fixtures.host.scheduler_module.Conflict):self.apply(later,diff("build.rs",SHARED,edited(SHARED,5,"later")),"rb-later-n")
         result=self.apply(waiter,replacement,"rb-replace-n",expected)
         self.assertEqual((result["status"],result["rebased"],result["base_changed_paths"]),("success",True,[]))
-        self.assertEqual(self.read(waiter,"docs/shared.md"),edited(SHARED,30,"first and waiter"))
+        self.assertEqual(self.read(waiter,"build.rs"),edited(SHARED,30,"first and waiter"))
 
     def test_stale_digest_matching_nothing_is_refused(self):
         self.prepare();first=self.begin("rb-first-x");waiter=self.begin("rb-waiter-x")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
-        text=diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter"))
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        text=diff("build.rs",SHARED,edited(SHARED,30,"waiter"))
         self.queued(waiter,text,"rb-wait-x")
         self.release(first)
         with self.assertRaisesRegex(ValueError,"stale source inputs"):self.apply(waiter,text,"rb-wait-x","0"*64)
 
     def test_preflight_lists_waiting_tasks_this_release_moves(self):
         self.prepare();first=self.begin("rb-first-w");waiter=self.begin("rb-waiter-w")
-        self.write(first,"docs/shared.md",edited(SHARED,2,"first"))
-        self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-w")
+        self.write(first,"build.rs",edited(SHARED,2,"first"))
+        self.queued(waiter,diff("build.rs",SHARED,edited(SHARED,30,"waiter")),"rb-wait-w")
         report=self.call("build_work",{"action":"preflight","task_id":first["task_id"]})
-        self.assertEqual([(w["task_id"],w["paths"])for w in report["waiting_overlaps"]],[("rb-waiter-w",["docs/shared.md"])])
+        self.assertEqual([(w["task_id"],w["paths"])for w in report["waiting_overlaps"]],[("rb-waiter-w",["build.rs"])])
 
 if __name__=="__main__":unittest.main()

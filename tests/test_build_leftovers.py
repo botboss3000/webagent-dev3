@@ -34,8 +34,10 @@ class LeftoverTests(unittest.TestCase):
         self.assertEqual(self.call("v3_build_leftovers",trusted=other)["total"],0)
         with self.assertRaises(PermissionError):
             self.call("v3_build_leftover_review",{"notice_id":notice_id},trusted=other)
-        other = dict(self.trusted,session_id="11111111-1111-4111-8111-111111111111")
-        self.assertEqual(self.call("v3_build_leftovers",trusted=other,workspace=other["session_id"])["total"],0)
+        # Build work is owned per user (Broker._owned): another chat of the same user sees the notice; only renewing or
+        # revoking is per session (_session_owned). The old per-session expectation failed on every release (12-21).
+        same_user = dict(self.trusted,session_id="11111111-1111-4111-8111-111111111111")
+        self.assertEqual(self.call("v3_build_leftovers",trusted=same_user,workspace=same_user["session_id"])["total"],1)
         with self.assertRaises(ValueError):
             self.call("v3_build_leftovers",trusted=dict(self.trusted,lease_until=0))
     def test_exact_review_preserves_work_and_new_activity_changes_revision(self):

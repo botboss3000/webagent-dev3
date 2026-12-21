@@ -15,7 +15,13 @@ class WarmTargetTests(unittest.TestCase):
         runner=types.SimpleNamespace(execution_entries=fixtures.host.Runner.execution_entries,compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64})
         self.scheduler={"warm_target_in_place":True}
         self.worker=module.Executor(runner,None,{"state_root":str(self.root),"scheduler":self.scheduler})
-    def tearDown(self):self.temp.cleanup()
+    def tearDown(self):
+        # A returned slot starts a background backup copy (warm-target-backup) into the slot folder; removing the
+        # folder while it still writes failed now and then with "Directory not empty" (12-21). Stop and wait first.
+        for handle in list(self.worker.__dict__.get("warm_backups",{}).values()):
+            handle["cancel"].set()
+            if handle.get("thread") is not None:handle["thread"].join(60)
+        self.temp.cleanup()
     def job(self,mode="dev"):
         """A job folder with its extracted source, as engine() has it before seeding."""
         job={"job_id":str(uuid.uuid4()),"release_mode":mode};root=self.root/"execution"/job["job_id"]

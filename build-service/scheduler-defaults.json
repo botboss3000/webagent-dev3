@@ -9,6 +9,7 @@
   "registry_retention_seconds": 604800,
   "registry_keep_finished": 200,
   "registry_high_water": 800,
+  "housekeeping_full_seconds": 30,
   "retention_days": 0,
   "reserve_bytes": 805306368,
   "reserve_percent": 10,

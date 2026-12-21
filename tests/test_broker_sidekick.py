@@ -1,6 +1,7 @@
 """Broker sidekick (remote Rust test half): live switch, pause, source mirroring, fetch bounds, kept steps and trust checks."""
 import contextlib,hashlib,importlib.util,io,json,os,tarfile,tempfile,time,types,unittest
 from pathlib import Path
+import unittest.mock
 SERVICE=Path(__file__).parents[1]/"build-service"
 def load(name):
     spec=importlib.util.spec_from_file_location("sidekick_"+name,SERVICE/(name+".py"))
@@ -493,6 +494,13 @@ class BootstrapTests(unittest.TestCase):
                         with self.assertRaises(SystemExit):bootstrap.update(hashlib.sha256(body).hexdigest())
                 finally:sys.stdin=stdin
             self.assertEqual(bootstrap.current().read_bytes(),body)
+# validate() looks up the service and source accounts; the broker's check container has neither (12-21: these
+# tests failed on every release with KeyError getpwnam 'webagent-build'), so they get stand-ins.
+def stand_in_account(name, uids={}):
+    import types
+    return types.SimpleNamespace(pw_name=name, pw_uid=uids.setdefault(name, 2300 + len(uids)), pw_gid=2300, pw_dir="/srv/build-home")
+
+
 class ConfigTests(unittest.TestCase):
     def test_enabled_sidekick_needs_protected_key_paths(self):
         source=(SERVICE/"config.py").read_text()
@@ -501,6 +509,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('"sidekick.py"',(SERVICE/"install.py").read_text())
     def test_production_release_settings_are_bounded(self):
         config=load("config")
+        patcher=unittest.mock.patch.object(config.pwd,"getpwnam",side_effect=stand_in_account);patcher.start();self.addCleanup(patcher.stop)
         defaults=json.loads((SERVICE/"scheduler-defaults.json").read_text())["production"]
         self.assertEqual(defaults,{"sidekick":True,"server_cpus":4,"server_memory_bytes":10*1024**3})
         base={**config.defaults(),"scheduler":{}}

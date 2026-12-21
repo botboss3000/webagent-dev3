@@ -203,7 +203,7 @@ class ResourceTests(unittest.TestCase):
         self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
         self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
 
-    def test_admission_uses_the_measured_estimate_but_the_slice_check_counts_caps(self):
+    def test_admission_and_the_slice_check_use_the_measured_estimate(self):
         from unittest.mock import patch
         with patch.object(m.os,"cpu_count",return_value=11):
             self.sample.update(available=40*G,total=64*G);self.scheduler.tick()
@@ -216,7 +216,79 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(math.ceil(7*G*1.2),row["estimate"])
             self.assertEqual(12*G,row["hard_cap"])
             asked=[c for c in self.runner.calls if c["operation"]=="initialize"and "required_bytes"in c]
-            self.assertEqual(12*G,asked[-1]["required_bytes"])   # the slice must still fit the whole cap
+            # 12-21: caps (12 GiB each) made a release and a check compile exceed the 23.56 GB slice; measured needs fit.
+            self.assertEqual(math.ceil(7*G*1.2),asked[-1]["required_bytes"])
+
+    def test_a_check_that_outgrows_its_estimate_while_a_release_compiles_is_stopped_not_the_release(self):
+        # The check was admitted at its measured need (12-21: estimate 2.75 GiB, real peak 2.87 GiB) and grows
+        # past it; when the host falls below its reserve the controller stops the check, never the release.
+        on={**m.PRIORITY_OFF,"weight":8,"compiler_margin_percent":20,"preempt_checks":True}
+        self.pressure_scene(on)
+        self.scheduler.rows["chk"].update(estimate=int(2.75*G))
+        real=self.runner.resource_request
+        def grown(value):
+            result=real(value)
+            if value["operation"]=="stats":result=dict(result,memory={"rel":7*G,"chk":9*G}.get(value["container"],G))
+            return result
+        self.runner.resource_request=grown
+        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job:stopped.append(list(job_ids))
+        self.scheduler.tick()
+        self.assertEqual([["check"]],stopped)
+        self.assertEqual("running",self.scheduler.rows["rel"]["state"])
+
+    def test_a_release_refused_by_the_build_slice_stops_the_youngest_check_compile(self):
+        # 12-21 09:44: check 0f53c1d4 (pushed off the sidekick) compiled on the server; release e3e27546's compile
+        # waited 169 s because the slice refused both, although host memory was free and nothing was stopped.
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(40,[3])
+            self.scheduler.rows["check0"].update(hard_cap=12*G)
+            real=self.runner.resource_request
+            def slice(value):
+                if value["operation"]=="initialize":
+                    running=any(r.get("check")and r["state"]=="running"for r in self.scheduler.rows.values())
+                    return {"admitted":not running}
+                return real(value)
+            self.runner.resource_request=slice
+            self.scheduler.initialized=False
+            stopped=[]
+            def stop(job_ids,job):
+                stopped.append(list(job_ids))
+                for row in self.scheduler.rows.values():
+                    if row["job_id"]in job_ids:row["state"]="finished"
+            self.scheduler.preempt_checks=stop
+            self.scheduler.enter("rel",release,"compile_release","engine-release-z","engine",timeout=5,hard_cap=12*G)
+            self.assertEqual([["check-0"]],stopped)
+            self.assertEqual("admitted",self.scheduler.rows["rel"]["state"])
+
+    def test_a_stopped_check_counts_what_it_really_holds(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[1])
+            # Estimated at 1 GiB but holding 9 GiB (free memory 11 GiB, reserve 1.2): the shortfall for a 12 GiB
+            # compile is 2.2 GiB; counting only the estimate (1 GiB) stopped nothing, its real use covers it.
+            self.scheduler.rows["check0"]["metrics"]={"memory":9*G}
+            self.scheduler.host["available"]=11*G
+            self.assertEqual(["check-0"],self.scheduler.preempt_victims(release,12*G))
+
+    def test_a_check_compile_waits_while_a_release_has_its_compile_ahead(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.memory_scene(40,[])
+            pending=[True]
+            self.scheduler.release_compile_pending=lambda:pending[0]
+            check={"job_id":"chk","operation":"check","artifact_component":"engine-check","lease_until":time.time()+60}
+            with self.assertRaises(m.AdmissionTimeout):
+                self.scheduler.enter("c1",check,"compile_test","engine:rust1.90:compile_test","engine",timeout=.3,hard_cap=12*G)
+            self.assertEqual("release_compile_ahead",check["last_resource_wait"]["reason"])
+            # Its dependency step (not a compile) is not held, and once the release compile started it goes.
+            self.scheduler.enter("d1",dict(check),"dependency","engine:rust1.90:dependency","engine",timeout=.3)
+            pending[0]=False
+            self.scheduler.enter("c2",dict(check),"compile_test","engine:rust1.90:compile_test","engine",timeout=.3,hard_cap=12*G)
+            self.assertEqual("admitted",self.scheduler.rows["c2"]["state"])
+            # Release priority off: never held.
+            pending[0]=True;self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
+            self.scheduler.enter("c3",{**check,"job_id":"chk3"},"compile_test","engine:rust1.90:compile_test","engine",timeout=.3,hard_cap=12*G)
 
     def pressure_scene(self,priority,check=True):
         """A release compile grown past its admitted estimate (10 GiB used of 7 admitted) beside a check compile,

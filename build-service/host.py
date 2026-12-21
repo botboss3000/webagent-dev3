@@ -2736,6 +2736,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     execution_source_digest_blob=staticmethod(lambda blob:context_digest(blob)[0])
     execution_source_digest=staticmethod(lambda root:context_digest(release.snapshot(root,CONTEXT,context_digest))[0])
     execution_source_blob=staticmethod(lambda root:release.snapshot(root,CONTEXT,context_digest))
+    # The compile-ahead key's source part (executor.ahead_key): the context minus the entries the Rust build never reads
+    # (executor.AHEAD_UNREAD, a deny list: any other entry, a folder added to CONTEXT later included, stays in).
+    execution_compile_digest=staticmethod(lambda root:context_digest(release.snapshot(
+        root,[entry for entry in CONTEXT if entry not in executor_module.AHEAD_UNREAD],context_digest))[0])
 
     def snapshot(self, inspection=False):
         # Helper path is service configuration, never a tool argument. It must
@@ -5168,6 +5172,7 @@ class Broker:
         # The release in the compile slot comes first (README "Release priority"), read live at each decision.
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
         self.resources.preempt_checks=self._preempt_checks
+        self.resources.release_compile_pending=self._release_compile_pending
         self.package_cache=packaging_cache_module.PackagingCache(self,CONFIG,release.entries,context_digest)
         self.runner.package_cache=self.package_cache
         self.resources.start()
@@ -6686,6 +6691,19 @@ class Broker:
         return "" if hold is None else "; the release holding the queue is job %s (%s)" % (
             hold["job_id"], hold["operation"])
 
+    def _record_start_gap(self, job):
+        """Put the time since the last release freed the slot on the job starting now, with what ran meanwhile
+        (closeout of that release, then housekeeping, watchers, lock wait, merge sweep and precheck of each start
+        pass, and the rest), and clear it. Caller holds self.lock."""
+        gap = self.__dict__.pop("_slot_freed", None)
+        if gap is None:
+            return
+        seconds = round(time.time() - gap["at"], 3)
+        steps = {k: v for k, v in gap["steps"].items() if v is not None}
+        steps["other"] = round(max(0.0, seconds - sum(steps.values())), 3)
+        job["start_gap"] = {"after_job": gap["job"], "slot_freed_at": gap["at"], "seconds": seconds, "steps": steps,
+                            "closeout_seconds": gap.get("closeout_seconds")}
+
     def _waiting(self, job, reason):
         """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
         so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission."""
@@ -7290,15 +7308,31 @@ class Broker:
             self.scheduler.housekeeping()
 
     def _start_next(self):
-        self.scheduler.housekeeping()
+        # The time from a release freeing the slot to the next start is recorded step by step on the started job
+        # (start_gap, README "Waiting reasons"), so a gap explains itself.
+        marks = time.monotonic()
+        def step(name):
+            nonlocal marks
+            now = time.monotonic()
+            gap = self.__dict__.get("_slot_freed")
+            if gap is not None:
+                gap["steps"][name] = round(gap["steps"].get(name, 0) + now - marks, 3)
+            marks = now
+        # Only the claim part of housekeeping: most callers are requests (finish, apply) holding the broker lock;
+        # the rest runs at most once per scheduler.housekeeping_full_seconds and always on the 60 s tick.
+        self.scheduler.housekeeping(full=False)
+        step("housekeeping")
         self._precheck_ensure_watch()
         self._ahead_ensure_watch()
+        step("watchers")
         with self.lock:
+            step("lock_wait")
             self._merge_sweep()
             try:
                 self._precheck_apply()
             except Exception as error:  # noqa: BLE001 - an optional check never stops the queue
                 broker_log("merge precheck apply failed: " + type(error).__name__)
+            step("merge_and_precheck")
         if (getattr(self,"_install_watcher",None) is None or not self._install_watcher.is_alive()) and CONFIG.get("install_root") \
                 and (Path(CONFIG["install_root"])/"install-lineage.json").is_file():
             self._install_watcher=threading.Thread(target=self._install_watch_loop,name="install-watch",daemon=True);self._install_watcher.start()
@@ -7406,6 +7440,11 @@ class Broker:
                                 finished_at=time.time())
                             self._save(follower)
                 job.pop("bump_hold", None)  # starting now, as head or alone: merges normally from here on
+                job.pop("merge_note", None)
+                if controlled and not resuming and not scheduler_module.merge_eligible(job):
+                    # A left-out release says why (12-21: inapp waited behind root-split-a1, which had no evidence).
+                    self._merge_left_out(job, pending, "the release ahead of it ("+str(job.get("task_id"))+", job "+job["job_id"][:8]
+                                         +") builds alone because "+str(scheduler_module.merge_ineligible_reason(job)))
                 if controlled and not resuming and scheduler_module.merge_eligible(job):
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
                     group = self._merge_form(job, pending, live, changed, reserved)
@@ -7434,6 +7473,7 @@ class Broker:
                 else:
                     self._queued_snapshot(job)
                 job.pop("waiting_reason", None);job.pop("waiting_since", None)
+                self._record_start_gap(job)
                 job.update(inputs_sha256=digest, base_inputs_sha256=context_digest(live)[0],
                            changed_paths=changed, release_root=str(release_root),
                            batch_members=[member["job_id"] for member in members],
@@ -8410,6 +8450,18 @@ class Broker:
         except Exception:  # noqa: BLE001 - a bad live edit never stops admission
             return _config_module.release_priority(CONFIG.get("scheduler", {}))
 
+    def _release_compile_pending(self):
+        """Whether a running Rust release has not reached its release compile yet (README "Release priority"):
+        no compile_release in its finished or active phases and no deployment effect. Called under the resource
+        lock, so it reads the job map without the broker lock (a snapshot; a race only delays one check round)."""
+        for job in list(self.jobs.values()):
+            if (job.get("operation") == "build_deploy" and job.get("status") == "running" and not job.get("effects_started")
+                    and job.get("phase") != "batched_waiting"  # a merged build's member: its group job compiles
+                    and not any(t.get("phase") == "compile_release" for t in job.get("phase_timings") or () if isinstance(t, dict))
+                    and not any(a.get("phase") == "compile_release" for a in job.get("active_phases") or ())):
+                return True
+        return False
+
     def _preempt_checks(self, job_ids, release_job):
         """Stop running checks so a waiting release phase gets their memory (README "Release priority"): each is
         marked preempt_requeue and its stop event set; _execute_check then queues it again (it starts again from
@@ -8457,6 +8509,9 @@ class Broker:
                                                       scheduler_module.merge_light_size(settings),
                                                       scheduler_module.merge_shared_paths(settings))
             if len(members) < 2:
+                self._merge_left_out(head, pending, "it did not fit the group headed by "+str(head.get("task_id"))+" (job "
+                                     +head["job_id"][:8]+"): changed paths overlap, a shared build file conflicts, the route or "
+                                     "session limit was reached, or its own admission checks refused it now")
                 return None
             # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
             members, precheck = self._precheck_choose(members, live)
@@ -8475,7 +8530,41 @@ class Broker:
         except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
             broker_log("merge not formed: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
             return None
+        for member in members:
+            member.pop("merge_note", None)  # in a group now: an earlier left-out note no longer applies
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
+
+    def _check_inputs_diff(self, check_job, folder, task_blob):
+        """'N files differ: a, b' between a check's kept source (<state>/checks/<id>/source) and the task's inputs now,
+        over the files the check or the task changed; a short reason when the kept source is gone."""
+        source = self.state / "checks" / str(check_job.get("job_id")) / "source"
+        if not source.is_dir():
+            return "its source copy is no longer kept"
+        try:
+            now = release.entries(task_blob, context_digest)
+            names = set(check_job.get("changed_paths") or []) | set(
+                release.changed_paths((folder / "baseline.tar").read_bytes(), task_blob, context_digest))
+            differ = sorted(name for name in names
+                            if (now.get(name, (None, None))[1]) != ((source / name).read_bytes() if (source / name).is_file() else None))
+        except (OSError, ValueError) as error:
+            return "the difference could not be read: " + type(error).__name__
+        if not differ:
+            return "the changed files match; the base under them moved"
+        return "%d file%s differ%s: %s" % (len(differ), "s" * (len(differ) != 1), "" if len(differ) != 1 else "s",
+                                           ", ".join(differ[:8]) + (" (+%d more)" % (len(differ) - 8) if len(differ) > 8 else ""))
+
+    def _merge_left_out(self, head, pending, reason):
+        """Record on every other queued release that could merge why it is not in a group with head now (merge_note,
+        replaced at each start, cleared when the release itself starts). Merging off: nothing is written."""
+        if not self._merge_policy()[0]:
+            return
+        now = time.time()
+        for job in pending:
+            if job is head or job.get("status") != "queued" or not scheduler_module.merge_eligible(job):
+                continue
+            job["merge_note"] = {"at": round(now, 3), "head": head["job_id"], "head_task": head.get("task_id"),
+                                 "reason": "not merged: " + reason}
+            self._save(job)
 
     def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1, shared=frozenset()):
         """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
@@ -9039,6 +9128,8 @@ class Broker:
                             "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None, "isolated": False,
                             "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64,
                             "revoked": False,
+                            # The locked download step on a dependency cache miss, as the merged precheck may.
+                            "dependency_fetch_allowed": bool(getattr(self, "resources", None) and self.resources.enabled),
                             "summary": "Compile ahead of the next build (%d release%s) on top of build %s"
                                        % (len(members), "s" * (len(members) > 1), build_id[:8]),
                             "compile_ahead": {"identity": identity, "members": member_ids, "base_job": build_id}})
@@ -14319,7 +14410,13 @@ class Broker:
                                          + " against its base. Restore any path that is not yours, then review and"
                                          + " finish with the new digest.")
                     check_evidence = None
-                    if args.get("if_checked"):
+                    # evidence_choice on the receipt and in the reply says which check evidence was used or why none was
+                    # (12-21: root-split-a1 lost its check=test evidence to a moved import and could not merge, with no word
+                    # why). if_checked true refuses as before; omitted by an in-app caller it is on but soft: matching
+                    # evidence is used, otherwise the release still queues and the reason is recorded.
+                    strict = args.get("if_checked") is True
+                    soft = "if_checked" not in args and not trusted.get("local_caller")
+                    try:
                         check_job = self.jobs.get(item.get("last_check_job_id") or "")
                         def refused(detail, next_step):
                             raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
@@ -14329,7 +14426,8 @@ class Broker:
                             refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
                                     "Wait for it or fix it, then run the check again for these inputs.")
                         if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
-                            refused("the latest check ran on different inputs (" + str(check_job.get("inputs_sha256") or "none")[:12] + ").",
+                            refused("check evidence not used: inputs changed after check " + str(check_job.get("job_id"))[:8] + " ("
+                                    + self._check_inputs_diff(check_job, folder, task_blob) + ").",
                                     "Run check again on these inputs, then finish --if-checked.")
                         if check_job.get("check_source") == "published" or check_job.get("probe"):
                             refused("a published-source probe check is never release evidence.", "Run check on the task draft.")
@@ -14365,6 +14463,20 @@ class Broker:
                                           **({"tests_compiled": True} if task_kind in ("check", "combined") else {}),
                                           "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
+                    except ValueError as missing:
+                        if strict:
+                            raise
+                        evidence_choice = {"source": "none",
+                                           "reason": str(missing).replace("finish --if-checked refused: ", "", 1)[:400]}
+                    else:
+                        if strict or soft:
+                            evidence_choice = {"source": "if_checked" if strict else "if_checked_default",
+                                               "job_id": check_job["job_id"], "check_task": check_evidence["check_task"],
+                                               "route": check_evidence["route"]}
+                        else:
+                            evidence_choice = {"source": "none", "reason": "finish was sent without if_checked; check "
+                                               + check_job["job_id"][:8] + " would have qualified"}
+                            check_evidence = None
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
@@ -14500,6 +14612,7 @@ class Broker:
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
                     if check_evidence is not None:job["check_evidence"]=check_evidence
+                    job["evidence_choice"]=evidence_choice
                     # A queued patch is an edit finish has not applied. Name it before closing so it is
                     # never dropped silently; keep it on the closed record for recovery.
                     queued_finish = item.get("queued_patch")
@@ -14530,6 +14643,7 @@ class Broker:
                             "open_count": len(self._open_work()), "job_id": job_id,
                             "inputs_sha256": current, **({"advice": advice} if advice else {}),
                             **({"check_route": check_evidence["route"]} if check_evidence else {}),
+                            "evidence_choice": evidence_choice,
                             **({"queued_patch": queued_notice} if queued_notice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")
@@ -15345,7 +15459,9 @@ class Broker:
                     broker_log("merged build " + job["job_id"][:8] + " member settle deferred: " + type(error).__name__
                                + ": " + scrub(str(error), self.runner.secrets)[:200])
             elif self._closes_itself(job):
+                closeout_started = time.monotonic()
                 self._closeout_in_publication(job)
+                job["closeout_seconds"] = round(time.monotonic() - closeout_started, 3)
         except Exception as error:
             # A replacement that failed before any new consumer was healthy restores its
             # captured predecessor at once; the job stays running until that settles.
@@ -15425,6 +15541,12 @@ class Broker:
                 else:
                     self.active_jobs.discard(job["job_id"])
                     self.active=next(iter(self.active_jobs),None)
+                    if job.get("operation") in ("build_deploy", "build"):
+                        # The slot is free from here; the next started job records what ran until it starts.
+                        # finish_to_free includes its closeout (closeout_seconds, shown on its own).
+                        self._slot_freed = {"at": job.get("finished_at") or time.time(), "job": job["job_id"],
+                                            "closeout_seconds": job.get("closeout_seconds"),
+                                            "steps": {"finish_to_free": round(time.time() - (job.get("finished_at") or time.time()), 3)}}
                 # Between builds, before the next queued job starts (builds stay queued all day, so the idle tick may
                 # never fire near day 6; a refresh inside a release adds ~6 min, job 1b71d4d8 took 379 s): refresh old
                 # dependency bases now; the next release compiles beside it and its packaging waits for the BuildKit lock.

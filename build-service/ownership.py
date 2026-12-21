@@ -298,6 +298,7 @@ class Ownership:
               scopes TEXT NOT NULL, requested TEXT NOT NULL, evidence TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,digest TEXT NOT NULL,result TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,task TEXT NOT NULL,at REAL NOT NULL,event TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_task_at ON events(task,at);
             PRAGMA user_version=1;
             """)
         # Write-ahead log (persistent in the file once set): a commit appends to ownership.sqlite-wal instead of
@@ -602,8 +603,11 @@ class Ownership:
         user (or on its own approval card) does not lapse, nor one queued for claims behind
         another task; a task with no audit event for `within` seconds still lapses normally.
         Never revives an orphaned task."""
+        # The idle read (a GROUP BY over every audit event) runs before the write transaction, so the database's
+        # write lock is held only for the updates (12-21: it was 22 % of all broker lock time).
+        last=self.idle()
         with self.transaction()as db:
-            last=self.idle(db);now=self.clock();touched=0
+            now=self.clock();touched=0
             for value in self.list(db):
                 if value["owner"]==owner and(value["state"]in {"owned","validating"}or(value["state"]=="waiting"and value["requested"]))and now-last.get(value["id"],value["created"])<within:
                     db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(now,value["id"]));touched+=1

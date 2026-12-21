@@ -434,7 +434,28 @@ controller still freezes and reclaims a compiler under pressure. If a compile th
 before (free memory below the reserve, or memory pressure for 5 s), but while a release runs and a
 check row exists it only ever takes a check: with `preempt_checks` it stops that check and queues it
 again (a frozen check keeps its memory unless swap takes it), otherwise it freezes the check; the
-release rows are exempt. Without a check beside it, parking is as before (largest memory first). Memory, disk,
+release rows are exempt. Without a check beside it, parking is as before (largest memory first).
+
+The build slice and pushed-off checks (12-21, release e3e27546 waited 169 s): the protected slice check
+before admission (`initialize required_bytes`) now counts measured needs like admission does, not every
+phase's 12 GiB cap; two caps alone exceeded the 23.56 GB slice although both compiles used under 9 GiB.
+When the slice still refuses a release phase, the youngest check compile is stopped and queued again,
+one per wait round. A stopped check is credited with max(its estimate, its measured use), so a check
+holding more than it was admitted at is stopped when that covers the shortfall. And a check's compile
+phase does not start on this server while a running release (not a merged build's waiting member)
+still has its release compile ahead of it (`Broker._release_compile_pending`, waiting reason
+`release_compile_ahead`); its dependency step is not held. All of this follows `release_priority`; off,
+nothing changes. If two compiles admitted on measured need then outgrow it together, three layers act: each
+container stays under its own 12 GiB cap (memory.max); when host free memory falls below the reserve
+the controller stops or parks a check first (release rows exempt); and if the build slice itself
+reaches its MemoryMax (23.56 GB) the kernel kills inside the slice by OOM score, and check containers
+start with `--oom-score-adj 800` (`Executor.oom_args`) so a check dies before a release compile (0).
+App containers are outside the build slice, so a slice limit never kills them.
+
+Start gaps: when a release leaves the slot, `_slot_freed` notes the time and its closeout seconds; each
+start pass adds its housekeeping, watcher, lock-wait and merge/precheck seconds; the next admitted
+release gets `start_gap` on its receipt (`after_job`, `seconds`, `steps` with the rest as `other`,
+`closeout_seconds`), so a gap between releases explains itself. Memory, disk,
 packaging and admission keys are described in their own sections below.
 
 ### App container capacity (`container_capacity`)

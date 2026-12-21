@@ -206,6 +206,42 @@ class SchedulerBrokerTests(unittest.TestCase):
         with store.transaction()as db:db.execute("UPDATE tasks SET state='owned' WHERE id=?",(again["key"],))
         again["status"]="open"
         self.assertIn("housekeeping-reopened",one_pass()[0])
+    def test_a_request_right_after_a_lease_expiry_still_sees_it_expired(self):
+        """12-21 group F: requests no longer run the whole housekeeping, but the lapse check runs every time."""
+        scheduler=self.broker.scheduler;store=scheduler.store
+        lapsed=self.begin("housekeeping-lapsed");self.action("housekeeping-lapsed","reserve",paths=["README.md"])
+        with store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(time.time()-7200,lapsed["key"]))
+        scheduler.full_pass_at=time.monotonic()  # a full pass just ran: this request gets the light one
+        with patch.object(scheduler,"trim_registry",side_effect=AssertionError("full pass on a request")):
+            scheduler.housekeeping(full=False)
+        self.assertEqual(store.get(lapsed["key"])["state"],"orphaned")
+    def test_two_requests_inside_the_window_run_one_full_pass_and_the_tick_always_runs_it(self):
+        scheduler=self.broker.scheduler;scheduler.full_pass_at=0.;full=[]
+        with patch.object(scheduler,"trim_registry",side_effect=lambda:full.append(1)):
+            scheduler.housekeeping(full=False);scheduler.housekeeping(full=False)
+            self.assertEqual(len(full),1)
+            with patch.object(fixtures.host.scheduler_module.time,"monotonic",return_value=time.monotonic()+scheduler.housekeeping_full_seconds+1):
+                scheduler.housekeeping(full=False)
+            self.assertEqual(len(full),2)
+            scheduler.housekeeping();self.assertEqual(len(full),3)  # the tick
+        # The guard of an edit and the reservations listing take the light pass.
+        calls=[]
+        with patch.object(scheduler,"housekeeping",side_effect=lambda full=True:calls.append(full)):
+            self.call("build_work",{"action":"reservations","task_id":self.begin("housekeeping-listing")["task_id"]})
+        self.assertTrue(calls and not any(calls))
+    def test_audit_events_are_indexed_and_keep_alive_reads_before_its_write_transaction(self):
+        import sqlite3
+        store=self.broker.scheduler.store
+        with sqlite3.connect(store.path)as db:
+            self.assertIn("events_task_at",{r[0]for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")})
+        item=self.begin("housekeeping-keepalive");self.action("housekeeping-keepalive","reserve",paths=["README.md"])
+        owner=store.get(item["key"])["owner"];seen=[];original=store.idle
+        def idle(db=None):
+            seen.append(db);return original(db)
+        with patch.object(store,"idle",side_effect=idle):
+            store.keep_alive(owner,3600)
+        # Called without the write transaction's connection (idle then opens its own read connection).
+        self.assertIsNone(seen[0])
     def test_registry_trim_forgets_only_finished_pruned_tasks(self):
         """Old finished tasks leave both registries; open, tree-holding and newest-kept tasks stay."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=1

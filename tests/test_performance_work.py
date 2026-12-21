@@ -118,6 +118,9 @@ class PerformancePolicyTests(unittest.TestCase):
                 prompt.write_text("temporary test mutation")
                 return "passed"
             runner.command = command
+            # cargo_task now runs only in the prepared Mold compiler image (compiler_runtime), which reads the installed
+            # compiler.Dockerfile and prepares a Docker image; neither exists here, so it failed on every release (12-21).
+            runner.compiler_runtime = lambda *a, **k: {"image": "sha256:" + "c" * 64}
             self.assertEqual(runner.cargo_task(source, root / "checks", "test", 10), "passed")
             self.assertEqual((source / "v3/config/prompts.json").read_text(), "original")
             self.assertEqual(list((root / "checks").glob("scratch-*")), [])

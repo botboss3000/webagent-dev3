@@ -1,5 +1,5 @@
 """Operator installation and lifecycle; no agent-controlled paths or commands."""
-import argparse,hashlib,importlib.util,json,os,pwd,subprocess,uuid,time,fcntl,re
+import argparse,hashlib,importlib.util,json,os,pwd,shutil,subprocess,uuid,time,fcntl,re
 from pathlib import Path
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -72,6 +72,10 @@ def record_lineage(install_root,tree,release,replaced=(),files_dir=None,merged_t
   added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
   files[item.name]={"installed_blob":git_blob(body),"added":added}
  entries=json.loads(path.read_text()) if path.is_file() else []
+ # The same release installed again (a second install to copy a module the first one's installer did not, 12-21)
+ # goes over itself: keep the release the earlier install went over, so the revert chain still reaches it.
+ if previous==release:
+  previous=next((e.get("previous") for e in reversed(entries) if e.get("release")==release),None)
  entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"tree":tree.name,"files":files,"replaced":list(replaced),"merged_trees":list(merged_trees),"previous":previous}]
  atomic(path,entries)
 def read_lineage(install_root):
@@ -385,7 +389,7 @@ def stacked_trees(stale,lineage):
  trees={h["tree"] for h in stale if h.get("tree")}
  return sorted(trees|{t for e in lineage or () if e.get("tree") in trees for t in e.get("merged_trees") or ()})
 # Broker files each trial stage runs; changed broker code outside these lists runs every stage.
-TRIAL_STAGES=("stage_assets","ui_mount","deploy_dry_run")
+TRIAL_STAGES=("startup","stage_assets","ui_mount","deploy_dry_run")
 TRIAL_FILES={"stage_assets":{"release.py","host.py","engine_components.py","monitoring_component.py","config.py"},
  "ui_mount":{"release.py","host.py","ui_publication.py","ui_policy.py","ui-test.Dockerfile","config.py"},
  "deploy_dry_run":{"release.py","host.py","executor.py","deploy.py","install.py","ui_publication.py","config.py"}}
@@ -394,8 +398,41 @@ def trial_stages(changed):
  code={n for n in changed if not n.endswith(".md")}
  if not code:return []
  if code-set().union(*TRIAL_FILES.values()):return list(TRIAL_STAGES)
- # The frozen release copy is every later stage's input.
- return [s for s in TRIAL_STAGES if s=="stage_assets" or TRIAL_FILES[s]&code]
+ # The start-up check runs for every code change; the frozen release copy is every later stage's input.
+ return [s for s in TRIAL_STAGES if s in ("startup","stage_assets") or TRIAL_FILES[s]&code]
+def installer_files(text):
+ """The broker files an installer's source copies into a release: those it publishes by name and its INSTALLED_MODULES
+ list (installers before 12-21: the `for name in ("config.py",...)` copy loop)."""
+ names=set(re.findall(r'publish\(\s*service\s*,\s*"([\w.\-]+)"',text))
+ for group in re.findall(r'INSTALLED_MODULES\s*=\s*\(([^)]*)\)',text)+re.findall(r'for name in \(("config\.py"[^)]*)\)',text):
+  names|=set(re.findall(r'"([\w.\-]+)"',group))
+ return names
+def startup_check(installer,code,scratch):
+ """Would a release built from code by this installer start? (12-21: release cc2b8b55 crashed at every start for two
+ minutes: the running installer did not copy the new retention.py, which scheduler.py loaded at import.) Takes the files
+ the installer copies, checks every sibling module they load (sibling("x"), _broker_module_file("x.py"),
+ with_name("x.py")) is among them unless the load is guarded (try: ... except FileNotFoundError), and loads
+ scheduler.py from a folder holding only those files."""
+ code=Path(code);folder=Path(scratch)
+ source=lambda name:code/("install.py" if name=="bootstrap.py" else name)
+ copied={n for n in installer_files(Path(installer).read_text()) if source(n).is_file()}
+ present=copied|({"install.py"} if "bootstrap.py" in copied else set())
+ refs={}
+ for name in sorted(n for n in copied if n.endswith(".py")):
+  text=source(name).read_text()
+  wanted={m+".py" for m in re.findall(r'\bsibling\("(\w+)"\)',text)}
+  wanted|=set(re.findall(r'_broker_module_file\("([\w.]+\.py)"\)',text))|set(re.findall(r'with_name\("([\w.]+\.py)"\)',text))
+  for item in wanted:refs.setdefault(item,set()).add(name)
+ missing={item:sorted(by) for item,by in refs.items() if item not in present and (code/item).is_file()}
+ guarded=lambda item,by:re.search(r'try:\s*\w+\s*=\s*sibling\("'+re.escape(item[:-3])+r'"\)\s*\n?\s*except FileNotFoundError',source(by).read_text())
+ unguarded={item:by for item,by in missing.items() if not any(guarded(item,b) for b in by)}
+ remove_tree(folder);folder.mkdir(parents=True,mode=0o700)
+ try:
+  for name in copied:shutil.copyfile(source(name),folder/name)
+  module("startup_check_scheduler",folder/"scheduler.py");load="ok"
+ except Exception as error:load=type(error).__name__+": "+str(error)[:300]
+ finally:remove_tree(folder)
+ return {"copied":len(copied),"missing":missing,"unguarded":unguarded,"load":load}
 def code_digest(folder):
  """SHA-256 over a broker code folder's file names and bytes."""
  digest=hashlib.sha256()
@@ -436,6 +473,15 @@ def run_trial(code,value,settings,stages,scratch):
  Returns seconds per stage; raises RuntimeError naming the stage that failed."""
  code,scratch=Path(code),Path(scratch);report={};stage="load"
  try:
+  if "startup" in stages:
+   # The running installer (this release's) is the one that will copy the files.
+   stage="startup";started=time.time()
+   check=startup_check(installation_entry(Path(__file__).resolve().parent),code,scratch/"startup")
+   if check["unguarded"] or check["load"]!="ok":
+    raise RuntimeError("the new release would not start: "+("modules the running installer does not copy: "+json.dumps(check["unguarded"])+" (add each to install.py INSTALLED_MODULES and load it guarded for this first install); " if check["unguarded"] else "")
+                       +("scheduler.py does not load from the copied files: "+check["load"] if check["load"]!="ok" else ""))
+   report[stage]=round(time.time()-started,1)
+  stage="load"
   release=module("trial_release",code/"release.py")
   stage="stage_assets";started=time.time()
   blob=current_release_blob(value["state_root"]);assets=scratch/"assets"
@@ -484,11 +530,38 @@ def carry_live_keys(value,reviewed_config,config_path):
  # are never carried (carrying them made every install after 283f1747 refuse the config, 12-21).
  derived=set(getattr(reviewed_config,"DERIVED_KEYS",("service_uid","service_gid","service_home","source_uid")))
  return {**{k:v for k,v in live.items() if k not in value and k not in derived},**value}
+def config_dry_run(config_path,code,running=None,reviewed=None):
+ """The config half of an install, written nowhere (installdry, 12-21): the settings view this install builds with the
+ running release's config.py, the keys the new release carries over, then the JSON it would write validated by BOTH
+ releases. Refuses when either release rejects it, when derived account keys would be written (12-21: every install
+ after 283f1747 refused such a file) or when a live scheduler setting would be lost. Returns counts for the report."""
+ running=running or cfg;reviewed=reviewed or module("config_dry_run_reviewed",Path(code)/"config.py")
+ raw=json.loads(Path(config_path).read_text());ignored=set(getattr(running,"IGNORED_SCHEDULER_KEYS",()))
+ keys=set(running.defaults(Path(raw["checkout_root"])))|{"install_root"}
+ value={k:v for k,v in running.load(str(config_path)).items() if k in keys};problems=[]
+ if isinstance(value.get("scheduler"),dict):value["scheduler"]={k:x for k,x in value["scheduler"].items() if k not in ignored}
+ value["service_dir"]=str(Path(value.get("install_root") or "/var/lib/webagent")/"releases"/("0"*64))
+ try:running.validate(dict(value));value=carry_live_keys(value,reviewed,config_path)
+ except Exception as error:problems.append("building the config: "+str(error)[:200])
+ written=json.loads(json.dumps(value))
+ for name,check in (("running",running),("new",reviewed)):
+  try:check.validate(dict(written))
+  except Exception as error:problems.append("the "+name+" release rejects the config it would start with: "+str(error)[:200])
+ # Both releases' lists and the 12-21 four: a release whose list lost one must not let it through.
+ derived=sorted(({"service_uid","service_gid","service_home","source_uid"}|set(getattr(running,"DERIVED_KEYS",()))|set(getattr(reviewed,"DERIVED_KEYS",())))&set(written))
+ if derived:problems.append("derived account keys would be written: "+", ".join(derived))
+ before,after=raw.get("scheduler") or {},written.get("scheduler") or {}
+ lost=sorted(k for k in before if k not in after and k not in ignored)
+ if lost:problems.append("live scheduler settings would be lost: "+", ".join(lost))
+ if problems:raise RuntimeError("Install config dry run failed, nothing installed; the running broker is unchanged: "+"; ".join(problems))
+ return {"top":[len(raw),len(written)],"scheduler":[len(before),len(after)],"added":sorted(set(after)-set(before))}
 def ensure_trial(value,code,tree_dir,settings,config_path):
  """Run the trial for this exact broker code unless a passing receipt for the same bytes is under 6 h old.
  Starts as root, runs the stages as the service account, keeps a root-owned receipt; refuses the install on failure,
  with the failure in the refusal and a board note on the installing task."""
- code,tree_dir=Path(code),Path(tree_dir);path=trial_receipt(value["install_root"],tree_dir);digest=code_digest(code)
+ code,tree_dir=Path(code),Path(tree_dir);path=trial_receipt(value["install_root"],tree_dir)
+ # The start-up stage judges the code against the running installer: a receipt from under another installer is not reused.
+ digest=code_digest(code)+":"+hashlib.sha256(installation_entry(Path(__file__).resolve().parent).read_bytes()).hexdigest()[:16]
  try:old=json.loads(path.read_text()) if path.is_file() else {}
  except (OSError,ValueError):old={}
  if old.get("passed") and old.get("code_sha256")==digest and time.time()-float(old.get("at",0))<6*3600:return {**old,"reused":True}
@@ -559,7 +632,14 @@ def trial(args):
  if ahead:
   install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
   return {"waiting":queue_refusal(ahead),"queue":ahead}
- return ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config)
+ # Before draining: the config this install would write must suit both releases (installdry, 12-21).
+ try:dry=config_dry_run(args.config,code)
+ except RuntimeError as error:
+  task=(task_states(value["state_root"]).get(tree_dir.name) or (None,))[0]
+  steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
+  board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
+  raise
+ return {**ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config),"config_dry_run":dry}
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
 # The host helper's answer to the last request (Helper.auto_revert), readable by the broker: one request per running release.
 ROLLBACK_DONE="broker-rollback.done.json"
@@ -721,6 +801,8 @@ def install(args):
     raise RuntimeError(queue_refusal(ahead))
    # Trial before the swap: reuses the host helper's passing receipt for these exact bytes, else runs it now.
    ensure_trial(value,reviewed,tree_dir,install_safety(value.get("scheduler")),args.config)
+   # Again here, before the config is written: the live file may have changed since the trial.
+   config_dry_run(args.config,reviewed)
  digest=hashlib.sha256()
  for p in sorted(reviewed.glob("*.py")):
   if p.is_symlink():raise PermissionError("Reviewed source symlink")

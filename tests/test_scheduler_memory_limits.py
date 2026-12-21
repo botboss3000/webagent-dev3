@@ -351,8 +351,12 @@ class AggregateBudgetTests(unittest.TestCase):
             c=control.Control({"instance":"development","scheduler":copy.deepcopy(POLICY)})
             with patch.object(c,"pool",return_value=pool),patch.object(control,"host_memory",return_value={"MemTotal":40*G,"MemAvailable":7*G}),patch.object(control.subprocess,"run")as command:
                 result=c.initialize(8*G)
-            self.assertFalse(result["admitted"]);self.assertEqual(command.call_count,1)
-            self.assertEqual(command.call_args.args[0][:2],["systemctl","start"])
+            self.assertFalse(result["admitted"])
+            calls=[call.args[0] for call in command.call_args_list]
+            self.assertEqual(calls[0][:2],["systemctl","start"])
+            # initialize also sets the slices' CPU/IO priority (call_count==1 failed on every release since, 12-21); what
+            # must never happen without capacity is a memory limit change.
+            self.assertFalse(any(arg.startswith(("MemoryMax=","MemorySwapMax=","MemoryHigh=")) for argv in calls for arg in argv),calls)
 
 class SupervisorLoadingTests(unittest.TestCase):
     """The protected supervisor exec namespace intentionally has no __file__."""
@@ -373,9 +377,17 @@ class SupervisorLoadingTests(unittest.TestCase):
             self.assertEqual(result["values"],config.memory_policy(POLICY))
             self.assertEqual(result["sha256"],config.memory_policy_digest(POLICY))
 
+# validate() looks up the service and source accounts; the broker's check container has neither (12-21: these
+# tests failed on every release with KeyError getpwnam 'webagent-build'), so they get stand-ins.
+def stand_in_account(name, uids={}):
+    import types
+    return types.SimpleNamespace(pw_name=name, pw_uid=uids.setdefault(name, 2300 + len(uids)), pw_gid=2300, pw_dir="/srv/build-home")
+
+
 class RetiredConfigKeyTests(unittest.TestCase):
     """Retired Code Index keys stay accepted so existing installed configs still load."""
     def test_retired_keys_are_accepted(self):
+        patcher=patch.object(config.pwd,"getpwnam",side_effect=stand_in_account);patcher.start();self.addCleanup(patcher.stop)
         self.assertNotIn("code_index_ledger_max_bytes",config.defaults())
         config.validate({**config.defaults(),"code_index_ledger_max_bytes":768*1024**2})
         config.validate({**config.defaults(),"scheduler":{"documentation_review_order":"before_deployment","post_deployment_indexing":False}})

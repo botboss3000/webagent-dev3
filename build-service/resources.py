@@ -185,22 +185,33 @@ class Resources:
         if not margin or len(peaks)<5:return cap
         return min(cap,max(64*1024**2,math.ceil(max(peaks)*(100+margin)/100)))
 
-    def preempt_victims(self,job,estimate,asked=()):
-        """Check jobs whose running phases, stopped, leave room for a release phase that waits for memory headroom:
-        youngest first, only as many as needed, none when stopping all of them would still not make room."""
+    def preempt_victims(self,job,estimate,asked=(),slice_refused=False):
+        """Check jobs whose running phases, stopped, leave room for a release phase that waits for memory: youngest
+        first, only as many as needed, none when stopping all of them would still not make room. A stopped check
+        frees what it holds and what it may still take: max(its estimate, its measured use). When the build slice
+        itself refused the release (slice_refused), the youngest check compile goes, one per wait round."""
         if job.get("operation")not in RELEASE_OPERATIONS or not self.release_first().get("preempt_checks"):return[]
         active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked"}]
+        checks=sorted((r for r in active if r.get("check")and r["job_id"]!=job["job_id"]and r["job_id"]not in asked),
+                      key=lambda r:r["started"],reverse=True)
+        if slice_refused:return[checks[0]["job_id"]]if checks else[]
         remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
         deficit=estimate+remaining-(self.host["available"]-self.reserve())
         if deficit<=0:return[]
-        checks=sorted((r for r in active if r.get("check")and r["job_id"]!=job["job_id"]and r["job_id"]not in asked),
-                      key=lambda r:r["started"],reverse=True)
         chosen,freed=[],0
         for row in checks:
             if row["job_id"]in chosen:continue
-            chosen.append(row["job_id"]);freed+=row["estimate"]
+            chosen.append(row["job_id"]);freed+=max(row["estimate"],row.get("metrics",{}).get("memory",0))
             if freed>=deficit:return chosen
         return[]
+
+    def release_compile_ahead(self,job):
+        """Whether a running release still has its release compile ahead of it (a live reader set by the broker);
+        false with release priority off or no reader."""
+        reader=getattr(self,"release_compile_pending",None)
+        if not callable(reader)or self.release_first()==dict(PRIORITY_OFF):return False
+        try:return bool(reader())
+        except Exception:return False  # an unreadable answer never holds a check
 
     def rebalance_cpu(self,own=None):
         """Apply allocations under the admission lock, reserving floors for not-yet-running phases.
@@ -263,7 +274,7 @@ class Resources:
         if compiler and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
         deadline_at=time.time()+timeout if timeout is not None else None
         progress=getattr(self.runner,"resource_progress",lambda _:None)
-        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set()
+        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();slice_refused=False;release_ahead=False
         cancel_event=getattr(getattr(self.runner,"job_context",None),"event",None)
         def cancelled():return self.stop.is_set()or(cancel_event is not None and cancel_event.is_set())or job.get("revoked")or job.get("lease_until",float("inf"))<=time.time()
         with self.condition:
@@ -284,15 +295,24 @@ class Resources:
                 conflict=component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
                 task_id=job.get("task_id")
                 task_conflict=any(r.get("task_id")==task_id and task_id is not None and(ram_packaging or r.get("ram_packaging"))and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
-                nonlocal disk_wait,cpu_wait
+                nonlocal disk_wait,cpu_wait,slice_refused,release_ahead
+                slice_refused=False
+                # A check compile does not take the server while a running release still has its compile ahead
+                # of it (README "Release priority"): it waits for that compile to be admitted (or for the sidekick).
+                release_ahead=compiler and job.get("operation")=="check"and self.release_compile_ahead(job)
+                if release_ahead:disk_wait=None;return False
                 cpu_wait=not self.cpu_fits(phase)
                 if cpu_wait:disk_wait=None;return False
                 if conflict or task_conflict or not self.can_admit(estimate):disk_wait=None;return False
                 if not self.initialized or hard_cap is not None:
                     # The protected ancestor must fit the complete admitted ceilings too.
-                    required=(hard_cap or estimate)+sum(max(r.get("hard_cap")or r["estimate"],r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
+                    # Measured needs, not caps (12-21: a check compile and a release compile at 12 GiB caps each
+                    # exceeded the 23.56 GB build slice although both used under 9 GiB); each container keeps its
+                    # cap as memory.max, and the memory controller stops or parks a check first if usage grows.
+                    required=estimate+sum(max(r["estimate"],r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
                     reply=self.runner.resource_request({"operation":"initialize","required_bytes":required})
-                    if reply.get("admitted")is False:return False
+                    if reply.get("admitted")is False:
+                        slice_refused=True;return False
                     self.initialized=True
                 check=getattr(self.runner,"disk_admission",None)
                 disk_wait=check(name,job,phase,profile)if callable(check)else None
@@ -325,7 +345,8 @@ class Resources:
                 if disk_wait and not disk_wait.get("admitted"):waiting.update(disk_wait);waiting.pop("admitted",None)
                 # A release never waits for a check's memory (README "Release priority"): stop the checks that
                 # make room and queue them again behind it, each check once per wait.
-                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked)
+                if release_ahead:waiting.update(resource="release_compile",reason="release_compile_ahead")
+                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused)
                 hook=getattr(self,"preempt_checks",None)
                 if victims and callable(hook):
                     asked.update(victims);waiting.update(reason="preempting_checks",preempted=sorted(victims))

@@ -77,5 +77,20 @@ class WaitingReasonTests(unittest.TestCase):
         self.assertIn("task-1", second["waiting_reason"])
 
 
+    def test_the_next_start_records_the_gap_since_the_slot_freed(self):
+        # 12-21: release 7d5dfce4 started 79 s after e3e27546 freed the slot and nothing said why.
+        job = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        self.broker._slot_freed = {"at": time.time() - 79, "job": "e3e27546-0000-4000-8000-000000000000",
+                                   "closeout_seconds": 1.2, "steps": {"finish_to_free": 2.0}}
+        self.assertIs(job, self.start()[0][1][0])
+        gap = job["start_gap"]
+        self.assertGreaterEqual(gap["seconds"], 79)
+        self.assertEqual("e3e27546-0000-4000-8000-000000000000", gap["after_job"])
+        self.assertEqual(1.2, gap["closeout_seconds"])
+        for step in ("finish_to_free", "housekeeping", "watchers", "lock_wait", "merge_and_precheck", "other"):
+            self.assertIn(step, gap["steps"])
+        self.assertAlmostEqual(gap["seconds"], sum(gap["steps"].values()), delta=0.01)
+        self.assertNotIn("_slot_freed", self.broker.__dict__)
+
 if __name__ == "__main__":
     unittest.main()

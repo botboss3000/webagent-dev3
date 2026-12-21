@@ -64,7 +64,9 @@ class CancelTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.cancel(job, trusted={**self.trusted, "user_id": "other"})
         self.assertFalse(self.broker.jobs[job["job_id"]]["revoked"])
-        admin = {**self.trusted, "user_id": "admin", "session_id": "00000000-0000-0000-0000-000000000000"}
+        # Administrators are callers whose runtime vouches for a live Administrator role (Broker.administrator); the user
+        # ID "admin" alone no longer grants it, so this test was denied on every release (12-21).
+        admin = {**self.trusted, "user_id": "admin", "administrator": True, "session_id": "00000000-0000-0000-0000-000000000000"}
         self.cancel(job, trusted=admin, workspace=admin["session_id"])
         self.runner.block.set()
         self.assertEqual("cancelled", self.wait(job)["status"])

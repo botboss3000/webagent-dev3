@@ -244,6 +244,11 @@ AHEAD_RECIPE="compile-ahead-v1"
 AHEAD_SIDEKICK_VERSION=6
 AHEAD_COMPILE_SECONDS=3600
 AHEAD_KEEP=4
+# Context entries the Rust build never reads, left out of the ahead key's source part (host.py execution_compile_digest):
+# a broker, docs, Python-test or UI commit landing between an ahead compile and its release no longer voids the result
+# (12-21: release b5956cd3 missed ahead job 1da17544 over group E's build-service/host.py alone). ahead_store refuses
+# a result whose build read anything under them (ahead_unread_read), so a later include_str! there cannot slip past.
+AHEAD_UNREAD=("v3/build-service","v3/tests","v3/docs","v3/README.md","v3/ui","v3/web","v3/tools")
 # Everything outside the source, the image and the recipe argv that decides the generated code, exactly as both the
 # server's phases (_phase_workload) and the sidekick program (sidekick.py cmd_run) set it; tests hold all three
 # equal. Not listed because it cannot change the output: CARGO_BUILD_JOBS (parallelism; the codegen units are fixed by
@@ -573,6 +578,12 @@ class Executor:
         reached 256. 1024 matches the API container's limit and still stops a runaway fork.
         Config: scheduler-defaults.json -> phase_pids_limit."""
         return ["--pids-limit",str(self.tuning("phase_pids_limit",1024))]
+    @staticmethod
+    def oom_args(job):
+        """Which build container the kernel kills first if the build slice reaches its MemoryMax (admission now
+        uses measured needs, so two compiles can outgrow it together): checks and opt-in test groups score
+        800, so a check dies before a release compile (0). App containers are outside the build slice."""
+        return["--oom-score-adj","800"]if job is not None and job.get("operation")=="check"else[]
     def cpu_weight_args(self,phase,job=None):
         """CPU shares a phase container starts with. Opt-in test groups are optional work: every phase of theirs takes
         the lowest weight (release_cpu_shares). The release compile takes that lowest weight only while its own suite
@@ -692,7 +703,7 @@ class Executor:
             "--network","bridge"if network else"none","--mount","type=bind,src="+str(source)+",dst=/build"+(""if phase=="test"else",readonly"),
             "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),"-w","/build",
             "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("early_confined_jobs",4)if early else self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,
-            "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]
+            "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),*self.oom_args(job),image,"sleep","infinity"]
         if cap is not None:create[create.index(image):create.index(image)]=["--memory",str(cap),"--memory-swap",str(cap)]
         try:
             self.runner.command(create,timeout=30,private_raw=True);mark("created")
@@ -2472,13 +2483,15 @@ class Executor:
             if status.get("code_sha256")!=self.ahead_program_sha256():raise SidekickDeclined("the sidekick runs another program than this broker ships")
             root=Path(self.config["state_root"])/"checks"/job["job_id"];source=root/"source";output=root/"output"
             blob=self.runner.execution_application_blob(blob);root.mkdir(parents=True,exist_ok=True);extract(source,blob);output.mkdir(exist_ok=True)
-            application=source/"v3";before=self.runner.execution_source_digest(source)
-            try:log=self.dependencies(job,application,output,prepare=False,timeout=600)
+            application=source/"v3";before=self.runner.execution_source_digest(source);compiled=self.runner.execution_compile_digest(source)
+            # A new lock file (a release adding a crate, 12-21: 4fedc77e for 7d5dfce4) runs the locked download step
+            # here, as the merged precheck does; the release then finds its dependencies already verified.
+            try:log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=600)
             except ValueError as error:
                 if str(error).startswith(DEPENDENCY_MISS):raise SidekickDeclined("no verified offline dependencies for this source yet")from error
                 raise
             argv=self.ahead_argv(application);dependency=job["dependency_cache"]["key"]
-            key=self.ahead_key(before,argv,dependency)
+            key=self.ahead_key(compiled,argv,dependency)
             remote=dict(self.sidekick_remote(job,application,output,settings),output="ahead")
             started=time.time()
             try:log+=self.phase(job,"compile_release","engine",application,output,ahead_script(argv),"engine:rust1.90:release",AHEAD_COMPILE_SECONDS,sidekick=remote)
@@ -2487,7 +2500,7 @@ class Executor:
                 if self.preempted.get(job["job_id"]):raise PermissionError("pre-empted by release "+self.preempted[job["job_id"]])from error
                 raise
             seconds=round(time.time()-started,3)
-            self.ahead_store(job,settings,output,key,before,argv,dependency,seconds)
+            self.ahead_store(job,settings,output,key,compiled,argv,dependency,seconds)
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Compile ahead changed its captured inputs")
             result="passed"
             return key,log+"Compiled ahead on the broker sidekick in %d s; stored for key %s.\n"%(seconds,key[:16])
@@ -2510,6 +2523,10 @@ class Executor:
         for name in names:
             if not re.fullmatch(r"ahead/target/release/(deps/)?[A-Za-z0-9_.+-]+",name):raise ValueError("Compile ahead output name")
         self.sidekick_fetch(settings,job,output,names)
+        read=self.ahead_unread_read(settings,job,output,infos)
+        if read is not None:
+            job.setdefault("compile_ahead",{})["unread_read"]=read
+            raise SidekickDeclined("the build read "+read+", which the compile-ahead key leaves out (AHEAD_UNREAD); not stored")
         store=self.ahead_store_root();store.mkdir(mode=0o700,parents=True,exist_ok=True)
         if store.is_symlink():raise ValueError("Compile ahead store symlink")
         temporary=store/(key+".new-"+uuid.uuid4().hex);temporary.mkdir(mode=0o700)
@@ -2530,6 +2547,43 @@ class Executor:
         for old in sorted((p for p in store.iterdir()if p.is_dir()and not p.is_symlink()and p!=final),key=lambda p:p.stat().st_mtime,reverse=True)[AHEAD_KEEP-1:]:
             shutil.rmtree(old,ignore_errors=True)
         job.setdefault("compile_ahead",{}).update(key=key,binaries=len(binaries),dep_info=len(infos),sidekick_seconds=seconds)
+    def ahead_unread_read(self,settings,job,output,infos):
+        """The first path the ahead build read under an AHEAD_UNREAD entry (or a folder holding one), else None. Every way the
+        build reads a file: rustc's dep-info of each unit (include_str!, include_bytes!, modules); each workspace build
+        script's cargo:rerun-if-changed paths, or its whole package folder when it names none (Cargo then watches all of it;
+        third-party scripts watch their own registry folder); every workspace manifest and target source in Cargo's
+        messages. rerun-if-env-changed names no path: the compile environment is AHEAD_ENVIRONMENT, bound into the key.
+        The compile container is given only the source mounted at /build and the cargo home; nothing else is copied in."""
+        unread=["/build/"+entry.removeprefix("v3/")for entry in AHEAD_UNREAD]
+        def under(path):
+            path=posixpath.normpath(path);inside=path.rstrip("/")+"/"
+            return path if any(path==entry or path.startswith(entry+"/")or entry.startswith(inside)for entry in unread)else None
+        self.sidekick_fetch(settings,job,output,["ahead/ahead-messages.json"])
+        scripts={}
+        for line in (output/"ahead/ahead-messages.json").read_text(errors="replace").split("\n"):
+            try:message=json.loads(line)
+            except ValueError:continue
+            package=str(message.get("package_id")or"")
+            if not package.startswith("path+file://"):continue
+            folder=package[len("path+file://"):].split("#")[0]
+            if message.get("reason")=="compiler-artifact":
+                for path in (message.get("manifest_path"),(message.get("target")or{}).get("src_path")):
+                    if path and under(path):return under(path)
+            elif message.get("reason")=="build-script-executed":
+                found=re.fullmatch(r"/output/target/release/build/([A-Za-z0-9_.+-]+)/out",str(message.get("out_dir")or""))
+                if found is None:return "build script output "+str(message.get("out_dir"))[:160]
+                scripts["ahead/target/release/build/"+found.group(1)+"/output"]=folder
+        if scripts:self.sidekick_fetch(settings,job,output,sorted(scripts))
+        for name,folder in sorted(scripts.items()):
+            lines=(output/name).read_text(errors="replace").split("\n")
+            watched=[line.split("=",1)[1]for line in lines if line.startswith(("cargo:rerun-if-changed=","cargo::rerun-if-changed="))]
+            for path in watched or[folder]:
+                if under(posixpath.join(folder,path)):return under(posixpath.join(folder,path))
+        for name in infos:
+            text=(output/"ahead/target/release/deps"/name).read_text(errors="replace")
+            for token in text.replace("\\\n"," ").split():
+                if token.startswith("/")and under(token.rstrip(":")):return under(token.rstrip(":"))
+        return None
     def ahead_result(self,job,before,application,legacy_automation,record):
         """(folder, receipt, files) of the stored result for exactly this job's key, every stored hash re-checked;
         None with record["reason"] saying why not."""
@@ -4243,13 +4297,14 @@ exit 0
             compiled=False
             try:
                 # Compiled ahead on the sidekick for exactly these inputs (scheduler.sidekick.compile_ahead "on"): adopt it.
-                adopted=self.ahead_adopt(job,before,application,output,legacy_automation)
+                ahead_source=self.runner.execution_compile_digest(source)if not stable_release and self.ahead_mode()in("on","observe")else None
+                adopted=self.ahead_adopt(job,ahead_source,application,output,legacy_automation)
                 if adopted is not None:compiled=True;return adopted
                 started=time.monotonic()
                 result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
                 compiled=True
                 # "observe": compare the sidekick's result with this compile's; records only.
-                self.ahead_observe(job,before,application,output,legacy_automation,time.monotonic()-started)
+                self.ahead_observe(job,ahead_source,application,output,legacy_automation,time.monotonic()-started)
                 return result
             finally:
                 self.record_timings(job,output,"compile_release")

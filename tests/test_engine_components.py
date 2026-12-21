@@ -370,7 +370,11 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(tuned.cpu_weight_args("compile_release"),["--cpu-shares","4"])
         self.assertEqual(tuned.tuning("test_threads",8),6);self.assertEqual(worker.tuning("test_threads",8),8)
         source=(ROOT/"build-service/executor.py").read_text()
-        self.assertIn('*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]',source)
+        self.assertIn('*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),*self.oom_args(job),image,"sleep","infinity"]',source)
+        # If the build slice reaches its MemoryMax, the kernel kills a check container before a release compile.
+        self.assertEqual(["--oom-score-adj","800"],executor.Executor.oom_args({"operation":"check"}))
+        self.assertEqual([],executor.Executor.oom_args({"operation":"build_deploy"}))
+        self.assertEqual([],executor.Executor.oom_args(None))
     def test_release_priority_shares(self):
         worker=executor.Executor(None,None,{})
         worker.release_priority=lambda:{"weight":8,"other_release_weight":4,"check_shares":128,"check_floor_millis":300,"preempt_checks":True,"compiler_margin_percent":20}

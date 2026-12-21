@@ -255,7 +255,7 @@ class AdoptionTests(unittest.TestCase):
         job = {"job_id": "ahead", "dependency_cache": {"key": "d" * 64}}
         runner = self.worker.runner
         runner.execution_application_blob = lambda blob: blob
-        runner.execution_source_digest = lambda path: self.source
+        runner.execution_source_digest = runner.execution_compile_digest = lambda path: self.source
         with patch.object(Executor, "sidekick_json", lambda self, s, *w, **k: {"version": 6, "code_sha256": self.ahead_program_sha256()}), \
              patch.object(Executor, "dependencies", lambda self, *a, **k: ""), \
              patch.object(Executor, "sidekick_remote", lambda self, *a: {"settings": {}, "image": "i", "cargo_key": "k"}), \
@@ -265,6 +265,25 @@ class AdoptionTests(unittest.TestCase):
                 self.worker.compile_ahead(job, b"blob", lambda path, blob: path.mkdir(parents=True, exist_ok=True), {}, {})
         self.assertEqual(["cancelled"], released)
         self.assertNotIn("ahead", self.worker.preempted)
+
+    def test_a_new_lock_file_runs_the_download_step_when_the_broker_allows_it(self):
+        """12-21: 4fedc77e declined 7d5dfce4 (a release adding a crate, so a new dependency key) with "no verified
+        offline dependencies"; the broker now lets the ahead job run the locked download step, as the merged precheck."""
+        for allowed in (True, False):
+            prepares = []
+            job = {"job_id": "ahead", **({"dependency_fetch_allowed": True} if allowed else {})}
+            runner = self.worker.runner
+            runner.execution_application_blob = lambda blob: blob
+            runner.execution_source_digest = runner.execution_compile_digest = lambda path: self.source
+            def dependencies(self, job, source, output, prepare=False, timeout=600):
+                prepares.append(prepare)
+                raise ValueError(executor_module.DEPENDENCY_MISS + ": key")
+            with patch.object(Executor, "sidekick_json", lambda self, s, *w, **k: {"version": 6, "code_sha256": self.ahead_program_sha256()}), \
+                 patch.object(Executor, "dependencies", dependencies), \
+                 patch.object(Executor, "sidekick_release", lambda self, s, j, result: None):
+                with self.assertRaises(executor_module.SidekickDeclined):
+                    self.worker.compile_ahead(job, b"blob", lambda path, blob: path.mkdir(parents=True, exist_ok=True), {}, {})
+            self.assertEqual([allowed], prepares)
 
     def test_an_old_sidekick_program_declines(self):
         with patch.object(Executor, "sidekick_json", lambda self, s, *w, **k: {"version": 5}), \
@@ -463,3 +482,142 @@ class SettingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnreadEntryTests(unittest.TestCase):
+    """AHEAD_UNREAD: the ahead key leaves out the context entries the Rust build never reads (12-21: b5956cd3 lost its
+    finished ahead result to group E's build-service/host.py alone); ahead_store refuses a result whose build read any."""
+
+    TREE = {"v3/Cargo.toml": "[workspace]\n", "v3/Cargo.lock": "", "v3/Dockerfile": "FROM x\n", "v3/src/main.rs": "fn main() {}\n", "v3/crates/a/src/lib.rs": "pub fn a() {}\n",
+            "v3/config/system/c.json": "{}\n", "v3/build-service/host.py": "x = 1\n", "v3/tests/test_a.py": "",
+            "v3/docs/a.md": "a\n", "v3/README.md": "r\n", "v3/ui/a.js": "a\n", "v3/web/a.js": "a\n", "v3/tools/a.py": "a\n"}
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        for name, text in self.TREE.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def digests(self):
+        return host.Runner.execution_compile_digest(self.root), host.Runner.execution_source_digest(self.root)
+
+    def test_every_unread_entry_is_a_context_entry(self):
+        self.assertLessEqual(set(executor_module.AHEAD_UNREAD), set(host.CONTEXT))   # a typo would leave nothing out
+
+    def test_a_change_under_an_unread_entry_keeps_the_compile_digest(self):
+        compiled, full = self.digests()
+        for entry in executor_module.AHEAD_UNREAD:
+            name = next(n for n in self.TREE if n == entry or n.startswith(entry + "/"))
+            (self.root / name).write_text("changed\n")
+        (self.root / "v3/docs/new.md").write_text("new\n")
+        self.assertEqual(compiled, self.digests()[0])
+        self.assertNotEqual(full, self.digests()[1])
+
+    def test_a_change_the_rust_build_reads_changes_the_compile_digest(self):
+        for name in ("v3/crates/a/src/lib.rs", "v3/config/system/c.json", "v3/Cargo.toml"):
+            before = self.digests()[0]
+            (self.root / name).write_text("changed " + name + "\n")
+            self.assertNotEqual(before, self.digests()[0], name)
+
+    def test_a_new_context_entry_stays_in_the_compile_digest(self):
+        """A deny list: a folder added to CONTEXT later (one Rust might read) is in the key unless named in AHEAD_UNREAD."""
+        (self.root / "v3/assets").mkdir()
+        (self.root / "v3/assets/a.bin").write_text("one\n")
+        with patch.object(host, "CONTEXT", host.CONTEXT + ("v3/assets",)), \
+             patch.object(host, "TASK_CONTEXT", host.TASK_CONTEXT + ("v3/assets",)):
+            before = self.digests()[0]
+            (self.root / "v3/assets/a.bin").write_text("two\n")
+            self.assertNotEqual(before, self.digests()[0])
+
+
+class UnreadReadTests(unittest.TestCase):
+    """Executor.ahead_unread_read: every way the ahead build reads a file, checked against AHEAD_UNREAD."""
+
+    REGISTRY = "registry+https://github.com/rust-lang/crates.io-index#zstd-sys@2.0.15"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.output = Path(self.temp.name)
+        (self.output / "ahead/target/release/deps").mkdir(parents=True)
+        self.worker = Executor(types.SimpleNamespace(), None, {"state_root": str(self.output), "scheduler": {}})
+        self.messages, self.infos = [], []
+        # Today's tree (measured 12-21): the root and catalog build scripts, a third-party script naming no path.
+        self.script("path+file:///build#0.1.0", "webagent-v3-fc3e", ["src/diagnostics_plugin", "abilities/Administrator/git_control/remote"])
+        self.script("path+file:///build/crates/modules/abilities/catalog#webagent-native-catalog@0.1.0", "webagent-native-catalog-a030",
+                    ["../../../../abilities/Administrator/git_control/remote/reads.rs"])
+        self.script(self.REGISTRY, "zstd-sys-12d2", [])
+        self.artifact("path+file:///build/crates/a#0.1.0", "/build/crates/a/Cargo.toml", "/build/crates/a/src/lib.rs")
+        self.info("webagent_v3-1.d", "/output/target/release/deps/webagent_v3-1.d: /build/src/main.rs /build/config/system/c.json "
+                                     "/output/cargo/registry/src/x/lib.rs\n\n/build/src/main.rs:\n# env-dep:CARGO_PKG_NAME=webagent-v3\n")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def script(self, package, folder, watched):
+        self.messages.append({"reason": "build-script-executed", "package_id": package,
+                              "out_dir": "/output/target/release/build/" + folder + "/out"})
+        path = self.output / "ahead/target/release/build" / folder / "output"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join("cargo:rerun-if-changed=" + w + "\n" for w in watched) + "cargo:rustc-cfg=x\n")
+
+    def artifact(self, package, manifest, source):
+        self.messages.append({"reason": "compiler-artifact", "package_id": package, "manifest_path": manifest,
+                              "target": {"src_path": source}, "fresh": True})
+
+    def info(self, name, text):
+        (self.output / "ahead/target/release/deps" / name).write_text(text)
+        self.infos.append(name)
+
+    def read(self):
+        (self.output / "ahead/ahead-messages.json").write_text("\n".join(json.dumps(m) for m in self.messages) + "\nnot json\n")
+        with patch.object(Executor, "sidekick_fetch", lambda self, *a: None):
+            return self.worker.ahead_unread_read({}, {"job_id": "a"}, self.output, self.infos)
+
+    def test_todays_build_reads_nothing_left_out(self):
+        self.assertIsNone(self.read())
+
+    def test_an_include_under_an_unread_entry_is_found(self):
+        self.info("webagent_webapp-2.d", "/output/target/release/deps/webagent_webapp-2.d: /build/crates/w/src/lib.rs "
+                                         "/build/crates/w/src/../../../web/app.js\n")
+        self.assertEqual("/build/web/app.js", self.read())
+
+    def test_a_build_script_path_under_an_unread_entry_is_found(self):
+        self.script("path+file:///build/crates/b#0.1.0", "b-1", ["../../tools/bridge.py"])
+        self.assertEqual("/build/tools/bridge.py", self.read())
+
+    def test_a_workspace_build_script_naming_no_path_watches_its_whole_package(self):
+        self.script("path+file:///build#0.1.0", "webagent-v3-0000", [])          # the root: holds every unread entry
+        self.assertEqual("/build", self.read())
+
+    def test_a_build_script_watching_a_folder_that_holds_an_unread_entry_is_found(self):
+        self.script("path+file:///build/crates/b#0.1.0", "b-1", ["../.."])
+        self.assertEqual("/build", self.read())
+
+    def test_a_workspace_member_under_an_unread_entry_is_found(self):
+        self.artifact("path+file:///build/tools/x#0.1.0", "/build/tools/x/Cargo.toml", "/build/tools/x/src/main.rs")
+        self.assertEqual("/build/tools/x/Cargo.toml", self.read())
+
+    def test_an_unrecognised_build_script_output_is_refused(self):
+        self.messages.append({"reason": "build-script-executed", "package_id": "path+file:///build/crates/c#0.1.0",
+                              "out_dir": "/elsewhere/out"})
+        self.assertIn("build script output", self.read())
+
+    def test_a_result_whose_build_read_one_is_not_stored(self):
+        self.info("webagent_webapp-2.d", "x: /build/docs/a.md\n")
+        prefix = "/output/target/release/"
+        (self.output / "ahead/ahead-files.txt").write_text("".join(prefix + b + "\n" for b in executor_module.BINARIES))
+        (self.output / "ahead/ahead-units.txt").write_text(prefix + "deps/webagent_webapp-2\n")
+        for name in executor_module.BINARIES:
+            (self.output / "ahead/target/release" / name).write_bytes(b"binary")
+        job = {"job_id": "a", "compile_ahead": {}}
+        with self.assertRaises(executor_module.SidekickDeclined) as raised:
+            with patch.object(Executor, "ahead_unread_read", lambda self, s, j, o, infos: "/build/docs/a.md"), \
+                 patch.object(Executor, "sidekick_fetch", lambda self, *a: None):
+                self.worker.ahead_store(job, {}, self.output, "k" * 64, "s" * 64, ["sh"], "d" * 64, 1.0)
+        self.assertIn("/build/docs/a.md", str(raised.exception))
+        self.assertEqual("/build/docs/a.md", job["compile_ahead"]["unread_read"])
+        self.assertFalse(self.worker.ahead_store_root().exists() and any(self.worker.ahead_store_root().iterdir()))

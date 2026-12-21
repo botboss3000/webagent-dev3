@@ -39,7 +39,11 @@ class MonitoringTests(unittest.TestCase):
         claims=ownership.Components(self.root/"v3").scopes(["services/system-monitoring/src/main.rs"])
         self.assertIn("module:service:system-monitoring",claims);self.assertNotIn("module:engine",claims)
         self.assertEqual(ownership.Components(self.root/"v3",["services/system-monitoring/src/main.rs"]).scopes(["services/system-monitoring/src/main.rs"]),claims)
-        self.assertEqual(ownership.Components(self.root/"v3").scopes(["services/unknown/src/main.rs"]),["module:workspace","path:services/unknown/src/main.rs"])
+        # Another service's text files merge three-way at release (drafts-instead-of-locks): an advisory per-file claim,
+        # no longer the exclusive module:workspace this test expected (failed on every release, 12-21).
+        other=ownership.Components(self.root/"v3").scopes(["services/unknown/src/main.rs"])
+        self.assertEqual(other,["module:asset:services/unknown/src/main.rs","path:services/unknown/src/main.rs"])
+        self.assertTrue(all(scope.startswith(ownership.ADVISORY_PREFIXES) for scope in other))
     def test_fixed_publication_path(self):
         self.assertTrue(m.package_path(m.PREFIX+"src/main.rs"))
         self.assertFalse(m.package_path("v3/services/system-monitoring-other/src/main.rs"))

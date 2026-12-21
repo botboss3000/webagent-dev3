@@ -84,9 +84,12 @@ class SurfaceTests(unittest.TestCase):
         for bad in ("src/main.rs::x", "web/../x.mjs", "web/a.test.mjs::", 7):
             with self.assertRaises(ValueError): host.Broker._ui_test_id(bad)
 
-    def test_a_node_test_id_says_the_full_check_runs_it(self):
-        with self.assertRaisesRegex(ValueError, "omit ui_tests"):
-            host.Broker._ui_test_id("web/chat/core/transcript-anchor.test.cjs")
+    def test_a_node_test_file_is_picked_whole(self):
+        # Node tests (.test.cjs) used to be refused here ("omit ui_tests"); they are now picked as whole files, and only
+        # a per-test name is refused, since node --test has no exact-name filter in this check.
+        self.assertEqual(host.Broker._ui_test_id("web/chat/core/transcript-anchor.test.cjs"), ("v3/web/chat/core/transcript-anchor.test.cjs", None))
+        with self.assertRaisesRegex(ValueError, "A node test file runs whole: pick web/chat/core/transcript-anchor.test.cjs without ::name"):
+            host.Broker._ui_test_id("web/chat/core/transcript-anchor.test.cjs::" + SWIPE)
 
     def test_summary_never_reads_as_a_plain_full_pass(self):
         waived = {"status": "passed_with_waivers", "executed_tests": [A], "reused_tests": [],
