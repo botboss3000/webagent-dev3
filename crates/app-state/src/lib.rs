@@ -126,3 +126,30 @@ impl App {
             .unwrap_or(true))
     }
 }
+
+// Small helpers every handler area uses (root split T3.3).
+pub fn terminal(status: &str) -> bool {
+    webagent_engine::runtime::failure::terminal(status)
+}
+pub fn status(run: &Value) -> &str {
+    run["status"].as_str().unwrap_or("failed")
+}
+pub fn required<'a>(
+    body: &'a Value,
+    name: &str,
+    max: usize,
+) -> std::result::Result<&'a str, webagent_host_core::ApiError> {
+    let s = body[name]
+        .as_str()
+        .ok_or_else(|| webagent_host_core::bad(&format!("{name} is required")))?;
+    if s.is_empty() || s.len() > max {
+        return Err(webagent_host_core::bad(&format!("{name} has invalid length")));
+    }
+    Ok(s)
+}
+pub fn default_session_mode() -> Value {
+    webagent_engine::runtime::policy::default_session_mode()
+}
+pub fn default_session_abilities() -> Value {
+    webagent_engine::runtime::policy::default_session_abilities()
+}

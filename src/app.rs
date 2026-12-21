@@ -12,12 +12,11 @@ use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
 // The public run projection is pure and lives in its own small crate (root split run presentation).
 use webagent_run_presentation::{public_context_summary, public_run};
-fn terminal(status: &str) -> bool {
-    webagent_engine::runtime::failure::terminal(status)
-}
-fn status(run: &Value) -> &str {
-    run["status"].as_str().unwrap_or("failed")
-}
+// Shared handler helpers live below the root (root split T3.3).
+use webagent_app_chat_access::session_agent_id;
+use webagent_app_state::{
+    default_session_abilities, default_session_mode, required, status, terminal,
+};
 fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static str {
     if error.downcast_ref::<serde_json::Error>().is_some()
         || error.chain().any(|cause| cause.is::<serde_json::Error>())
@@ -317,15 +316,6 @@ async fn run_progress_api(State(app): State<App>, Path((sid, rid)): Path<(String
     }
     Ok(Json(task_progress::project(&run)))
 }
-fn required<'a>(body: &'a Value, name: &str, max: usize) -> std::result::Result<&'a str, ApiError> {
-    let s = body[name]
-        .as_str()
-        .ok_or_else(|| bad(&format!("{name} is required")))?;
-    if s.is_empty() || s.len() > max {
-        return Err(bad(&format!("{name} has invalid length")));
-    }
-    Ok(s)
-}
 async fn assembled_agent_instructions(store: &Store, agent_id: &str) -> Result<String> {
     context_assembly::pinned_instructions(
         provider::DEFAULT_INSTRUCTIONS,
@@ -471,20 +461,11 @@ fn filter_ability_entry(
     app.engine()
         .filter_ability_entry(access, entry, visibility, state, loaded)
 }
-fn default_session_mode() -> Value {
-    webagent_engine::runtime::policy::default_session_mode()
-}
 async fn agent_abilities(app: &App) -> Result<Value> {
     app.store.agent_abilities().await
 }
-async fn session_agent_id(app: &App, sid: &str) -> Result<String> {
-    app.engine().session_agent_id(sid).await
-}
 async fn session_agent_abilities(app: &App, sid: &str) -> Result<Value> {
     app.engine().session_agent_abilities(sid).await
-}
-fn default_session_abilities() -> Value {
-    webagent_engine::runtime::policy::default_session_abilities()
 }
 async fn session_ability_state(app: &App, sid: &str) -> Result<Value> {
     app.engine().session_ability_state(sid).await

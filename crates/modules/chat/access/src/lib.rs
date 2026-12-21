@@ -15,6 +15,12 @@ use webagent_accounts_host::AccountsStore;
 pub use webagent_app_state::SessionAccess;
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
 use webagent_chat_host_storage::SharedChatStore;
+/// The agent a session belongs to: the Engine's `session_agent_id`, read through the chat port
+/// without building the engine.
+pub async fn session_agent_id(app: &App, sid: &str) -> Result<String> {
+    use webagent_engine::runtime::ports::ChatAuthority;
+    EngineChat.agent_id(&app.store, sid).await
+}
 pub fn actor(app: &App) -> &str {
     app.chat_actor
         .as_deref()
