@@ -935,6 +935,7 @@ class CommandObservation:
 
 
 _CONTEXT_DIGESTS = {}
+_DOCS_INDEX_CANDIDATES = {}  # (candidate hash, changed paths) -> (candidate with docs/index.md, changed)
 # Job file write order (Broker._write_job): one counter, so a later snapshot always wins the rename.
 _SAVE_ORDER, _SAVE_ORDER_LOCK = itertools.count(), threading.Lock()
 FINAL_JOB_STATUSES = {"completed", "failed", "cancelled", "stale", "uncertain", "interrupted"}
@@ -5828,11 +5829,24 @@ class Broker:
                 output.flush()
                 os.fsync(output.fileno())
             os.replace(temporary, path)
+        def busy():
+            return self.stopping or self.active or self.active_ui or any(
+                j.get("status") in {"queued", "running", "needs_decision"} for j in list(self.jobs.values()))
+        # 12-21 group L: listing, walking, sizing and deleting ran under the broker lock (up to 4.7 s a tick). Now the
+        # lock is held for the idle check and copies of jobs and tasks, then per folder for the recheck and a rename
+        # to a trash name; the walk, du and the delete of the renamed folder run without it.
         with self.lock:
-            if self.stopping or self.active or self.active_ui or any(
-                    j.get("status") in {"queued", "running", "needs_decision"}
-                    for j in self.jobs.values()):
+            if busy():
                 return {"status": "deferred", "reason": "broker work active"}
+            jobs, work = dict(self.jobs), dict(self.work)
+        def record_state(cache, item):
+            """What made a folder eligible, read from the live records: its task's status, job, activity and
+            retention clearance, and its job's status. A change by the rename (a reopen, an apply) keeps it."""
+            job = self.jobs.get(cache.name) or self.jobs.get(item.get("job_id") or "") or {}
+            return canonical([item.get("status"), item.get("job_id"), item.get("last_activity_at"),
+                              item.get("retention_clearance"), job.get("status"), job.get("finished_at")])
+        self._sweep_pruning_trash()
+        if True:
             # External operator checks are outside our admission lock. Fail closed
             # on inventory errors; mounted cache directories are always pinned.
             processes = self.runner.command(["ps", "-eo", "comm="], timeout=5)
@@ -5852,25 +5866,27 @@ class Broker:
                 except BlockingIOError:
                     return {"status": "deferred", "reason": "artifact pruning active"}
                 candidates = []
+                def add(candidate):
+                    candidates.append((*candidate, record_state(candidate[0], candidate[1])))
                 for base in (self.state / "checks", self.work_dir / "checks"):
                     if base.is_symlink() or not base.is_dir():
                         continue
                     for owner in sorted(base.iterdir()):
                         if owner.is_symlink() or not owner.is_dir():
                             continue
-                        item = self.work.get(owner.name) or next((t for t in self.work.values()
+                        item = work.get(owner.name) or next((t for t in work.values()
                             if t.get("task_id") == owner.name), {})
                         for name in ("target", "cargo"):
-                            candidates.append((owner / name, item, "rebuildable_check_cache"))
+                            add((owner / name, item, "rebuildable_check_cache"))
                 checkout_target = self.state.parent / "target"
                 if not checkout_target.is_symlink():
                     for name in ("debug", "release", "cargo-home", "session-naming-check/debug"):
-                        candidates.append((checkout_target / name, {}, "rebuildable_checkout_cache"))
+                        add((checkout_target / name, {}, "rebuildable_checkout_cache"))
                 policy = CONFIG.get("scheduler", {})
-                for job_id, item in terminal_scratch_jobs(self.jobs, self.work, now,
+                for job_id, item in terminal_scratch_jobs(jobs, work, now,
                         policy.get("failed_scratch_retention_seconds", 86400)):
                     for area in ("execution", "checks"):
-                        candidates.append((self.state / area / job_id, item, "terminal_job_scratch"))
+                        add((self.state / area / job_id, item, "terminal_job_scratch"))
                 # Engine build folders outside seed_cache's receipt window are never read again.
                 builds = self.state / "engine-component-builds"
                 if builds.is_dir() and not builds.is_symlink():
@@ -5879,7 +5895,7 @@ class Broker:
                         keep.add(json.loads(receipt.read_bytes()).get("input_key"))
                     for folder in sorted(builds.iterdir()):
                         if folder.name not in keep:
-                            candidates.append((folder, {}, "unselectable_engine_build"))
+                            add((folder, {}, "unselectable_engine_build"))
                 # Shared Cargo downloads: keep the two most recently used and any used lately.
                 downloads = self.state / "cargo-dependencies"
                 if downloads.is_dir() and not downloads.is_symlink():
@@ -5891,26 +5907,26 @@ class Broker:
                     unused_after = policy.get("cargo_download_retention_seconds", 14 * 86400)
                     for folder in sets[2:]:
                         if now - last_used(folder) >= unused_after:
-                            candidates.append((folder, {}, "unused_cargo_downloads"))
+                            add((folder, {}, "unused_cargo_downloads"))
                 # Superseded UI asset releases. Keep the current one, the one it replaced, any an
                 # unfinished job could restore and the two newest.
                 releases = ASSET_ROOT / "releases"
                 if releases.is_dir() and not releases.is_symlink():
                     current = self.runner.current_asset_id()
-                    keep = {current, (self.jobs.get(current) or {}).get("asset_previous")}
-                    keep.update(j.get("asset_previous") for j in self.jobs.values()
+                    keep = {current, (jobs.get(current) or {}).get("asset_previous")}
+                    keep.update(j.get("asset_previous") for j in jobs.values()
                         if j.get("status") not in TERMINAL_JOB_STATUS)
                     folders = sorted((f for f in releases.iterdir() if f.is_dir() and not f.is_symlink()),
                         key=lambda f: f.stat().st_mtime, reverse=True)
                     keep.update(f.name for f in folders[:2])
                     for folder in folders:
-                        if folder.name not in keep and (self.jobs.get(folder.name) or {}).get("status") in {"completed", "cancelled", "failed"}:
-                            candidates.append((folder, {}, "superseded_ui_release"))
-                for key, item in self.work.items():
+                        if folder.name not in keep and (jobs.get(folder.name) or {}).get("status") in {"completed", "cancelled", "failed"}:
+                            add((folder, {}, "superseded_ui_release"))
+                for key, item in work.items():
                     if not self.scheduler.retention_allowed(key):
                         continue
                     clearance = item.get("retention_clearance", {})
-                    job = self.jobs.get(item.get("job_id"), {})
+                    job = jobs.get(item.get("job_id"), {})
                     if (not re.fullmatch(r"[a-f0-9]{64}", key) or item.get("status") != "closed"
                             or item.get("job_id") == "4f605f3b-4444-4447-a511-3a9d4b9677df"
                             or clearance.get("unique_work_preserved") is not True
@@ -5924,14 +5940,14 @@ class Broker:
                     if root.is_dir():
                         if context_digest(release.snapshot(root, TASK_CONTEXT, context_digest))[0] != clearance.get("source_digest"):
                             continue
-                        candidates.append((root, item, "reconciled_task_source"))
+                        add((root, item, "reconciled_task_source"))
                     elif not clearance.get("source_removed_at"):
                         continue
                     job_id = item.get("job_id", "")
                     if re.fullmatch(r"[0-9a-f-]{36}", job_id):
-                        candidates.append((self.state / job_id, item, "reconciled_job_artifacts"))
+                        add((self.state / job_id, item, "reconciled_job_artifacts"))
                 perf_mark("candidates")
-                for cache, item, kind in candidates:
+                for cache, item, kind, listed in candidates:
                     if kind in {"reconciled_task_source", "reconciled_job_artifacts"} and not self.scheduler.retention_allowed(item["key"]):
                         continue
                     if any(parent.is_symlink() for parent in (cache, *cache.parents)) or not cache.is_dir():
@@ -5944,7 +5960,7 @@ class Broker:
                         continue
                     if kind in {"terminal_job_scratch", "unselectable_engine_build", "unused_cargo_downloads", "superseded_ui_release"}:
                         # Nothing writes here again (selection or job status decided that); a stat replaces the walk.
-                        job = self.jobs.get(cache.name) or {}
+                        job = jobs.get(cache.name) or {}
                         newest = max(cache.stat().st_mtime, job.get("finished_at", 0),
                             item.get("last_activity_at", 0))
                         entries = 1
@@ -5979,16 +5995,47 @@ class Broker:
                     receipts = self.state / "cache-pruning"
                     receipts.mkdir(exist_ok=True)
                     receipt_path = receipts / (uuid.uuid4().hex + ".json")
-                    atomic_json(receipt_path, dict(receipt, status="removing"))
-                    shutil.rmtree(cache)
-                    if kind == "reconciled_task_source":
-                        item["retention_clearance"]["source_removed_at"] = now
-                        self._save_work()
+                    with self.lock:
+                        # Taken into use since the listing (a job queued, a check writing into it): keep it.
+                        if busy():
+                            return {"status": "deferred", "reason": "broker work started", "removed": removed}
+                        if not cache.is_dir() or cache.is_symlink() or cache.stat().st_mtime > newest:
+                            continue
+                        if record_state(cache, item) != listed or (
+                                kind in {"reconciled_task_source", "reconciled_job_artifacts"}
+                                and not self.scheduler.retention_allowed(item["key"])):
+                            continue
+                        atomic_json(receipt_path, dict(receipt, status="removing"))
+                        trash = cache.with_name("." + cache.name + ".pruning-" + uuid.uuid4().hex)
+                        os.rename(cache, trash)
+                        if kind == "reconciled_task_source":
+                            item["retention_clearance"]["source_removed_at"] = now
+                            self._save_work()
+                            # This run's own write: the task's other folders (its job artifacts) compare against the
+                            # record as this run left it, so only someone else's change keeps them.
+                            candidates[:] = [(c, i, k, record_state(c, i) if i is item else l) for c, i, k, l in candidates]
+                    shutil.rmtree(trash)
                     atomic_json(receipt_path, dict(receipt, status="removed"))
                     removed.append(receipt)
                     if len(removed) >= 4:
                         return {"status": "completed", "removed": removed}
             return {"status": "completed", "removed": removed}
+
+    def _sweep_pruning_trash(self):
+        """Remove folders a pruning run renamed for deletion but did not finish (a broker stop between its rename and
+        its rmtree): `.NAME.pruning-ID` beside the folders prune_check_caches deletes. Nothing else uses the name."""
+        parents = [self.state, self.state / "execution", self.state / "checks", self.work_dir / "checks",
+                   self.state / "engine-component-builds", self.state / "cargo-dependencies", ASSET_ROOT / "releases",
+                   self.work_dir / "trees", self.state.parent / "target"]
+        for base in (self.state / "checks", self.work_dir / "checks"):
+            if base.is_dir() and not base.is_symlink():
+                parents.extend(p for p in base.iterdir() if p.is_dir() and not p.is_symlink())
+        for parent in parents:
+            if not parent.is_dir() or parent.is_symlink():
+                continue
+            for trash in parent.glob(".*.pruning-*"):
+                if trash.is_dir() and not trash.is_symlink() and re.fullmatch(r"\..+\.pruning-[0-9a-f]{32}", trash.name):
+                    shutil.rmtree(trash, ignore_errors=True)
 
     @timed("leftovers")
     def live_patterns(self):
@@ -6674,7 +6721,21 @@ class Broker:
         return path.read_bytes() if path.is_file() else None
 
     def _docs_index_candidate(self, blob, changed):
-        """Regenerate docs/index.md in a release candidate from its documents."""
+        """Regenerate docs/index.md in a release candidate from its documents. The answer is cached per candidate
+        bytes and changed list (4 kept): start passes and preflights rebuild the same queued candidate again and
+        again under the broker lock (12-21 group L: 6-11 s finish holds in _start_next parsed it each time)."""
+        key = (hashlib.blake2b(blob, digest_size=32).digest(), tuple(changed))
+        found = _DOCS_INDEX_CANDIDATES.get(key)
+        if found is None:
+            found = _DOCS_INDEX_CANDIDATES[key] = Broker._docs_index_candidate_uncached(self, blob, changed)
+            while len(_DOCS_INDEX_CANDIDATES) > 4:
+                try:
+                    _DOCS_INDEX_CANDIDATES.pop(next(iter(_DOCS_INDEX_CANDIDATES)), None)
+                except (RuntimeError, StopIteration):
+                    break
+        return found[0], list(found[1])
+
+    def _docs_index_candidate_uncached(self, blob, changed):
         entries = release.entries(blob, context_digest)
         updated = docs_index.regenerate(entries)
         if updated is None or updated == entries.get(docs_index.INDEX_PATH):
@@ -13761,7 +13822,11 @@ class Broker:
             blobs.append(self._current_release_blob())
             for blob in blobs:
                 release.entries(blob, context_digest)
-            release.entries(release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True)[0], context_digest)
+            # What the locked part parses last: the release plan reads the docs-indexed candidate and the base
+            # (generic_package_path, 12-21 group L: 4-8 s preflight holds), so those are parsed last and stay cached.
+            candidate = self._docs_index_candidate(*release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True))[0]
+            for blob in (blobs[0], candidate):
+                release.entries(blob, context_digest)
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
             return
 

@@ -36,6 +36,52 @@ class CacheRetentionTests(unittest.TestCase):
         receipts=list((self.state/"cache-pruning").glob("*.json"))
         self.assertEqual(len(receipts),4)
         self.assertTrue(all(json.loads(p.read_text())["status"]=="removed" for p in receipts))
+    def test_a_folder_taken_into_use_between_listing_and_deleting_is_kept_and_the_walk_runs_without_the_lock(self):
+        """12-21 group L: pruning lists, walks and sizes without the broker lock; at deletion it rechecks under the lock."""
+        root=self.cache();self.mounts=[{"Source":str(self.state.parent)}];self.broker.work["a"*64]={"status":"open"}
+        held=[];sized=[]
+        base=self.runner.command
+        def command(argv,**kwargs):
+            if argv[0]=="du":
+                held.append(self.broker.lock.holder_ident);sized.append(argv[-1])
+                if len(sized)==1:  # a check of this task starts after the listing, before the first deletion
+                    self.broker.jobs["started"]={"job_id":"started","status":"queued"}
+            return base(argv,**kwargs)
+        self.runner.command=command
+        result=self.broker.prune_check_caches()
+        self.assertEqual((result["status"],result["removed"]),("deferred",[]))
+        self.assertTrue((root/"target/keep").exists() and (root/"cargo/keep").exists())
+        self.assertEqual(held,[None])  # sizing ran with the broker lock free
+        self.assertEqual(list((self.state/"cache-pruning").glob("*.json")),[])  # no intent recorded for a kept folder
+        # Idle again: the next tick removes what stayed idle, through a rename, leaving no trash folder.
+        self.broker.jobs.pop("started")
+        removed=[r["path"] for r in self.broker.prune_check_caches()["removed"]]
+        self.assertTrue(any(p.endswith("/target") for p in removed) and any(p.endswith("/cargo") for p in removed))
+        self.assertFalse((root/"target").exists() or (root/"cargo").exists())
+        self.assertEqual([p.name for p in (root).iterdir() if p.name.startswith(".")],[])  # no trash left behind
+
+    def test_a_task_reopened_between_listing_and_rename_keeps_its_folders(self):
+        """Group L review: eligibility came from copies; the rename rechecks the live task and job records."""
+        root=self.cache();self.mounts=[{"Source":str(self.state.parent)}]
+        item=self.broker.work["a"*64]={"status":"closed","job_id":"done-job","last_activity_at":time.time()-9000}
+        self.broker.jobs["done-job"]={"job_id":"done-job","status":"failed","finished_at":time.time()-9000}
+        base=self.runner.command;sized=[]
+        def command(argv,**kwargs):
+            if argv[0]=="du" and not sized:
+                sized.append(argv[-1])
+                item.update(status="open",last_activity_at=time.time()-8000)  # reopened after the listing
+            return base(argv,**kwargs)
+        self.runner.command=command
+        self.assertEqual(self.broker.prune_check_caches()["removed"],[])
+        self.assertTrue((root/"target/keep").exists() and (root/"cargo/keep").exists())
+    def test_a_folder_left_renamed_by_an_interrupted_prune_is_removed_by_the_next_run(self):
+        """Group L review: a broker stop between the rename and the rmtree leaves .NAME.pruning-ID; the next run sweeps it."""
+        owner=self.state/"checks"/("b"*64);owner.mkdir(parents=True)
+        left=owner/(".target.pruning-"+"c"*32);(left/"deep").mkdir(parents=True);(left/"deep/file").write_text("x")
+        other=owner/".target.pruning-notours";other.mkdir()  # not our name pattern: kept
+        self.broker.prune_check_caches()
+        self.assertFalse(left.exists());self.assertTrue(other.exists())
+
     def test_prune_records_content_free_step_timings(self):
         host = fixtures.host
         self.cache()

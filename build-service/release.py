@@ -417,8 +417,10 @@ def entries(blob, validate):
     once before taking its lock, so the locked part finds it here. Callers get their own dict."""
     validate(blob)
     key = hashlib.blake2b(blob, digest_size=32).digest()
-    found = _ENTRIES.get(key)
-    if found is None:
+    found = _ENTRIES.pop(key, None)
+    if found is not None:
+        _ENTRIES[key] = found  # used again: kept longest (group L)
+    else:
         found = {}
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as archive:
             for member in archive:

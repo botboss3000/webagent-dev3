@@ -1,6 +1,7 @@
 """Release-time docs/index.md generation from document front matter and headings."""
 import importlib.util
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import test_admin_build as fixtures
@@ -65,6 +66,21 @@ class CandidateHookTests(unittest.TestCase):
         again, same_paths = fixtures.host.Broker._docs_index_candidate(None, updated, changed_paths)
         self.assertEqual(again, updated)
         self.assertEqual(same_paths, changed_paths)
+
+    def test_the_same_candidate_is_indexed_once_and_changed_bytes_again(self):
+        """12-21 group L: start passes rebuild a queued release's candidate under the broker lock each time."""
+        host = fixtures.host
+        blob = fixtures.context(extra={"v3/docs/index.md": "stale\n", "v3/docs/alpha.md": "# Alpha\n\nStatus: planned\n"})
+        other = fixtures.context(extra={"v3/docs/index.md": "stale\n", "v3/docs/beta.md": "# Beta\n\nStatus: planned\n"})
+        host._DOCS_INDEX_CANDIDATES.clear()
+        with unittest.mock.patch.object(host.docs_index, "regenerate", wraps=host.docs_index.regenerate) as built:
+            first = host.Broker._docs_index_candidate(None, blob, ["v3/docs/alpha.md"])
+            first[1].append("caller's own list")
+            second = host.Broker._docs_index_candidate(None, blob, ["v3/docs/alpha.md"])
+            self.assertEqual(built.call_count, 1)
+            self.assertEqual(second, (first[0], ["v3/docs/alpha.md", "v3/docs/index.md"]))
+            host.Broker._docs_index_candidate(None, other, ["v3/docs/beta.md"])
+            self.assertEqual(built.call_count, 2)
 
     def test_candidate_keeps_rows_for_docs_the_task_did_not_change(self):
         # The candidate starts from the live release, so docs added after the task's base

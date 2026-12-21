@@ -63,5 +63,29 @@ class PrewarmTests(unittest.TestCase):
                 self.assertEqual(broker.handle({"name": "v3_build_work", "arguments": {"action": "preflight", "task_id": "warm-task"}}), {"ok": 1})
 
 
+class PlanArchivesTests(unittest.TestCase):
+    def test_the_plans_docs_indexed_candidate_and_base_stay_parsed_for_the_locked_preflight(self):
+        """12-21 group L: _release_plan's generic_package_path parsed the docs-indexed candidate under the lock (4-8 s)."""
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            job_id = str(uuid.uuid4()); folder = broker.state / job_id; folder.mkdir(parents=True)
+            base = fixtures.context(extra={"v3/docs/index.md": "stale\n"})
+            task = fixtures.context(extra={"v3/docs/index.md": "stale\n", "v3/docs/alpha.md": "# Alpha\n\nStatus: planned\n"})
+            live = fixtures.context("two", extra={"v3/docs/index.md": "stale\n"})
+            (folder / "base.tar").write_bytes(base); (folder / "task.tar").write_bytes(task)
+            broker.jobs[job_id] = {"job_id": job_id, "status": "failed", "created_at": 1}
+            broker.work["k" * 64] = {"key": "k" * 64, "task_id": "plan-task", "mode": "isolated", "job_id": job_id, "status": "open",
+                                     "user_id": "u", "workspace": str(uuid.uuid4())}
+            release._ENTRIES.clear()
+            with patch.object(broker, "_current_release_blob", return_value=live), patch.object(broker, "_handle", return_value={}):
+                broker.handle({"name": "v3_build_work", "arguments": {"action": "preflight", "task_id": "plan-task"}})
+            merged, changed = release.candidate(base, task, live, host.context_digest, allow_empty=True)
+            indexed = host.Broker._docs_index_candidate(broker, merged, changed)[0]
+            self.assertNotEqual(indexed, merged)  # the docs index was regenerated: other bytes than the merge
+            with patch.object(release.tarfile, "open", side_effect=AssertionError("parsed under the lock")):
+                for warmed in (indexed, base):
+                    release.entries(warmed, host.context_digest)
+
+
 if __name__ == "__main__":
     unittest.main()

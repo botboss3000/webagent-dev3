@@ -2121,7 +2121,9 @@ log excerpt are projected without the log scrub. Scheduler rows carry the work i
 Preflight parses its archives (base, task, live release, merged candidate) before it takes the broker
 lock (`Broker._preflight_prewarm`, best effort); `release.entries` and `context_digest` cache them by the
 bytes' hash (4 archives of ~35 MB, 32 digests), so the locked preflight reuses the parse and anything that
-changed meanwhile is parsed again under the lock (12-21: `release.entries` under the lock held it 2-10 s).
+changed meanwhile is parsed again under the lock (12-21: `release.entries` under the lock held it 2-10 s). The regenerated
+`docs/index.md` candidate is cached the same way (`_docs_index_candidate`, per candidate bytes and changed list,
+4 kept), so start passes and preflights of a queued release rebuild it once (group L: 6-11 s finish holds).
 
 ## Explicit owner claim release
 
@@ -2386,6 +2388,13 @@ job; skipped progress goes out with the job's next save. A state save never wait
 disk sync, and an older snapshot can never replace a newer file. The stall check, the Builds page and
 `buildctl` read jobs from memory, so a coalesced file never makes a live job look stalled (12-21: progress
 saves, two fsyncs each under the lock, held it up to 20.8 s while compiles loaded the disk).
+
+Check-cache pruning (`prune_check_caches`, on the broker tick) holds the broker lock only for its idle check and
+for each folder's last step: under the lock it rechecks that no job is queued or running and that the folder was not
+written since it was listed, records its intent and renames the folder to a hidden trash name; listing, walking,
+sizing and deleting the renamed folder run without the lock (12-21 group L: up to 4.7 s per tick under the lock). The recheck
+also compares the owning task and job records with the state that made the folder eligible (a reopen or an apply
+since the listing keeps it), and each run first removes `.NAME.pruning-ID` folders a stopped run left renamed.
 
 ## Broker record retention
 
