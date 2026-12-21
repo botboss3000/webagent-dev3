@@ -2,7 +2,7 @@
 use crate::account_management::AccountsHost;
 use crate::*;
 use axum::{extract::Path, response::IntoResponse, Extension, Json};
-pub(crate) async fn login(
+pub async fn login(
     State(app): State<App>,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
@@ -28,18 +28,18 @@ pub(crate) async fn login(
         Err(error) => error.0,
     };
     if status == StatusCode::UNAUTHORIZED {
-        crate::api::notifications::alert(&app, "login_failed");
+        webagent_notifications_host_storage::alert(&app.store.app_pool, "login_failed");
     } else if status == StatusCode::TOO_MANY_REQUESTS {
-        crate::api::notifications::alert(&app, "login_blocked");
+        webagent_notifications_host_storage::alert(&app.store.app_pool, "login_blocked");
     }
     result
 }
-pub(crate) async fn setup_status(State(app): State<App>) -> Api {
+pub async fn setup_status(State(app): State<App>) -> Api {
     webagent_accounts::authentication_api::setup_status(&app.store.accounts_repository())
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn setup_admin(
+pub async fn setup_admin(
     State(app): State<App>,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
@@ -60,12 +60,16 @@ pub(crate) async fn setup_admin(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn me(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::authentication_api::me(&app.store.accounts_repository(), AccountsHost::of(&app), &doc)
-        .await
-        .map_err(Into::into)
+pub async fn me(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+    webagent_accounts::authentication_api::me(
+        &app.store.accounts_repository(),
+        AccountsHost::of(&app),
+        &doc,
+    )
+    .await
+    .map_err(Into::into)
 }
-pub(crate) async fn update_profile(
+pub async fn update_profile(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
@@ -74,15 +78,12 @@ pub(crate) async fn update_profile(
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn session_policy(
-    State(app): State<App>,
-    Extension(doc): Extension<Value>,
-) -> Api {
+pub async fn session_policy(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::self_service::session_policy(&app.store.accounts_repository(), &doc)
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn update_session_policy(
+pub async fn update_session_policy(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
@@ -95,10 +96,7 @@ pub(crate) async fn update_session_policy(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn list_auth_sessions(
-    State(app): State<App>,
-    Extension(doc): Extension<Value>,
-) -> Api {
+pub async fn list_auth_sessions(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::self_service::list_auth_sessions(
         &app.store.accounts_repository(),
         &doc,
@@ -107,7 +105,7 @@ pub(crate) async fn list_auth_sessions(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn revoke_auth_session(
+pub async fn revoke_auth_session(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Path(id): Path<String>,
@@ -121,7 +119,7 @@ pub(crate) async fn revoke_auth_session(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn change_password(
+pub async fn change_password(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
@@ -148,12 +146,12 @@ fn admission(
         client: throttle_client(app, peer, headers)?,
     })
 }
-pub(crate) async fn email_view(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+pub async fn email_view(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::email::view(&app.store.accounts_repository(), &doc, now())
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn email_request(
+pub async fn email_request(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -172,7 +170,7 @@ pub(crate) async fn email_request(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn email_resend(
+pub async fn email_resend(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -189,7 +187,7 @@ pub(crate) async fn email_resend(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn email_remove(
+pub async fn email_remove(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
@@ -206,7 +204,7 @@ pub(crate) async fn email_remove(
     .map_err(Into::into)
 }
 /// Public: the link may be opened signed out or in another browser.
-pub(crate) async fn email_verify(
+pub async fn email_verify(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -226,7 +224,7 @@ pub(crate) async fn email_verify(
     .map_err(Into::into)
 }
 /// Public: ask for a reset link (always the same 202 answer).
-pub(crate) async fn password_reset(
+pub async fn password_reset(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -247,7 +245,7 @@ pub(crate) async fn password_reset(
     .map_err(Into::into)
 }
 /// Public: choose a new password from a reset link (never signs in).
-pub(crate) async fn password_reset_confirm(
+pub async fn password_reset_confirm(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -267,7 +265,7 @@ pub(crate) async fn password_reset_confirm(
     .map_err(Into::into)
 }
 /// Public: the second sign-in step after a correct password.
-pub(crate) async fn login_second_factor(
+pub async fn login_second_factor(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -287,11 +285,11 @@ pub(crate) async fn login_second_factor(
         .await
         .map_err(Into::into);
     if matches!(&result, Err(error) if error.0 == StatusCode::UNAUTHORIZED) {
-        crate::api::notifications::alert(&app, "login_failed");
+        webagent_notifications_host_storage::alert(&app.store.app_pool, "login_failed");
     }
     result
 }
-pub(crate) async fn auth_reauth(
+pub async fn auth_reauth(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -310,18 +308,12 @@ pub(crate) async fn auth_reauth(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_second_factors(
-    State(app): State<App>,
-    Extension(doc): Extension<Value>,
-) -> Api {
+pub async fn auth_second_factors(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::second_factor::summary(&app.store.accounts_repository(), &doc)
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn auth_totp_setup(
-    State(app): State<App>,
-    Extension(doc): Extension<Value>,
-) -> Api {
+pub async fn auth_totp_setup(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::second_factor::totp_setup(
         &app.store.accounts_repository(),
         AccountsHost::of(&app),
@@ -331,7 +323,7 @@ pub(crate) async fn auth_totp_setup(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_totp_enable(
+pub async fn auth_totp_enable(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -349,7 +341,7 @@ pub(crate) async fn auth_totp_enable(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_totp_disable(
+pub async fn auth_totp_disable(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -365,7 +357,7 @@ pub(crate) async fn auth_totp_disable(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_recovery_codes(
+pub async fn auth_recovery_codes(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -381,7 +373,7 @@ pub(crate) async fn auth_recovery_codes(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn logout(
+pub async fn logout(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
@@ -389,7 +381,7 @@ pub(crate) async fn logout(
         .await
         .map_err(Into::into)
 }
-pub(crate) fn throttle_client(
+pub fn throttle_client(
     app: &App,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: &HeaderMap,
@@ -397,7 +389,7 @@ pub(crate) fn throttle_client(
     throttle_source(app, peer, headers).map(|(client, _)| client)
 }
 /// [`throttle_client`], and whether the edge proved that address (`webagent_accounts::client_source`).
-pub(crate) fn throttle_source(
+pub fn throttle_source(
     app: &App,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: &HeaderMap,
@@ -416,11 +408,7 @@ pub(crate) fn throttle_source(
     })
 }
 /// Public: a challenge for signing in with a passkey alone.
-pub(crate) async fn passkey_login_options(
-    State(app): State<App>,
-    peer: Peer,
-    headers: HeaderMap,
-) -> Api {
+pub async fn passkey_login_options(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Api {
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::passkeys::login_options(
         &app.store.accounts_repository(),
@@ -434,7 +422,7 @@ pub(crate) async fn passkey_login_options(
     .map_err(Into::into)
 }
 /// Public: sign in with a passkey alone.
-pub(crate) async fn passkey_login_finish(
+pub async fn passkey_login_finish(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -456,17 +444,17 @@ pub(crate) async fn passkey_login_finish(
     // The same alerts as a password sign-in.
     match &result {
         Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-            crate::api::notifications::alert(&app, "login_failed");
+            webagent_notifications_host_storage::alert(&app.store.app_pool, "login_failed");
         }
         Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS => {
-            crate::api::notifications::alert(&app, "login_blocked");
+            webagent_notifications_host_storage::alert(&app.store.app_pool, "login_blocked");
         }
         _ => {}
     }
     result
 }
 /// Public: a challenge for using a passkey as the second sign-in step.
-pub(crate) async fn login_second_factor_passkey_options(
+pub async fn login_second_factor_passkey_options(
     State(app): State<App>,
     peer: Peer,
     headers: HeaderMap,
@@ -485,7 +473,7 @@ pub(crate) async fn login_second_factor_passkey_options(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_reauth_passkey_options(
+pub async fn auth_reauth_passkey_options(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -502,7 +490,7 @@ pub(crate) async fn auth_reauth_passkey_options(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_passkey_register_options(
+pub async fn auth_passkey_register_options(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -519,7 +507,7 @@ pub(crate) async fn auth_passkey_register_options(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_passkey_register_finish(
+pub async fn auth_passkey_register_finish(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
@@ -537,12 +525,12 @@ pub(crate) async fn auth_passkey_register_finish(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn auth_passkeys(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+pub async fn auth_passkeys(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::passkeys::list(&app.store.accounts_repository(), &doc)
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn auth_passkey_rename(
+pub async fn auth_passkey_rename(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Path(id): Path<String>,
@@ -552,7 +540,7 @@ pub(crate) async fn auth_passkey_rename(
         .await
         .map_err(Into::into)
 }
-pub(crate) async fn auth_passkey_remove(
+pub async fn auth_passkey_remove(
     State(app): State<App>,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,

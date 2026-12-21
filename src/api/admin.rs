@@ -35,23 +35,8 @@ pub(crate) async fn settings(State(app): State<App>, Json(body): Json<Value>) ->
     app.store.save_agent_model(&value).await?;
     Ok(Json(value))
 }
-pub(crate) async fn admin_agent_view(app: &App, id: &str) -> std::result::Result<App, ApiError> {
-    let mut scoped = app.clone();
-    scoped.store = app
-        .store
-        .for_agent(id)
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Agent not found".into()))?;
-    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM agents WHERE id=?")
-        .bind(id)
-        .fetch_optional(&scoped.store.agent_pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if exists.is_none() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "Agent not found".into()));
-    }
-    Ok(scoped)
-}
+// Scoping the app to an agent is an App helper (`webagent-app-state`).
+pub(crate) use webagent_app_state::admin_agent_view;
 // Model-only persisted settings retain the original subscription default.
 pub(crate) async fn agent_model(State(app): State<App>, Path(id): Path<String>) -> Api {
     require_agent_operator(&app, &id).await?;

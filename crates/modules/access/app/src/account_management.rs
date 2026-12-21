@@ -3,7 +3,7 @@ use crate::*;
 use axum::{extract::Path, Extension, Json};
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;
-pub(crate) use webagent_accounts::api::{NewAccount, ProfileChange};
+pub use webagent_accounts::api::{NewAccount, ProfileChange};
 /// The accounts module's host view of the app. `App` lives in `webagent-app-state`, so the root
 /// implements `webagent_accounts::api::Host` on this transparent wrapper (orphan rule).
 ///
@@ -11,7 +11,7 @@ pub(crate) use webagent_accounts::api::{NewAccount, ProfileChange};
 /// `guest_retention::guest_created`) live below the root; `impl Host for App` then moves to the
 /// crate that owns those calls, and the 37 call sites pass `&app` again.
 #[repr(transparent)]
-pub(crate) struct AccountsHost(pub(crate) App);
+pub struct AccountsHost(pub App);
 
 // A second field or another representation would make the cast in `host` unsound: fail the build.
 const _: () = assert!(std::mem::size_of::<AccountsHost>() == std::mem::size_of::<App>());
@@ -28,7 +28,7 @@ fn host(app: &App) -> &AccountsHost {
 
 impl AccountsHost {
     /// The host view of a borrowed app (see `host`).
-    pub(crate) fn of(app: &App) -> &AccountsHost {
+    pub fn of(app: &App) -> &AccountsHost {
         host(app)
     }
 }
@@ -75,7 +75,7 @@ impl webagent_accounts::api::Host for AccountsHost {
         id: &'a str,
         now: u64,
     ) -> webagent_accounts::api::Result<()> {
-        Ok(crate::guest_retention::guest_created(&self.0, id, now).await?)
+        Ok(webagent_app_state::guest_created(&self.0.store.app_pool, id, now).await?)
     }
     async fn activate_registered_user<'a>(
         &'a self,
@@ -96,11 +96,9 @@ impl webagent_accounts::api::Host for AccountsHost {
         identity: &'a Value,
     ) -> impl std::future::Future<Output = webagent_accounts::api::Result<()>> + Send + 'a {
         async move {
-            phase3_api::administrator(&self.0, identity)
-                .await
-                .map_err(|ApiError(status, message)| {
-                    webagent_accounts::api::Error::Public(status, message)
-                })
+            phase3_api::administrator(&self.0, identity).await.map_err(
+                |ApiError(status, message)| webagent_accounts::api::Error::Public(status, message),
+            )
         }
     }
     fn account_view(&self, record: &Value) -> webagent_accounts::api::Result<Value> {
@@ -133,12 +131,16 @@ impl webagent_accounts::api::Host for AccountsHost {
         &self.gate
     }
 }
-pub(crate) async fn accounts(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
-    webagent_accounts::api::accounts(&app.store.accounts_repository(), AccountsHost::of(&app), &identity)
-        .await
-        .map_err(Into::into)
+pub async fn accounts(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
+    webagent_accounts::api::accounts(
+        &app.store.accounts_repository(),
+        AccountsHost::of(&app),
+        &identity,
+    )
+    .await
+    .map_err(Into::into)
 }
-pub(crate) async fn guest_creations(
+pub async fn guest_creations(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     axum::extract::Query(query): axum::extract::Query<webagent_accounts::api::GuestCreationsQuery>,
@@ -153,16 +155,21 @@ pub(crate) async fn guest_creations(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn create_account(
+pub async fn create_account(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Json(body): Json<NewAccount>,
 ) -> Api {
-    webagent_accounts::api::create_account(&app.store.accounts_repository(), AccountsHost::of(&app), &identity, body)
-        .await
-        .map_err(Into::into)
+    webagent_accounts::api::create_account(
+        &app.store.accounts_repository(),
+        AccountsHost::of(&app),
+        &identity,
+        body,
+    )
+    .await
+    .map_err(Into::into)
 }
-pub(crate) async fn change_profile(
+pub async fn change_profile(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -178,7 +185,7 @@ pub(crate) async fn change_profile(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn account_sessions(
+pub async fn account_sessions(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -193,7 +200,7 @@ pub(crate) async fn account_sessions(
     .await
     .map_err(Into::into)
 }
-pub(crate) async fn revoke_account_session(
+pub async fn revoke_account_session(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path((id, session_id)): Path<(String, String)>,
@@ -210,17 +217,22 @@ pub(crate) async fn revoke_account_session(
     .map_err(Into::into)
 }
 /// The full verified address of an account, recorded as an event.
-pub(crate) async fn account_email(
+pub async fn account_email(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    webagent_accounts::email::admin_show(&app.store.accounts_repository(), AccountsHost::of(&app), &identity, &id)
-        .await
-        .map_err(Into::into)
+    webagent_accounts::email::admin_show(
+        &app.store.accounts_repository(),
+        AccountsHost::of(&app),
+        &identity,
+        &id,
+    )
+    .await
+    .map_err(Into::into)
 }
 /// Send the account's own reset mail to its verified address (administrators only).
-pub(crate) async fn account_password_reset(
+pub async fn account_password_reset(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -236,7 +248,7 @@ pub(crate) async fn account_password_reset(
     .map_err(Into::into)
 }
 /// An account's second factors: on or off and recovery codes left (administrators only).
-pub(crate) async fn account_second_factors(
+pub async fn account_second_factors(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -251,7 +263,7 @@ pub(crate) async fn account_second_factors(
     .map_err(Into::into)
 }
 /// Remove an account's second factors (administrators only; every sign-in of it ends).
-pub(crate) async fn remove_account_second_factors(
+pub async fn remove_account_second_factors(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -264,20 +276,4 @@ pub(crate) async fn remove_account_second_factors(
     )
     .await
     .map_err(Into::into)
-}
-
-#[cfg(test)]
-mod accounts_host_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn the_accounts_host_is_the_same_app() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let view = AccountsHost::of(&app);
-        assert!(std::ptr::eq(&view.0, &app));
-        assert!(std::ptr::eq(&**view, &app));
-        // One real call through the Host trait reads the same store.
-        let policy = webagent_accounts::api::Host::registration_policy(view).unwrap();
-        assert_eq!(policy, app.store.read_access_policy().unwrap());
-    }
 }

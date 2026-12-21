@@ -1,85 +1,10 @@
-//! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
-#[cfg(test)]
-use crate::store::StoreRootExt;
-use crate::account_management::AccountsHost;
+//! Tests of `webagent_app_access::registration` that need the whole app (root split AA1 kept them in the root).
+#[allow(unused_imports)]
+use crate::access_test_prelude::*;
+#[allow(unused_imports)]
 use crate::*;
-pub(crate) use access::configuration::{page_allowed, validate_configuration, validate_pages};
-#[cfg(test)]
-use webagent_access_host_storage::AccessPolicyStore;
-use webagent_access_host_storage::AccessRepositoryStore;
-#[cfg(test)]
-use webagent_access_host_storage::AccountsInit;
-pub(crate) async fn mode(app: &App) -> Result<String> {
-    Ok(
-        webagent_accounts::RegistrationMode::from_policy(&app.store.read_access_policy()?)?
-            .access_mode_name()
-            .into(),
-    )
-}
-pub(crate) async fn access_mode(State(app): State<App>) -> Api {
-    webagent_accounts::registration_api::access_mode(AccountsHost::of(&app))
-        .await
-        .map_err(Into::into)
-}
-pub(crate) async fn set_mode(
-    State(app): State<App>,
-    axum::Extension(identity): axum::Extension<Value>,
-    Json(body): Json<Value>,
-) -> Api {
-    webagent_accounts::registration_api::set_mode(AccountsHost::of(&app), &identity, &body)
-        .await
-        .map_err(Into::into)
-}
-pub(crate) async fn register(
-    State(app): State<App>,
-    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> std::result::Result<Response, ApiError> {
-    webagent_accounts::registration_api::register(
-        &app.store.accounts_repository(),
-        AccountsHost::of(&app),
-        &app.login_attempts,
-        &headers,
-        &body,
-        app.secure,
-        webagent_accounts::AdmissionContext {
-            now: now(),
-            client: crate::account_authentication::throttle_client(&app, peer, &headers)?,
-        },
-    )
-    .await
-    .map_err(Into::into)
-}
-/// The app's guest sign-in. The body names the agent the visitor is about to chat with
-/// (`agent`, default the onboarding agent), whose guest rules a new guest is admitted under.
-pub(crate) async fn guest_login(
-    State(app): State<App>,
-    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> std::result::Result<Response, ApiError> {
-    let agent = match &body["agent"] {
-        Value::Null => "shared_default",
-        Value::String(agent) if agent.len() <= 128 => agent.as_str(),
-        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
-    };
-    let target = crate::api::embed::guest_target(&app, agent, true).await?;
-    let (client, via_edge) = crate::account_authentication::throttle_source(&app, peer, &headers)?;
-    webagent_accounts::registration_api::guest_login(
-        &app.store.accounts_repository(),
-        AccountsHost::of(&app),
-        &app.login_attempts,
-        &headers,
-        app.secure,
-        webagent_accounts::AdmissionContext { now: now(), client },
-        via_edge,
-        target,
-    )
-    .await
-    .map_err(Into::into)
-}
-
+#[allow(unused_imports)]
+use webagent_app_access::registration::*;
 #[cfg(test)]
 mod tests {
     use super::*;

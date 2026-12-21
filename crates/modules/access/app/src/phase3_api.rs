@@ -17,13 +17,13 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 // Session resource shutdown and the administrator check live in `webagent-app-runs` (T3.1).
-pub(crate) use webagent_app_runs::{
-    administrator, purge_browser_folder, stop_agent_runs, stop_session_resources, stop_session_runs,
-    stop_tier_runs, stop_user_runs, sweep_browser_folders,
-};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
+pub use webagent_app_runs::{
+    administrator, purge_browser_folder, stop_agent_runs, stop_session_resources,
+    stop_session_runs, stop_tier_runs, stop_user_runs, sweep_browser_folders,
+};
 use webagent_notifications_host_storage::UserNotices;
 
 fn invalid(message: &str) -> ApiError {
@@ -44,24 +44,17 @@ async fn agent_operator(app: &App, identity: &Value, agent: &str) -> Result<(), 
     Ok(())
 }
 
-
-
-
-
-
-
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AccountChange {
-    expected_revision: u64,
-    status: AccountStatus,
-    tier_id: String,
+pub struct AccountChange {
+    pub expected_revision: u64,
+    pub status: AccountStatus,
+    pub tier_id: String,
     /// When the tier ends and the account returns to Free (Unix seconds); absent: no end.
     #[serde(default)]
-    tier_until: Option<u64>,
+    pub tier_until: Option<u64>,
 }
-async fn change_account(
+pub async fn change_account(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
@@ -123,13 +116,13 @@ async fn change_account(
     Ok(Json(json!({"account":account})))
 }
 /// The `account_due` kind whose time is when an account's tier ends (its `tier_until`).
-pub(crate) const TIER_END_DUE: &str = "tier_end";
+pub const TIER_END_DUE: &str = "tier_end";
 /// The `account_due` kind whose time is when an account's paid grant ends.
-pub(crate) const PAID_END_DUE: &str = "paid_end";
+pub const PAID_END_DUE: &str = "paid_end";
 /// How often the API looks for accounts whose tier has ended.
-const TIER_END_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+pub const TIER_END_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long a tier end that could not be written waits before it is tried again (seconds).
-const TIER_END_RETRY: u64 = 3600;
+pub const TIER_END_RETRY: u64 = 3600;
 /// Change an account's status and tier through the account writer, with an optional end
 /// date. The `account_due` row comes first and is only brought earlier, so a write that
 /// fails or races leaves at worst an early visit that finds nothing to do, never a missed
@@ -153,35 +146,12 @@ async fn set_account_tier(
     webagent_engine::due::set(pool, id, TIER_END_DUE, tier_until).await?;
     Ok(account)
 }
-/// Return accounts whose tier has ended to Free, deliver owner alerts, resume limited runs and
-/// expire guests, every minute until the API stops. Each pass reads only the `account_due` rows
-/// that are due, never every account.
-pub(crate) async fn tier_end_service(app: App) {
-    loop {
-        tokio::select! {
-            () = app.stop.cancelled() => break,
-            () = tokio::time::sleep(TIER_END_TICK) => {}
-        }
-        if let Err(error) = end_due_tiers(&app, crate::now()).await {
-            tracing::warn!(%error, "Tier end pass failed");
-        }
-        if let Err(error) = deliver_owner_alerts(&app, crate::now()).await {
-            tracing::warn!(%error, "Owner alert pass failed");
-        }
-        if let Err(error) = resume_limited_runs(&app, crate::now()).await {
-            tracing::warn!(%error, "Limit resume pass failed");
-        }
-        if let Err(error) = crate::guest_retention::pass(&app, crate::now()).await {
-            tracing::warn!(%error, "Guest expiry pass failed");
-        }
-    }
-}
 /// One pass at `now`: each account whose tier-end or paid-end row is due is read again, and
 /// what has ended goes through the account writer: an administrator's grant back to Free, a
 /// paid grant removed (the account keeps the higher of what is left; its `auth_epoch` rises;
 /// running work finishes, settings and data stay). Both rows are then set to the stored ends
 /// exactly. Returns how many accounts changed.
-pub(crate) async fn end_due_tiers(app: &App, now: u64) -> anyhow::Result<usize> {
+pub async fn end_due_tiers(app: &App, now: u64) -> anyhow::Result<usize> {
     let pool = &app.store.app_pool;
     let mut due = webagent_engine::due::passed(pool, TIER_END_DUE, now).await?;
     due.extend(webagent_engine::due::passed(pool, PAID_END_DUE, now).await?);
@@ -225,7 +195,7 @@ pub(crate) async fn end_due_tiers(app: &App, now: u64) -> anyhow::Result<usize> 
 /// Turn each due owner's waiting limit alerts (80 and 100 percent of their plan's runs at
 /// once and daily command time, their agents' people limits, people reaching their level's
 /// limits) into notices on their Notifications page, naming the agent when there is one.
-pub(crate) async fn deliver_owner_alerts(app: &App, now: u64) -> anyhow::Result<usize> {
+pub async fn deliver_owner_alerts(app: &App, now: u64) -> anyhow::Result<usize> {
     let pool = &app.store.app_pool;
     let mut delivered = 0;
     for owner in webagent_engine::due::passed(pool, webagent_engine::due::OWNER_ALERT, now).await? {
@@ -250,7 +220,7 @@ pub(crate) async fn deliver_owner_alerts(app: &App, now: u64) -> anyhow::Result<
     Ok(delivered)
 }
 /// An agent's name for a notice (its plain column), or none when it is gone.
-async fn agent_name(app: &App, agent: &str) -> Option<String> {
+pub async fn agent_name(app: &App, agent: &str) -> Option<String> {
     if agent.is_empty() {
         return None;
     }
@@ -261,59 +231,6 @@ async fn agent_name(app: &App, agent: &str) -> Option<String> {
         .await
         .ok()
         .flatten()
-}
-/// Resume each due account's runs that paused at a daily limit, now that the day has turned,
-/// through the normal resume control (it checks the limits again). Only paused runs are read
-/// (plain run index), and only those the account itself requested.
-pub(crate) async fn resume_limited_runs(app: &App, now: u64) -> anyhow::Result<usize> {
-    let pool = &app.store.app_pool;
-    let mut resumed = 0;
-    for user in webagent_engine::due::passed(pool, webagent_engine::due::LIMIT_RESUME, now).await? {
-        let mut next = None;
-        match app.store.for_user(&user).await {
-            Ok(store) => {
-                let paused: Vec<String> =
-                    sqlx::query_scalar("SELECT id FROM run_index WHERE status='paused'")
-                        .fetch_all(&store.pool)
-                        .await
-                        .unwrap_or_default();
-                let mut scoped = app.clone();
-                scoped.store = store;
-                for id in paused {
-                    let Ok(run) = scoped.run(&id).await else {
-                        continue;
-                    };
-                    let limited = run["error"]
-                        .as_str()
-                        .is_some_and(|error| error.starts_with("Daily usage limit reached"));
-                    if !limited || run["requester_user_id"].as_str().is_some_and(|r| r != user) {
-                        continue;
-                    }
-                    let request =
-                        format!("limit-resume-{}", webagent_engine::usage_ledger::day(now));
-                    match crate::command(
-                        State(scoped.clone()),
-                        Path((id.clone(), "resume".to_owned())),
-                        Json(json!({"client_request_id":request})),
-                    )
-                    .await
-                    {
-                        Ok(_) => resumed += 1,
-                        Err(error) => {
-                            tracing::warn!(run = %id, error = %error.1, "Limited run not resumed");
-                            next = Some(now.saturating_add(TIER_END_RETRY));
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "Limited runs not read; trying again later");
-                next = Some(now.saturating_add(TIER_END_RETRY));
-            }
-        }
-        webagent_engine::due::set(pool, &user, webagent_engine::due::LIMIT_RESUME, next).await?;
-    }
-    Ok(resumed)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -717,268 +634,4 @@ pub fn router() -> Router<App> {
             get(agent_ability_permissions).put(change_agent_ability_permissions),
         )
         .route("/audit", get(access_audit))
-}
-#[cfg(test)]
-#[path = "plus_tier_tests.rs"]
-pub(crate) mod plus_tier_tests;
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtime_tests::fixture;
-
-    #[tokio::test]
-    async fn account_management_adapter_requires_current_administrator() {
-        let (_root, app) = fixture().await;
-        let admin = json!({"_user_id":"admin"});
-        let Json(created) = account_management::create_account(
-            State(app.clone()),
-            Extension(admin.clone()),
-            Json(account_management::NewAccount {
-                username: "new_user".into(),
-                password: "test-password-only".into(),
-            }),
-        )
-        .await
-        .unwrap();
-        let id = created["account"]["user_id"].as_str().unwrap();
-        let pending = json!({"_user_id":id});
-        assert!(
-            account_management::accounts(State(app.clone()), Extension(pending.clone()))
-                .await
-                .is_err()
-        );
-        let Json(updated) = change_account(
-            State(app.clone()),
-            Extension(admin.clone()),
-            Path(id.into()),
-            Json(AccountChange {
-                expected_revision: 1,
-                status: AccountStatus::Active,
-                tier_id: "free".into(),
-                tier_until: None,
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(updated["account"]["status"], "active");
-        assert!(
-            account_management::accounts(State(app.clone()), Extension(pending.clone()))
-                .await
-                .is_err()
-        );
-        let Json(promoted) = change_account(
-            State(app.clone()),
-            Extension(admin),
-            Path(id.into()),
-            Json(AccountChange {
-                expected_revision: 2,
-                status: AccountStatus::Active,
-                tier_id: "administrator".into(),
-                tier_until: None,
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(promoted["account"]["role"], "administrator");
-        assert!(
-            account_management::accounts(State(app.clone()), Extension(pending))
-                .await
-                .is_ok()
-        );
-    }
-    #[tokio::test]
-    async fn session_run_stop_withdraws_only_own_browser_and_requires_worker_ack() {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (_root, app) = fixture().await;
-        let sid = crate::uuid();
-        let other = crate::uuid();
-        let cookie = crate::uuid();
-        let other_cookie = crate::uuid();
-        for (id, token) in [(&sid, &cookie), (&other, &other_cookie)] {
-            app.store
-                .put(
-                    &crate::key("session", id),
-                    &json!({"id":id,"agent_id":"shared_default"}),
-                )
-                .await
-                .unwrap();
-            app.store
-                .put(
-                    &format!("administrator_browser:{id}"),
-                    &json!({"cookie":token,"session_id":id}),
-                )
-                .await
-                .unwrap();
-            app.store
-                .put(
-                    &format!("auth:{}", crate::digest(&json!(token))),
-                    &json!({"user_id":"admin"}),
-                )
-                .await
-                .unwrap();
-        }
-        app.store
-            .put(
-                &format!("auth:{}", crate::digest(&json!(cookie))),
-                &json!({"user_id":"admin"}),
-            )
-            .await
-            .unwrap();
-        let listener = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
-        let expected = sid.clone();
-        let worker = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["name"], "run_stop");
-            assert_eq!(request["workspace"], expected);
-            let response = format!(
-                "{}\n",
-                json!({"version":2,"id":request["id"],"result":{"status":"success"}})
-            );
-            reader
-                .get_mut()
-                .write_all(response.as_bytes())
-                .await
-                .unwrap();
-        });
-        stop_session_runs(&app, &sid).await.unwrap();
-        worker.await.unwrap();
-        assert!(app
-            .store
-            .get(&format!("administrator_browser:{sid}"))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(app
-            .store
-            .get(&format!("auth:{}", crate::digest(&json!(cookie))))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(app
-            .store
-            .get(&format!("administrator_browser:{other}"))
-            .await
-            .unwrap()
-            .is_some());
-        assert!(app
-            .store
-            .get(&format!("auth:{}", crate::digest(&json!(other_cookie))))
-            .await
-            .unwrap()
-            .is_some());
-    }
-    #[tokio::test]
-    async fn user_session_stop_keeps_a_running_build_authority() {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (_root, app) = fixture().await;
-        let sid = crate::uuid();
-        app.store
-            .put(
-                &crate::key("session", &sid),
-                &json!({"id":sid,"agent_id":"shared_default"}),
-            )
-            .await
-            .unwrap();
-        let record = json!({"session_id":sid,"run_id":"r","tool_name":"build_work",
-            "access_fingerprint":"authority:build_work"});
-        app.store
-            .put(&format!("administrator_host:{sid}"), &record)
-            .await
-            .unwrap();
-        let listener = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
-        let worker = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["name"], "run_stop");
-            let response = format!(
-                "{}\n",
-                json!({"version":2,"id":request["id"],"result":{"status":"success"}})
-            );
-            reader
-                .get_mut()
-                .write_all(response.as_bytes())
-                .await
-                .unwrap();
-        });
-        stop_session_resources(&app, &sid, true).await.unwrap();
-        worker.await.unwrap();
-        assert_eq!(
-            app.store
-                .get(&format!("administrator_host:{sid}"))
-                .await
-                .unwrap(),
-            Some(record),
-            "the broker job keeps its lease until it ends"
-        );
-    }
-    #[tokio::test]
-    async fn failed_shutdown_keeps_restriction_durable_and_withdraws_authentication() {
-        let (_root, app) = fixture().await;
-        let sid = crate::uuid();
-        let cookie = crate::uuid();
-        app.store
-            .put(
-                &crate::key("session", &sid),
-                &json!({"id":sid,"agent_id":"shared_default"}),
-            )
-            .await
-            .unwrap();
-        app.store
-            .put(
-                &format!("administrator_browser:{sid}"),
-                &json!({"cookie":cookie}),
-            )
-            .await
-            .unwrap();
-        let auth = format!("auth:{}", crate::digest(&json!(cookie)));
-        app.store
-            .put(&auth, &json!({"user_id":"admin"}))
-            .await
-            .unwrap();
-        let result = crate::api::session_mode_set(
-            State(app.clone()),
-            Path(sid.clone()),
-            Json(crate::api::SessionModeBody {
-                mode: "plan".into(),
-                expected_revision: None,
-                confirm_write: false,
-            }),
-        )
-        .await;
-        assert!(matches!(
-            result,
-            Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, _))
-        ));
-        assert_eq!(
-            crate::session_mode(&app, &sid).await.unwrap()["execution_mode"],
-            "plan"
-        );
-        assert!(app.store.get(&auth).await.unwrap().is_none());
-        assert!(app
-            .store
-            .get(&format!("administrator_browser:{sid}"))
-            .await
-            .unwrap()
-            .is_none());
-        // A caller retry can confirm no-worker shutdown without widening the saved mode.
-        let _ = crate::api::session_mode_set(
-            State(app.clone()),
-            Path(sid.clone()),
-            Json(crate::api::SessionModeBody {
-                mode: "plan".into(),
-                expected_revision: None,
-                confirm_write: false,
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(stop_session_runs(&app, &crate::uuid()).await.is_err());
-    }
 }

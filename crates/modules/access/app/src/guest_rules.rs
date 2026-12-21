@@ -1,0 +1,143 @@
+//! Guest rules the embed pages and registration share: how long a guest's chats are kept, which
+//! agent a new guest arrives for, and forgetting a visitor.
+#[allow(unused_imports)]
+use crate::*;
+
+/// Days a guest's chats with `agent` are kept after last use, and how long its guests stay
+/// signed in: the owner's tier `guest_retention_days`, or
+/// `request_limits.default_guest_retention_days` on an administrator's agent, under a plan
+/// that sets none, or once the agent or its owner is gone. An owner tier that cannot be read is
+/// an error, never the default, so a longer plan's chats are not removed early.
+pub async fn guest_retention_days(app: &App, agent: &str) -> anyhow::Result<u32> {
+    let default = crate::request_limits::limits(app).default_guest_retention_days;
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&app.store.app_pool)
+            .await?;
+    let Some(account) = (match owner {
+        Some(owner) => app.store.account_by_id(&owner).await?,
+        None => None,
+    }) else {
+        return Ok(default);
+    };
+    let tier_id = access::Principal::from_account(&account)?.tier_id;
+    let tier = app
+        .store
+        .entitlement_tier(&tier_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Agent owner's tier unavailable"))?;
+    Ok(webagent_accounts::guest_retention::retention_days(
+        tier.owner_limits.guest_retention_days,
+        tier.id == access::ADMINISTRATOR_TIER,
+        default,
+    ))
+}
+
+/// The guest rules of `agent` for a new guest (`docs/person-limits.md`, "Guest limits"), shared
+/// by the app and its widgets: the owner's tier ceiling (none on an administrator's agent), the
+/// agent's own New guests per day, and whether it is an administrator's agent. `None` when the
+/// agent takes no new guests: unknown or not active, an unreadable owner tier, or (for an app
+/// link, `app_link`) Member access that does not open app chats to signed-out visitors.
+pub async fn guest_target(
+    app: &App,
+    agent: &str,
+    app_link: bool,
+) -> std::result::Result<Option<webagent_accounts::GuestTarget>, ApiError> {
+    let scoped = match webagent_app_state::admin_agent_view(app, agent).await {
+        Ok(scoped) => scoped,
+        Err(ApiError(StatusCode::NOT_FOUND, _)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_optional(&scoped.store.agent_pool)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if status.as_deref() != Some("active") {
+        return Ok(None);
+    }
+    let Some(tier) = agent_owner_tier(app, agent).await?.1 else {
+        return Ok(None);
+    };
+    if app_link {
+        // The rule `membership_from` applies to a signed-out visitor's app chat.
+        let policy = scoped
+            .store
+            .access_repository()
+            .member_access(agent)
+            .await?;
+        if !(policy.visitor_access
+            && (agent == "shared_default" || policy.share_link)
+            && tier.owner_limits.allows_public_visitors())
+        {
+            return Ok(None);
+        }
+    }
+    let administrator = tier.id == access::ADMINISTRATOR_TIER;
+    let own_cap = scoped
+        .store
+        .get(&format!("agent:{agent}:embed"))
+        .await?
+        .and_then(|value| value["config"]["new_guests_per_day"].as_u64())
+        .and_then(|cap| u32::try_from(cap).ok());
+    Ok(Some(webagent_accounts::GuestTarget {
+        agent: agent.to_owned(),
+        tier_ceiling: if administrator {
+            None
+        } else {
+            tier.owner_limits.new_guests_per_agent_per_day
+        },
+        own_cap,
+        app_wide: administrator,
+        retention_days: webagent_accounts::guest_retention::retention_days(
+            tier.owner_limits.guest_retention_days,
+            administrator,
+            crate::request_limits::limits(app).default_guest_retention_days,
+        ),
+    }))
+}
+
+/// Removes a deleted guest's widget resume tokens and the credentials each keeps (found by the
+/// plain `embed_resume` index). Returns how many tokens went.
+pub async fn forget_visitor(app: &App, user: &str) -> anyhow::Result<u64> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM embed_resume WHERE user_id=?")
+        .bind(user)
+        .fetch_all(&app.store.app_pool)
+        .await?;
+    for key in &keys {
+        if let Some(record) = app.store.get(key).await? {
+            for credential in record["credentials"].as_array().into_iter().flatten() {
+                if let Some(credential) = credential.as_str() {
+                    app.store.delete(credential).await?;
+                }
+            }
+        }
+        app.store.delete(key).await?;
+        sqlx::query("DELETE FROM embed_resume WHERE key=?")
+            .bind(key)
+            .execute(&app.store.app_pool)
+            .await?;
+    }
+    Ok(keys.len() as u64)
+}
+
+/// The agent's owner and their effective tier, for widget routes without a signed-in caller.
+/// An unknown or unreadable tier gives `None`, which never serves (fail closed).
+pub async fn agent_owner_tier(
+    app: &App,
+    agent: &str,
+) -> anyhow::Result<(String, Option<access::Tier>)> {
+    let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+        .bind(agent)
+        .fetch_one(&app.store.app_pool)
+        .await?;
+    let tier = match app.store.account_by_id(&owner).await? {
+        Some(account) => {
+            let tier_id = access::Principal::from_account(&account)?.tier_id;
+            app.store.entitlement_tier(&tier_id).await.ok().flatten()
+        }
+        None => None,
+    };
+    Ok((owner, tier))
+}

@@ -5,6 +5,9 @@ edition = "2021"
 
 # Per-account app notifications as an extension trait on the storage handle (webagent-storage-host).
 [dependencies]
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+webagent-notifications = { path = ".." }
 webagent-boundary = { path = "../../../boundary" }
 anyhow = "1"
 serde_json = "1"

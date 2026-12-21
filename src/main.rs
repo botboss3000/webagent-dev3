@@ -17,10 +17,6 @@ mod access_store;
 #[cfg(test)]
 #[path = "api/accounts/acceptance_tests.rs"]
 mod account_acceptance_tests;
-#[path = "api/accounts/authentication.rs"]
-mod account_authentication;
-#[path = "api/accounts/management.rs"]
-mod account_management;
 mod accounts;
 #[path = "../crates/modules/actions/host/actions.rs"]
 mod actions;
@@ -38,8 +34,6 @@ mod chat_config;
 #[cfg(test)]
 #[path = "engine/context/accounting.rs"]
 mod context_accounting;
-#[path = "../crates/modules/access/host/credential_authorization.rs"]
-mod credential_authorization;
 mod diagnostics;
 #[path = "engine/components.rs"]
 mod engine_components;
@@ -77,23 +71,10 @@ mod modules;
 mod optimization;
 mod optimization_prompt;
 use webagent_native_catalog::optimization_settings;
-#[path = "engine/tools/batch.rs"]
-mod parallel_batch;
-#[path = "../crates/modules/access/host/api.rs"]
-mod phase3_api;
-// The agent owner's Dashboard and the Plan panel's tier.
-#[path = "../crates/modules/access/host/dashboard.rs"]
-mod owner_dashboard;
-// The outgoing billing connection: Unix server builds only (absent from Core, Windows, Android).
-#[cfg(all(unix, feature = "server-bins"))]
-#[path = "../crates/modules/access/host/billing.rs"]
-mod billing;
 #[path = "api/accounts/guest_retention.rs"]
 mod guest_retention;
-#[path = "api/accounts/registration.rs"]
-mod registration;
-#[path = "api/accounts/request_limits.rs"]
-mod request_limits;
+#[path = "engine/tools/batch.rs"]
+mod parallel_batch;
 #[path = "../crates/modules/engine/host/services.rs"]
 mod services;
 #[path = "../crates/modules/chat/host/session_messaging.rs"]
@@ -136,6 +117,10 @@ mod harness_bridge;
 mod memory;
 // Model selection storage is the `webagent-models-host-storage` crate (root split M0).
 use webagent_models_host_storage as model_selection;
+#[path = "access_jobs.rs"]
+mod access_jobs;
+#[path = "../crates/modules/access/host/credential_authorization.rs"]
+mod credential_authorization;
 #[path = "../crates/modules/models/host/api/selection.rs"]
 mod model_selection_api;
 #[cfg(test)]
@@ -160,6 +145,39 @@ mod task_progress;
 mod tool_output;
 #[path = "engine/tools/mod.rs"]
 mod tools;
+// Access and account handlers (root split T3.2' AA1).
+#[cfg(test)]
+#[path = "access_test_prelude.rs"]
+mod access_test_prelude;
+#[cfg(test)]
+#[path = "access_moved_tests/account_management.rs"]
+mod account_management_moved_tests;
+#[cfg(all(test, unix, feature = "server-bins"))]
+#[path = "access_moved_tests/billing.rs"]
+mod billing_moved_tests;
+#[cfg(test)]
+#[path = "access_moved_tests/owner_dashboard.rs"]
+mod owner_dashboard_moved_tests;
+#[cfg(test)]
+#[path = "access_moved_tests/phase3_api.rs"]
+mod phase3_api_moved_tests;
+#[cfg(test)]
+#[path = "access_moved_tests/plus_tier.rs"]
+pub(crate) mod plus_tier_moved_tests;
+#[cfg(test)]
+#[path = "access_moved_tests/registration.rs"]
+mod registration_moved_tests;
+#[cfg(test)]
+#[path = "access_moved_tests/request_limits.rs"]
+mod request_limits_moved_tests;
+// The agent owner's Dashboard and the Plan panel's tier.
+use webagent_app_access::{
+    account_authentication, account_management, owner_dashboard, phase3_api, registration,
+    request_limits,
+};
+// The outgoing billing connection: Unix server builds only (absent from Core, Windows, Android).
+#[cfg(all(unix, feature = "server-bins"))]
+use webagent_app_access::billing;
 #[path = "../crates/modules/webapp/host/ui_pages.rs"]
 mod ui_pages;
 mod workflow;
@@ -192,7 +210,6 @@ use std::{
 };
 use store::Store;
 // Root-local Store extension traits (inherent impl blocks that still need root code).
-use webagent_store_host::run_observation::ObservedRunSave;
 use store::{
     BackgroundTaskStoreExt, ContextAssetsStoreExt, EngineRepositoryExt, ManagerStoreExt,
     ModuleRecordsStoreExt,
@@ -200,6 +217,7 @@ use store::{
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use webagent_store_host::run_observation::ObservedRunSave;
 
 // Shared state stays at crate root so API and loop modules use one authority.
 include!("app.rs");
@@ -372,4 +390,3 @@ mod tests {
         assert_eq!(r["input"][0]["call_id"], "c");
     }
 }
-

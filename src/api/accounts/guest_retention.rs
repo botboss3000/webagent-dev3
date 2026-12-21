@@ -36,13 +36,7 @@ static LAST_DRY_RUN: AtomicU64 = AtomicU64::new(0);
 
 /// A new guest's first visit, a day after creation (the shortest retention there is).
 pub(crate) async fn guest_created(app: &App, user: &str, now: u64) -> anyhow::Result<()> {
-    webagent_engine::due::earlier(
-        &app.store.app_pool,
-        user,
-        GUEST_EXPIRY_DUE,
-        now.saturating_add(DAY),
-    )
-    .await
+    webagent_app_state::guest_created(&app.store.app_pool, user, now).await
 }
 
 /// Gives every guest without a visit one now: guests from before this pass existed, and any
@@ -505,7 +499,7 @@ mod tests {
 
     #[tokio::test]
     async fn retention_follows_the_agent_owner_and_the_app_default() {
-        use crate::phase3_api::plus_tier_tests::{member, owned_agent};
+        use crate::plus_tier_moved_tests::{member, owned_agent};
         let (_root, app) = crate::runtime_tests::fixture().await;
         let days = |agent: String| {
             let app = app.clone();

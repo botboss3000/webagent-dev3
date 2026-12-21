@@ -1,17 +1,22 @@
 //! Plus tier wiring: rank-inherited ability access for agent owners, Plus-only groups, tier
 //! changes from another sign-in, and tier end dates driven by `account_due` rows.
-use crate::model_selection::ModelSelectionStoreExt;
-use super::*;
 use crate::access::capabilities::Exposure;
 use crate::access::Permission;
+#[allow(unused_imports)]
+use crate::access_test_prelude::*;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::runtime_tests::fixture;
 use crate::store::StoreRootExt;
+#[allow(unused_imports)]
+use crate::*;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
+#[allow(unused_imports)]
+use webagent_app_access::phase3_api::*;
 
 /// A tier above Free (inserted just above it, as the Tiers page does), with every catalog
 /// model and the Plus run limit.

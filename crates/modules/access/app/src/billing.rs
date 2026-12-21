@@ -34,10 +34,10 @@ const REFERENCES_KEPT: i64 = 400 * 86_400;
 const TIER_BATCH: usize = 500;
 
 /// The open connection, when there is one.
-struct Link {
+pub struct Link {
     lines: mpsc::Sender<String>,
     pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
-    offers: Value,
+    pub offers: Value,
     next: std::sync::atomic::AtomicU64,
 }
 
@@ -46,7 +46,7 @@ fn link() -> &'static Mutex<Option<std::sync::Arc<Link>>> {
     LINK.get_or_init(Default::default)
 }
 
-fn current() -> Option<std::sync::Arc<Link>> {
+pub fn current() -> Option<std::sync::Arc<Link>> {
     link()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -65,7 +65,7 @@ fn config() -> rules::Config {
 }
 
 /// Keep the billing connection while the API runs. Returns at once when no socket is set.
-pub(crate) async fn service(app: App) {
+pub async fn service(app: App) {
     let settings = config();
     let (Some(path), Some(uid)) = (settings.socket_path.clone(), settings.service_uid) else {
         return;
@@ -88,7 +88,7 @@ pub(crate) async fn service(app: App) {
     }
 }
 
-async fn connect_once(app: &App, path: &str, uid: u32, timeout: Duration) -> Result<()> {
+pub async fn connect_once(app: &App, path: &str, uid: u32, timeout: Duration) -> Result<()> {
     let stream = UnixStream::connect(path).await?;
     let peer = stream.peer_cred()?.uid();
     if peer != uid {
@@ -98,7 +98,7 @@ async fn connect_once(app: &App, path: &str, uid: u32, timeout: Duration) -> Res
 }
 
 /// Read one line of at most [`MAX_LINE`] bytes; `None` when the peer closed.
-async fn read_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> Result<Option<Value>> {
+pub async fn read_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> Result<Option<Value>> {
     let mut buffer = Vec::new();
     let read = reader
         .take(u64::try_from(MAX_LINE).unwrap_or(u64::MAX))
@@ -119,7 +119,7 @@ async fn read_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> Result<Option<
 }
 
 /// One connection, from the handshake until either side closes it.
-pub(crate) async fn run_session(app: &App, stream: UnixStream, timeout: Duration) -> Result<()> {
+pub async fn run_session(app: &App, stream: UnixStream, timeout: Duration) -> Result<()> {
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read);
     write
@@ -212,7 +212,7 @@ async fn send(session: &Link, message: &Value) -> Result<()> {
 }
 
 /// Send a request on the open connection and wait for its reply.
-async fn request(mut message: Value) -> Result<Value> {
+pub async fn request(mut message: Value) -> Result<Value> {
     let session = current().ok_or_else(|| anyhow!("Billing unavailable"))?;
     let id = format!(
         "a{}",
@@ -307,7 +307,7 @@ async fn send_owner_tiers(app: &App, session: &Link) -> Result<()> {
 }
 
 /// Tell the service an account's tier or grants changed (no-op without a connection).
-pub(crate) fn tier_changed(app: &App, user: &str) {
+pub fn tier_changed(app: &App, user: &str) {
     let Some(session) = current() else {
         return;
     };
@@ -515,7 +515,7 @@ async fn end(app: &App, user: &str, message: &Value) -> Result<Value> {
 }
 
 /// Key of the plan summary in the account's own database.
-const SUMMARY_KEY: &str = "billing_plan_summary";
+pub const SUMMARY_KEY: &str = "billing_plan_summary";
 
 async fn plan_summary(app: &App, message: &Value) -> Result<Value> {
     let user = named_user(app, message).await?;
@@ -658,12 +658,8 @@ fn person(identity: &Value) -> Result<String, crate::ApiError> {
         .ok_or_else(forbidden)
 }
 
-pub(crate) fn router() -> Router<App> {
+pub fn router() -> Router<App> {
     Router::new()
         .route("/billing", get(summary))
         .route("/billing/link", axum::routing::post(link_for))
 }
-
-#[cfg(test)]
-#[path = "billing_tests.rs"]
-mod billing_tests;

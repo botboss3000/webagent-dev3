@@ -2,6 +2,8 @@
 #[path = "../../crates/modules/chat/host/api/shared_chat.rs"]
 pub(crate) mod shared_chat;
 use super::*;
+#[cfg(test)]
+mod access_route_tests;
 mod admin;
 mod auth;
 #[path = "../../crates/modules/chat/host/api/sessions.rs"]

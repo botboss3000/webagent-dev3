@@ -71,12 +71,12 @@ async fn count(app: &App, key: String, cap: u32, what: &str) -> Option<Response>
         return None;
     }
     let wait = app.login_attempts.retry_after(&key, cap, at).await.max(1);
-    crate::api::notifications::alert(app, "rate_limited");
+    webagent_notifications_host_storage::alert(&app.store.app_pool, "rate_limited");
     Some(too_many(wait, what))
 }
 
 /// The per-user cap a signed-in request falls under: chat sends and uploads.
-fn user_lane(method: &axum::http::Method, path: &str) -> Option<&'static str> {
+pub fn user_lane(method: &axum::http::Method, path: &str) -> Option<&'static str> {
     if method != axum::http::Method::POST {
         return None;
     }
@@ -91,7 +91,7 @@ fn user_lane(method: &axum::http::Method, path: &str) -> Option<&'static str> {
 }
 
 /// Called by `auth` once the user is known; `path` is relative to `/api/v3`.
-pub(crate) async fn signed_in(
+pub async fn signed_in(
     app: &App,
     user_id: &str,
     method: &axum::http::Method,
@@ -108,7 +108,7 @@ pub(crate) async fn signed_in(
 }
 
 /// Messaging API calls per bearer token; runs after the token is verified.
-pub(crate) async fn messaging(State(app): State<App>, request: Request, next: Next) -> Response {
+pub async fn messaging(State(app): State<App>, request: Request, next: Next) -> Response {
     let token = request
         .headers()
         .get("authorization")
@@ -131,7 +131,7 @@ pub(crate) async fn messaging(State(app): State<App>, request: Request, next: Ne
 
 /// The client's address: a direct (untrusted) peer, or one a trusted front proves.
 /// `None` for unknown clients, such as a trusted proxy's request without the edge's proof.
-pub(crate) fn proven_client(app: &App, request: &Request) -> Option<std::net::IpAddr> {
+pub fn proven_client(app: &App, request: &Request) -> Option<std::net::IpAddr> {
     let peer = request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
@@ -140,7 +140,7 @@ pub(crate) fn proven_client(app: &App, request: &Request) -> Option<std::net::Ip
 }
 
 /// `proven_client` for handlers that extract the peer and headers themselves.
-pub(crate) fn client_from(
+pub fn client_from(
     app: &App,
     peer: Option<std::net::SocketAddr>,
     headers: &axum::http::HeaderMap,
@@ -152,7 +152,7 @@ pub(crate) fn client_from(
 }
 
 /// Every `/api/` request from an address a trusted front names, and its pairing attempts.
-pub(crate) async fn per_address(State(app): State<App>, request: Request, next: Next) -> Response {
+pub async fn per_address(State(app): State<App>, request: Request, next: Next) -> Response {
     if request.uri().path().starts_with("/api/") {
         if let Some(client) = proven_client(&app, &request) {
             let group = webagent_accounts::client_group(client);
@@ -199,7 +199,7 @@ fn pairing_keys(client: Option<std::net::IpAddr>) -> [String; 2] {
 }
 
 /// Seconds to wait while this client's, or everyone's, wrong pairing codes used their cap.
-pub(crate) async fn pairing_wait(app: &App, client: Option<std::net::IpAddr>) -> u64 {
+pub async fn pairing_wait(app: &App, client: Option<std::net::IpAddr>) -> u64 {
     let (limits, _) = current(app);
     let cap = limits.pairing_failures_per_minute;
     let [own, all] = pairing_keys(client);
@@ -213,8 +213,8 @@ pub(crate) async fn pairing_wait(app: &App, client: Option<std::net::IpAddr>) ->
 }
 
 /// Count one new account against the shared daily cap; false once today's cap is used.
-#[cfg(test)]
-pub(crate) async fn new_account_admitted(app: &App) -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub async fn new_account_admitted(app: &App) -> bool {
     let (limits, _) = current(app);
     app.login_attempts
         .hit_shared(
@@ -227,12 +227,12 @@ pub(crate) async fn new_account_admitted(app: &App) -> bool {
 }
 
 /// The current request limits (cached for a few seconds, defaults when unreadable).
-pub(crate) fn limits(app: &App) -> webagent_accounts::RequestLimits {
+pub fn limits(app: &App) -> webagent_accounts::RequestLimits {
     current(app).0
 }
 
 /// Record one wrong pairing code against the client's cap and the shared ceiling.
-pub(crate) async fn pairing_failed(app: &App, client: Option<std::net::IpAddr>) {
+pub async fn pairing_failed(app: &App, client: Option<std::net::IpAddr>) {
     let (limits, _) = current(app);
     let cap = limits.pairing_failures_per_minute;
     let [own, all] = pairing_keys(client);
@@ -245,11 +245,11 @@ pub(crate) async fn pairing_failed(app: &App, client: Option<std::net::IpAddr>) 
 
 /// Open live-update streams one user may hold at once: each polls the database several times
 /// a second, so the count is what bounds a user's background load.
-const STREAMS_PER_USER: usize = 32;
+pub const STREAMS_PER_USER: usize = 32;
 static STREAMS: SyncMutex<Option<std::collections::HashMap<String, usize>>> = SyncMutex::new(None);
 
 /// One open stream; dropping it (the stream ends or the client goes away) frees the slot.
-pub(crate) struct StreamSlot(String);
+pub struct StreamSlot(String);
 impl Drop for StreamSlot {
     fn drop(&mut self) {
         let mut streams = STREAMS.lock().unwrap_or_else(|p| p.into_inner());
@@ -265,7 +265,7 @@ impl Drop for StreamSlot {
 }
 
 /// A slot for one more open stream, or `None` once the user holds `STREAMS_PER_USER`.
-pub(crate) fn stream_slot(user: &str) -> Option<StreamSlot> {
+pub fn stream_slot(user: &str) -> Option<StreamSlot> {
     let mut streams = STREAMS.lock().unwrap_or_else(|p| p.into_inner());
     let count = streams
         .get_or_insert_with(Default::default)
@@ -276,42 +276,4 @@ pub(crate) fn stream_slot(user: &str) -> Option<StreamSlot> {
     }
     *count += 1;
     Some(StreamSlot(user.to_owned()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{stream_slot, user_lane, STREAMS_PER_USER};
-    #[test]
-    fn open_streams_are_capped_per_user_and_freed_on_drop() {
-        let held: Vec<_> = (0..STREAMS_PER_USER)
-            .map(|_| stream_slot("stream-cap-user").unwrap())
-            .collect();
-        assert!(stream_slot("stream-cap-user").is_none());
-        assert!(stream_slot("stream-cap-other").is_some());
-        drop(held);
-        assert!(stream_slot("stream-cap-user").is_some());
-    }
-    use axum::http::Method;
-    #[test]
-    fn sends_and_uploads_are_the_limited_lanes() {
-        assert_eq!(
-            user_lane(&Method::POST, "/sessions/s1/messages"),
-            Some("chat_send")
-        );
-        assert_eq!(user_lane(&Method::POST, "/messages"), Some("chat_send"));
-        assert_eq!(
-            user_lane(&Method::POST, "/sessions/s1/attachments"),
-            Some("upload")
-        );
-        assert_eq!(
-            user_lane(&Method::POST, "/sessions/s1/attachments/a1/describe"),
-            Some("upload")
-        );
-        assert_eq!(user_lane(&Method::GET, "/sessions/s1/messages"), None);
-        assert_eq!(
-            user_lane(&Method::POST, "/sessions/s1/messages/m1/delivery"),
-            None
-        );
-        assert_eq!(user_lane(&Method::POST, "/sessions"), None);
-    }
 }

@@ -145,7 +145,9 @@ pub fn required<'a>(
         .as_str()
         .ok_or_else(|| webagent_host_core::bad(&format!("{name} is required")))?;
     if s.is_empty() || s.len() > max {
-        return Err(webagent_host_core::bad(&format!("{name} has invalid length")));
+        return Err(webagent_host_core::bad(&format!(
+            "{name} has invalid length"
+        )));
     }
     Ok(s)
 }
@@ -154,4 +156,35 @@ pub fn default_session_mode() -> Value {
 }
 pub fn default_session_abilities() -> Value {
     webagent_engine::runtime::policy::default_session_abilities()
+}
+
+/// Schedule a new guest's expiry check one day out (the guest retention pass reads it).
+pub async fn guest_created(pool: &sqlx::SqlitePool, user: &str, now: u64) -> anyhow::Result<()> {
+    webagent_engine::due::earlier(
+        pool,
+        user,
+        webagent_accounts::guest_retention::GUEST_EXPIRY_DUE,
+        now.saturating_add(86_400),
+    )
+    .await
+}
+
+/// The app scoped to an existing agent's database: not found when the agent is unknown.
+pub async fn admin_agent_view(app: &App, id: &str) -> Result<App, webagent_host_core::ApiError> {
+    let mut scoped = app.clone();
+    scoped.store = app.store.for_agent(id).await.map_err(|_| {
+        webagent_host_core::ApiError(axum::http::StatusCode::NOT_FOUND, "Agent not found".into())
+    })?;
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM agents WHERE id=?")
+        .bind(id)
+        .fetch_optional(&scoped.store.agent_pool)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if exists.is_none() {
+        return Err(webagent_host_core::ApiError(
+            axum::http::StatusCode::NOT_FOUND,
+            "Agent not found".into(),
+        ));
+    }
+    Ok(scoped)
 }

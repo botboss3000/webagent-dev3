@@ -184,7 +184,7 @@ read. Website widget resume tokens follow the same agent retention from their la
 (`docs/build-protocol.md` B1): written a day after creation (both the app and the widget), and
 on the first pass after each API start for any plain guest without one (candidates by plain
 columns: username equal to the id, not a test account). The API's minute scheduler
-(`tier_end_service` in `crates/modules/access/host/api.rs`) runs `pass` in
+(`tier_end_service` in `src/access_jobs.rs`) runs `pass` in
 `src/api/accounts/guest_retention.rs`:
 
 - It skips the pass while the app is not healthy (not serving, or a loop not live, as

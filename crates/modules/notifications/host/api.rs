@@ -25,24 +25,6 @@ use crate::{access, bad, conflict, now, Api, ApiError, App, State};
 #[path = "callbacks.rs"]
 pub(crate) mod session_callbacks;
 
-/// Count one security event of `kind`; record an administrator alert when it reaches its
-/// live threshold. Recording runs in the background so the request is not delayed.
-pub(crate) fn alert(app: &App, kind: &'static str) {
-    let Some(raised) = webagent_notifications::alerts::hit(kind, now()) else {
-        return;
-    };
-    tracing::warn!(target: "security", kind, count = raised.count, "administrator alert");
-    let pool = app.store.app_pool.clone();
-    tokio::spawn(async move {
-        if webagent_notifications::alerts::deliver(&pool, &raised, now() as i64)
-            .await
-            .is_err()
-        {
-            tracing::error!("Administrator alert not recorded");
-        }
-    });
-}
-
 /// The Notifications page: newest alerts, unread count and the live configuration.
 pub(super) async fn alerts(State(app): State<App>) -> Api {
     let mut page = webagent_notifications::alerts::list(&app.store.app_pool, 200)

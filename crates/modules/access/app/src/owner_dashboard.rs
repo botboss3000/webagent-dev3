@@ -141,7 +141,7 @@ async fn dashboard(
     let storage = if viewer_is_owner {
         let state = app
             .store
-            .get(crate::store::storage_limits::STATE_KEY)
+            .get(webagent_files_host_storage::storage_limits::STATE_KEY)
             .await?
             .unwrap_or(Value::Null);
         json!({"used":state["used_bytes"],"checked_at":state["checked_at"],
@@ -225,12 +225,8 @@ async fn dashboard(
     })))
 }
 
-pub(crate) fn router() -> Router<App> {
+pub fn router() -> Router<App> {
     Router::new()
         .route("/agents/{id}/dashboard", get(dashboard))
         .route("/plan", get(plan))
 }
-
-#[cfg(test)]
-#[path = "dashboard_tests.rs"]
-mod dashboard_tests;

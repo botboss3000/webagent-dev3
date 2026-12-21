@@ -2,14 +2,19 @@
 //! socket: grants through the account writer (refused for unknown, Free and Administrator
 //! tiers, applied once per reference), the two grant sources, the catalog switch, fixed
 //! notices, plan summaries, usage reading, link requests and the peer and line checks.
-use super::*;
 use crate::access::{AccountStatus, Tier};
+#[allow(unused_imports)]
+use crate::access_test_prelude::*;
 use crate::runtime_tests::fixture;
+#[allow(unused_imports)]
+use crate::*;
 use std::os::unix::fs::MetadataExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+#[allow(unused_imports)]
+use webagent_app_access::billing::*;
 use webagent_notifications_host_storage::UserNotices;
 
 async fn add_plus(app: &App) {
@@ -428,7 +433,7 @@ async fn a_run_paused_at_a_daily_limit_resumes_through_its_due_row_and_alerts_be
     .unwrap();
     // Before the day turns nothing is visited.
     assert_eq!(
-        crate::phase3_api::resume_limited_runs(&app, midnight - 1)
+        crate::access_jobs::resume_limited_runs(&app, midnight - 1)
             .await
             .unwrap(),
         0
@@ -436,7 +441,7 @@ async fn a_run_paused_at_a_daily_limit_resumes_through_its_due_row_and_alerts_be
     assert_eq!(app.run(&limited).await.unwrap()["status"], "paused");
     // At the next day: only the run paused by the daily limit resumes; the row is gone.
     assert_eq!(
-        crate::phase3_api::resume_limited_runs(&app, midnight)
+        crate::access_jobs::resume_limited_runs(&app, midnight)
             .await
             .unwrap(),
         1
