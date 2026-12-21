@@ -1,5 +1,5 @@
 //! Fixed-admin bounded recording and archive reads; owner handles are borrowed.
-use crate::{bridge, config::Config, Error, SnapshotStore};
+use crate::{bridge, config::Config, Error, SnapshotSource, SnapshotStore};
 use context_assembly::Prepared;
 use context_input::Request;
 use serde::Serialize;
@@ -106,7 +106,7 @@ pub fn identifier(value: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-pub fn scope<S: SnapshotStore>(store: &S) -> bool {
+pub fn scope<R: SnapshotSource>(store: &R) -> bool {
     store.current_user_id() == "admin"
 }
 
@@ -400,15 +400,18 @@ pub fn lifecycle<S: SnapshotStore>(recorder: Option<&Recorder<S>>, message: &str
     emit(recorder, event);
 }
 
-pub fn provider_enabled<S: SnapshotStore>(recorder: Option<&Recorder<S>>, store: &S) -> bool {
+pub fn provider_enabled<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
+) -> bool {
     scope(store)
         && bridge::available()
         && settings(recorder).is_some_and(|s| permits(&s, "provider"))
 }
 
-pub fn failure<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn failure<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     error: &anyhow::Error,
     action: &str,
@@ -432,9 +435,9 @@ pub fn failure<S: SnapshotStore>(
     );
 }
 
-pub fn committed<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn committed<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     kind: &str,
     recovery: bool,
@@ -497,9 +500,9 @@ pub fn transition(
     )
 }
 
-pub fn assembly<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn assembly<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     request: &Request<'_>,
     prepared: &anyhow::Result<Prepared<'_>>,
@@ -524,9 +527,9 @@ pub fn assembly<S: SnapshotStore>(
     )
 }
 
-pub fn summary<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn summary<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     request: &Request<'_>,
     result: &anyhow::Result<()>,
@@ -547,9 +550,9 @@ pub fn summary<S: SnapshotStore>(
     )
 }
 
-pub fn capture_attempt<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn capture_attempt<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     request: &Request<'_>,
     outcome: &str,
@@ -612,7 +615,7 @@ pub fn capture_attempt<S: SnapshotStore>(
                 Ok(payload) => {
                     if r.snapshots
                         .try_send(Snapshot {
-                            store: store.clone(),
+                            store: store.snapshot_owner(),
                             payload,
                             bytes,
                             _permit: permit,
@@ -760,9 +763,9 @@ pub fn measure(request: &Request<'_>) -> Value {
    "unmatched_calls_or_results":unmatched,"source_limit_rejections":source_rejections,"tail_byte_rejections":tail_rejections,"tail_character_rejections":tail_character_rejections,"history_triggered":characters.iter().sum::<usize>()>request.compaction.trigger_tokens*request.compaction.characters_per_token}})
 }
 
-pub fn validation<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub fn validation<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     run: &Value,
     code: &'static str,
     stage: &'static str,
@@ -873,9 +876,9 @@ pub async fn status<S: SnapshotStore>(recorder: Option<&Recorder<S>>) -> Result<
     )
 }
 
-pub async fn context<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub async fn context<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     sid: &str,
     rid: &str,
     attempt: &str,
@@ -903,9 +906,9 @@ pub async fn context<S: SnapshotStore>(
     read_snapshot(&pool, store, sid, rid, attempt).await
 }
 
-pub async fn read_snapshot<S: SnapshotStore>(
+pub async fn read_snapshot<R: SnapshotSource>(
     pool: &SqlitePool,
-    store: &S,
+    store: &R,
     sid: &str,
     rid: &str,
     attempt: &str,

@@ -23,6 +23,38 @@ pub trait SnapshotStore: Clone + Send + Sync + 'static {
         sid: &'a str,
     ) -> impl Future<Output = Result<bool, Error>> + Send + 'a;
 }
+/// The caller's store for one call's reads, borrowed: no copy is made per call. An owned
+/// [`SnapshotStore`] is made only where a context snapshot is captured (`snapshot_owner`).
+pub trait SnapshotSource: Sync {
+    type Owner: SnapshotStore;
+    fn current_user_id(&self) -> &str;
+    fn unseal(&self, value: &[u8]) -> Result<Value>;
+    fn session_exists<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl Future<Output = Result<bool, Error>> + Send + 'a;
+    /// The owned store a captured snapshot keeps until it is sealed and written.
+    fn snapshot_owner(&self) -> Self::Owner;
+}
+/// An owned store is its own source.
+impl<S: SnapshotStore> SnapshotSource for S {
+    type Owner = S;
+    fn current_user_id(&self) -> &str {
+        SnapshotStore::current_user_id(self)
+    }
+    fn unseal(&self, value: &[u8]) -> Result<Value> {
+        SnapshotStore::unseal(self, value)
+    }
+    fn session_exists<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl Future<Output = Result<bool, Error>> + Send + 'a {
+        SnapshotStore::session_exists(self, sid)
+    }
+    fn snapshot_owner(&self) -> S {
+        self.clone()
+    }
+}
 #[derive(Debug)]
 pub struct Error(pub axum::http::StatusCode, pub String);
 impl Error {

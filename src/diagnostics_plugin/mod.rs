@@ -4,29 +4,56 @@ use axum::{extract::Query, routing::get, Extension, Json, Router};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 use webagent_diagnostics::{self as package, Recorder};
-static RECORDER: OnceLock<Recorder<crate::store::PortStore>> = OnceLock::new();
+// The recorder keeps an owned store only inside a captured snapshot (`DiagStore`); every other
+// call reads through the caller's borrowed store (`DiagRef`), so no call makes a copy.
+static RECORDER: OnceLock<Recorder<DiagStore>> = OnceLock::new();
 mod background;
 #[cfg(test)]
 mod tests;
 mod ui_trace;
-impl package::SnapshotStore for crate::store::PortStore {
+/// The owned store a captured context snapshot keeps until it is sealed and written.
+#[derive(Clone)]
+pub(crate) struct DiagStore(Store);
+/// One call's borrowed store.
+pub(crate) struct DiagRef<'a>(pub(crate) &'a Store);
+async fn session_exists(store: &Store, sid: &str) -> Result<bool, package::Error> {
+    store
+        .get(&format!("session:{sid}"))
+        .await
+        .map(|v| v.is_some())
+        .map_err(|error| {
+            let error = crate::ApiError::from(error);
+            package::Error(error.0, error.1)
+        })
+}
+impl package::SnapshotStore for DiagStore {
     fn current_user_id(&self) -> &str {
-        crate::store::StoreCore::current_user_id(self)
+        crate::store::StoreCore::current_user_id(&self.0)
     }
     fn seal(&self, value: &Value) -> anyhow::Result<Vec<u8>> {
-        crate::store::StoreCore::seal(self, value)
+        crate::store::StoreCore::seal(&self.0, value)
     }
     fn unseal(&self, value: &[u8]) -> anyhow::Result<Value> {
-        crate::store::StoreCore::unseal(self, value)
+        crate::store::StoreCore::unseal(&self.0, value)
     }
     async fn session_exists(&self, sid: &str) -> Result<bool, package::Error> {
-        self.get(&format!("session:{sid}"))
-            .await
-            .map(|v| v.is_some())
-            .map_err(|error| {
-                let error = crate::ApiError::from(error);
-                package::Error(error.0, error.1)
-            })
+        session_exists(&self.0, sid).await
+    }
+}
+impl package::SnapshotSource for DiagRef<'_> {
+    type Owner = DiagStore;
+    fn current_user_id(&self) -> &str {
+        crate::store::StoreCore::current_user_id(self.0)
+    }
+    fn unseal(&self, value: &[u8]) -> anyhow::Result<Value> {
+        crate::store::StoreCore::unseal(self.0, value)
+    }
+    async fn session_exists(&self, sid: &str) -> Result<bool, package::Error> {
+        session_exists(self.0, sid).await
+    }
+    /// The one copy, made only where a snapshot is captured (as before this split).
+    fn snapshot_owner(&self) -> DiagStore {
+        DiagStore(self.0.clone())
     }
 }
 fn api_error(error: package::Error) -> crate::ApiError {
@@ -39,21 +66,15 @@ pub(crate) fn lifecycle(message: &str, fields: Value) {
     package::lifecycle(RECORDER.get(), message, fields)
 }
 pub(crate) fn provider_enabled(store: &Store) -> bool {
-    package::provider_enabled(RECORDER.get(), crate::store::PortStore::of(store))
+    package::provider_enabled(RECORDER.get(), &DiagRef(store))
 }
 pub(crate) fn failure(store: &Store, run: &Value, error: &anyhow::Error, action: &str) {
-    package::failure(
-        RECORDER.get(),
-        crate::store::PortStore::of(store),
-        run,
-        error,
-        action,
-    )
+    package::failure(RECORDER.get(), &DiagRef(store), run, error, action)
 }
 pub(crate) fn committed(store: &Store, run: &Value, kind: &str, recovery: bool) {
     package::committed(
         RECORDER.get(),
-        crate::store::PortStore::of(store),
+        &DiagRef(store),
         run,
         kind,
         recovery,
@@ -73,13 +94,7 @@ pub(crate) fn assembly(
     request: &Request<'_>,
     prepared: &anyhow::Result<Prepared<'_>>,
 ) -> Option<Value> {
-    package::assembly(
-        RECORDER.get(),
-        crate::store::PortStore::of(store),
-        run,
-        request,
-        prepared,
-    )
+    package::assembly(RECORDER.get(), &DiagRef(store), run, request, prepared)
 }
 pub(crate) fn summary(
     store: &Store,
@@ -87,13 +102,7 @@ pub(crate) fn summary(
     request: &Request<'_>,
     result: &anyhow::Result<()>,
 ) -> Option<Value> {
-    package::summary(
-        RECORDER.get(),
-        crate::store::PortStore::of(store),
-        run,
-        request,
-        result,
-    )
+    package::summary(RECORDER.get(), &DiagRef(store), run, request, result)
 }
 pub(crate) fn validation(
     store: &Store,
@@ -101,13 +110,7 @@ pub(crate) fn validation(
     code: &'static str,
     stage: &'static str,
 ) -> Option<Value> {
-    package::validation(
-        RECORDER.get(),
-        crate::store::PortStore::of(store),
-        run,
-        code,
-        stage,
-    )
+    package::validation(RECORDER.get(), &DiagRef(store), run, code, stage)
 }
 pub(crate) async fn context(
     store: &Store,
@@ -115,15 +118,9 @@ pub(crate) async fn context(
     rid: &str,
     attempt: &str,
 ) -> Result<Value, crate::ApiError> {
-    package::context(
-        RECORDER.get(),
-        crate::store::PortStore::of(store),
-        sid,
-        rid,
-        attempt,
-    )
-    .await
-    .map_err(api_error)
+    package::context(RECORDER.get(), &DiagRef(store), sid, rid, attempt)
+        .await
+        .map_err(api_error)
 }
 async fn authorize(app: &crate::App, identity: &Value) -> Result<(), crate::ApiError> {
     if !scope(&app.store) {
@@ -243,7 +240,7 @@ pub(crate) fn background_router() -> Router<crate::App> {
     background::router().merge(ui_trace::router())
 }
 fn scope(store: &Store) -> bool {
-    package::scope(crate::store::PortStore::of(store))
+    package::scope(&DiagRef(store))
 }
 #[cfg(test)]
 fn settings() -> Option<package::Settings> {
@@ -276,13 +273,7 @@ async fn read_snapshot(
     rid: &str,
     attempt: &str,
 ) -> Result<Value, crate::ApiError> {
-    package::test_support::read_snapshot(
-        pool,
-        crate::store::PortStore::of(store),
-        sid,
-        rid,
-        attempt,
-    )
-    .await
-    .map_err(api_error)
+    package::test_support::read_snapshot(pool, &DiagRef(store), sid, rid, attempt)
+        .await
+        .map_err(api_error)
 }

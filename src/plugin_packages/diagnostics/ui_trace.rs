@@ -2,7 +2,7 @@
 use crate::{
     bridge,
     recorder::{permits, scope, settings, Recorder},
-    Error, SnapshotStore,
+    Error, SnapshotSource,
 };
 use serde_json::{json, Value};
 
@@ -90,16 +90,16 @@ impl Trace {
 }
 
 /// Tells the page whether to collect; capture remains restricted to the fixed admin account.
-pub fn configuration<S: SnapshotStore>(recorder: Option<&Recorder<S>>, store: &S) -> Value {
+pub fn configuration<R: SnapshotSource>(recorder: Option<&Recorder<R::Owner>>, store: &R) -> Value {
     let enabled = scope(store)
         && bridge::available()
         && settings(recorder).is_some_and(|s| permits(&s, "ui_trace"));
     json!({ "enabled": enabled })
 }
 
-pub async fn report<S: SnapshotStore>(
-    recorder: Option<&Recorder<S>>,
-    store: &S,
+pub async fn report<R: SnapshotSource>(
+    recorder: Option<&Recorder<R::Owner>>,
+    store: &R,
     body: Trace,
 ) -> Result<Value, Error> {
     body.validate()?;
