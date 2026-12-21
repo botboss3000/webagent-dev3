@@ -475,3 +475,27 @@ fn agent_browsers_do_not_read_credentials_or_administrator_routes() {
     assert!(agent_browser_may_read(Some("/api/v3/sessions/{id}")));
     assert!(!agent_browser_may_read(None));
 }
+
+/// The generated route guard list (`route_guard_table.rs`, checked against the live router by
+/// `route_guard_tests`) names exactly the routes this table marks signed-in. A new signed-in
+/// route whose list was not regenerated, or a route that left the signed-in layer, fails here.
+#[test]
+fn route_guard_list_matches_signed_in_routes() {
+    let signed_in: BTreeSet<&str> = ROUTES
+        .iter()
+        .filter(|route| !route.public)
+        .map(|route| route.path)
+        .collect();
+    let listed: BTreeSet<&str> = super::super::route_guard_table::GUARDED
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once(' ').map(|(_, path)| path.trim()))
+        .collect();
+    let unlisted: Vec<_> = signed_in.difference(&listed).collect();
+    let extra: Vec<_> = listed.difference(&signed_in).collect();
+    assert!(
+        unlisted.is_empty() && extra.is_empty(),
+        "regenerate src/api/route_guard_table.rs: signed-in routes not in it {unlisted:?}; \
+         listed routes not signed-in here {extra:?}"
+    );
+}
