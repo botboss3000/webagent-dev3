@@ -16,7 +16,7 @@
 //! changes. One result is shared by all of a process's scanners for up to a second, and
 //! recomputed after any wake hint. C9: the file marks come from a change watch on each
 //! account folder ([`MARKS`]), so a scan reads no file of an account nobody wrote.
-use super::Store;
+use crate::StorageStore;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 use sqlx::Row;
@@ -28,19 +28,19 @@ use webagent_accounts_host::AccountsStore;
 use webagent_engine::due;
 
 /// Every idle account is evaluated again once per this interval, at its own offset in it.
-const RECHECK: u64 = 600;
+pub const RECHECK: u64 = 600;
 /// A write that left no work stays visible long enough for the slowest periodic scan (10 s)
 /// to see the account.
-const WINDOW: Duration = Duration::from_secs(15);
+pub const WINDOW: Duration = Duration::from_secs(15);
 /// How long a write that left no work keeps an account visible to every scanner.
-const WRITTEN_WINDOW: Duration = if cfg!(test) {
+pub const WRITTEN_WINDOW: Duration = if cfg!(any(test, feature = "test-support")) {
     Duration::from_millis(300)
 } else {
     WINDOW
 };
 /// How long one scan result serves every periodic scanner of the process. Root tests read
 /// their own writes at once without a wake hint, so they always scan afresh.
-const SHARE: Duration = if cfg!(test) {
+const SHARE: Duration = if cfg!(any(test, feature = "test-support")) {
     Duration::ZERO
 } else {
     Duration::from_secs(1)
@@ -72,7 +72,7 @@ const RECORDS: &str =
 
 /// What a kept record asks of the scan.
 #[derive(Debug, PartialEq)]
-enum Need {
+pub enum Need {
     /// Nothing until someone writes the account.
     Nothing,
     /// Work now: visit on every scan.
@@ -83,7 +83,7 @@ enum Need {
 
 /// Whether a kept record still has work: an unreviewed follow-up, an open manager review
 /// (deadlines run on the clock), or a package with pending input or live schedules.
-fn record_pending(key: &str, value: &Value) -> Need {
+pub fn record_pending(key: &str, value: &Value) -> Need {
     let now = |busy: bool| if busy { Need::Now } else { Need::Nothing };
     if key.starts_with("followup_queue:") {
         now(value["entries"]
@@ -138,14 +138,14 @@ fn record_pending(key: &str, value: &Value) -> Need {
 
 /// An account's write-ahead log as last seen: length and modification time, `None` when it
 /// is absent or empty. Any commit changes it; a checkpoint only removes or empties it.
-pub(crate) type WalMark = Option<(u64, SystemTime)>;
+pub type WalMark = Option<(u64, SystemTime)>;
 
 /// An account's database file and write-ahead log as last seen. Any commit changes the log
 /// and any checkpoint the file, so equal marks mean unchanged contents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct WriteMarks {
-    pub(crate) wal: WalMark,
-    pub(crate) db: WalMark,
+pub struct WriteMarks {
+    pub wal: WalMark,
+    pub db: WalMark,
 }
 
 /// The deadline kinds stored for an account, as flags (they change what counts as work).
@@ -155,18 +155,18 @@ fn kind_flags(kinds: Option<&HashSet<&str>>) -> u8 {
     })
 }
 
-struct Idle {
-    mark: WalMark,
+pub struct Idle {
+    pub mark: WalMark,
     /// C7: the database file and the deadline kinds when the account was found idle; while
     /// both and the log are unchanged its recheck answers "still idle" without opening it.
-    db: WalMark,
-    kinds: u8,
-    recheck_at: Instant,
+    pub db: WalMark,
+    pub kinds: u8,
+    pub recheck_at: Instant,
     /// A write that left no work keeps the account visible until then.
-    written_until: Option<Instant>,
+    pub written_until: Option<Instant>,
 }
 
-enum Decision {
+pub enum Decision {
     Skip,
     Visit,
     /// Open the account and decide from its contents. `written`: it was written since it was
@@ -177,11 +177,12 @@ enum Decision {
     },
 }
 
-static IDLE: LazyLock<Mutex<HashMap<String, Idle>>> = LazyLock::new(Default::default);
+pub static IDLE: LazyLock<Mutex<HashMap<String, Idle>>> = LazyLock::new(Default::default);
 /// C7: accounts found to have work, with their marks and deadline kinds at that evaluation.
 /// While all three are unchanged the account still has work and is visited without being
 /// opened again. A busy account is never skipped, so a stale entry costs a visit, never work.
-static BUSY: LazyLock<Mutex<HashMap<String, (WriteMarks, u8)>>> = LazyLock::new(Default::default);
+pub static BUSY: LazyLock<Mutex<HashMap<String, (WriteMarks, u8)>>> =
+    LazyLock::new(Default::default);
 static SEEN: LazyLock<Mutex<HashMap<(&'static str, String), WalMark>>> =
     LazyLock::new(Default::default);
 /// C7: when each hint-driven scanner last finished each account, with the account's marks
@@ -227,7 +228,7 @@ fn registry_error<T>(_: T) -> anyhow::Error {
     anyhow!("Account scan registry unavailable")
 }
 
-fn unix_now() -> u64 {
+pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -235,7 +236,7 @@ fn unix_now() -> u64 {
 
 /// Each account's own point in the recheck interval, so accounts that went idle together
 /// (a restart) are not evaluated together.
-fn offset(user: &str) -> u64 {
+pub fn offset(user: &str) -> u64 {
     let hash = user.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
@@ -244,12 +245,16 @@ fn offset(user: &str) -> u64 {
 
 /// The account's next recheck after `now` (Unix seconds `unix`): the next time its offset
 /// comes round, at least one second away.
-fn next_recheck(user: &str, now: Instant, unix: u64) -> Instant {
+pub fn next_recheck(user: &str, now: Instant, unix: u64) -> Instant {
     let into = (unix + offset(user)) % RECHECK;
     now + Duration::from_secs(RECHECK - into)
 }
 
-fn decide(entry: Option<&mut Idle>, written: impl Fn(&WalMark) -> bool, now: Instant) -> Decision {
+pub fn decide(
+    entry: Option<&mut Idle>,
+    written: impl Fn(&WalMark) -> bool,
+    now: Instant,
+) -> Decision {
     match entry {
         Some(idle) if !written(&idle.mark) => {
             if idle.written_until.is_some_and(|until| now < until) {
@@ -275,7 +280,7 @@ fn decide(entry: Option<&mut Idle>, written: impl Fn(&WalMark) -> bool, now: Ins
 }
 
 /// Merge a scan's accounts with the deadlines that have passed by `now` (Unix seconds).
-fn with_deadlines(users: &[String], deadlines: &[(String, u64)], now: u64) -> Vec<String> {
+pub fn with_deadlines(users: &[String], deadlines: &[(String, u64)], now: u64) -> Vec<String> {
     let mut seen: HashSet<&str> = users.iter().map(String::as_str).collect();
     let mut out = users.to_vec();
     for (user, at) in deadlines {
@@ -288,12 +293,12 @@ fn with_deadlines(users: &[String], deadlines: &[(String, u64)], now: u64) -> Ve
 
 /// Whether the log changed from `recorded`: a new or longer log, or a later time. An absent or
 /// emptied log is a checkpoint, not a write.
-fn moved(recorded: &WalMark, current: &WalMark) -> bool {
+pub fn moved(recorded: &WalMark, current: &WalMark) -> bool {
     current.is_some() && current != recorded
 }
 
-impl Store {
-    pub(crate) fn wal_mark(&self, user: &str) -> WalMark {
+impl StorageStore {
+    pub fn wal_mark(&self, user: &str) -> WalMark {
         self.file_mark(user, "db-wal")
     }
 
@@ -304,7 +309,7 @@ impl Store {
     }
 
     /// The account's database file and log marks now (no database access).
-    pub(crate) fn write_marks(&self, user: &str) -> WriteMarks {
+    pub fn write_marks(&self, user: &str) -> WriteMarks {
         WriteMarks {
             wal: self.wal_mark(user),
             db: self.file_mark(user, "db"),
@@ -314,7 +319,7 @@ impl Store {
     /// Every account id, read again only when `user_accounts` gained a row (one counting
     /// statement instead of listing every account on each scan and slot reconcile). In a loop
     /// process, only the accounts it serves (see `webagent_engine::partition`).
-    pub(crate) async fn account_ids(&self) -> Result<Vec<String>> {
+    pub async fn account_ids(&self) -> Result<Vec<String>> {
         let version: (i64, i64) =
             sqlx::query_as("SELECT count(*),coalesce(max(rowid),0) FROM user_accounts")
                 .fetch_one(&self.app_pool)
@@ -374,7 +379,7 @@ impl Store {
         self.shared_scan(SHARE).await
     }
 
-    async fn shared_scan(&self, share: Duration) -> Result<Vec<String>> {
+    pub async fn shared_scan(&self, share: Duration) -> Result<Vec<String>> {
         let mut slot = SHARED.lock().await;
         // Read before scanning: a hint during the scan makes this result stale at once.
         let wake = webagent_engine::wake::sequence();
@@ -399,7 +404,7 @@ impl Store {
     /// Accounts a periodic scan must visit now, and every stored deadline. The administrator
     /// is always visited; an account is skipped while it has not been written since it was
     /// found to have no work now, until its periodic revisit or one of its deadlines.
-    async fn scan_user_ids_now(&self) -> Result<(Vec<String>, Vec<(String, u64)>)> {
+    pub async fn scan_user_ids_now(&self) -> Result<(Vec<String>, Vec<(String, u64)>)> {
         let now = Instant::now();
         // Only the deadlines of work the scan's consumers do; keep-alive reads its own.
         let rows: Vec<_> = due::all(&self.app_pool)
@@ -517,10 +522,10 @@ impl Store {
     }
 
     /// C7: the shared scan's accounts `scanner` must look at now, each with its marks: those
-    /// written or checkpointed since the scanner last finished them ([`Store::looked`]), and
+    /// written or checkpointed since the scanner last finished them ([`StorageStore::looked`]), and
     /// any it finished `fallback` ago or more (its own time-based work). A wake hint then costs
     /// each scanner a visit of the accounts that changed, not of every busy account.
-    pub(crate) async fn scan_user_ids_for(
+    pub async fn scan_user_ids_for(
         &self,
         scanner: &'static str,
         fallback: Duration,
@@ -539,22 +544,19 @@ impl Store {
             .collect())
     }
 
-    /// Record that `scanner` finished `user` as of `marks` (from [`Store::scan_user_ids_for`]).
+    /// Record that `scanner` finished `user` as of `marks` (from [`StorageStore::scan_user_ids_for`]).
     /// Call it only when nothing was left for later (a worker limit reached, a step deferred).
-    pub(crate) fn looked(scanner: &'static str, user: String, marks: WriteMarks) {
+    pub fn looked(scanner: &'static str, user: String, marks: WriteMarks) {
         if let Ok(mut looked) = LOOKED.lock() {
             looked.insert((scanner, user), (marks, Instant::now()));
         }
     }
 
     /// Accounts written since `scan` last applied them, each with its log mark now. A caller
-    /// that opens the account replaces the mark with [`Store::wal_mark`] taken after opening
+    /// that opens the account replaces the mark with [`StorageStore::wal_mark`] taken after opening
     /// and before reading (opening can touch the log), then passes the list to
-    /// [`Store::mark_seen`] once the contents have been applied.
-    pub(crate) async fn changed_user_ids(
-        &self,
-        scan: &'static str,
-    ) -> Result<Vec<(String, WalMark)>> {
+    /// [`StorageStore::mark_seen`] once the contents have been applied.
+    pub async fn changed_user_ids(&self, scan: &'static str) -> Result<Vec<(String, WalMark)>> {
         let users = self.account_ids().await?;
         let seen = SEEN.lock().map_err(registry_error)?;
         Ok(users
@@ -571,396 +573,17 @@ impl Store {
     /// Record that `scan` applied these accounts' contents as of the given log marks.
     /// Forget that `scan` applied `user`'s contents, so its next pass looks at the account
     /// again although its log did not move (a change made elsewhere must be re-checked there).
-    pub(crate) fn forget_seen(scan: &'static str, user: &str) -> Result<()> {
+    pub fn forget_seen(scan: &'static str, user: &str) -> Result<()> {
         SEEN.lock()
             .map_err(registry_error)?
             .remove(&(scan, user.to_owned()));
         Ok(())
     }
-    pub(crate) fn mark_seen(scan: &'static str, applied: Vec<(String, WalMark)>) -> Result<()> {
+    pub fn mark_seen(scan: &'static str, applied: Vec<(String, WalMark)>) -> Result<()> {
         let mut seen = SEEN.lock().map_err(registry_error)?;
         for (user, since) in applied {
             seen.insert((scan, user), since);
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn idle(mark: WalMark, recheck_at: Instant) -> Idle {
-        Idle {
-            mark,
-            db: None,
-            kinds: 0,
-            recheck_at,
-            written_until: None,
-        }
-    }
-
-    #[test]
-    fn idle_account_is_skipped_until_written_or_revisited() {
-        let now = Instant::now();
-        let quiet = |_: &WalMark| false;
-        assert!(matches!(
-            decide(None, quiet, now),
-            Decision::Evaluate {
-                visit: true,
-                written: false
-            }
-        ));
-        let recheck = Duration::from_secs(RECHECK);
-        let mut entry = idle(None, now + recheck);
-        assert!(matches!(
-            decide(Some(&mut entry), quiet, now),
-            Decision::Skip
-        ));
-        assert!(matches!(
-            decide(Some(&mut entry), |_: &WalMark| true, now),
-            Decision::Evaluate {
-                visit: true,
-                written: true
-            }
-        ));
-        // A write that left no work keeps the account visible for its window.
-        entry.written_until = Some(now + WINDOW);
-        assert!(matches!(
-            decide(Some(&mut entry), quiet, now),
-            Decision::Visit
-        ));
-        entry.written_until = None;
-        // At its recheck the account is evaluated, and visited only if that finds work.
-        assert!(matches!(
-            decide(Some(&mut entry), quiet, now + recheck),
-            Decision::Evaluate {
-                visit: false,
-                written: false
-            }
-        ));
-    }
-
-    #[test]
-    fn a_checkpoint_is_not_a_write() {
-        let t = SystemTime::now();
-        assert!(!moved(&Some((10, t)), &None));
-        assert!(!moved(&Some((10, t)), &Some((10, t))));
-        assert!(moved(&Some((10, t)), &Some((20, t))));
-        assert!(moved(&None, &Some((10, t))));
-        assert!(moved(
-            &Some((10, t)),
-            &Some((10, t + Duration::from_millis(4)))
-        ));
-    }
-
-    async fn rest(store: &Store, id: &str) {
-        store.scan_user_ids().await.unwrap();
-        tokio::time::sleep(WRITTEN_WINDOW + Duration::from_millis(50)).await;
-        store.scan_user_ids().await.unwrap();
-        assert!(!store
-            .scan_user_ids()
-            .await
-            .unwrap()
-            .contains(&id.to_owned()));
-    }
-
-    #[tokio::test]
-    async fn idle_account_stays_closed_until_it_has_work() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        // First sight runs the real pending-work query against a new account database.
-        assert!(store.scan_user_ids().await.unwrap().contains(&id));
-        rest(&store, &id).await;
-        let user = store.for_user(&id).await.unwrap();
-        user.put("session_naming:s1", &json!({"session_id":"s1"}))
-            .await
-            .unwrap();
-        // Written and busy: visited on every scan while the work remains.
-        for _ in 0..3 {
-            assert!(store.scan_user_ids().await.unwrap().contains(&id));
-            tokio::time::sleep(WRITTEN_WINDOW).await;
-        }
-        user.delete("session_naming:s1").await.unwrap();
-        // A finished background task record is not work: once its write is seen, it rests.
-        user.put("background_task:t1", &json!({"status":"completed"}))
-            .await
-            .unwrap();
-        assert!(store.scan_user_ids().await.unwrap().contains(&id));
-        rest(&store, &id).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let changed = store.changed_user_ids("test_scan").await.unwrap();
-        assert!(changed.iter().any(|(user, _)| *user == id));
-        Store::mark_seen("test_scan", changed).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(store
-            .changed_user_ids("test_scan")
-            .await
-            .unwrap()
-            .is_empty());
-        user.put("background_task:t2", &json!({"status":"queued"}))
-            .await
-            .unwrap();
-        assert!(store
-            .changed_user_ids("test_scan")
-            .await
-            .unwrap()
-            .iter()
-            .any(|(u, _)| *u == id));
-    }
-
-    async fn index_run(user: &Store, id: &str, status: &str) {
-        sqlx::query("INSERT INTO run_index(id,session_id,status,updated_at) VALUES(?,'s',?,1) ON CONFLICT(id) DO UPDATE SET status=excluded.status")
-            .bind(id)
-            .bind(status)
-            .execute(&user.pool)
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn only_current_work_and_passed_deadlines_bring_an_account_back() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        let user = store.for_user(&id).await.unwrap();
-        // Stopped, paused and stored recovery runs are nothing to do.
-        for (run, status) in [("a", "stopped"), ("b", "paused"), ("c", "recovery")] {
-            index_run(&user, run, status).await;
-        }
-        assert!(store.scan_user_ids().await.unwrap().contains(&id));
-        rest(&store, &id).await;
-        // A queued run is work now.
-        index_run(&user, "d", "queued").await;
-        for _ in 0..2 {
-            assert!(store.scan_user_ids().await.unwrap().contains(&id));
-            tokio::time::sleep(WRITTEN_WINDOW).await;
-        }
-        // Waiting for approval: work until the scheduler stores its expiry ...
-        index_run(&user, "d", "waiting_approval").await;
-        for _ in 0..2 {
-            assert!(store.scan_user_ids().await.unwrap().contains(&id));
-            tokio::time::sleep(WRITTEN_WINDOW).await;
-        }
-        let later = unix_now() + 3600;
-        due::set(&store.app_pool, &id, due::APPROVAL, Some(later))
-            .await
-            .unwrap();
-        index_run(&user, "d", "parked").await;
-        rest(&store, &id).await;
-        // ... and visited again the moment that deadline has passed.
-        due::set(&store.app_pool, &id, due::APPROVAL, Some(unix_now()))
-            .await
-            .unwrap();
-        assert!(store.scan_user_ids().await.unwrap().contains(&id));
-        due::set(&store.app_pool, &id, due::APPROVAL, None)
-            .await
-            .unwrap();
-        index_run(&user, "d", "completed").await;
-        rest(&store, &id).await;
-        // A live automation schedule waits for the automation service's stored next tick.
-        let schedule = json!({"pending":[],"state":{"definitions":{"a":{"status":"active"}}}});
-        user.put("module_state:automation", &schedule)
-            .await
-            .unwrap();
-        for _ in 0..2 {
-            assert!(store.scan_user_ids().await.unwrap().contains(&id));
-            tokio::time::sleep(WRITTEN_WINDOW).await;
-        }
-        due::set(&store.app_pool, &id, due::AUTOMATION, Some(later))
-            .await
-            .unwrap();
-        user.put("module_state:automation", &schedule)
-            .await
-            .unwrap();
-        rest(&store, &id).await;
-    }
-
-    #[test]
-    fn finished_records_do_not_keep_an_account_busy() {
-        assert_eq!(
-            record_pending("manager_review:r", &json!({"status":"acceptable"})),
-            Need::Nothing
-        );
-        assert_eq!(
-            record_pending("manager_review:r", &json!({"status":"reviewing"})),
-            Need::Now
-        );
-        let done = json!({"entries":[{"status":"delivered"},{"review_status":"cancelled"}]});
-        assert_eq!(record_pending("followup_queue:s", &done), Need::Nothing);
-        assert_eq!(
-            record_pending(
-                "followup_queue:s",
-                &json!({"entries":[{"status":"queued"}]})
-            ),
-            Need::Now
-        );
-        let quiet = json!({"pending":[],"admission_results":{},"state":{
-            "definitions":{"a":{"status":"paused"}},"occurrences":{"o":{"status":"completed"}}}});
-        assert_eq!(
-            record_pending("module_state:automation", &quiet),
-            Need::Nothing
-        );
-        let scheduled = json!({"pending":[],"state":{"definitions":{"a":{"status":"active"}}}});
-        assert_eq!(
-            record_pending("module_state:automation", &scheduled),
-            Need::Schedule
-        );
-        assert_eq!(
-            record_pending("module_state:outbound_notifications", &scheduled),
-            Need::Now
-        );
-        assert_eq!(
-            record_pending("module_state:x", &json!({"pending":[{"id":1}]})),
-            Need::Now
-        );
-        let running = json!({"state":{"definitions":{"a":{"status":"active"}},
-            "occurrences":{"o":{"status":"queued"}}}});
-        assert_eq!(
-            record_pending("module_state:automation", &running),
-            Need::Now
-        );
-    }
-
-    #[test]
-    fn rechecks_are_spread_over_the_interval() {
-        assert!(offset("guest_a") < RECHECK);
-        assert_ne!(offset("guest_a"), offset("guest_b"));
-        let now = Instant::now();
-        for unix in [0, 1, 599, 600, 1_795_000_000] {
-            let next = next_recheck("guest_a", now, unix);
-            assert!(next > now && next <= now + Duration::from_secs(RECHECK));
-            // The account's point comes round at the same place in every interval.
-            let at = unix + (next - now).as_secs();
-            assert_eq!((at + offset("guest_a")) % RECHECK, 0);
-        }
-        // 400 accounts land in many different seconds of the interval.
-        let seconds: HashSet<u64> = (0..400).map(|i| offset(&format!("guest_{i}"))).collect();
-        assert!(seconds.len() > 200);
-    }
-
-    #[test]
-    fn passed_deadlines_join_a_shared_result() {
-        let users = vec!["a".to_owned()];
-        let deadlines = vec![
-            ("b".to_owned(), 10),
-            ("c".to_owned(), 20),
-            ("a".to_owned(), 5),
-        ];
-        assert_eq!(with_deadlines(&users, &deadlines, 15), vec!["a", "b"]);
-    }
-
-    #[tokio::test]
-    async fn the_account_list_is_read_again_only_when_an_account_is_added() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let before = store.account_ids().await.unwrap();
-        assert_eq!(store.account_ids().await.unwrap(), before);
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        assert!(store.account_ids().await.unwrap().contains(&id));
-    }
-
-    /// Let go of the account's database (as the connected-account bound or the idle timeout
-    /// does) and bring its recheck round now.
-    async fn close_and_recheck(store: &Store, id: &str) {
-        drop(store.user_states.write().await.remove(id));
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        if let Some(entry) = IDLE.lock().unwrap().get_mut(id) {
-            entry.recheck_at = Instant::now();
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unchanged_idle_account_is_rechecked_without_opening_it() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        assert!(store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        // The first close may checkpoint the account's set-up into its file, which counts as
-        // a change; after that an unchanged account is answered without opening it.
-        close_and_recheck(&store, &id).await;
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        close_and_recheck(&store, &id).await;
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        assert!(
-            !store.user_states.read().await.contains_key(&id),
-            "an unchanged idle account is not opened for its recheck"
-        );
-        // Work written meanwhile is found at once (the log moved) ...
-        let user = store.for_user(&id).await.unwrap();
-        user.put("session_naming:s1", &json!({"session_id":"s1"}))
-            .await
-            .unwrap();
-        assert!(store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        // ... and a busy account stays visited without being evaluated again.
-        assert!(BUSY.lock().unwrap().contains_key(&id));
-        assert!(store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        user.delete("session_naming:s1").await.unwrap();
-        assert!(store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        tokio::time::sleep(WRITTEN_WINDOW + Duration::from_millis(50)).await;
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        assert!(!BUSY.lock().unwrap().contains_key(&id));
-    }
-
-    #[tokio::test]
-    async fn a_write_checkpointed_before_the_scan_is_found_at_the_recheck() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        store.scan_user_ids_now().await.unwrap();
-        close_and_recheck(&store, &id).await;
-        store.scan_user_ids_now().await.unwrap();
-        // Work written and checkpointed into the file between two scans (its log is gone, so
-        // the per-scan log check cannot see it) and no hint: the recheck sees the file change.
-        let user = store.for_user(&id).await.unwrap();
-        user.put("session_naming:s1", &json!({"session_id":"s1"}))
-            .await
-            .unwrap();
-        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&user.pool)
-            .await
-            .unwrap();
-        drop(user);
-        if let Some(entry) = IDLE.lock().unwrap().get_mut(&id) {
-            entry.recheck_at = Instant::now() + Duration::from_secs(RECHECK);
-        }
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        close_and_recheck(&store, &id).await;
-        assert!(store.scan_user_ids_now().await.unwrap().0.contains(&id));
-    }
-
-    #[tokio::test]
-    async fn shared_scan_sees_new_work_after_a_wake_hint() {
-        let share = Duration::from_secs(60);
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        let guest = store.create_guest_account().await.unwrap();
-        let id = guest["user_id"].as_str().unwrap().to_owned();
-        assert!(store.shared_scan(share).await.unwrap().contains(&id));
-        store.scan_user_ids_now().await.unwrap();
-        assert!(!store.scan_user_ids_now().await.unwrap().0.contains(&id));
-        // A shared result taken while the account rests (taken afresh: the first one above is
-        // still shared, and only another test's scan used to replace it).
-        assert!(!store
-            .shared_scan(Duration::ZERO)
-            .await
-            .unwrap()
-            .contains(&id));
-        assert!(!store.shared_scan(share).await.unwrap().contains(&id));
-        let user = store.for_user(&id).await.unwrap();
-        user.put("session_naming:s1", &json!({"session_id":"s1"}))
-            .await
-            .unwrap();
-        // Writers of new work send a hint, which makes the shared result stale at once.
-        webagent_engine::wake::notify(root.path()).await;
-        assert!(store.shared_scan(share).await.unwrap().contains(&id));
     }
 }

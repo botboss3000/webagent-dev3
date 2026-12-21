@@ -7,13 +7,17 @@ edition = "2021"
 # activity journal reads, the administrator review log, own skills, Base task records,
 # reasoning cleanup, page preferences and one-time account/mode migrations. Methods that
 # reach chat, access or engine host code stay on the root `Store` (src/storage/).
+[features]
+# Root tests: short scan windows and the injected slot-retake failure.
+test-support = []
+
 [dependencies]
 anyhow = "1"
 hex = "0.4"
 serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "sync", "time"] }
 tracing = "0.1"
 webagent-access = { path = "../../access" }
 webagent-accounts-host = { path = "../../accounts/host" }
@@ -27,6 +31,7 @@ webagent-engine = { path = "../../engine", default-features = false }
 webagent-host-core = { path = "../../../host-core" }
 webagent-native-tools = { path = "../../abilities/native" }
 webagent-notifications = { path = "../../notifications" }
+webagent-platform = { path = "../../../platform" }
 webagent-storage = { path = ".." }
 webagent-usage = { path = "../../usage" }
 webagent-webapp = { path = "../../webapp" }

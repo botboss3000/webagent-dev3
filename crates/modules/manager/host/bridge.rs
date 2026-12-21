@@ -113,7 +113,7 @@ pub(super) fn runtime(app: &App) -> ManagerRuntime {
 pub(super) struct Owners(pub App);
 impl webagent_manager::scheduler::OwnerSources<Store, Authority, EnginePort> for Owners {
     type Mark = crate::store::WriteMarks;
-    /// C8: the scanned accounts written since this scheduler last finished them (see `Store::looked`).
+    /// C8: the scanned accounts written since this scheduler last finished them (see `StorageStore::looked`).
     async fn user_ids(&self) -> Result<Vec<(String, Self::Mark)>> {
         self.0
             .store
@@ -121,7 +121,7 @@ impl webagent_manager::scheduler::OwnerSources<Store, Authority, EnginePort> for
             .await
     }
     fn looked(&self, id: &str, mark: Self::Mark) {
-        crate::store::Store::looked("manager_review", id.to_owned(), mark)
+        crate::store::StorageStore::looked("manager_review", id.to_owned(), mark)
     }
     async fn user(&self, id: &str) -> Option<ManagerRuntime> {
         crate::agent_loop::user_app(&self.0, id)

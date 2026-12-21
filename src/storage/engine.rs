@@ -234,36 +234,36 @@ impl AdmissionEffects for Store {
         holder: &'a str,
         capacity: Capacity,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
-        Store::requester_claim_ready_within(self, run, holder, capacity)
+        StorageStore::requester_claim_ready_within(self, run, holder, capacity)
     }
     fn release_run_place<'a>(
         &'a self,
         run: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::release_run_place(self, run)
+        StorageStore::release_run_place(self, run)
     }
     fn release_places_of_gone_loops<'a>(
         &'a self,
         live: &'a [String],
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::release_places_of_gone_loops(self, live)
+        StorageStore::release_places_of_gone_loops(self, live)
     }
     fn reconcile_requester_slots<'a>(
         &'a self,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::reconcile_requester_slots(self)
+        StorageStore::reconcile_requester_slots(self)
     }
     fn reserve_requester_run<'a>(
         &'a self,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::reserve_requester_run(self, run)
+        StorageStore::reserve_requester_run(self, run)
     }
     fn retake_requester_slot<'a>(
         &'a self,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::retake_requester_slot(self, run)
+        StorageStore::retake_requester_slot(self, run)
     }
 }
 impl NotificationEffects for Store {
@@ -387,7 +387,7 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         <StoreCore as webagent_accounts_host::AccountsStore>::all_user_ids(self)
     }
     fn scan_user_ids(&self) -> impl std::future::Future<Output = Result<Vec<String>>> + Send {
-        Store::scan_user_ids(self)
+        StorageStore::scan_user_ids(self)
     }
     fn session_accounts<'a>(
         &'a self,

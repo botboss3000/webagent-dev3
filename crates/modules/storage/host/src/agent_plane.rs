@@ -122,6 +122,20 @@ impl StorageStore {
         Ok(rows.into_iter().map(|row| row.get("id")).collect())
     }
 
+    /// `user_id`'s live access to `agent_id`, read from the agent's own records. The one reader
+    /// behind `AccessPolicyStore::live_access` and the requester slots.
+    pub async fn resolve_live_access(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+    ) -> Result<webagent_access::authority::LiveAccess> {
+        webagent_access::authority::validate_live_access(user_id, agent_id)?;
+        let view = self.for_agent(agent_id).await?;
+        view.access_repository()
+            .live_access(user_id, agent_id)
+            .await
+    }
+
     /// The Access repository over this handle's pools and codec.
     pub fn access_repository(&self) -> webagent_access::storage::Repository<'_, StoreCore> {
         webagent_access::storage::Repository::new(

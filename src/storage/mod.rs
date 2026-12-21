@@ -52,18 +52,22 @@ mod main_notes;
 mod module_records;
 #[path = "../../crates/modules/chat/host/storage/participation.rs"]
 pub(crate) mod participation;
-mod requester_quota;
 #[cfg(test)]
-pub(crate) use requester_quota::FAIL_RETAKE;
-pub(crate) use requester_quota::{limit_refusal, AGENT_USERS_FULL, OWNER_RUNS_FULL};
+mod requester_quota_tests;
+#[cfg(test)]
+pub(crate) use webagent_storage_host::requester_quota::FAIL_RETAKE;
+pub(crate) use webagent_storage_host::requester_quota::{
+    limit_refusal, AGENT_USERS_FULL, OWNER_RUNS_FULL,
+};
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 mod run_save_long_history_tests;
 #[cfg(test)]
 mod run_step_records_tests;
-mod scan;
-pub(crate) use scan::WriteMarks;
+#[cfg(test)]
+mod scan_tests;
+pub(crate) use webagent_storage_host::scan::WriteMarks;
 #[path = "../../crates/modules/chat/host/storage/shared_chat.rs"]
 pub(crate) mod shared_chat;
 #[path = "../../crates/modules/files/host/storage/storage_limits.rs"]
@@ -3900,13 +3904,13 @@ impl webagent_manager::storage::RecordEffects for Store {
         self.get(key).await
     }
     async fn requester_claim_ready<'a>(&'a self, run: &'a Value) -> Result<bool> {
-        Store::requester_claim_ready(self, run).await
+        StorageStore::requester_claim_ready(self, run).await
     }
     async fn participation_allows_run<'a>(&'a self, run: &'a Value) -> Result<bool> {
         Store::participation_allows_run(self, run).await
     }
     async fn reconcile_requester_slots(&self) -> Result<()> {
-        Store::reconcile_requester_slots(self).await
+        StorageStore::reconcile_requester_slots(self).await
     }
     async fn require_active_session_in<'a, 'c>(
         &'a self,

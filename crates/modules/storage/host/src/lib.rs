@@ -22,7 +22,9 @@ pub mod mode_names;
 pub mod own_skills;
 pub mod publication;
 pub mod reasoning_cleanup;
+pub mod requester_quota;
 pub mod review;
+pub mod scan;
 pub mod session_migrations;
 pub mod user_plane;
 

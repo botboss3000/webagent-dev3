@@ -315,9 +315,11 @@ mod lease_tests {
 
     #[tokio::test]
     async fn a_lost_lease_ends_the_operation() {
-        let lost = under_lease(std::future::pending::<()>(), Duration::from_millis(10), || async {
-            Ok(false)
-        });
+        let lost = under_lease(
+            std::future::pending::<()>(),
+            Duration::from_millis(10),
+            || async { Ok(false) },
+        );
         assert_eq!(lost.await.unwrap(), None);
     }
 }
@@ -426,7 +428,7 @@ pub(crate) async fn service(app: App) {
                         }
                     }
                     if finished {
-                        crate::store::Store::looked(
+                        crate::store::StorageStore::looked(
                             "session_naming",
                             user.store.current_user_id().to_owned(),
                             marks,
@@ -561,7 +563,10 @@ mod acceptance_tests {
         })
         .await
         .expect("chat message write blocked by a pending naming call");
-        assert_eq!(saved(&app, &sid).await["title"], "New: Naming stays pending");
+        assert_eq!(
+            saved(&app, &sid).await["title"],
+            "New: Naming stays pending"
+        );
         naming.abort();
         server.abort();
     }

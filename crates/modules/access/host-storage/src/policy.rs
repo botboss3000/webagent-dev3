@@ -56,13 +56,7 @@ impl AccessPolicyStore for StorageStore {
         user_id: &'a str,
         agent_id: &'a str,
     ) -> impl std::future::Future<Output = Result<LiveAccess>> + Send + 'a {
-        webagent_boundary::future(async move {
-            webagent_access::authority::validate_live_access(user_id, agent_id)?;
-            let view = self.for_agent(agent_id).await?;
-            view.access_repository()
-                .live_access(user_id, agent_id)
-                .await
-        })
+        webagent_boundary::future(self.resolve_live_access(user_id, agent_id))
     }
     fn set_agent_permissions<'a>(
         &'a self,

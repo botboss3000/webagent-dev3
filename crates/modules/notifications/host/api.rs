@@ -333,7 +333,7 @@ pub(super) async fn stream(
         .into_response())
 }
 
-/// The relay's name in the account scan's per-scanner record (`Store::looked`).
+/// The relay's name in the account scan's per-scanner record (`StorageStore::looked`).
 const RELAY: &str = "notification_relay";
 
 /// What one relay pass did: the accounts it opened, in order, and the rows it moved.
@@ -367,7 +367,7 @@ async fn relay_pass(app: &App, sweep: Duration) -> anyhow::Result<Pass> {
         }
         .await;
         match collected {
-            Ok((_, None)) => crate::store::Store::looked(RELAY, id, marks),
+            Ok((_, None)) => crate::store::StorageStore::looked(RELAY, id, marks),
             Ok((store, Some(batch))) => {
                 stores.push(store);
                 batches.push(batch);
@@ -409,7 +409,7 @@ pub(crate) async fn service(app: App) {
                     moved = pass.moved,
                     "Notifications relayed"
                 );
-            },
+            }
             Ok(_) => {}
             Err(_) => tracing::error!("Notification relay deferred"),
         }
@@ -494,7 +494,7 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        crate::store::Store::looked(RELAY, id.clone(), app.store.write_marks(&id));
+        crate::store::StorageStore::looked(RELAY, id.clone(), app.store.write_marks(&id));
         assert!(!relay_pass(&app, hour).await.unwrap().opened.contains(&id));
         assert!(relay_pass(&app, Duration::ZERO)
             .await
