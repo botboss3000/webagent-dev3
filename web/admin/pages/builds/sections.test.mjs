@@ -109,5 +109,11 @@ test('a combined check lists its parts in request order, the test build after th
   assert.equal(checkName(job), 'Combined check');
   // Before the results arrive the requested parts show as pending; a row without parts shows nothing extra.
   assert.deepEqual(combinedParts({check_task: 'combined', check_parts: ['dependencies']}).map(part => part.text), ['dependencies …']);
+  // A part the test build covered shows no seconds of its own (the test build's time is not counted twice).
+  assert.deepEqual(combinedParts({check_task: 'combined', combined_test_build: {status: 'passed', seconds: 389.1},
+    check_parts_result: [{part: 'dependencies', status: 'passed', seconds: 33.1},
+      {part: 'compile:default', status: 'passed', seconds: 389.1, covered_by: 'test build', tests_compiled: true},
+      {part: 'compile:live', status: 'passed', seconds: 393.6, where: 'sidekick'}]}).map(part => part.text),
+    ['dependencies 33 s ✓', 'test build 389 s ✓', 'compile:default ✓ (by the test build)', 'compile:live 394 s ✓ (sidekick)']);
   assert.deepEqual(combinedParts({check_task: 'check'}), []);
 });

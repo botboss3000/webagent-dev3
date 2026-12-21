@@ -112,7 +112,8 @@ export function receiptStages(job) {
 
 // The parts of a combined check (check_task "combined"), in request order, one short item each:
 // "dependencies 12 s ✓", "test build 450 s ✓" (when a test build ran, after the dependencies), "test:storage reused",
-// "compile:live 107 s ✓ (sidekick)", "test:attachment not run: the test build failed", "compile:default …" (pending).
+// "compile:live 107 s ✓ (sidekick)", "compile:default ✓ (by the test build)", "test:attachment not run: the test build
+// failed", "compile:default …" (pending).
 // A failed part names up to three failing tests. Empty when the row carries no parts (before the broker sends them).
 export function combinedParts(job) {
   const rows = Array.isArray(job?.check_parts_result) ? job.check_parts_result
@@ -130,6 +131,9 @@ export function combinedParts(job) {
       return {text: name + ' ' + secs(row.seconds) + ' ✗' + where + (tests ? ': ' + tests : row.reason ? ': ' + firstLine(row.reason) : ''),
         tone: 'danger'};
     }
+    // A part another step did (compile:default inside the test build) has no time of its own: showing the same
+    // seconds twice would read as twice the work.
+    if (row.covered_by) return {text: name + ' ✓ (by the ' + row.covered_by + ')' + where, tone: 'success'};
     return {text: (name + ' ' + secs(row.seconds)).trim() + ' ✓' + where, tone: 'success'};
   };
   const items = rows.map(item);
