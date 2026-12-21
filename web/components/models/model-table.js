@@ -1022,6 +1022,66 @@ export function mountModelTable(host, opts = {}) {
   addWrap.appendChild(table);
   root.append(savedCard, addWrap);
 
+  // ADD-TOGGLE: opts.addToggle (the agent Models page) puts "Add a model" at the left of the
+  // table's footer. The models list and the add panel share one box (`mt-unified`): the panel
+  // slides open below the footer and closes back into it. With no models the list hides and the
+  // box holds the panel alone. The first model added shows the list above the still open panel;
+  // a page that loads with models starts with the panel closed.
+  const addToggle = opts.addToggle === true && !catalogReadOnly;
+  let addOpen = false, addCount = null, unjoinTimer = null;
+  const addToggleBtn = document.createElement('button');
+  addToggleBtn.type = 'button'; addToggleBtn.className = 'mt-add-toggle';
+  const unified = document.createElement('div');
+  unified.className = 'mt-unified';
+  const addInner = document.createElement('div');
+  addInner.className = 'mt-add-slide-inner';
+  // Opens or closes the panel; `animate` false jumps straight there (first load, no models).
+  function setAddOpen(open, animate = true) {
+    addOpen = open;
+    addWrap.classList.toggle('mt-add-instant', !animate);
+    addWrap.classList.remove('is-settled');
+    addWrap.classList.toggle('is-open', open);
+    unified.classList.toggle('is-open', open);
+    // The two parts stay joined (square where they meet) until the panel has finished closing.
+    if (open || !animate) unified.classList.toggle('is-joined', open);
+    else {
+      // A close with no animation to wait for (reduced motion, or a missed transition end) still unjoins.
+      clearTimeout(unjoinTimer);
+      unjoinTimer = setTimeout(() => { if (!addOpen) unified.classList.remove('is-joined'); }, 400);
+    }
+    addWrap.inert = !open;
+    addWrap.setAttribute('aria-hidden', String(!open));
+    // Once fully open the panel may overflow its box (the model search list drops below it).
+    if (open && !animate) addWrap.classList.add('is-settled');
+    if (!animate) requestAnimationFrame(() => addWrap.classList.remove('mt-add-instant'));
+    addToggleBtn.textContent = open ? 'Hide new model panel' : 'Add a model';
+    addToggleBtn.setAttribute('aria-expanded', String(open));
+  }
+  function syncAddToggle() {
+    if (!addToggle) return;
+    const count = S.providers.length;
+    saved.style.display = count ? '' : 'none';
+    unified.classList.toggle('mt-add-only', !count);
+    if (!count) setAddOpen(true, addCount !== null && addOpen === false);
+    else if (addCount === null) setAddOpen(false, false);
+    addCount = count;
+  }
+  if (addToggle) {
+    addToggleBtn.addEventListener('click', (event) => { requestTouchVibration(event); setAddOpen(!addOpen); });
+    addWrap.addEventListener('transitionend', (event) => {
+      if (event.target !== addWrap || event.propertyName !== 'grid-template-rows') return;
+      if (addOpen) addWrap.classList.add('is-settled');
+      else unified.classList.remove('is-joined');
+    });
+    advHead.prepend(addToggleBtn);
+    addWrap.classList.add('mt-add-slide');
+    addInner.appendChild(table);
+    addWrap.appendChild(addInner);
+    savedCard.insertBefore(unified, saved);
+    unified.append(saved, addWrap);
+    setAddOpen(false, false);
+  }
+
   // Status line lives INSIDE the table (as a footer row of the .ac-list) so it
   // reads as part of the model table and hides together with it while loading —
   // never floats as orphan text above/below a not-yet-visible table.
@@ -2662,6 +2722,72 @@ export function mountModelTable(host, opts = {}) {
   // The "More" column is a ⋮ button that opens a floating popover with
   // role toggles and space for future per-model controls. Order: Drag · Model · Role icons · Usage · More
   const SAVED_GRID = '20px minmax(0, 1fr) 38px 20px';
+  // PROVIDER-VIEW: opts.providerView (the agent Models page) lets the list show one row per
+  // provider instead of one per model: its models, whether its account is connected, and the
+  // usage and cost of its models added up. The header's Models / Providers switches between them.
+  const providerView = opts.providerView === true && !catalogOnly;
+  let savedViewNow = 'models';
+  function setSavedView(view) {
+    savedViewNow = view === 'providers' ? 'providers' : 'models';
+    saved.classList.toggle('mt-view-providers', savedViewNow === 'providers');
+    saved.querySelectorAll('.mt-view-btn').forEach(b => {
+      const current = b.dataset.view === savedViewNow;
+      b.classList.toggle('is-current', current);
+      b.disabled = current;
+      b.setAttribute('aria-pressed', String(current));
+      b.title = current ? '' : (b.dataset.view === 'providers' ? 'Show the providers' : 'Show the models');
+    });
+    if (savedViewNow === 'providers') _releaseModelFocus();
+  }
+  function _buildProviderRows(cfgAnchor) {
+    const groups = new Map();
+    for (const p of S.providers) {
+      const name = rowProviderName(p);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(p);
+    }
+    const cells = [];
+    for (const [name, models] of groups) {
+      const wrap = document.createElement('div'); wrap.className = 'ac-row ac-saved-injected mt-provider-row';
+      const row = document.createElement('div'); row.className = 'ac-ability-row ac-saved-row';
+      if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
+      row.appendChild(document.createElement('span'));
+      const label = document.createElement('span'); label.className = 'ac-ability-label';
+      const details = models.some(showsProviderDetails);
+      const connected = models.every(m => m.credential_configured);
+      const status = !details ? '' : (connected ? 'Connected' : 'Not connected');
+      const over = details && models.some(m => showsProviderDetails(m) && overLimit(accountsOf(m)));
+      label.innerHTML = `<span class="ac-ability-name ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(name)}</bdi></span>`
+        + (over ? '<span class="ac-saved-over" title="The provider reports an account is over its usage limit.">Over limit</span>' : '') + '</span>'
+        + `<span class="mt-provider-meta">${models.length} ${models.length === 1 ? 'model' : 'models'}: ${models.map(m => esc(rowDisplayName(m))).join(', ')}`
+        + (status ? ` · <span class="${connected ? 'mt-provider-ok' : 'mt-provider-off'}">${status}</span>` : '') + '</span>';
+      row.appendChild(label);
+      const { cell, stat } = usageCellParts();
+      row.appendChild(cell);
+      row.appendChild(document.createElement('span'));
+      for (const col of detailCols) { const c = document.createElement('span'); c.className = 'ac-saved-col'; c.dataset.col = col.key; row.appendChild(c); }
+      wrap.appendChild(row);
+      saved.insertBefore(wrap, cfgAnchor);
+      cells.push(cell);
+      // The provider's usage: its models' own usage added up, once each has loaded.
+      Promise.all(models.map(m => fillUsage(m, null, false).catch(() => {}))).then(() => {
+        let inT = 0, outT = 0, usd = 0, seen = false;
+        for (const m of models) {
+          const u = usageCache[_usageKey(m, false)];
+          if (!u || u.total_input_tokens == null) continue;
+          seen = true; inT += u.total_input_tokens || 0; outT += u.total_output_tokens || 0;
+          usd += (typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0) ? u.total_cost_usd : (u.total_cost_cents || 0) / 100;
+        }
+        if (!seen) return;
+        stat.tokens.textContent = fmtTokens(inT + outT);
+        stat.tokens.parentElement.title = `${fmtTokens(inT)} input · ${fmtTokens(outT)} output tokens`;
+        stat.cost.textContent = fmtUsageCost({ total_cost_usd: usd });
+        cell.dataset.providerTokens = String(inT + outT);
+        const max = Math.max(0, ...cells.map(c => Number(c.dataset.providerTokens) || 0));
+        cells.forEach(c => { const fill = c.querySelector('.ac-saved-usage-bar i'); if (fill) fill.style.width = `${max > 0 ? ((Number(c.dataset.providerTokens) || 0) / max * 100).toFixed(1) : 0}%`; });
+      });
+    }
+  }
 
   // Build + insert ONE saved-model row (just before the configurator anchor) and
   // kick off its usage fetch. Capability toggles and the
@@ -2954,7 +3080,16 @@ export function mountModelTable(host, opts = {}) {
     // Empty slot for the drag-handle column
     head.appendChild(document.createElement('span'));
     const headName = document.createElement('span'); headName.className = 'ac-ability-label';
-    headName.innerHTML = '<span class="ac-saved-th">Model</span>'; head.appendChild(headName);
+    if (providerView) {
+      // PROVIDER-VIEW: "Models / Providers" switches the list; the view not shown is the link.
+      const th = document.createElement('span'); th.className = 'ac-saved-th mt-view-switch';
+      const link = (view, text) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-view-btn'; b.dataset.view = view; b.textContent = text;
+        b.addEventListener('click', (event) => { requestTouchVibration(event); setSavedView(view); }); return b;
+      };
+      th.append(link('models', 'Models'), document.createTextNode(' / '), link('providers', 'Providers'));
+      headName.appendChild(th); head.appendChild(headName);
+    } else { headName.innerHTML = '<span class="ac-saved-th">Model</span>'; head.appendChild(headName); }
     const headUsage = document.createElement('span'); headUsage.className = 'ac-saved-th ac-saved-usage-th';
     headUsage.textContent = 'Usage'; headUsage.title = 'Total tokens in / out and provider cost'; head.appendChild(headUsage);
     const moreHead = document.createElement('span'); moreHead.className = 'ac-saved-more-th';
@@ -3099,6 +3234,7 @@ export function mountModelTable(host, opts = {}) {
 
   function renderSaved({ animate = false, enteringUids = [] } = {}) {
     closeRolesPopover?.();   // its row is about to be rebuilt
+    syncAddToggle();
     const before = animate ? _snapshotSavedLayout() : null;
     // MODEL-ROW-FOCUS: this rebuild collapses every row detail, so the chart's
     // single-model focus goes with them. Without this, saving the roster would leave
@@ -3124,6 +3260,7 @@ export function mountModelTable(host, opts = {}) {
     const cfgAnchor = advRow;
     _buildSavedHead(cfgAnchor);
     rows.forEach(({ p, readOnly, rolesEditable }) => _buildSavedRow(p, readOnly, false, cfgAnchor, rolesEditable));
+    if (providerView) { _buildProviderRows(cfgAnchor); setSavedView(savedViewNow); }
     // Bridge-sharing standing warning removed per request.
     // keep the advanced row pinned last
     saved.appendChild(advRow);

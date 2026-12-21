@@ -72,7 +72,7 @@ pub(super) async fn compact_estimate(app: &App, sid: &str) -> Result<Value> {
     Ok(
         json!({"history_tokens":estimate.history_tokens,"fold_tokens":estimate.fold_tokens,
         "kept_tokens":estimate.kept_tokens,"can_cut":estimate.can_cut,"min_fold_tokens":config.0.min_fold_tokens,
-        "tail_tokens":config.0.tail(),"tail_cap_tokens":config.0.tail_tokens,"tail_percent":config.0.tail_percent,
+        "tail_tokens":config.0.tail(),"tail_percent":config.0.tail_percent,
         "tail_floor_tokens":config.0.tail_floor_tokens}),
     )
 }
@@ -426,8 +426,10 @@ mod tests {
             .await
             .unwrap();
         let mut metadata = store.unseal_agent(&raw).unwrap();
-        // A trigger saved before triggers moved to the model rows is dropped.
-        metadata["compaction_thresholds"] = json!({"trigger_tokens":60000,"tail_tokens":1234});
+        // A trigger saved before triggers moved to the model rows is dropped, and so is the
+        // retired tail cap; the agent's tail floor stands.
+        metadata["compaction_thresholds"] =
+            json!({"trigger_tokens":60000,"tail_tokens":999,"tail_floor_tokens":1234});
         sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
             .bind(store.seal_agent(&metadata).unwrap())
             .bind(&agent)
@@ -435,7 +437,8 @@ mod tests {
             .await
             .unwrap();
         let config = effective_compaction(&app, &sid).await.unwrap();
-        assert_eq!(config.tail_tokens, 1234);
+        assert_eq!(config.tail_floor_tokens, 1234);
+        assert_ne!(config.tail_tokens, 999);
         assert_ne!(config.trigger_tokens, 60000);
     }
 

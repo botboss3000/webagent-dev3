@@ -120,8 +120,9 @@ fn set_row(roster: &mut AgentModels, entry: &str, row: ModelCompaction) {
     }
 }
 
-/// The live app file's verbatim tail, summary allowance and output allowance (the values a
-/// draft may leave blank).
+/// The live app file's verbatim tail share and floor, summary allowance and output allowance
+/// (the values a draft may leave blank). Older files without the tail share or floor use the
+/// runtime policy's own defaults (15% and 8,000 tokens).
 pub(crate) fn app_defaults() -> Result<AppDefaults> {
     let file = webagent_configuration::live::json(LIVE_COMPACTION, 64 * 1024, |_| Ok(()))?;
     let tokens = |name: &str| {
@@ -129,9 +130,10 @@ pub(crate) fn app_defaults() -> Result<AppDefaults> {
             .and_then(serde_json::Value::as_u64)
             .and_then(|tokens| usize::try_from(tokens).ok())
     };
-    match (tokens("tail_tokens"), tokens("summary_tokens")) {
-        (Some(tail_tokens), Some(summary_tokens)) => Ok(AppDefaults {
-            tail_tokens,
+    match tokens("summary_tokens") {
+        Some(summary_tokens) => Ok(AppDefaults {
+            tail_percent: tokens("tail_percent").unwrap_or(15),
+            tail_floor_tokens: tokens("tail_floor_tokens").unwrap_or(8_000),
             summary_tokens,
             output_tokens: tokens("output_tokens"),
             summary_reserve_tokens: tokens("summary_reserve_bytes").unwrap_or(0)
@@ -257,10 +259,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
     ) -> Result<u64> {
         let defaults = app_defaults()?;
         let output = defaults.output_tokens;
-        let floor = settings
-            .tail_tokens
-            .unwrap_or(defaults.tail_tokens)
-            .saturating_add(settings.summary_tokens.unwrap_or(defaults.summary_tokens));
+        let summary = settings.summary_tokens.unwrap_or(defaults.summary_tokens);
         // Read before the write lock: the catalog's limits for an adopted catalog model.
         let platform = self.platform_roster().await?;
         let owner = self.agent_owner_id(agent).await?;
@@ -283,23 +282,24 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         let Some(window) = windows.get(entry).cloned() else {
             bail!("The model is not a text model of this agent");
         };
-        let mut row = roster.compaction.get(entry).cloned().unwrap_or_default();
-        let percent = settings.trigger_percent;
-        let before = limits(Some(&row), &window, output, percent);
+        let mut row = roster
+            .compaction
+            .get(entry)
+            .cloned()
+            .unwrap_or_default()
+            .agent_row();
+        let before = limits(Some(&row), &window, output, settings);
         change(&mut row, before.as_ref());
+        row = row.agent_row();
         row.validate()?;
-        if let Some(changed) = limits(Some(&row), &window, output, percent) {
-            if changed.trigger_tokens <= floor
-                || changed.trigger_tokens > changed.fold_tokens
-                || window
-                    .context_tokens
-                    .is_some_and(|context| changed.ceiling_tokens > context)
-            {
+        if let Some(changed) = limits(Some(&row), &window, output, settings) {
+            let floor = crate::compaction::tail_tokens(&changed, settings, &defaults)
+                .saturating_add(summary);
+            if changed.trigger_tokens <= floor || changed.trigger_tokens > changed.fold_tokens {
                 bail!(
                     "{}'s limits must keep the verbatim tail plus the summary allowance \
-                     ({floor} tokens) below its trigger, the trigger at or below 98% of its \
-                     ceiling less its output reservation, and the ceiling within the model's \
-                     own limit",
+                     ({floor} tokens) below its trigger, and the trigger at or below 98% of \
+                     its ceiling less its output reservation",
                     window.name
                 );
             }
@@ -354,14 +354,11 @@ impl<C: RuntimeStorage> Repository<'_, C> {
                 .compaction
                 .get(entry)
                 .cloned()
-                .unwrap_or_default();
-            let before = limits(
-                Some(&row),
-                window,
-                output,
-                stored.draft.compaction.trigger_percent,
-            );
+                .unwrap_or_default()
+                .agent_row();
+            let before = limits(Some(&row), window, output, &stored.draft.compaction);
             change(&mut row, before.as_ref());
+            let row = row.agent_row();
             row.validate()?;
             set_row(&mut stored.draft.roster, entry, row);
         }

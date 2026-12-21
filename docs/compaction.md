@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Model limits (ceiling), folds, merges, block compaction, major reorders, summarizer, task folds, keep-alive
+summary: Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive
 ---
 
 # Compaction and model limits
@@ -38,27 +38,33 @@ Events that reshape the request:
 
 ## Model limits: the ceiling replaces the window
 
-Each roster model's row on the Model page has a **token ceiling**: the most one call to
-that model may hold, request and reply together. A blank ceiling is the model's own window
-from its provider file (`config/models/providers/*.json` `context`, with `max_output` as
-the output maximum), entered by hand for API providers and bridges alike: a provider's
-model listing never fills it. A model its file does not list has no known window, so the
-Model pages show no limits for it and its runs use the app's default summary trigger with
-no fold point or output cap. Nothing in a call, prompt plus allowed reply, passes the
-ceiling, and Publish refuses a ceiling above the model's own window.
+The agent sets one **token ceiling** and one **output reservation** for all its models, in
+the Model page's Compaction card (`AgentCompaction` `ceiling_tokens` and `output_tokens`):
+the most one call may hold, request and reply together, and the room kept for the reply.
+Each model's own limit is its window from its provider file
+(`config/models/providers/*.json` `context`, with `max_output` as the output maximum),
+entered by hand for API providers and bridges alike, or its Model Catalog ceiling. A model
+whose own limit is below the agent's ceiling uses its own limit, and the card lists it as a
+notice; this is not a publish problem. A model with no known window and no agent ceiling
+has no limits: the Model pages show none for it and its runs use the app's default summary
+trigger with no fold point or output cap. Rows have no ceiling or output of their own;
+stored row values are dropped when a draft loads. Nothing in a call, prompt plus allowed
+reply, passes the ceiling.
 `limits` in `crates/modules/models/src/compaction.rs` derives, in tokens:
 
 | Value | Rule |
 | --- | --- |
-| `ceiling_tokens` | Row's ceiling, else the provider window. A model with neither has no limits and Publish asks for a ceiling. |
-| `output_tokens` (output reservation) | Row's value, else the app file's `output_tokens`, else 64,000; capped by the model's published `max_output` and by the ceiling less 16,384 (never below 1,024). |
+| `ceiling_tokens` | The agent's ceiling, capped by the model's own limit; blank, the model's own limit. Neither: no limits, and Publish asks for a ceiling. |
+| `output_tokens` (output reservation) | The agent's value, else the app file's `output_tokens`, else 64,000; capped by the catalog output, the model's published `max_output` and the ceiling less 16,384 (never below 1,024). |
 | `input_tokens` | Ceiling less the output reservation: the largest request. |
 | `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
-| `trigger_tokens` | Row's trigger, else the agent's `trigger_percent` (Model page, Context compaction card: Summary trigger, 10–95) of `input_tokens`, else 60% (`DEFAULT_TRIGGER_PERCENT`): where a background summary starts while the run keeps working. |
+| `trigger_tokens` | Row's trigger, else the agent's `trigger_percent` (Summary trigger, 10–95) of the ceiling, else 60% (`DEFAULT_TRIGGER_PERCENT`), stopped at the fold point: where a background summary starts while the run keeps working. The output reservation is in tokens, so on a smaller model it takes a bigger share and can pull the fold point below the trigger share; that model starts its summary at the fold point. |
 
-Bounds: trigger, ceiling and output at most 10,000,000 tokens (`MAX_TOKENS`); cache
-timeout at most 1,440 minutes. Raising a trigger past the fold point raises the ceiling
-with it (`raise_trigger`: ceiling = ⌈trigger × 100 / 98⌉ + output).
+Bounds: the agent ceiling 32,768 (`MIN_CEILING_TOKENS`) to 10,000,000 tokens (`MAX_TOKENS`),
+the output reservation 1,024 to 1,000,000 (`MAX_OUTPUT_TOKENS`), a row trigger at most
+10,000,000; cache timeout at most 1,440 minutes. A row's own trigger stands; Publish refuses
+one above the fold point. `raise_trigger` (the fix a context error proposes) holds a raised
+row trigger at the fold point; more room needs a higher agent ceiling.
 
 `AgentThresholds::apply` (`crates/modules/context/src/compaction.rs`) turns these into the
 run's policy: context-contracts `Config.trigger_tokens` is the trigger, its
@@ -71,9 +77,7 @@ reservation, trigger, cache timeout) and `effort` for every agent that adds the 
 (`platform_catalog::Entry`, edited per row on the admin Model Catalog page). The catalog's
 ceiling becomes that model's own limit on each agent: `ModelWindow::with_catalog` caps the
 window with it, so an agent's ceiling may only be lower and Publish refuses a higher one.
-Its other values fill the blanks of the agent's row (`ModelWindow::row`), except that a row
-setting its own ceiling keeps its own trigger or the 60% default, since a trigger is
-relative to its ceiling. Who summarizes stays each agent's choice: a catalog entry always
+Its trigger and cache timeout fill the blanks of the agent's row (`ModelWindow::row`). Who summarizes stays each agent's choice: a catalog entry always
 leaves `summarizer` at its default. Agents read the published catalog live
 (`model_draft::catalog_source`, matched on the adopted entry's catalog id), and a run reads
 the values the plan pinned at admission. A draft save refuses a catalog ceiling above the
@@ -95,12 +99,14 @@ replayed reasoning, a mid-run model change), the run performs **one** bounded em
 fold and resends (`context_limit_foldable`); if the compacted request still cannot fit, it
 stops with a clear error.
 
-**Verbatim tail: a minimum every fold keeps.** `Config::tail()` is `tail_percent` of the
-ceiling (default 15%), held between `tail_floor_tokens` (default 8,000) and the cap
-`tail_tokens` (default 40,000). Every fold — `/compact`, Compact now with a note, the agent's
-task fold, fold by tasks, background summaries and the ceiling fold — cuts at the latest
-safe boundary (a user turn or a finished tool exchange) that keeps at least that much, so
-the kept tail rounds up to whole turns and may run past the cap (40,000 can keep 41–42k).
+**Verbatim tail: a minimum every fold keeps.** `Config::tail()` is `tail_percent` (default
+15%) of the model's ceiling (`Config.model_ceiling_tokens`, set per call by
+`AgentThresholds::apply`; without one, the fold point), never below `tail_floor_tokens`
+(default 8,000). The app file's `tail_tokens` is only a safety bound, set out of the way
+(10,000,000); agents have no cap. Every fold — `/compact`, Compact now with a note, the
+agent's task fold, background summaries and the ceiling fold — cuts at the latest safe
+boundary (a user turn or a finished tool exchange) that keeps at least that much, so the
+kept tail rounds up to whole turns.
 With no such boundary a requested fold has nothing to fold. The ceiling fold's hard size
 target still wins: when no boundary both fits it and keeps the tail, it cuts at the earliest
 fitting boundary as before. A requested fold still needs `min_fold_tokens` (default 8,000)
@@ -110,18 +116,22 @@ or more to summarize.
 Model page shows them as warnings while drafting:
 - the roster has a Compaction model or a Default text model to write summaries;
 - every text model has a known window or a ceiling;
-- per model: verbatim tail + summary allowance < trigger ≤ fold point;
-- per model: ceiling ≤ the model's own window;
+- per model: verbatim tail (that model's resolved tail) + summary allowance < trigger, and a
+  row's own trigger ≤ fold point;
 - per model: fixed context (instructions, skills, tool schemas, measured) + verbatim tail
   + summary allowance + summary reserve + output reservation ≤ ceiling.
 
 **Units: tokens on the Model page.** Every size an agent sets is in tokens: trigger,
-ceiling, output reservation, verbatim tail (percent of the ceiling, floor and cap),
-summary allowance, merge threshold (percent of the ceiling and cap), minimum fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
-(`max_summary_tokens`, `summary_reserve_tokens`, `max_source_tokens`,
-`tool_result_preview_tokens`). Drafts with old `*_bytes` keys drop them. The app-wide
-`config/context/context-compaction.json` and its admin descriptors still use bytes for
-those four (open follow-up).
+ceiling, output reservation, verbatim tail (percent of the ceiling and floor),
+summary allowance, merge threshold (percent of the ceiling and floor), minimum fold, and two
+sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4 (`max_summary_tokens`, up to 20,000,
+and `summary_reserve_tokens`). Setting a maximum without a reserve raises the reserve to
+cover it. Drafts with retired keys (`tail_tokens`, `merge_tokens`, `max_source_tokens`,
+`tool_result_preview_tokens`, `fold_tasks_retained` and old `*_bytes` keys) load and drop
+them, and an agent row's `ceiling_tokens` and `output_tokens` are cleared
+(`ModelCompaction::agent_row`); the Model Catalog's rows keep theirs. The app-wide `config/context/context-compaction.json` and its admin
+descriptors still use bytes for the summary sizes, and keep `max_source_bytes` and
+`tool_result_preview_bytes` as app-only bounds.
 
 **Per-call limits.** Each call's policy is the app file, the agent-wide settings of the
 Model page's Context compaction card, and the running model's row (limits, cache timeout,
@@ -134,9 +144,9 @@ message naming it.
 `instruction_parts` (prompt, ability guidance, skills, Main Notes, task list, skill menu)
 and `history_layout` (each block, the skill rows ahead of it, K after the newest, and the
 tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens` (the resolved tail),
-`tail_cap_tokens`, `tail_percent`, `tail_floor_tokens`,
-`ceiling_tokens` (fold point), `merge_tokens` (the resolved merge threshold), `merge_cap_tokens`,
-`merge_percent`, `min_fold_tokens`, `summary_tokens`,
+`tail_percent`, `tail_floor_tokens`,
+`ceiling_tokens` (fold point), `merge_tokens` (the resolved merge threshold),
+`merge_percent`, `merge_floor_tokens`, `min_fold_tokens`, `summary_tokens`,
 `summarizer`, `output_reserve_tokens`, `bytes_per_token`, and `context_tokens` (the model
 ceiling, else provider window, else 1,048,576), which the context ring and summary panel
 use as denominator. Only `GET /sessions/{id}/usage` returns the layout
@@ -210,9 +220,18 @@ model is in [model-assignment.md](model-assignment.md). When Compaction and all 
 fail, the run pauses naming Compaction. With no usable Compaction model (none appointed,
 and neither the System default nor the Modes default can stand in) the running model writes every fold
 (`CompactionCall::of_or_running`), except the optional fold when the cache was lost, which
-is skipped. Each fold's source is bounded by the agent's summary input limit
-(`max_source_bytes`, 4 MB by default); a larger history folds its oldest part first and the
-rest at the next pass. Compaction usage counts under the model that ran it
+is skipped. Tool outputs go into the summary source whole (no previews or stubs), and the
+planner sizes cut points from them. The app file's `max_source_bytes` (4 MB) stays only as
+an app-wide bound; agents have no summary input limit. A source that does not fit the
+summarizing model's window, or cannot be rendered within it, goes to block compaction
+instead of pausing the run.
+
+**Summary retries.** A single-call summary longer than `max_summary_bytes` is not refused at
+once: the next summary call for the same source continues that conversation, with the
+model's previous attempt as the assistant turn and a request to shorten it under the limit
+(`note_summary_retry`, `summary_retry_input` in `run.rs`), up to `SUMMARY_RETRIES` (2) more
+times. A summary still too long after that fails
+the fold as before. Compaction usage counts under the model that ran it
 (`compaction_usage`), marked as compaction in the usage chart.
 
 **Block compaction.** A fold whose source does not fit the summarizing model's window in
@@ -252,8 +271,9 @@ instead of one per fold. Skills rarely change, so they stay with their block.
 
 **Merge.** When an automatic compaction is due, the planner first checks for a merge: at
 least three blocks whose summaries together pass `Config::merge_threshold()` —
-`merge_percent` of the ceiling (default 15%), at most the cap `merge_tokens` (default
-50k) — and a merge source within the summary source limit. The cut falls just after the third-newest block,
+`merge_percent` of the model's ceiling (default 15%), never below `merge_floor_tokens`
+(default 8,000; the app file's `merge_tokens` is only a safety bound, set out of the way) —
+and a merge source within the summary source limit. The cut falls just after the third-newest block,
 so the newest two keep their rows. Everything before the cut is summarized into one block
 (leaving out skill text, notes changes and mode results). The merged rows leave the
 history, so:
@@ -347,14 +367,10 @@ the tail (agent writes and user-edit rows), the previous K's included, as one co
 or major reorder drops them and rebuilds the snapshot. Panel edits and plan seeding carry
 no marks.
 
-**Fold boundary by tasks.** With the Model page's **Fold boundary** set to tasks
-(`compaction_thresholds.fold_tasks_retained`, 0 to 9; absent is the verbatim limit), a
-task starting (its first step begins) folds, in the background, the task `retained + 1`
-behind it and everything before. `plan_tasks` cuts at the first user message after that
-task closed, never past the turn that created the oldest task kept, so a task still being
-discussed keeps its predecessor verbatim. The trigger and fold point still fold by size.
+Fold by completed tasks (the Model page's Fold boundary, `fold_tasks_retained`) was removed
+on 2026-12-21; see [roadmap/task-folds.md](roadmap/task-folds.md).
 
-**Agent fold at a task start.** In any fold mode, the `task_list_write` that starts a
+**Agent fold at a task start.** The `task_list_write` that starts a
 section's first step may set `fold_earlier` (and `fold_focus`) when the agent judges the
 earlier work unrelated. `task_fold_cut` cuts at the first user message after the last
 closed section, never past the turn that created the new one, and the tool stores a

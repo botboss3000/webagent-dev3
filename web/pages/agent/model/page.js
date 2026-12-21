@@ -5,7 +5,8 @@ import { createModelAdapter, usageFetch } from '../../../components/models/v3-ad
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
-import { mountCompactionCard, createRowCompaction } from './compaction.js';
+import { createRowCompaction } from './compaction.js';
+import { mountCompactionCard } from './compaction-slider.js';
 import { modelSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
 import { lookHero, lookColumns, count } from '../settings-look/settings-look.js';
 
@@ -45,22 +46,22 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   host.append(css,pendingCss,modelCss,shelfCss,group);
   const hero=lookHero(group,{title:'Models',lead:'Pick the models this agent runs on and how each one behaves, then choose which model does each job: every chat mode, summaries, and the app\'s own work.'});
   group.append(hero.element);
-  const modelsSection=modelSection(group,'Your models','One model is the Modes default (★) and one the System default (⚙); they may be the same model. Open a model\'s ⋯ menu to move either. The first model you add takes both.');
+  const modelsSection=modelSection(group,'Your models','');
   // USAGE-CHART-LAYOUT: the usage chart heads the models it measures.
   modelsSection.append(analyticsHost,tableHost);
-  const jobs=lookColumns({sideLabel:'Compaction'});jobs.element.classList.add('model-jobs');group.append(jobs.element);
+  // The Compaction model and the agent-wide compaction settings are one card, just below the models.
+  const compactionSection=modelSection(group,'Compaction','','look-jobs model-compaction-one');
+  const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
+  const jobs=lookColumns();jobs.element.classList.add('model-jobs');group.append(jobs.element);
   // Each chat mode (Identity → Chat modes) may use its own text model; unset uses the Modes default.
-  const modesSection=modelSection(jobs.main,'Chat modes','Each chat mode uses the Modes default unless you pick another.','look-jobs');
+  const modesSection=modelSection(jobs.main,'Chat modes','','look-jobs');
   const modesHost=document.createElement('div');modesSection.append(modesHost);
   const modesLink=document.createElement('p');modesLink.className='ac-hint';modesLink.style.margin='10px 0 0';
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Edit chat modes';
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (names, prompts, custom modes) in Identity.');modesSection.append(modesLink);
-  const systemSection=modelSection(jobs.main,'App jobs','Models for app tasks. Each uses the System default unless you pick another; voice, dictation and image generation list only capable models.','look-jobs');
+  const systemSection=modelSection(jobs.main,'App jobs','','look-jobs');
   const systemHost=document.createElement('div');systemSection.append(systemHost);
-  // The Compaction model and the agent-wide compaction settings are one card.
-  const compactionSection=modelSection(jobs.side,'Compaction','The model that writes history summaries the running model may not write itself, and how every model folds older history.','look-jobs model-compaction-one');
-  const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
@@ -103,7 +104,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   }}]});};
   const analytics=initModelAnalytics(analyticsHost,{fetchFn:usageFetch('/usage/models'),apiPath:p=>p,scope:'user',agentId,description:'Compare the daily usage of every model used with this agent.',onHistoryCleared:model=>usageCleared('Usage history cleared for '+model)});
   table=mountModelTable(tableHost,{adapter:bridge.adapter,draftSaves:managed,rowMenuActions:managed,detailColumns:detailColumns(bridge.draft),
-    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,cardText:{savedTitle:''},userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
+    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,cardText:{savedTitle:''},userCatalog:true,inlineCatalogAdd:true,addToggle:true,providerView:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
       const row=document.createElement('div');row.className='ac-row';row.dataset.ownUsage='';row.innerHTML='<div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Reset Usage Counters</span><span class="ac-ability-desc">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="ac-ability-body"><select class="ac-input"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="ac-btn ac-btn-ghost" style="color:var(--danger)">Reset</button> <span class="ac-ability-desc" role="status"></span></div>';
@@ -162,8 +163,8 @@ export function detailColumns(draft){
     {key:'provider',label:'Provider',width:104,title:'Where the model runs',value:(p,info,ctx)=>ctx.providerName},
     {key:'context',label:'Max ctx',title:'Model limit: the context window the provider publishes, request and reply together',value:(p,info)=>short(contextWindow(p,info))},
     {key:'max_output',label:'Max out',title:'The longest reply the model can write',value:(p,info)=>short(model(p).max_output_tokens??info.max_output)},
-    {key:'ceiling',label:'Ceiling',title:'Token ceiling: the most one call may hold on this agent',value:(p,info)=>short(own(p,'ceiling_tokens')??model(p).limits?.ceiling_tokens??contextWindow(p,info))},
-    {key:'output',label:'Reserve',title:'Output reservation: room kept for the reply inside the ceiling',value:p=>short(own(p,'output_tokens')??model(p).limits?.output_tokens??view().defaults?.output_tokens??64000)},
+    {key:'ceiling',label:'Ceiling',title:'Token ceiling: the agent\'s ceiling, or the model\'s own limit if lower',value:(p,info)=>short(model(p).limits?.ceiling_tokens??contextWindow(p,info))},
+    {key:'output',label:'Reserve',title:'Output reservation: room kept for the reply inside the ceiling',value:p=>short(model(p).limits?.output_tokens??view().defaults?.output_tokens??64000)},
     {key:'trigger',label:'Trigger',title:'Summary trigger: the request size at which older history is summarized',value:p=>{
       const tokens=own(p,'trigger_tokens')??model(p).limits?.trigger_tokens;
       if(tokens!=null)return short(tokens);

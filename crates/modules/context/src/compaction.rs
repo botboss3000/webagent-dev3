@@ -9,18 +9,31 @@ use webagent_models::compaction::{AgentCompaction, Limits};
 use webagent_models::model_selection::Retired;
 /// The agent-wide compaction settings (the Model page's Context compaction card) over the
 /// app file, which holds every app-wide default and the bounds all settings must satisfy.
-/// Each model's trigger, ceiling, output allowance, cache timeout and summarizer live in its
-/// row of the agent's model roster; values saved here before they moved are dropped on load.
+/// The agent sets one ceiling and output reservation for every model; each model's own
+/// trigger, cache timeout and summarizer live in its row of the agent's model roster. Values
+/// saved here before they moved or were retired are dropped on load.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentThresholds {
-    /// Summary trigger for models whose row leaves it blank, as a percentage of their room
-    /// for input; absent is the models module's default.
+    /// Summary trigger for models whose row leaves it blank, as a percentage of their
+    /// ceiling (never past the fold point); absent is the models module's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_percent: Option<usize>,
-    /// The verbatim tail's cap; with the percentage and floor below it sets
-    /// [`Config::tail`].
-    pub tail_tokens: usize,
+    /// One ceiling and output reservation for every model of the agent, in tokens; absent is
+    /// each model's own limit and the app's reservation. Stored under their own names: the
+    /// plain names held per-model values once, retired below.
+    #[serde(
+        default,
+        rename = "agent_ceiling_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ceiling_tokens: Option<usize>,
+    #[serde(
+        default,
+        rename = "agent_output_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output_tokens: Option<usize>,
     /// Absent keeps the app's tail percentage of the ceiling and its floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_percent: Option<usize>,
@@ -29,31 +42,21 @@ pub struct AgentThresholds {
     /// Absent keeps the app's summary output budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_tokens: Option<usize>,
-    /// Absent keeps the app's summary input limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_source_bytes: Option<usize>,
     /// Absent keeps the app's summary size limit and its reserved room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_summary_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_reserve_bytes: Option<usize>,
-    /// Absent keeps the app's block-merge cap, merge percentage and requested-fold threshold.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge_tokens: Option<usize>,
+    /// Absent keeps the app's merge percentage, merge floor and requested-fold threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_percent: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_fold_tokens: Option<usize>,
-    /// Absent keeps the app's tool-result preview size.
+    pub merge_floor_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_result_preview_bytes: Option<usize>,
+    pub min_fold_tokens: Option<usize>,
     /// Experimental: keep the provider cache warm between calls; absent means off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_alive: Option<KeepAlive>,
-    /// Fold by tasks: once a task starts, fold the finished tasks beyond this many behind
-    /// the current one (0 keeps only the current task). Absent folds by the verbatim tail.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fold_tasks_retained: Option<usize>,
     /// Fold on the Compaction model before the first call after the cache was lost.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub fold_when_cache_lost: bool,
@@ -68,6 +71,18 @@ pub struct AgentThresholds {
     pub retired_cache_timeout_minutes: Retired,
     #[serde(default, rename = "summarizer", skip_serializing)]
     pub retired_summarizer: Retired,
+    /// Retired with the slider card (2026-12): the tail and merge caps, the summary input
+    /// limit, the tool-result preview and fold by tasks; dropped on load.
+    #[serde(default, rename = "tail_tokens", skip_serializing)]
+    pub retired_tail_tokens: Retired,
+    #[serde(default, rename = "merge_tokens", skip_serializing)]
+    pub retired_merge_tokens: Retired,
+    #[serde(default, rename = "max_source_bytes", skip_serializing)]
+    pub retired_max_source_bytes: Retired,
+    #[serde(default, rename = "tool_result_preview_bytes", skip_serializing)]
+    pub retired_tool_result_preview_bytes: Retired,
+    #[serde(default, rename = "fold_tasks_retained", skip_serializing)]
+    pub retired_fold_tasks_retained: Retired,
 }
 
 fn on() -> bool {
@@ -90,82 +105,85 @@ fn bytes(tokens: Option<usize>) -> Option<usize> {
     tokens.map(|tokens| tokens * webagent_models::compaction::SETTING_BYTES_PER_TOKEN)
 }
 
-impl AgentThresholds {
-    /// Most finished tasks task mode keeps verbatim behind the current one.
-    pub const MAX_TASKS_RETAINED: usize = webagent_models::compaction::MAX_TASKS_RETAINED;
-
-    /// The app file's settings with no agent override.
-    pub fn from_defaults(defaults: &Config) -> Self {
+impl Default for AgentThresholds {
+    /// No agent override: every value is the app file's.
+    fn default() -> Self {
         Self {
             trigger_percent: None,
-            tail_tokens: defaults.tail_tokens,
+            ceiling_tokens: None,
+            output_tokens: None,
             tail_percent: None,
             tail_floor_tokens: None,
             summary_tokens: None,
-            max_source_bytes: None,
             max_summary_bytes: None,
             summary_reserve_bytes: None,
-            merge_tokens: None,
             merge_percent: None,
+            merge_floor_tokens: None,
             min_fold_tokens: None,
-            tool_result_preview_bytes: None,
             keep_alive: None,
-            fold_tasks_retained: None,
             fold_when_cache_lost: true,
             retired_trigger_tokens: Retired,
             retired_ceiling_tokens: Retired,
             retired_output_tokens: Retired,
             retired_cache_timeout_minutes: Retired,
             retired_summarizer: Retired,
+            retired_tail_tokens: Retired,
+            retired_merge_tokens: Retired,
+            retired_max_source_bytes: Retired,
+            retired_tool_result_preview_bytes: Retired,
+            retired_fold_tasks_retained: Retired,
         }
+    }
+}
+
+impl AgentThresholds {
+    /// The app file's settings with no agent override.
+    pub fn from_defaults(_defaults: &Config) -> Self {
+        Self::default()
     }
 
     /// The agent-wide part the Model page's Context compaction card edits.
     pub fn agent_wide(&self) -> AgentCompaction {
         AgentCompaction {
             trigger_percent: self.trigger_percent,
-            tail_tokens: Some(self.tail_tokens),
+            ceiling_tokens: self.ceiling_tokens,
+            output_tokens: self.output_tokens,
             tail_percent: self.tail_percent,
             tail_floor_tokens: self.tail_floor_tokens,
             summary_tokens: self.summary_tokens,
             max_summary_tokens: tokens(self.max_summary_bytes),
             summary_reserve_tokens: tokens(self.summary_reserve_bytes),
-            merge_tokens: self.merge_tokens,
             merge_percent: self.merge_percent,
+            merge_floor_tokens: self.merge_floor_tokens,
             min_fold_tokens: self.min_fold_tokens,
-            max_source_tokens: tokens(self.max_source_bytes),
-            tool_result_preview_tokens: tokens(self.tool_result_preview_bytes),
             keep_alive: self.keep_alive,
-            fold_tasks_retained: self.fold_tasks_retained,
             fold_when_cache_lost: self.fold_when_cache_lost,
             ..AgentCompaction::default()
         }
     }
 
-    /// Replace the agent-wide settings with published Model page settings (a blank verbatim
-    /// tail is the app file's).
-    pub fn set_agent_wide(&mut self, settings: &AgentCompaction, defaults: &Config) {
+    /// Replace the agent-wide settings with published Model page settings.
+    pub fn set_agent_wide(&mut self, settings: &AgentCompaction, _defaults: &Config) {
         self.trigger_percent = settings.trigger_percent;
-        self.tail_tokens = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
+        self.ceiling_tokens = settings.ceiling_tokens;
+        self.output_tokens = settings.output_tokens;
         self.tail_percent = settings.tail_percent;
         self.tail_floor_tokens = settings.tail_floor_tokens;
         self.summary_tokens = settings.summary_tokens;
         self.max_summary_bytes = bytes(settings.max_summary_tokens);
         self.summary_reserve_bytes = bytes(settings.summary_reserve_tokens);
-        self.merge_tokens = settings.merge_tokens;
         self.merge_percent = settings.merge_percent;
+        self.merge_floor_tokens = settings.merge_floor_tokens;
         self.min_fold_tokens = settings.min_fold_tokens;
-        self.max_source_bytes = bytes(settings.max_source_tokens);
-        self.tool_result_preview_bytes = bytes(settings.tool_result_preview_tokens);
         self.keep_alive = settings.keep_alive;
-        self.fold_tasks_retained = settings.fold_tasks_retained;
         self.fold_when_cache_lost = settings.fold_when_cache_lost;
     }
 
     /// The policy for calls on one model: the app file, this agent's settings and that
-    /// model's limits (`webagent_models::compaction::limits`: its row, else the defaults for
-    /// its window). `None` (a model with no known window and a blank row) keeps the app file's
-    /// trigger, ceiling and output allowance. App-wide summary safety limits always apply.
+    /// model's limits (`webagent_models::compaction::limits` over [`Self::agent_wide`]).
+    /// `None` (a model with no known window and no agent ceiling) keeps the app file's
+    /// trigger, ceiling and output allowance. The tail and merge shares are taken of the
+    /// model's whole ceiling. App-wide summary safety limits always apply.
     pub fn apply(&self, defaults: &Config, limits: Option<&Limits>) -> Result<Config> {
         let mut effective = defaults.clone();
         if let Some(limits) = limits {
@@ -173,8 +191,8 @@ impl AgentThresholds {
             // The run stops to fold at the fold point, inside the model's ceiling.
             effective.ceiling_tokens = Some(limits.fold_tokens);
             effective.output_tokens = Some(limits.output_tokens);
+            effective.model_ceiling_tokens = Some(limits.ceiling_tokens);
         }
-        effective.tail_tokens = self.tail_tokens;
         if let Some(percent) = self.tail_percent {
             effective.tail_percent = percent;
         }
@@ -184,35 +202,28 @@ impl AgentThresholds {
         if let Some(tokens) = self.summary_tokens {
             effective.summary_tokens = tokens;
         }
-        if let Some(bytes) = self.max_source_bytes {
-            effective.max_source_bytes = bytes;
-        }
         if let Some(bytes) = self.max_summary_bytes {
             effective.max_summary_bytes = bytes;
         }
-        if let Some(bytes) = self.summary_reserve_bytes {
-            effective.summary_reserve_bytes = bytes;
-        }
-        if let Some(tokens) = self.merge_tokens {
-            effective.merge_tokens = tokens;
+        match self.summary_reserve_bytes {
+            Some(bytes) => effective.summary_reserve_bytes = bytes,
+            // A larger block limit with no reserve of its own keeps room for a whole block.
+            None if self.max_summary_bytes.is_some() => {
+                effective.summary_reserve_bytes = effective
+                    .summary_reserve_bytes
+                    .max(effective.max_summary_bytes)
+                    .min(MAX_SUMMARY_RESERVE_BYTES);
+            }
+            None => {}
         }
         if let Some(percent) = self.merge_percent {
             effective.merge_percent = percent;
         }
+        if let Some(tokens) = self.merge_floor_tokens {
+            effective.merge_floor_tokens = tokens;
+        }
         if let Some(tokens) = self.min_fold_tokens {
             effective.min_fold_tokens = tokens;
-        }
-        if let Some(bytes) = self.tool_result_preview_bytes {
-            effective.tool_result_preview_bytes = bytes;
-        }
-        if self
-            .fold_tasks_retained
-            .is_some_and(|retained| retained > Self::MAX_TASKS_RETAINED)
-        {
-            return Err(anyhow!(
-                "Fold by tasks keeps at most {} finished tasks",
-                Self::MAX_TASKS_RETAINED
-            ));
         }
         effective.validate()?;
         Ok(effective)
@@ -231,7 +242,11 @@ impl AgentThresholds {
             input_tokens: webagent_models::compaction::MAX_TOKENS,
             fold_tokens: webagent_models::compaction::MAX_TOKENS,
         };
-        self.apply(defaults, Some(&open))
+        let mut config = self.apply(defaults, Some(&open))?;
+        // No model is named: the tail and merge shares are taken of the app file's ceiling,
+        // not of the open 10M-token limit.
+        config.model_ceiling_tokens = Some(defaults.ceiling());
+        Ok(config)
     }
 }
 
@@ -730,36 +745,38 @@ mod tests {
         let c = rolling_config();
         let mut thresholds = AgentThresholds::from_defaults(&c);
         // Saved thresholds without the switch keep folding when the cache is lost; per-model
-        // values saved before they moved to the model rows are dropped.
+        // values saved before they moved to the model rows, and the settings retired with the
+        // slider card, are dropped.
         let saved: AgentThresholds = serde_json::from_value(json!({"trigger_tokens":150_000,
             "tail_tokens":30_000,"cache_timeout_minutes":5,"ceiling_tokens":200_000,
-            "output_tokens":8_000,"summarizer":"system"}))
+            "output_tokens":8_000,"summarizer":"system","merge_tokens":50_000,
+            "max_source_bytes":4_000,"tool_result_preview_bytes":8_192,"fold_tasks_retained":1,
+            "tail_floor_tokens":9_000}))
         .unwrap();
         assert!(saved.fold_when_cache_lost);
         assert_eq!(
             serde_json::to_value(&saved).unwrap(),
-            json!({"tail_tokens":30_000})
+            json!({"tail_floor_tokens":9_000})
         );
-        assert!(serde_json::from_value::<AgentThresholds>(
-            json!({"tail_tokens":30_000,"unknown":1})
-        )
-        .is_err());
+        assert!(serde_json::from_value::<AgentThresholds>(json!({"unknown":1})).is_err());
         let settings = AgentCompaction {
-            tail_tokens: None,
+            ceiling_tokens: Some(400_000),
+            output_tokens: Some(64_000),
             summary_tokens: Some(6_000),
+            merge_floor_tokens: Some(9_000),
             fold_when_cache_lost: false,
             ..AgentCompaction::default()
         };
         thresholds.set_agent_wide(&settings, &c);
-        // A blank tail is the app's.
-        assert_eq!(thresholds.tail_tokens, c.tail_tokens);
-        assert_eq!(
-            serde_json::to_value(&thresholds).unwrap()["fold_when_cache_lost"],
-            false
-        );
+        let stored = serde_json::to_value(&thresholds).unwrap();
+        assert_eq!(stored["fold_when_cache_lost"], false);
+        // The agent-wide ceiling and output keep their own stored names.
+        assert_eq!(stored["agent_ceiling_tokens"], 400_000);
+        assert_eq!(stored["agent_output_tokens"], 64_000);
         let wide = thresholds.agent_wide();
         assert_eq!(wide.summary_tokens, Some(6_000));
-        assert_eq!(wide.tail_tokens, Some(c.tail_tokens));
+        assert_eq!(wide.ceiling_tokens, Some(400_000));
+        assert_eq!(wide.merge_floor_tokens, Some(9_000));
         assert!(!wide.fold_when_cache_lost);
     }
 
@@ -774,14 +791,12 @@ mod tests {
         c.ceiling_tokens = Some(c.trigger_tokens * 2);
         assert_eq!(c.at_ceiling().trigger_tokens, c.trigger_tokens * 2);
         let thresholds = AgentThresholds {
-            tail_tokens: 40,
+            tail_floor_tokens: Some(40),
             summary_tokens: Some(20),
-            max_source_bytes: Some(1_000_000),
             max_summary_bytes: Some(32_768),
             summary_reserve_bytes: Some(16_384),
-            merge_tokens: Some(40_000),
+            merge_floor_tokens: Some(4_000),
             min_fold_tokens: Some(4_000),
-            tool_result_preview_bytes: Some(4_096),
             ..AgentThresholds::from_defaults(&c)
         };
         // The running model's limits set the trigger, ceiling and output allowance.
@@ -795,6 +810,8 @@ mod tests {
         let applied = thresholds.apply(&c, Some(&limits)).unwrap();
         assert_eq!((applied.trigger_tokens, applied.ceiling()), (200, 300));
         assert_eq!(applied.output_tokens, Some(8_000));
+        // The tail and merge shares are taken of the model's whole ceiling.
+        assert_eq!(applied.model_ceiling_tokens, Some(8_306));
         // Without known limits the app file's stay; a tail that does not fit is refused.
         let unlimited = thresholds.apply(&c, None).unwrap();
         assert_eq!(unlimited.trigger_tokens, c.trigger_tokens);
@@ -805,12 +822,23 @@ mod tests {
         assert!(thresholds.apply(&c, Some(&tight)).is_err());
         assert!(thresholds.planning(&c).is_ok());
         assert_eq!(applied.summary_tokens, 20);
-        assert_eq!(applied.max_source_bytes, 1_000_000);
         assert_eq!(applied.max_summary_bytes, 32_768);
         assert_eq!(applied.summary_reserve_bytes, 16_384);
-        assert_eq!(applied.merge_tokens, 40_000);
+        assert_eq!(applied.merge_floor_tokens, 4_000);
         assert_eq!(applied.min_fold_tokens, 4_000);
-        assert_eq!(applied.tool_result_preview_bytes, 4_096);
+        // A larger block limit with no reserve of its own keeps room for a whole block.
+        let larger = AgentThresholds {
+            max_summary_bytes: Some(80_000),
+            summary_reserve_bytes: None,
+            ..thresholds
+        };
+        assert_eq!(
+            larger
+                .apply(&c, Some(&limits))
+                .unwrap()
+                .summary_reserve_bytes,
+            80_000
+        );
     }
 
     #[test]

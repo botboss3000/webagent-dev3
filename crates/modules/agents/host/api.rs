@@ -180,8 +180,8 @@ async fn identity_get(
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
         json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
-        "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"tail_tokens":effective.tail_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_source_bytes":effective.max_source_bytes,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_tokens":effective.merge_tokens,"merge_percent":effective.merge_percent,"min_fold_tokens":effective.min_fold_tokens,"tool_result_preview_bytes":effective.tool_result_preview_bytes,"keep_alive":effective.keep_alive,"fold_tasks_retained":effective.fold_tasks_retained},
-        "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_tokens":defaults.tail_tokens,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_source_bytes":defaults.max_source_bytes,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_tokens":defaults.merge_tokens,"merge_percent":defaults.merge_percent,"min_fold_tokens":defaults.min_fold_tokens,"tool_result_preview_bytes":defaults.tool_result_preview_bytes,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
+        "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"ceiling_tokens":effective.ceiling_tokens,"output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
+        "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
         "tool_output_overridden":tool_output_overridden,"tool_output_eligible_tools":tool_output_eligible_tools,
         "compaction_overridden":override_settings.is_some(),"compaction_valid":compaction_valid,
@@ -1362,7 +1362,7 @@ mod tests {
         .unwrap();
         assert_eq!(before["compaction_overridden"], false);
         let defaults = &before["compaction_defaults"];
-        let tail = defaults["tail_tokens"].as_u64().unwrap() as usize + 1000;
+        let tail = defaults["tail_floor_tokens"].as_u64().unwrap() as usize + 1000;
         let update = |revision, tail| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
@@ -1379,8 +1379,7 @@ mod tests {
             voice_output: None,
             manager_incoming_message: None,
             compaction_thresholds: Some(crate::context_compaction::AgentThresholds {
-                tail_tokens: tail,
-                fold_tasks_retained: Some(1),
+                tail_floor_tokens: Some(tail),
                 ..crate::context_compaction::AgentThresholds::from_defaults(
                     &crate::context_compaction::Config::read(&app.compaction_config_path).unwrap(),
                 )
@@ -1400,20 +1399,18 @@ mod tests {
         .unwrap();
         assert_eq!(saved["compaction_overridden"], true);
         assert_eq!(
-            saved["compaction_thresholds"]["tail_tokens"].as_u64(),
+            saved["compaction_thresholds"]["tail_floor_tokens"].as_u64(),
             Some(tail as u64)
         );
         // Per-model values are each model's Model page row, not Identity's.
         assert!(saved["compaction_thresholds"]["trigger_tokens"].is_null());
-        // The Identity page shows the saved Fold boundary.
-        assert_eq!(saved["compaction_thresholds"]["fold_tasks_retained"], 1);
         let store = app.store.for_agent("shared_default").await.unwrap();
         let override_settings =
             crate::context_compaction::agent_thresholds((&store), "shared_default")
                 .await
                 .unwrap()
                 .unwrap();
-        assert_eq!(override_settings.tail_tokens, tail);
+        assert_eq!(override_settings.tail_floor_tokens, Some(tail));
         assert_eq!(
             identity_put(
                 State(app.clone()),

@@ -34,7 +34,7 @@ try{
     catalog:{entries:{m1:{id:'m1',owner_id:'u1',connection_id:'c1',upstream_model:'deepseek-flash',display_name:'Fixture model',capabilities:['text','decision'],allowed_agents:['one'],revision:1}},
      connections:{c1:{id:'c1',owner_id:'u1',transport:'deepseek',credential_ref:'provider_credential:x',allowed_agents:['one'],revision:1,revoked:false}},
      agent_models:{one:clone(state.published.roster)},platform_sources:{}},adoptions:{}});
-   const defaults={trigger_percent:70,tail_percent:20,tail_floor_tokens:1000,tail_tokens:20000,summary_tokens:4000,max_summary_tokens:16000,merge_percent:60,merge_tokens:40000,min_fold_tokens:1000,max_source_tokens:100000,tool_result_preview_tokens:2000};
+   const defaults={trigger_percent:60,ceiling_tokens:128000,output_tokens:4096,tail_percent:15,tail_floor_tokens:8000,summary_tokens:4000,max_summary_tokens:16000,summary_reserve_tokens:16000,merge_percent:15,merge_floor_tokens:8000,min_fold_tokens:1000};
    const drift=()=>({revision:state.revision,draft:clone(state.draft),published:clone(state.published),stale:false,problems:[],
     models:{m1:{name:'Fixture model',context_tokens:128000,max_output_tokens:8192,limits:{output_tokens:4096,trigger_tokens:100000}}},
     defaults,pending_keys:[],fixed_tokens:0});

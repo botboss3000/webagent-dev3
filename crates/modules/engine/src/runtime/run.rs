@@ -353,7 +353,7 @@ fn assembly_failure_message(
     if let Some(max) = field("max_bytes") {
         text.push_str(&format!(" Model limit: {}.", sized(max)));
     }
-    let needed = tokens(overhead) + (compaction.tail_tokens + compaction.summary_tokens) as u64;
+    let needed = tokens(overhead) + (compaction.tail() + compaction.summary_tokens) as u64;
     text.push_str(&format!(
         " Raise this model's compaction trigger (its row on the agent's Model page) to at least \
          {} tokens (overhead + tail + summary) or load fewer skills and tools, then send a new \
@@ -382,7 +382,7 @@ fn trigger_remedy(report: &Value, compaction: &context_compaction::Config) -> Op
         .unwrap_or(compaction.characters_per_token as f64)
         .max(1.0);
     let needed = (overhead as f64 / ratio).ceil() as u64
-        + (compaction.tail_tokens + compaction.summary_tokens) as u64;
+        + (compaction.tail() + compaction.summary_tokens) as u64;
     let proposed = needed.div_ceil(5000) * 5000;
     let fits = (compaction.token_bytes(proposed as usize) as u64) < field("max_bytes")?;
     (fits && proposed <= 1_000_000).then_some(proposed)
@@ -837,7 +837,10 @@ impl<
         }
     }
     /// Fold `summary` into the run's history and save the compacted run, or pause it when
-    /// the summary is missing or invalid. True when the history was compacted.
+    /// the summary is missing or invalid. True when the history was compacted, or when an
+    /// oversize summary is to be retried (`retry`): the next pass plans the same fold and
+    /// asks the summarizing model, with its own attempt in view, for a shorter one
+    /// ([`summary_retry_input`]), at most [`SUMMARY_RETRIES`] times.
     #[allow(clippy::too_many_arguments)]
     async fn apply_fold(
         app: &Self,
@@ -848,6 +851,7 @@ impl<
         compaction_step: &str,
         selection: &provider::ProviderSelection,
         id: &str,
+        retry: bool,
     ) -> Result<bool> {
         let compacted = summary
             .ok_or_else(|| {
@@ -865,6 +869,18 @@ impl<
         let compacted = match compacted {
             Ok(compacted) => compacted,
             Err(error) => {
+                if let Some(previous) = summary.filter(|_| retry) {
+                    if note_summary_retry(run, plan, previous) {
+                        compaction_result(
+                            run,
+                            compaction_step,
+                            json!({"error": "Context summary too long; retrying it shorter"}),
+                        );
+                        app.save(run).await?;
+                        return Ok(true);
+                    }
+                }
+                run["summary_retry"] = Value::Null;
                 run["status"] = json!("paused");
                 let (code, stage) = context_assembly::failure_code(&error);
                 run["error"] = json!(format!(
@@ -883,6 +899,7 @@ impl<
         // event and session checkpoint under its existing ownership fences.
         // Original interactions stay intact; continue reassembles before dispatch.
         compaction_result(run, compaction_step, json!({"summary": summary}));
+        run["summary_retry"] = Value::Null;
         // Any fold done while the cache was lost is that loss's fold: no second one.
         if run["cache_lost"]["fold"] == true {
             run["cache_lost"]["fold"] = json!(false);
@@ -1606,20 +1623,13 @@ impl<
                 Ok(prompt) => {
                     if prompt.len() <= budget {
                         prompt
+                    } else if plan.whole {
+                        return chunked!();
                     } else {
-                        // Shorten tool outputs to the Compaction model's window; history that
-                        // still outgrows it is left to the fold at the ceiling, which
-                        // summarizes it in blocks.
-                        let mut prompt_config = config.clone();
-                        prompt_config.max_source_bytes = prompt_config.max_source_bytes.min(budget);
-                        match render(&prompt_config)
-                            .ok()
-                            .filter(|fitted| fitted.len() <= budget)
-                        {
-                            Some(fitted) => fitted,
-                            None if plan.whole => return chunked!(),
-                            None => return Ok(()),
-                        }
+                        // Tool outputs stay whole: history that outgrows the Compaction model's
+                        // window is left to the fold at the ceiling, which summarizes it in
+                        // blocks.
+                        return Ok(());
                     }
                 }
                 Err(_) if plan.whole => return chunked!(),
@@ -3981,12 +3991,6 @@ impl<
                     .and_then(Option::as_ref)
                     .and_then(|settings| settings.keep_alive)
                     .is_some_and(|settings| settings.enabled);
-                // Fold by tasks: how many finished tasks stay verbatim.
-                let fold_tasks = thresholds
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .and_then(|settings| settings.fold_tasks_retained);
                 let fold_when_cache_lost = thresholds
                     .as_ref()
                     .ok()
@@ -4032,17 +4036,19 @@ impl<
                 );
                 // The agent's row with the catalog's values in its blanks (the cache timeout).
                 let row = window.row(Some(&row));
-                // The agent's summary trigger percentage applies to a blank row trigger.
-                let trigger_percent = thresholds
+                // The agent-wide ceiling, output reservation and trigger share apply to every
+                // model; a row's own trigger stands.
+                let agent_wide = thresholds
                     .as_ref()
                     .ok()
                     .and_then(Option::as_ref)
-                    .and_then(|settings| settings.trigger_percent);
+                    .map(context_compaction::AgentThresholds::agent_wide)
+                    .unwrap_or_default();
                 let limits = webagent_models::compaction::limits(
                     Some(&row),
                     &window,
                     defaults.output_tokens,
-                    trigger_percent,
+                    &agent_wide,
                 );
                 let applied = thresholds.and_then(|settings| {
                     settings
@@ -4383,7 +4389,7 @@ impl<
                 let assembly_compaction = if context_limit_fold {
                     let mut forced = compaction_config.at_ceiling();
                     forced.trigger_tokens = forced
-                        .tail_tokens
+                        .tail()
                         .saturating_add(forced.summary_tokens)
                         .saturating_add(1_000);
                     forced.ceiling_tokens = Some(forced.trigger_tokens);
@@ -4701,8 +4707,8 @@ impl<
                         effort: compaction_effort,
                     } = compaction;
                     let summary_source = app.dedup_summary_source(&run, &plan.source).await?;
-                    // The Compaction prompt carries the source, so keep it inside that model's
-                    // window: shorten tool outputs further than the planner's app-wide cap allowed.
+                    // The Compaction prompt carries the source, whole: a source that does not fit
+                    // that model's window is summarized in blocks (below), never shortened.
                     let summary_context = config::Config::<C>::read(&app.runtime_path)?.context;
                     let summary_instructions = provider::Provider::instructions_for_snapshot(
                         provider::DEFAULT_INSTRUCTIONS,
@@ -4720,8 +4726,6 @@ impl<
                         .saturating_sub(8_192)
                         .saturating_mul(85)
                         / 100;
-                    // Restored full tool outputs can outgrow the source the planner sized;
-                    // summarize those shortened previews instead of stopping the run.
                     let render = |config: &context_compaction::Config| {
                         config
                             .prompt_for(&plan, &summary_source)
@@ -4729,42 +4733,20 @@ impl<
                     };
                     let single = match render(&compaction_config) {
                         Ok(prompt) if prompt.len() <= budget => Some(prompt),
-                        // The Compaction prompt carries the source; shorten tool outputs to its
-                        // window first, and summarize in blocks only when that still overflows.
                         // A prompt past the margin that the window still takes is sent as
                         // before; blocks are only for a prompt the window would refuse.
-                        Ok(prompt) => {
-                            let mut prompt_config = compaction_config.clone();
-                            prompt_config.max_source_bytes =
-                                prompt_config.max_source_bytes.min(budget);
-                            let prompt = render(&prompt_config)
-                                .ok()
-                                .filter(|fitted| fitted.len() <= budget)
-                                .unwrap_or(prompt);
-                            validate_system_summary_input(
-                                &summary_context,
-                                &selection,
-                                &[json!({"role":"user","content":&prompt})],
-                                &summary_instructions,
-                                workflow_policy.max_context_bytes,
-                            )
-                            .is_ok()
-                            .then_some(prompt)
-                        }
-                        Err(_) => {
-                            run["status"] = json!("paused");
-                            run["error"] = json!(super::failure::SUMMARY_CONTEXT_LIMIT);
-                            if let Some(report) = app.native.validation(
-                                app.store.records(),
-                                &run,
-                                "summary_source_limit",
-                                "summary_input",
-                            ) {
-                                run["latest_context_assembly"] = report;
-                            }
-                            app.save(&mut run).await?;
-                            return Ok(());
-                        }
+                        Ok(prompt) => validate_system_summary_input(
+                            &summary_context,
+                            &selection,
+                            &[json!({"role":"user","content":&prompt})],
+                            &summary_instructions,
+                            workflow_policy.max_context_bytes,
+                        )
+                        .is_ok()
+                        .then_some(prompt),
+                        // A source past even the app's summary-source bound goes to blocks too:
+                        // each block is sized to the Compaction model's window.
+                        Err(_) => None,
                     };
                     let Some(prompt) = single else {
                         // BLOCK COMPACTION: the history outgrows the Compaction model's window,
@@ -4904,6 +4886,7 @@ impl<
                             &compaction_step,
                             &selection,
                             &id,
+                            false,
                         )
                         .await?
                         {
@@ -4914,7 +4897,7 @@ impl<
                     };
                     // Validate the exact summary envelope against Compaction, including on a backup
                     // retry.
-                    let summary_input = vec![json!({"role":"user","content":prompt})];
+                    let summary_input = summary_retry_input(&run, &plan, prompt);
                     let validation = validate_system_summary_input(
                         &summary_context,
                         &selection,
@@ -5244,6 +5227,7 @@ impl<
                         &compaction_step,
                         &selection,
                         &id,
+                        true,
                     )
                     .await?
                     {
@@ -5307,19 +5291,6 @@ impl<
                         focus.as_deref(),
                     );
                     Some((plan, message, "requested", focus))
-                } else if let Some(plan) = fold_tasks.filter(|_| job_free).and_then(|retained| {
-                    // A task fold is a nicety: a planning error leaves the size rule below.
-                    context_compaction::plan_tasks(envelope.input, retained, &compaction_config)
-                        .ok()
-                        .flatten()
-                }) {
-                    // TASK FOLD: a newly started task folds the finished tasks beyond those kept.
-                    let message = background_compaction::fork_message(
-                        &plan,
-                        envelope.input,
-                        &compaction_config,
-                    );
-                    Some((plan, message, "task", None))
                 } else if (background || hard_limit_fork) && job_free {
                     let planned = context_compaction::plan_trigger(
                         envelope.input,
@@ -5397,8 +5368,8 @@ impl<
                     .collect::<Vec<_>>());
                 run["dispatch_mode"] =
                     json!({"execution_mode":mode["execution_mode"],"revision":mode["revision"]});
-                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail(),"tail_cap_tokens":compaction_config.tail_tokens,"tail_percent":compaction_config.tail_percent,"tail_floor_tokens":compaction_config.tail_floor_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
-                    "ceiling_tokens":compaction_config.ceiling(),"merge_tokens":compaction_config.merge_threshold(),"merge_cap_tokens":compaction_config.merge_tokens,"merge_percent":compaction_config.merge_percent,"min_fold_tokens":compaction_config.min_fold_tokens,
+                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail(),"tail_percent":compaction_config.tail_percent,"tail_floor_tokens":compaction_config.tail_floor_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
+                    "ceiling_tokens":compaction_config.ceiling(),"merge_tokens":compaction_config.merge_threshold(),"merge_floor_tokens":compaction_config.merge_floor_tokens,"merge_percent":compaction_config.merge_percent,"min_fold_tokens":compaction_config.min_fold_tokens,
                     "summary_tokens":compaction_config.summary_tokens,"summarizer":compaction_config.summarizer,
                     "output_reserve_tokens":output_reserve,"context_tokens":context_tokens});
                 // Pair this request's size with the usage its reply reports (see bytes_per_token).
@@ -6644,6 +6615,55 @@ fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str) {
 }
 
 /// The usage of every successful call of a chunked summary, added up field by field.
+/// Shorter attempts an oversize fold summary gets before the run pauses.
+const SUMMARY_RETRIES: u64 = 2;
+
+/// Record that `plan`'s summary came back longer than its block may hold, so the next pass
+/// asks for a shorter one. False once the plan has had [`SUMMARY_RETRIES`] attempts (or for
+/// an empty summary, which is no length to shorten).
+fn note_summary_retry(run: &mut Value, plan: &context_compaction::Plan, previous: &str) -> bool {
+    let previous = previous.trim();
+    let limit = plan.summary_limit();
+    if previous.is_empty() || previous.len() <= limit {
+        return false;
+    }
+    let same = run["summary_retry"]["source_digest"] == plan.source_digest.as_str();
+    let attempt = if same {
+        run["summary_retry"]["attempt"].as_u64().unwrap_or(0) + 1
+    } else {
+        1
+    };
+    if attempt > SUMMARY_RETRIES {
+        return false;
+    }
+    run["summary_retry"] = json!({"source_digest":plan.source_digest,"attempt":attempt,
+        "previous":previous,"limit_bytes":limit});
+    true
+}
+
+/// The summary call's input: the prompt, and, when this plan's last summary was too long,
+/// that attempt and a request to shorten it, so the model works from its own text (the same
+/// summary conversation, continued).
+fn summary_retry_input(run: &Value, plan: &context_compaction::Plan, prompt: String) -> Vec<Value> {
+    let mut input = vec![json!({"role":"user","content":prompt})];
+    let retry = &run["summary_retry"];
+    if retry["source_digest"] == plan.source_digest.as_str() {
+        if let (Some(previous), Some(limit)) =
+            (retry["previous"].as_str(), retry["limit_bytes"].as_u64())
+        {
+            input.push(json!({"role":"assistant","content":previous}));
+            input.push(json!({"role":"user","content":format!(
+                "That summary is {} characters, over the limit of {limit}. Rewrite it in \
+                 fewer than {limit} characters, in the same sections: keep every user \
+                 instruction, decision, exact detail and open item, and shorten or drop \
+                 narration and anything a later step does not need. Return only the summary.",
+                previous.len()
+            )}));
+        }
+    }
+    input
+}
+
 fn summed_usage(attempts: &[super::block_compaction::BlockAttempt]) -> Value {
     let mut total = serde_json::Map::new();
     for usage in attempts
