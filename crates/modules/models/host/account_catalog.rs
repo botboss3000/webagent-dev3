@@ -3,6 +3,7 @@ use crate::agent_storage::AgentStorageStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::store::Store;
+use crate::store::StoreRootExt;
 use anyhow::Result;
 #[cfg(test)]
 use serde_json::json;

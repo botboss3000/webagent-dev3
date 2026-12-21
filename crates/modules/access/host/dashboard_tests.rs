@@ -5,6 +5,7 @@ use crate::phase3_api::plus_tier_tests::{
     add_tier, call, member, owned_agent, put_tier, sign_in_as,
 };
 use crate::runtime_tests::fixture;
+use crate::store::StoreRootExt;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;

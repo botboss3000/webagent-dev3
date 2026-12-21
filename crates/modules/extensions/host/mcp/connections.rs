@@ -1,4 +1,5 @@
 //! Revisioned agent connection metadata and separate owner-bound credentials.
+use crate::store::StoreRootExt;
 use crate::State;
 use crate::{json, Api, ApiError, App, CancellationToken, Value};
 use axum::{extract::Path, http::StatusCode, Extension, Json};

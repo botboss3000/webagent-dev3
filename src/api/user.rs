@@ -1,6 +1,7 @@
 //! Route each person's chat request to that person's storage. This is the
 //! boundary that keeps one user's conversations out of another user's view.
 use crate::store::session::ChatSessionStoreExt;
+use crate::store::StoreRootExt;
 use crate::State;
 use crate::{App, InspectArgs, SessionAbilityBody, SessionModeBody};
 use axum::{
@@ -1539,9 +1540,9 @@ mod session_statistics_tests {
 #[cfg(test)]
 mod shared_observer_mutation_tests {
     use serde_json::json;
-    use webagent_access_host_storage::AccessRepositoryStore;
     use sqlx::Row;
     use tower::ServiceExt;
+    use webagent_access_host_storage::AccessRepositoryStore;
     use webagent_accounts_host::AccountsStore;
     use webagent_chat_host_storage::SharedChatStore;
     #[tokio::test]

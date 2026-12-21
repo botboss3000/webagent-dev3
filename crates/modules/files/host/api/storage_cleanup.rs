@@ -10,6 +10,7 @@ use crate::store::storage_limits::StorageLimitsStoreExt;
 use super::*;
 use crate::api::uploads::{live_policy, owner_tier};
 use crate::store::storage_limits::{POLICY_KEY, STATE_KEY};
+use crate::store::StoreRootExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 use webagent_notifications_host_storage::UserNotices;

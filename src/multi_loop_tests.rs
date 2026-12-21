@@ -9,6 +9,7 @@
 use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use crate::runtime_tests::{conversation, fixture};
+use crate::store::StoreRootExt;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

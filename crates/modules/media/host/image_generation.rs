@@ -11,6 +11,7 @@ use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 use webagent_media::image;
 
+use crate::store::StoreRootExt;
 use crate::{api, digest, model_selection, shared_chat, App, State};
 
 /// True when this adapter executes tool `name`.

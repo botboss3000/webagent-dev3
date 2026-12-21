@@ -1,5 +1,7 @@
 //! Actual journal and live authority remain scoped by the Engine consumer.
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use crate::*;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;

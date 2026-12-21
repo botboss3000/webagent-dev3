@@ -3,6 +3,7 @@
 //! acknowledges them with the agent's model and delivers open audit cards into builder
 //! chats. The broker records verdicts through the audit tools themselves.
 use crate::store::session::ChatSessionStoreExt;
+use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
 use crate::{App, State};
 use axum::http::StatusCode;

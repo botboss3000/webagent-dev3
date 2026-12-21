@@ -1,5 +1,6 @@
 #![cfg(test)]
 //! Root-fixture tests of the session read tools in `webagent_native_tools::session`.
+use crate::store::StoreRootExt;
 use crate::App;
 use anyhow::Result;
 use serde_json::{json, Value};

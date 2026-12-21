@@ -6,6 +6,8 @@ use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::access::Principal;
 use crate::access::Relationship;
 use crate::model_selection::Catalog;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::State;
 use crate::{Api, ApiError, App};
 use axum::{

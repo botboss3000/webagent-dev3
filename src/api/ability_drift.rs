@@ -1,6 +1,7 @@
 //! Administrator popup for ability changes in the live checkout that need a rebuild.
 //! Each administrator dismisses a change set either until their next login or for good;
 //! a different change set shows again.
+use crate::store::StoreRootExt;
 use crate::App;
 use axum::{extract::State, http::StatusCode, Extension, Json};
 use serde_json::{json, Value};
@@ -81,17 +82,28 @@ pub(crate) async fn rebuild(
 ) -> Api {
     let mode = match body["mode"].as_str() {
         Some(mode @ ("dev" | "stable")) => mode,
-        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "mode must be dev or stable".into())),
+        _ => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "mode must be dev or stable".into(),
+            ))
+        }
     };
     let request_id = body["request_id"]
         .as_str()
         .filter(|id| {
             (8..=64).contains(&id.len())
-                && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
         .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "request_id required".into()))?;
-    let user = identity["_user_id"].as_str().unwrap_or_else(|| app.store.current_user_id());
-    let fingerprint = hex::encode(Sha256::digest(format!("ability-rebuild\0{user}\0{request_id}")));
+    let user = identity["_user_id"]
+        .as_str()
+        .unwrap_or_else(|| app.store.current_user_id());
+    let fingerprint = hex::encode(Sha256::digest(format!(
+        "ability-rebuild\0{user}\0{request_id}"
+    )));
     let trusted = json!({"user_id": user, "session_id": ADMIN_WORKSPACE,
         "lease_until": webagent_host_core::now() + 30, "access_fingerprint": fingerprint});
     let reply = crate::tools::execute_host_trusted(
@@ -103,10 +115,22 @@ pub(crate) async fn rebuild(
         tokio_util::sync::CancellationToken::new(),
     )
     .await
-    .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("Build service unavailable: {error:#}")))?;
+    .map_err(|error| {
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            format!("Build service unavailable: {error:#}"),
+        )
+    })?;
     if reply["status"] != "success" {
-        let reason = reply["output"].as_str().unwrap_or("Rebuild refused").to_owned();
-        let status = if reason.contains("Administrator rebuild required") { StatusCode::FORBIDDEN } else { StatusCode::CONFLICT };
+        let reason = reply["output"]
+            .as_str()
+            .unwrap_or("Rebuild refused")
+            .to_owned();
+        let status = if reason.contains("Administrator rebuild required") {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::CONFLICT
+        };
         return Err(ApiError(status, reason));
     }
     Ok(Json(reply["output"].clone()))
@@ -121,12 +145,19 @@ mod tests {
     async fn rebuild_requires_a_mode_and_request_id_and_reports_an_absent_broker() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let identity = json!({"_user_id": "admin", "_auth_key": "login"});
-        let call = |body: Value| rebuild(State(app.clone()), Extension(identity.clone()), Json(body));
-        for body in [json!({"mode": "release", "request_id": "press-0001"}), json!({"mode": "dev"}),
-            json!({"mode": "dev", "request_id": "x"}), json!({"mode": "dev", "request_id": "a/b/c/d/e"})] {
+        let call =
+            |body: Value| rebuild(State(app.clone()), Extension(identity.clone()), Json(body));
+        for body in [
+            json!({"mode": "release", "request_id": "press-0001"}),
+            json!({"mode": "dev"}),
+            json!({"mode": "dev", "request_id": "x"}),
+            json!({"mode": "dev", "request_id": "a/b/c/d/e"}),
+        ] {
             assert_eq!(call(body).await.unwrap_err().0, StatusCode::BAD_REQUEST);
         }
-        let unavailable = call(json!({"mode": "dev", "request_id": "press-0001"})).await.unwrap_err();
+        let unavailable = call(json!({"mode": "dev", "request_id": "press-0001"}))
+            .await
+            .unwrap_err();
         assert_eq!(unavailable.0, StatusCode::BAD_GATEWAY);
     }
 }

@@ -4,6 +4,7 @@
 //! Model arguments never choose identity, agent, workspace, credentials, host
 //! origin or a Docker command.
 use super::failure::{boundary, request, Code, Delivery, Failure, Stage};
+use crate::store::StoreRootExt;
 use crate::{
     ability_controls, access, live_tool_decision, session_agent_id, session_mode, tools, App,
 };
@@ -50,7 +51,9 @@ pub(crate) fn steward_event(
 }
 
 /// Whether `name` is an Administrator native tool.
-pub(crate) use webagent_native_catalog::administrator::{pack_tools, schemas, supported_schema_name};
+pub(crate) use webagent_native_catalog::administrator::{
+    pack_tools, schemas, supported_schema_name,
+};
 
 /// The ability folder whose plugin serves Administrator tool `name`, if a plugin does.
 pub(crate) fn plugin(name: &str) -> Option<&'static str> {

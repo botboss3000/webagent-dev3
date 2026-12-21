@@ -1,4 +1,5 @@
 //! Tests of `webagent_storage_host::own_skills` that open the whole app's `Store`.
+use crate::store::StoreRootExt;
 
 #[tokio::test]
 async fn self_edits_obey_lock_revision_and_retry_receipt() {

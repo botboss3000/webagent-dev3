@@ -1,4 +1,6 @@
 //! Root composition for Engine-owned dispatch; foreign handlers stay in owner adapters.
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::*;
 #[cfg(test)]
 pub(crate) async fn call(

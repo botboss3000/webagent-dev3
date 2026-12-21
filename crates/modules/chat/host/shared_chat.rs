@@ -1,4 +1,5 @@
 //! Shared conversation access keeps actor and storage-owner identities separate.
+use crate::store::StoreRootExt;
 use crate::{key, store::Store, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;

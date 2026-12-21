@@ -2,6 +2,7 @@
 //! is reduced, active work is stopped or held for review so an old grant cannot
 //! continue running in the separate loop process.
 use crate::account_management;
+use crate::store::StoreRootExt;
 use crate::State;
 use crate::{
     access::{AccountStatus, Relationship, Tier},

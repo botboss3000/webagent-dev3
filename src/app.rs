@@ -31,6 +31,7 @@ struct App {
 }
 use crate::agent_storage::AgentStorageStoreExt;
 use crate::store::shared_chat::SharedSessionStoreExt;
+use crate::store::StoreRootExt;
 use webagent_configuration::digest;
 use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};

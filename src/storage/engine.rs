@@ -3,10 +3,13 @@
 use crate::store::storage_limits::HistoryRetentionStoreExt;
 use super::*;
 use webagent_engine::ports::*;
-type EngineRepository<'a> =
+pub(crate) type EngineRepository<'a> =
     webagent_engine::repository::Repository<'a, Store, Store, Store, Store, Store>;
-impl Store {
-    pub(crate) fn engine_repository(&self) -> EngineRepository<'_> {
+pub(crate) trait EngineRepositoryExt {
+    fn engine_repository(&self) -> EngineRepository<'_>;
+}
+impl EngineRepositoryExt for Store {
+    fn engine_repository(&self) -> EngineRepository<'_> {
         EngineRepository::new(
             &self.root,
             &self.pool,
@@ -94,7 +97,7 @@ impl AgentMetadata for Store {
         &'a self,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Self::Agent>> + Send + 'a {
-        Store::for_agent(self, agent)
+        StoreRootExt::for_agent(self, agent)
     }
 }
 impl ChatEffects for Store {
@@ -382,7 +385,7 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Self>> + Send + 'a {
-        Store::for_user(self, user)
+        StoreRootExt::for_user(self, user)
     }
     fn all_user_ids(&self) -> impl std::future::Future<Output = Result<Vec<String>>> + Send {
         <StoreCore as webagent_accounts_host::AccountsStore>::all_user_ids(self)
@@ -447,7 +450,7 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
         key: &'a str,
         value: &'a Value,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        Store::put(self, key, value)
+        StoreRootExt::put(self, key, value)
     }
     fn delete<'a>(
         &'a self,
@@ -517,7 +520,7 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
         &'a self,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        Store::context(self, sid)
+        StorageStore::context(self, sid)
     }
     fn shared_model_context<'a>(
         &'a self,

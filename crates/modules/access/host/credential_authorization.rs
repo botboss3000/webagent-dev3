@@ -1,4 +1,6 @@
 //! Tool-owned account authorization is never a participant or agent-policy grant.
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::*;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;

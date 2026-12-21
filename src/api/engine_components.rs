@@ -1,5 +1,6 @@
 //! Installation-administrator controls fence stale edits without granting module authority.
 use super::{bad, conflict, Api, App, Deserialize, Json, Path, State};
+use crate::store::StoreRootExt;
 use crate::BackgroundTaskStoreExt;
 use serde_json::{json, Value};
 /// Read installed generations, per-component availability and content-free affected-work counts.

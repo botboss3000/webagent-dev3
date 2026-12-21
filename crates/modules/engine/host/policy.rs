@@ -1,5 +1,6 @@
 //! Composition of existing Agents and Chat policy data for Engine enforcement.
 use crate::store::session::FollowupQueueStoreExt;
+use crate::store::StoreRootExt;
 use crate::{abilities, access_policy, tools, App, Store, DEFAULT_AGENT_MODEL};
 use anyhow::Result;
 use serde_json::{json, Value};

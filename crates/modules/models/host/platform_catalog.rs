@@ -1,6 +1,8 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
 use crate::store::Store;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use anyhow::Result;
 #[cfg(test)]
 pub use webagent_models::platform_catalog::*;

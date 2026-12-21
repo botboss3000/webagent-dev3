@@ -10,6 +10,7 @@ use webagent_actions::outcome;
 pub(crate) use webagent_actions::{response, strip, summary, Protection};
 use webagent_actions_host_storage::ActionStore;
 
+use crate::store::StoreRootExt;
 /// Whether the ledger handles `name` (the native catalog crate decides it for schemas too).
 pub(crate) use webagent_native_catalog::actions_supported as supported;
 

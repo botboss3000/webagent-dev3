@@ -2,6 +2,7 @@
 //! values every caller uses are unchanged, and a broken Main Chat record still refuses where
 //! the mode is decided.
 use super::*;
+use crate::store::StoreRootExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use webagent_storage::statement_trace;
 

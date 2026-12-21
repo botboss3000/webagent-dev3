@@ -1,6 +1,7 @@
 //! Access-grant routes for the GitHub (and later GitLab) abilities: the Abilities page's
 //! list, the chat access panel's decision, and removal. Grants are configuration, never
 //! secrets, and live in the caller's own database plane.
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::Extension;
 use serde::Deserialize;

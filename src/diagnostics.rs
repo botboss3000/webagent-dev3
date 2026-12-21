@@ -2,6 +2,7 @@
 #[cfg(diagnostics_plugin)]
 #[path = "diagnostics_plugin/mod.rs"]
 mod installed;
+use crate::store::StoreRootExt;
 #[cfg(diagnostics_plugin)]
 pub(crate) use installed::*;
 #[cfg(not(diagnostics_plugin))]

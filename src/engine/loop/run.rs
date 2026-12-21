@@ -4,6 +4,8 @@ use super::*;
 #[cfg(test)]
 use crate::engine_runtime::Engine;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 pub(crate) async fn execute_run(
     app: App,
     id: String,

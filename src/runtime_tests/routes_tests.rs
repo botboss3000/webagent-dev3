@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Authenticated HTTP routes: auth, CSRF, sessions, messaging, diagnostics and state views.
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 
 #[tokio::test]

@@ -2,6 +2,7 @@
 //! records, so they stay here until Access has its own host crate.
 //! Accounts-only storage lives in `webagent_accounts_host::AccountsStore`.
 use crate::store::Store;
+use crate::store::StoreRootExt;
 use anyhow::Result;
 use webagent_accounts_host::AccountsStore;
 

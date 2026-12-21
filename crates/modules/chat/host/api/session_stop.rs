@@ -1,6 +1,7 @@
 //! Two-stage chat stop. A run cancel stops only the conversation; a session stop also
 //! ends the background work it leaves running and records it for the agent.
 use super::*;
+use crate::store::StoreRootExt;
 
 const ACTIVE: [&str; 5] = [
     "queued",

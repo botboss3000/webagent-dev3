@@ -1,6 +1,7 @@
 //! Real HTTP/host wiring for Accounts; domain primitives and response contracts live in native tests.
 use crate::store::storage_limits::HistoryRetentionStoreExt;
 use crate::runtime_tests::{fixture, fixture_uninitialized};
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::body::Body;
 use tower::ServiceExt;

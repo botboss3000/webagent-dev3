@@ -23,6 +23,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_notifications_host_storage::UserNotices;
 
 use crate::phase3_api::PAID_END_DUE;
+use crate::store::StoreRootExt;
 /// Longest back-off between connection attempts.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// How often the connection looks for new usage rows to hint (one indexed read).

@@ -1,4 +1,6 @@
 //! Recheck a native Core invocation against its persisted run and current caller policy.
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::*;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;

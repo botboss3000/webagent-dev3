@@ -13,6 +13,8 @@ use webagent_accounts_host::AccountsStore;
 use webagent_notifications::mail::outbox::{self, NewMail, Outcome, Queued};
 use webagent_notifications::mail::{self, smtp, Message, Settings};
 
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::{bad, conflict, now, Api, App, State};
 
 /// Longest the sender waits without a hint; it then reads the settings and password file again.

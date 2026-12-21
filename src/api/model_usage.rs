@@ -5,6 +5,7 @@
 //! one can be undone; run records, session totals and other users' views are
 //! never changed.
 use crate::store::session::ChatSessionStoreExt;
+use crate::store::StoreRootExt;
 use crate::{bad, Api, App, Store};
 use axum::{
     extract::{Query, State},

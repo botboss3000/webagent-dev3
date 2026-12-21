@@ -191,7 +191,8 @@ use store::Store;
 // Root-local Store extension traits (inherent impl blocks that still need root code).
 use diagnostics::ObservedRunSave;
 use store::{
-    BackgroundTaskStoreExt, ContextAssetsStoreExt, ManagerStoreExt, ModuleRecordsStoreExt,
+    BackgroundTaskStoreExt, ContextAssetsStoreExt, EngineRepositoryExt, ManagerStoreExt,
+    ModuleRecordsStoreExt,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;

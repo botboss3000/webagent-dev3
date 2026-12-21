@@ -7,6 +7,7 @@ use super::{
     HashMap, HeaderMap, Infallible, Json, KeepAlive, Path, Query, Result, Sse, State, StatusCode,
     SystemTime, Uuid, Value, UNIX_EPOCH,
 };
+use crate::store::StoreRootExt;
 use webagent_accounts_host::AccountsStore;
 use webagent_chat_host_storage::SharedChatStore;
 pub(crate) async fn workflow_policy_get(State(app): State<App>) -> Api {

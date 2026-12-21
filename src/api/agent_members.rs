@@ -1,6 +1,7 @@
 //! Agent Operator roster endpoints; app role never grants tenant authority.
 use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 use axum::Extension;
 use serde_json::Map;
 use sqlx::Row;

@@ -2,6 +2,7 @@
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::participation::ParticipationStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 
 // A new message replaces paused work and releases its held queue; uncertain work stays.

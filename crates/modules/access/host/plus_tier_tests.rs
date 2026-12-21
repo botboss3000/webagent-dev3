@@ -5,6 +5,7 @@ use super::*;
 use crate::access::capabilities::Exposure;
 use crate::access::Permission;
 use crate::runtime_tests::fixture;
+use crate::store::StoreRootExt;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;

@@ -1,6 +1,8 @@
 //! Bounded ephemeral specialized-model calls. No audio or quick answers enter durable chat.
 use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use webagent_engine::runtime::lane::{LaneError, LaneStatus};
 /// Public status and message for an Engine lane rejection.

@@ -7,6 +7,7 @@ use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
 use super::{authority, denied};
 use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};
+use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App, State};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
 use serde_json::{json, Value};

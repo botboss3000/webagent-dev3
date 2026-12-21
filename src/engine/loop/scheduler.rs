@@ -2,6 +2,8 @@
 use super::*;
 use crate::engine_runtime::Engine;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 pub(crate) async fn requeue_auto_approval(app: &App, id: &str) -> Result<()> {
     Engine::requeue_auto_approval(&app.engine(), id)
         .await

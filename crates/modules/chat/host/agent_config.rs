@@ -1,6 +1,7 @@
 //! Per-agent chat configuration overlays: agent-plane storage, effective documents for
 //! enforcement and UI serving, and the agent-manager API. Chat owns the merge rules.
 use crate::store::storage_limits::StorageUsageStoreExt;
+use crate::store::StoreRootExt;
 use crate::{
     admin_agent_view, bad, conflict, json, now, Api, ApiError, App, Deserialize, Digest, HeaderMap,
     HeaderValue, IntoResponse, Json, Path, Query, Response, Result, Sha256, State, StatusCode,

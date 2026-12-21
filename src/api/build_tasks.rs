@@ -3,6 +3,7 @@
 //! snapshots, clearing finished tasks from the chip, and its manual Stop and Cancel. The
 //! session router has already scoped `app` to the session and checked read or write access.
 use super::*;
+use crate::store::StoreRootExt;
 #[cfg(feature = "administrator")]
 use crate::tools::administrator::{host_fingerprint, Host};
 use tokio_util::sync::CancellationToken;

@@ -1,5 +1,7 @@
 //! HTTP authority stays in the root; Diagnostics owns bounded event semantics.
 use super::*;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use axum::{extract::DefaultBodyLimit, routing::post};
 use package::background::IssueEvent;
 #[cfg(test)]

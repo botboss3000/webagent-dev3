@@ -5,6 +5,7 @@ use crate::store::storage_limits::AttachmentStoreExt;
 use crate::store::storage_limits::StorageLimitsStoreExt;
 use crate::store::storage_limits::StorageUsageStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_files::uploads::{self as files, Rejected, UploadInput};
 pub(crate) use webagent_files::uploads::{metadata, AttachmentLimits};
 use webagent_files::{

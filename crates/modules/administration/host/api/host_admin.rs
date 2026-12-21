@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+use crate::store::StoreRootExt;
 use crate::{bad, Api, App, State};
 
 /// Largest helper reply read back.
@@ -312,7 +313,9 @@ async fn wake(app: &App, request: &Value) -> anyhow::Result<()> {
         ),
         "cancelled" => format!(
             "Cancelled by {} before it started. Ask the user before filing it again.",
-            request["cancelled_by"].as_str().unwrap_or("an administrator")
+            request["cancelled_by"]
+                .as_str()
+                .unwrap_or("an administrator")
         ),
         _ => "Expired without a decision. Ask the user before filing it again.".into(),
     };

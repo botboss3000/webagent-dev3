@@ -3,6 +3,7 @@ use super::{anyhow, json, Result, Store, Value};
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::SessionMessagingStoreExt;
+use crate::store::StoreRootExt;
 use sqlx::Row;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
@@ -688,10 +689,10 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::store::participation::ParticipationStoreExt;
     use crate::store::session::ChatSessionStoreExt;
     use crate::store::session::FollowupQueueStoreExt;
-    use crate::store::participation::ParticipationStoreExt;
-    use super::*;
     async fn fixture() -> (tempfile::TempDir, Store) {
         let root = tempfile::tempdir().unwrap();
         let s = Store::open(root.path()).await.unwrap();

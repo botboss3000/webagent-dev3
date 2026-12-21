@@ -10,6 +10,7 @@ use super::{
     model_selection, now, provider, public_run, required, session_agent_id, status, uploads, uuid,
     workflow, ApiError, App, Json, Path, State, StatusCode, Value,
 };
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 

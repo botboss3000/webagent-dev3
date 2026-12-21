@@ -1,5 +1,7 @@
 //! HTTP authority stays in the root; Diagnostics owns the bounded UI trace semantics.
 use super::*;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use axum::{extract::DefaultBodyLimit, routing::post};
 use package::ui_trace::Trace;
 async fn configuration(Extension(app): Extension<crate::App>) -> crate::Api {

@@ -1,6 +1,7 @@
 #![cfg(test)]
 //! Root-fixture tests of `read_own_prompt` in `webagent_native_tools::prompt`.
 use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::StoreRootExt;
 use crate::{session_agent_id, App};
 use anyhow::Result;
 use serde_json::{json, Value};

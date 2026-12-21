@@ -3,6 +3,7 @@
 //! and the owner's revoke, change and approve-again edits. Only the caller's own entries are
 //! read or changed, administrators included. Writes hold the app gate, as the approval
 //! endpoint that adds entries does, and check the document revision the page was drawn from.
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::Extension;
 use serde::Deserialize;

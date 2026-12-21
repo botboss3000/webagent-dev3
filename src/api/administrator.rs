@@ -1,6 +1,8 @@
 //! Session administrator routes: private artifacts and notices. The Administration
 //! module (`webagent-administration-host`) owns the behavior; this adds HTTP framing.
 use super::*;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
 
 /// Session administrator routes (private artifacts and notices); the caller adds

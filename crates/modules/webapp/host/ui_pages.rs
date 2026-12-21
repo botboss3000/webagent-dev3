@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use axum::{
     extract::{Path as RoutePath, Request, State},
     http::{header, HeaderMap, StatusCode},

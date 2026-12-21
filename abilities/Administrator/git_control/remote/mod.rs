@@ -9,6 +9,7 @@ mod provider;
 mod provision;
 #[cfg(test)]
 mod tests;
+use crate::store::StoreRootExt;
 use model::*;
 use operations::Operation;
 use provider::*;

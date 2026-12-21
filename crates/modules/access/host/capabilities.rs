@@ -5,6 +5,8 @@ use crate::access::{self, Permission};
 #[cfg(test)]
 use crate::store::Store;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use serde_json::json;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;

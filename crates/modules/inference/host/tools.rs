@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use webagent_abilities::tool_arguments::read;
 use webagent_accounts_host::AccountsStore;
 
+use crate::store::StoreRootExt;
 use crate::{api, shared_chat, App, State};
 
 /// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.

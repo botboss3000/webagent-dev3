@@ -1,6 +1,7 @@
 //! Composer choices belong to the user session; Rust retains model and mode authority.
 use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
     let agent = session_agent_id(app, sid).await?;
     let catalog = app.store.agent_model_catalog(&agent).await?;

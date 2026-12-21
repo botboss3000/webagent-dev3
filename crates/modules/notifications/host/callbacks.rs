@@ -2,15 +2,12 @@
 use axum::Json;
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::{
-    net::SocketAddr,
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::OnceLock, time::Duration};
 use tokio::sync::Notify;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::{callback_storage, callbacks};
 
+use crate::store::StoreRootExt;
 use crate::{access, bad, conflict, now, Api, ApiError, App};
 
 static CALLBACK_WAKE: OnceLock<Notify> = OnceLock::new();
@@ -42,7 +39,10 @@ fn validate_url(input: &str, settings: &callbacks::Settings) -> Result<reqwest::
 
 /// Accepts DNS results only when every resolved address is globally public.
 fn all_public(addresses: &[std::net::IpAddr]) -> bool {
-    !addresses.is_empty() && addresses.iter().all(|address| webagent_platform::egress::public(*address))
+    !addresses.is_empty()
+        && addresses
+            .iter()
+            .all(|address| webagent_platform::egress::public(*address))
 }
 
 /// Version prefix of the delivery signature header.
@@ -110,7 +110,10 @@ pub(crate) fn prepare(
     let identity = owner_identity(app.identity.as_deref(), app.store.current_user_id())?;
     let owner_instance = identity.generation.trim();
     let owner_revision = identity.auth_epoch.ok_or_else(|| {
-        ApiError(axum::http::StatusCode::FORBIDDEN, "Callback access denied".into())
+        ApiError(
+            axum::http::StatusCode::FORBIDDEN,
+            "Callback access denied".into(),
+        )
     })?;
     if owner_instance.is_empty() {
         return Err(ApiError(
@@ -178,10 +181,18 @@ pub(crate) async fn get_session(app: App, session_id: String) -> Api {
         .await
         .map_err(anyhow::Error::from)
         .map_err(ApiError::from)?
-        .ok_or_else(|| ApiError(axum::http::StatusCode::NOT_FOUND, "Callback not found".into()))?;
+        .ok_or_else(|| {
+            ApiError(
+                axum::http::StatusCode::NOT_FOUND,
+                "Callback not found".into(),
+            )
+        })?;
     let owner: String = row.try_get("owner_user").map_err(anyhow::Error::from)?;
     if owner != app.store.current_user_id() {
-        return Err(ApiError(axum::http::StatusCode::NOT_FOUND, "Callback not found".into()));
+        return Err(ApiError(
+            axum::http::StatusCode::NOT_FOUND,
+            "Callback not found".into(),
+        ));
     }
     let id: String = row.try_get("id").map_err(anyhow::Error::from)?;
     let counts = sqlx::query(
@@ -220,7 +231,10 @@ pub(crate) async fn delete_session(app: App, session_id: String) -> Api {
     {
         let owner: String = row.try_get("owner_user").map_err(anyhow::Error::from)?;
         if owner != app.store.current_user_id() {
-            return Err(ApiError(axum::http::StatusCode::NOT_FOUND, "Callback not found".into()));
+            return Err(ApiError(
+                axum::http::StatusCode::NOT_FOUND,
+                "Callback not found".into(),
+            ));
         }
     }
     callback_storage::delete(&app.store.app_pool, &session_id, now() as i64)
@@ -271,7 +285,9 @@ pub(crate) async fn dispatcher(app: App) {
         }
         let wait = match callback_storage::next_due(&app.store.app_pool).await {
             Ok(Some(at)) => Duration::from_secs(
-                u64::try_from(at.saturating_sub(now() as i64)).unwrap_or(0).min(300),
+                u64::try_from(at.saturating_sub(now() as i64))
+                    .unwrap_or(0)
+                    .min(300),
             ),
             Ok(None) | Err(_) => callbacks::disabled_wait(),
         };
@@ -333,7 +349,8 @@ async fn deliver_one(
     let callback = match app.store.unseal(&delivery.sealed) {
         Ok(value) => value,
         Err(_) => {
-            let _ = callback_storage::revoke(&app.store.app_pool, &delivery.callback_id, now_at).await;
+            let _ =
+                callback_storage::revoke(&app.store.app_pool, &delivery.callback_id, now_at).await;
             return;
         }
     };
@@ -363,7 +380,15 @@ async fn deliver_one(
     };
     let secret = callback["secret"].as_str().unwrap_or("").as_bytes();
     let signature = signature(secret, &timestamp, &delivery.event_id, &body);
-    let status = send(&url, &body, &delivery.event_id, &timestamp, &signature, settings).await;
+    let status = send(
+        &url,
+        &body,
+        &delivery.event_id,
+        &timestamp,
+        &signature,
+        settings,
+    )
+    .await;
     let http_status = status.ok();
     record_failure_or_success(app, &delivery, settings, http_status).await;
 }
@@ -377,13 +402,13 @@ async fn send(
     signature: &str,
     settings: &callbacks::Settings,
 ) -> anyhow::Result<u16> {
-    let host = url.host_str().ok_or_else(|| anyhow::anyhow!("callback host missing"))?;
-    let addresses: Vec<SocketAddr> = tokio::time::timeout(
-        Duration::from_secs(3),
-        tokio::net::lookup_host((host, 443)),
-    )
-    .await??
-    .collect();
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("callback host missing"))?;
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host, 443)))
+            .await??
+            .collect();
     if !all_public(&addresses.iter().map(SocketAddr::ip).collect::<Vec<_>>()) {
         anyhow::bail!("callback address refused");
     }
@@ -453,8 +478,6 @@ async fn record_failure_or_success(
     )
     .await;
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -556,8 +579,10 @@ mod tests {
         // credential, an inactive owner, another account, and an unidentified caller.
         let member = management_identity(access::Role::User, CredentialKind::Person);
         assert_eq!(code(owner_identity(Some(&member), "owner")), Some(403));
-        let reader =
-            management_identity(access::Role::Administrator, CredentialKind::NotificationReader);
+        let reader = management_identity(
+            access::Role::Administrator,
+            CredentialKind::NotificationReader,
+        );
         assert_eq!(code(owner_identity(Some(&reader), "owner")), Some(403));
         let device =
             management_identity(access::Role::Administrator, CredentialKind::BrowserDevice);

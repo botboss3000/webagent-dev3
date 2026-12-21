@@ -10,6 +10,7 @@ use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::SharedChatStore;
 
+use crate::store::StoreRootExt;
 pub(crate) use webagent_chat::main_chat::{
     action_intent, empty, review_id, scheduled_entry_current, Contribution, Settings,
 };

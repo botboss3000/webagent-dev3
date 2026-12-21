@@ -17,6 +17,7 @@ pub(crate) mod embed;
 pub(crate) mod loop_stall;
 mod optional_auth;
 pub(crate) mod sessions;
+use crate::store::StoreRootExt;
 pub(crate) use conversation_history::*;
 pub(crate) mod ability_admin;
 mod ability_drift;
@@ -796,7 +797,10 @@ mod cache_policy_tests {
             "private, max-age=31536000, immutable"
         );
         // A missing stamped file is not kept, so a later release can serve it.
-        assert_eq!(cache_policy(true, true, false, StatusCode::NOT_FOUND), "no-store");
+        assert_eq!(
+            cache_policy(true, true, false, StatusCode::NOT_FOUND),
+            "no-store"
+        );
         assert_eq!(cache_policy(true, false, false, ok), "private, no-cache");
         assert_eq!(cache_policy(false, false, true, ok), "private, no-cache");
         assert_eq!(cache_policy(false, false, false, ok), "no-store");

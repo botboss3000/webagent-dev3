@@ -1,4 +1,5 @@
 //! Explicit command preparation never grants execution; live dispatch remains authoritative.
+use crate::store::StoreRootExt;
 use crate::{ability_controls, live_tool_decision, session_agent_id, session_mode, App};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};

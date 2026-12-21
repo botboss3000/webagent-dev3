@@ -2,6 +2,7 @@
 //! alive when the loop is not, so it writes one notice per running run; the engine's own notice
 //! (same `notice:<run>` id) replaces it on a pause and removes it when the run settles.
 use super::{json, App};
+use crate::store::StoreRootExt;
 use std::time::{Duration, Instant};
 use webagent_storage::ScopedCodec as _;
 

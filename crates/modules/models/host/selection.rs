@@ -1,5 +1,6 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
 use crate::store::Store;
+use crate::store::StoreRootExt;
 use anyhow::Result;
 #[cfg(test)]
 use serde_json::json;

@@ -3,6 +3,7 @@ use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;
 use webagent_access_host_storage::CapabilityStore;

@@ -11,6 +11,7 @@
 //! Stop on a call a client already took marks it cancelled; that process's next poll returns its
 //! id, and the client interrupts the harness running it. The client may then send the text the
 //! harness had written as a `late` reply, which the run shows the user (never the model).
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::{extract::Query, http::HeaderMap, Extension};
 #[cfg(test)]

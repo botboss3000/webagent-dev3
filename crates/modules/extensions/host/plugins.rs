@@ -4,6 +4,7 @@
 //! builds (`stable-abilities`) link the plugin. Either way a host request must be declared
 //! in the plugin's `plugin.json`, and it runs as the chatting user with that user's
 //! permissions.
+use crate::store::StoreRootExt;
 use crate::{ability_controls, digest, modules, now, shared_chat, tools, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};

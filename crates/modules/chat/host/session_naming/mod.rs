@@ -1,8 +1,10 @@
 //! Optional System-role naming: no chat publication, tools or context mutation.
-use crate::store::session::ChatSessionStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::SessionNamingStoreExt;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::*;
 pub(crate) mod config;
 /// Validate administrator naming settings with the same parser used by queued jobs.
@@ -484,11 +486,11 @@ mod acceptance_tests {
     //! settings_snapshot_retry_cap_and_next_job_reload, live_provider_uses_first_user_input_and_retries_blank_without_publishing.
     //! User-set title never overwritten: invalid_naming_configuration_preserves_terminal_commit_once_and_locked_title,
     //! pin_edits_keep_naming_but_saving_the_same_title_locks_it.
-    use crate::store::session::ChatSessionStoreExt;
+    use super::*;
     use crate::model_selection::ModelSelectionStoreExt;
     use crate::store::participation::ParticipationStoreExt;
+    use crate::store::session::ChatSessionStoreExt;
     use crate::store::session::SessionNamingStoreExt;
-    use super::*;
     /// Verify the configured naming deadline exhausts a job while preserving its fallback and durable chat rows.
     #[tokio::test]
     async fn configured_call_timeout_exhausts_without_chat_publication() {
@@ -1246,8 +1248,8 @@ mod attachment_tests {
 
 #[cfg(test)]
 mod route_tests {
-    use crate::store::session::ChatSessionStoreExt;
     use super::*;
+    use crate::store::session::ChatSessionStoreExt;
     use axum::body::Body;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
@@ -1358,8 +1360,8 @@ mod route_tests {
 
 #[cfg(test)]
 mod metadata_event_tests {
-    use crate::store::session::ChatSessionStoreExt;
     use super::*;
+    use crate::store::session::ChatSessionStoreExt;
     use axum::body::Body;
     use futures_util::StreamExt;
     use tower::ServiceExt;

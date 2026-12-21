@@ -12,14 +12,14 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).await.unwrap();
     let other = Store::open(root.path()).await.unwrap();
-    store
-        .put(
-            "session:s",
-            &json!({"id":"s","agent_id":"shared_default",
+    StoreRootExt::put(
+        &store,
+        "session:s",
+        &json!({"id":"s","agent_id":"shared_default",
                 "participation":{"active":true,"revision":1,"generation":1}}),
-        )
-        .await
-        .unwrap();
+    )
+    .await
+    .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
         "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"first"}]});
@@ -96,14 +96,14 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).await.unwrap();
     let other = Store::open(root.path()).await.unwrap();
-    store
-        .put(
-            "session:s",
-            &json!({"id":"s","agent_id":"shared_default",
+    StoreRootExt::put(
+        &store,
+        "session:s",
+        &json!({"id":"s","agent_id":"shared_default",
                 "participation":{"active":true,"revision":1,"generation":1}}),
-        )
-        .await
-        .unwrap();
+    )
+    .await
+    .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
         "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"first"},
@@ -123,7 +123,7 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
     let refused = other.save_run(&mut copy, "run_status", &json!({})).await;
     assert!(refused.is_err(), "the run save refuses it");
     assert!(
-        other.put("run:r", &copy).await.is_err(),
+        StoreRootExt::put(&other, "run:r", &copy).await.is_err(),
         "Store::put refuses it"
     );
     copy["input"] = json!([]);
@@ -151,14 +151,14 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
 async fn get_shared_on_a_miss_still_returns_the_history() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).await.unwrap();
-    store
-        .put(
-            "session:s",
-            &json!({"id":"s","agent_id":"shared_default",
+    StoreRootExt::put(
+        &store,
+        "session:s",
+        &json!({"id":"s","agent_id":"shared_default",
                 "participation":{"active":true,"revision":1,"generation":1}}),
-        )
-        .await
-        .unwrap();
+    )
+    .await
+    .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
         "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"one"},

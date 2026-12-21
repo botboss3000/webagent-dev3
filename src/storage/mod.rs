@@ -78,7 +78,7 @@ mod user_notices;
 use crate::access;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use sqlx::{Row, SqlitePool};
 use std::path::Path;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::RwLock;
@@ -103,10 +103,9 @@ pub(crate) use webagent_storage::settings::{
     admin_encryption_enabled, read_settings, settings_path,
 };
 
-const PROMPT_SLOT_NAME_MAX: usize = 128;
-const PROMPT_SLOT_CONTENT_MAX: usize = 16 * 1024;
-const PROMPT_SLOT_COUNT_MAX: usize = 32;
-const PROMPT_SLOT_TOTAL_MAX: usize = 64 * 1024;
+use webagent_storage_host::prompt_slots::{
+    PROMPT_SLOT_CONTENT_MAX, PROMPT_SLOT_COUNT_MAX, PROMPT_SLOT_TOTAL_MAX,
+};
 
 /// The root storage handle. Its storage-owned record methods are [`StorageStore`]'s
 /// (`webagent-storage-host`) and its resources and primitives the shared [`StoreCore`], both
@@ -131,13 +130,197 @@ impl std::ops::DerefMut for Store {
 
 pub(crate) use background_tasks::BackgroundTaskStoreExt;
 pub(crate) use context_assets::ContextAssetsStoreExt;
+pub(crate) use engine::EngineRepositoryExt;
 pub(crate) use message_admission::ManagerStoreExt;
 pub(crate) use module_records::ModuleRecordsStoreExt;
 pub(crate) use webagent_storage_host::open_pool;
 
-impl Store {
+pub(crate) trait StoreRootExt: Sized {
     /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
-    pub async fn open(root: &Path) -> Result<Self> {
+    async fn open(root: &Path) -> Result<Self>;
+    /// Select an existing account database while sharing cache budgets and retaining active invalidation gates.
+    async fn for_user(&self, user_id: &str) -> Result<Self>;
+    /// `for_user` for a request's caller (see `StorageStore::for_identity`).
+    async fn for_identity(&self, identity: &access::identity::Identity) -> Result<Self>;
+    /// Select a registered agent database without changing the canonical conversation user authority.
+    async fn for_agent(&self, agent_id: &str) -> Result<Self>;
+    /// Abilities seeds absent connections without overriding saved choices.
+    async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()>;
+    /// Read ability controls for the agent already selected by this handle.
+    async fn agent_abilities(&self) -> Result<Value>;
+    /// Preserve the shared projection used by Context's deduplication settings adapter.
+    fn tool_result_overrides(metadata: &Value) -> Result<Value>;
+    /// Read through the independently compiled Abilities owner with the existing scope.
+    async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value>;
+    /// Abilities owns the original encrypted CAS/audit transaction.
+    async fn save_agent_abilities(&self, value: &Value, expected_revision: u64) -> Result<()>;
+    /// C7: whether the selected agent's settings opt into repository notices (plain flag).
+    async fn repository_notices_opted_in(&self) -> Result<bool>;
+    fn ability_controls(&self) -> webagent_abilities::controls::Repository<'_, Store>;
+    /// Create or revise a prompt slot through the shared validated transaction without an action receipt.
+    async fn upsert_prompt_slot(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+    ) -> Result<Value>;
+    /// Reserve the agent writer, enforce revision/capacity bounds and commit slot plus optional retry receipt atomically.
+    async fn upsert_prompt_slot_receipted(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+        receipt: Option<(&str, &str)>,
+    ) -> Result<Value>;
+    /// Delete one prompt slot through the same revision-fenced path used by native actions.
+    async fn delete_prompt_slot(&self, name: &str, expected_revision: i64) -> Result<bool>;
+    /// Delete only the expected slot revision and bind an optional action receipt to the same commit.
+    async fn delete_prompt_slot_receipted(
+        &self,
+        name: &str,
+        expected_revision: i64,
+        receipt: Option<(&str, &str)>,
+    ) -> Result<bool>;
+    /// Copy and verify the legacy single database into the split authorities once.
+    async fn migrate_legacy(&self, root: &Path) -> Result<()>;
+    /// Write a document; run documents also update the run index in the same
+    /// transaction. Every other key goes through `StoreCore::put`.
+    async fn put(&self, key: &str, value: &Value) -> Result<()>;
+    /// Update run lookup, redacted view and usage deltas in the same checkpoint transaction.
+    async fn index_run(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &Value,
+    ) -> Result<()>;
+    /// List bounded nonterminal run views in admission order for scheduler recovery.
+    async fn active_runs(&self) -> Result<Vec<Value>>;
+    /// Session `sid`'s nonterminal run views in admission order, read through the session
+    /// index: other conversations' runs are not decrypted and cannot crowd this one out.
+    async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>>;
+    /// [`Self::active_runs`]'s length and whether `sid` has any unfinished run, without
+    /// decrypting.
+    async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)>;
+    /// List bounded recent session runs or application-wide failures using redacted stored views.
+    async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>>;
+    /// The session's newest run view (redacted stored view), or `None`.
+    async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>>;
+    /// This database copy's run-change value and clock; `None` before the change tables exist.
+    async fn run_clock(&self) -> Result<Option<(String, i64)>>;
+    /// The session's newest 100 run ids and the views of only those written after `after`.
+    async fn changed_runs(
+        &self,
+        sid: &str,
+        after: i64,
+    ) -> Result<Option<webagent_engine::repository::ChangedRuns>>;
+    /// Stored run views carrying a run-health record (newest first, bounded) for a session's
+    /// conversation tree, or for all of this user's runs.
+    async fn issue_views(&self, session: Option<&str>, since: i64) -> Result<Vec<Value>>;
+    /// Grouped run-health issues (counts, kinds, tool names and templates only), with the
+    /// agent notes recorded for the same session tree. Resolved groups are hidden unless
+    /// `include_resolved` is set.
+    async fn issues(&self, session: Option<&str>, since: i64) -> Result<Value>;
+    /// The issues view for one session tree, with its resolutions applied.
+    async fn issues_scoped(
+        &self,
+        session: Option<&str>,
+        since: i64,
+        include_resolved: bool,
+    ) -> Result<Value>;
+    async fn save_run(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()>;
+    /// Allow deliberate terminal shutdown without planner availability while preserving revision fences and failed staging.
+    async fn save_run_override(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()>;
+    #[cfg(test)]
+    async fn claim_run(&self, run: &mut Value, owner: &str, generation: &str) -> Result<bool>;
+    #[cfg(test)]
+    /// Reserve the SQLite writer before checking ownership so queue commits cannot stale the renewal snapshot.
+    async fn renew_run_lease(
+        &self,
+        rid: &str,
+        generation: &str,
+        owner: &str,
+        epoch: i64,
+    ) -> Result<bool>;
+    /// Join or renew this loop's member row; `false` while a live loop runs with another count.
+    async fn beat_loop_member(
+        &self,
+        member: webagent_engine::partition::Member,
+        owner: &str,
+        state: webagent_engine::partition::MemberState,
+    ) -> Result<bool>;
+    /// SLOT-COUNTERS: record this loop process's slot counters in its member row (the loop's
+    /// serving heartbeat runs in the engine and does not pass through this Store, so
+    /// `serve_loop` calls this on its own timer). Writes only its own row (index and owner).
+    async fn record_loop_counters(
+        &self,
+        member: webagent_engine::partition::Member,
+        owner: &str,
+    ) -> Result<()>;
+    /// The loop count when every loop of it is live (readiness), else `None`.
+    async fn loops_ready(&self) -> Result<Option<u32>>;
+    /// Remove this loop's member row at the end of its drain.
+    async fn leave_loop_members(
+        &self,
+        member: webagent_engine::partition::Member,
+        owner: &str,
+    ) -> Result<()>;
+    #[cfg(test)]
+    async fn acknowledge_loop_commands(&self) -> Result<usize>;
+    async fn atomic_docs_event(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<()>;
+    /// Save related documents when deliberately reviving a finished run: the terminal fence
+    /// is lifted, while revision, generation and lease fences still apply.
+    async fn atomic_docs_event_override(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<()>;
+    /// Admit only supported first-message events with newly prepared session records in the same transaction.
+    async fn atomic_first_message(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        payload: &Value,
+        created: &Value,
+    ) -> Result<()>;
+    /// Commit related admission documents, public/private messages and loop commands without crossing authority planes.
+    fn atomic_admission<'a>(
+        &'a self,
+        docs: Vec<(String, Value)>,
+        sid: &'a str,
+        kind: &'a str,
+        payload: &'a Value,
+        created: Option<&'a Value>,
+        override_fence: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    async fn atomic_admission_body(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        payload: &Value,
+        created: Option<&Value>,
+        override_fence: bool,
+    ) -> Result<()>;
+    fn access_repository(&self) -> webagent_access::storage::Repository<'_, Store>;
+    fn models_repository(&self) -> webagent_models::storage::Repository<'_, Store>;
+}
+impl StoreRootExt for Store {
+    /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
+    async fn open(root: &Path) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         let codec = Codec::open(root)?;
         // A malformed file was refused by `Codec::open` above; a missing one keeps the default.
@@ -302,156 +485,52 @@ impl Store {
         Ok(store)
     }
     /// Select an existing account database while sharing cache budgets and retaining active invalidation gates.
-    pub async fn for_user(&self, user_id: &str) -> Result<Self> {
+    async fn for_user(&self, user_id: &str) -> Result<Self> {
         Ok(Self {
             storage: self.storage.for_user(user_id).await?,
         })
     }
     /// `for_user` for a request's caller (see `StorageStore::for_identity`).
-    pub async fn for_identity(&self, identity: &access::identity::Identity) -> Result<Self> {
+    async fn for_identity(&self, identity: &access::identity::Identity) -> Result<Self> {
         Ok(Self {
             storage: self.storage.for_identity(identity).await?,
         })
     }
     /// Select a registered agent database without changing the canonical conversation user authority.
-    pub async fn for_agent(&self, agent_id: &str) -> Result<Self> {
+    async fn for_agent(&self, agent_id: &str) -> Result<Self> {
         Ok(Self {
             storage: self.storage.for_agent(agent_id).await?,
         })
     }
-    /// Create agent-owned tables and migrate the legacy default agent and prompt slots once.
-    async fn init_agent_tables(&self) -> Result<()> {
-        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
-            CREATE TABLE IF NOT EXISTS agents(
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
-            provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
-            metadata BLOB NOT NULL, revision INTEGER NOT NULL,
-            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-            avatar_color TEXT NOT NULL DEFAULT '');
-            CREATE TABLE IF NOT EXISTS agent_connections(
-            id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
-            connection_type TEXT NOT NULL, section TEXT NOT NULL,
-            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), config BLOB NOT NULL,
-            revision INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS agent_connections_agent ON agent_connections(agent_id,section);
-            CREATE TABLE IF NOT EXISTS agent_prompts(
-            id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
-            slot_name TEXT NOT NULL, order_index INTEGER NOT NULL,
-            lock INTEGER NOT NULL CHECK(lock IN (0,1)),
-            merge_mode TEXT NOT NULL CHECK(merge_mode IN ('replace','append')),
-            content BLOB NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-            UNIQUE(agent_id,slot_name));
-            CREATE INDEX IF NOT EXISTS agent_prompts_order ON agent_prompts(agent_id,order_index,slot_name);")
-            .execute(&self.agent_pool).await?;
-        webagent_storage::revisions::install_agent(&self.agent_pool).await?;
-        let mut tx = self.agent_pool.begin().await?;
-        let exists: Option<String> =
-            sqlx::query_scalar("SELECT id FROM agents WHERE id='shared_default'")
-                .fetch_optional(&mut *tx)
-                .await?;
-        if exists.is_none() {
-            let model_blob: Option<Vec<u8>> =
-                sqlx::query_scalar("SELECT value FROM docs WHERE key='agent:shared_default:model'")
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            let old_model = model_blob
-                .map(|blob| self.unseal(&blob))
-                .transpose()?
-                .unwrap_or(json!({"model":"gpt-6-luna"}));
-            let ability_blob: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT value FROM docs WHERE key='agent_abilities:shared_default'",
-            )
-            .fetch_optional(&mut *tx)
-            .await?;
-            let old_abilities = ability_blob
-                .map(|blob| self.unseal(&blob))
-                .transpose()?
-                .unwrap_or(json!({"revision":0,"visibility":{},"skill_visibility":{}}));
-            let mut modes = serde_json::Map::new();
-            if let Some(old) = old_abilities["visibility"].as_object() {
-                for (id, mode) in old {
-                    if mode != "off" {
-                        modes.insert(id.clone(), mode.clone());
-                    }
-                }
-            }
-            let metadata = json!({"discovery_default":"on_request","ability_modes":modes,
-                "skill_modes":old_abilities["skill_visibility"],"tool_modes":{},"ability_access":{},
-                "ability_revision":old_abilities["revision"].as_i64().unwrap_or(0).max(0),
-                // The onboarding agent: signed-out visitors and every app login may chat.
-                "member_access":{"visitor_access":true,"app_login_members":true}});
-            let now: i64 = sqlx::query_scalar("SELECT CAST(strftime('%s','now') AS INTEGER)")
-                .fetch_one(&mut *tx)
-                .await?;
-            sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-                .bind("shared_default").bind("WebAgent").bind("")
-                .bind(old_model["provider"].as_str().unwrap_or("openai_subscription"))
-                .bind(old_model["model"].as_str().unwrap_or("gpt-6-luna"))
-                .bind("active").bind(if self.agent_cipher.is_some(){self.seal_agent(&metadata)?}else{self.seal(&metadata)?})
-                .bind(old_abilities["revision"].as_i64().unwrap_or(0).max(0))
-                .bind(now).bind(now).execute(&mut *tx).await?;
-            if let Some(old) = old_abilities["visibility"].as_object() {
-                for (id, mode) in old {
-                    sqlx::query("INSERT INTO agent_connections(id,agent_id,connection_type,section,enabled,config,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-                        .bind(format!("ability:{id}")).bind("shared_default").bind(id).bind("ability")
-                        .bind((mode != "off") as i64).bind(if self.agent_cipher.is_some(){self.seal_agent(&json!({}))?}else{self.seal(&json!({}))?})
-                        .bind(1_i64).bind(now).bind(now).execute(&mut *tx).await?;
-                }
-            }
-            sqlx::query("INSERT INTO agent_prompts(id,agent_id,slot_name,order_index,lock,merge_mode,content,revision,updated_at)
-                SELECT 'shared_default:'||slot_name,'shared_default',slot_name,order_index,locked,merge_mode,content,revision,updated_at FROM prompt_slots")
-                .execute(&mut *tx).await?;
-        }
-        tx.commit().await?;
-        webagent_agents::avatar::install(&self.agent_pool).await?;
-        Ok(())
-    }
     /// Abilities seeds absent connections without overriding saved choices.
-    pub async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()> {
+    async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()> {
         self.ability_controls()
             .ensure_agent_connections(ability_ids)
             .await
     }
-    /// Read the bound agent model assignment from its canonical agent table.
-    pub async fn agent_model(&self) -> Result<Value> {
-        let row = sqlx::query("SELECT provider,model FROM agents WHERE id=?")
-            .bind(&self.agent_id)
-            .fetch_one(&self.agent_pool)
-            .await?;
-        Ok(json!({"provider":row.get::<String,_>("provider"),"model":row.get::<String,_>("model")}))
-    }
-    /// Replace the bound agent provider/model assignment and advance its table revision.
-    pub async fn save_agent_model(&self, value: &Value) -> Result<()> {
-        sqlx::query("UPDATE agents SET provider=?,model=?,revision=revision+1,updated_at=strftime('%s','now') WHERE id=?")
-            .bind(value["provider"].as_str().ok_or_else(||anyhow!("Missing provider"))?)
-            .bind(value["model"].as_str().ok_or_else(||anyhow!("Missing model"))?)
-            .bind(&self.agent_id)
-            .execute(&self.agent_pool).await?;
-        Ok(())
-    }
     /// Read ability controls for the agent already selected by this handle.
-    pub async fn agent_abilities(&self) -> Result<Value> {
+    async fn agent_abilities(&self) -> Result<Value> {
         self.agent_abilities_for(&self.agent_id).await
     }
     /// Preserve the shared projection used by Context's deduplication settings adapter.
-    pub(crate) fn tool_result_overrides(metadata: &Value) -> Result<Value> {
+    fn tool_result_overrides(metadata: &Value) -> Result<Value> {
         webagent_abilities::controls::tool_result_overrides(metadata)
     }
     /// Read through the independently compiled Abilities owner with the existing scope.
-    pub async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value> {
+    async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value> {
         self.ability_controls().agent_abilities_for(agent_id).await
     }
     /// Abilities owns the original encrypted CAS/audit transaction.
-    pub async fn save_agent_abilities(&self, value: &Value, expected_revision: u64) -> Result<()> {
+    async fn save_agent_abilities(&self, value: &Value, expected_revision: u64) -> Result<()> {
         self.ability_controls()
             .save_agent_abilities(value, expected_revision)
             .await
     }
     /// C7: whether the selected agent's settings opt into repository notices (plain flag).
-    pub async fn repository_notices_opted_in(&self) -> Result<bool> {
+    async fn repository_notices_opted_in(&self) -> Result<bool> {
         self.ability_controls().repository_notices_opted_in().await
     }
-    fn ability_controls(&self) -> webagent_abilities::controls::Repository<'_, Self> {
+    fn ability_controls(&self) -> webagent_abilities::controls::Repository<'_, Store> {
         webagent_abilities::controls::Repository::new(
             &self.agent_pool,
             &self.agent_id,
@@ -459,102 +538,8 @@ impl Store {
             self,
         )
     }
-    /// Reject ambiguous, reserved or oversized prompt-slot identities before agent-table access.
-    fn validate_prompt_slot_name(name: &str) -> Result<()> {
-        if name.is_empty()
-            || name.len() > PROMPT_SLOT_NAME_MAX
-            || name.trim() != name
-            || name.chars().any(char::is_control)
-            || name == "__skills__"
-        {
-            return Err(anyhow!("Invalid prompt slot name"));
-        }
-        Ok(())
-    }
-    /// Decrypt one agent prompt row into the public slot shape, rejecting nontext content.
-    fn prompt_slot_from_row(&self, row: &SqliteRow) -> Result<Value> {
-        let content = self.unseal(&row.get::<Vec<u8>, _>("content"))?;
-        let content = content
-            .as_str()
-            .ok_or_else(|| anyhow!("Invalid encrypted prompt slot content"))?;
-        Ok(json!({
-            "slot_name": row.get::<String, _>("slot_name"),
-            "order_index": row.get::<i64, _>("order_index"),
-            "lock": row.get::<i64, _>("locked") != 0,
-            "merge_mode": row.get::<String, _>("merge_mode"),
-            "content": content,
-            "revision": row.get::<i64, _>("revision"),
-            "updated_at": row.get::<i64, _>("updated_at")
-        }))
-    }
-    /// Read ordered prompt slots for the bound agent using the canonical agent-table path.
-    pub async fn list_prompt_slots(&self) -> Result<Vec<Value>> {
-        self.list_agent_prompt_slots(&self.agent_id).await
-    }
-    /// Read one bound agent ordered prompt snapshot and enforce count and total-content limits.
-    pub async fn list_agent_prompt_slots(&self, agent_id: &str) -> Result<Vec<Value>> {
-        if agent_id != self.agent_id {
-            return Err(anyhow!("Agent view mismatch"));
-        }
-        let rows = sqlx::query(
-            "SELECT slot_name,order_index,lock AS locked,merge_mode,content,revision,updated_at
-             FROM agent_prompts WHERE agent_id=? ORDER BY order_index,slot_name",
-        )
-        .bind(agent_id)
-        .fetch_all(&self.agent_pool)
-        .await?;
-        if rows.len() > PROMPT_SLOT_COUNT_MAX {
-            return Err(anyhow!("Prompt slot count exceeds limit"));
-        }
-        let mut total = 0usize;
-        let mut slots = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let slot = self.prompt_slot_from_row(row)?;
-            let length = slot["content"].as_str().unwrap().len();
-            if length > PROMPT_SLOT_CONTENT_MAX {
-                return Err(anyhow!("Prompt slot content exceeds limit"));
-            }
-            total = total
-                .checked_add(length)
-                .ok_or_else(|| anyhow!("Prompt slot content total exceeds limit"))?;
-            if total > PROMPT_SLOT_TOTAL_MAX {
-                return Err(anyhow!("Prompt slot content total exceeds limit"));
-            }
-            slots.push(slot);
-        }
-        Ok(slots)
-    }
-    /// Cheap aggregate over the same prompt rows the composition reads, without
-    /// decrypting or sizing any content. It is the prompt-slot part of the
-    /// composition revision stamp polled by the abilities overview.
-    pub async fn prompt_slot_stamp(&self) -> Result<(i64, i64, i64)> {
-        let row = sqlx::query(
-            "SELECT COUNT(*) AS slots, COALESCE(MAX(updated_at),0) AS updated,
-                    COALESCE(SUM(revision),0) AS revisions
-             FROM agent_prompts WHERE agent_id=?",
-        )
-        .bind(&self.agent_id)
-        .fetch_one(&self.agent_pool)
-        .await?;
-        Ok((row.get("slots"), row.get("updated"), row.get("revisions")))
-    }
-    /// Read an optional named prompt slot only inside the bound agent authority.
-    pub async fn get_prompt_slot(&self, name: &str) -> Result<Option<Value>> {
-        Self::validate_prompt_slot_name(name)?;
-        let row = sqlx::query(
-            "SELECT slot_name,order_index,lock AS locked,merge_mode,content,revision,updated_at
-             FROM agent_prompts WHERE agent_id=? AND slot_name=?",
-        )
-        .bind(&self.agent_id)
-        .bind(name)
-        .fetch_optional(&self.agent_pool)
-        .await?;
-        row.as_ref()
-            .map(|row| self.prompt_slot_from_row(row))
-            .transpose()
-    }
     /// Create or revise a prompt slot through the shared validated transaction without an action receipt.
-    pub async fn upsert_prompt_slot(
+    async fn upsert_prompt_slot(
         &self,
         name: &str,
         content: &str,
@@ -575,7 +560,7 @@ impl Store {
         .await
     }
     /// Reserve the agent writer, enforce revision/capacity bounds and commit slot plus optional retry receipt atomically.
-    pub(crate) async fn upsert_prompt_slot_receipted(
+    async fn upsert_prompt_slot_receipted(
         &self,
         name: &str,
         content: &str,
@@ -585,7 +570,7 @@ impl Store {
         expected_revision: i64,
         receipt: Option<(&str, &str)>,
     ) -> Result<Value> {
-        Self::validate_prompt_slot_name(name)?;
+        StorageStore::validate_prompt_slot_name(name)?;
         if content.len() > PROMPT_SLOT_CONTENT_MAX {
             return Err(anyhow!("Prompt slot content exceeds limit"));
         }
@@ -712,18 +697,18 @@ impl Store {
         Ok(slot)
     }
     /// Delete one prompt slot through the same revision-fenced path used by native actions.
-    pub async fn delete_prompt_slot(&self, name: &str, expected_revision: i64) -> Result<bool> {
+    async fn delete_prompt_slot(&self, name: &str, expected_revision: i64) -> Result<bool> {
         self.delete_prompt_slot_receipted(name, expected_revision, None)
             .await
     }
     /// Delete only the expected slot revision and bind an optional action receipt to the same commit.
-    pub(crate) async fn delete_prompt_slot_receipted(
+    async fn delete_prompt_slot_receipted(
         &self,
         name: &str,
         expected_revision: i64,
         receipt: Option<(&str, &str)>,
     ) -> Result<bool> {
-        Self::validate_prompt_slot_name(name)?;
+        StorageStore::validate_prompt_slot_name(name)?;
         if expected_revision <= 0 {
             return Err(anyhow!("Invalid prompt slot revision"));
         }
@@ -781,258 +766,9 @@ impl Store {
     async fn migrate_legacy(&self, root: &Path) -> Result<()> {
         webagent_storage::migration::migrate_legacy_split(root, self.planes(), self).await
     }
-    /// Reconstruct canonical checkpoint plus eligible interactions under the context invalidation gate.
-    pub async fn context(&self, sid: &str) -> Result<Vec<Value>> {
-        // Checkpoint writers hold the exclusive side of this gate through commit
-        // and cache invalidation, so a reader never combines two checkpoints.
-        let _guard = self.context_gate.read().await;
-        let session = self
-            .get(&format!("session:{sid}"))
-            .await?
-            .ok_or_else(|| anyhow!("Session not found"))?;
-        let through = session["checkpoint_through"].as_i64().unwrap_or(0);
-        // A rewind may retain the same compaction cursor. Each process must reject its previous history cache.
-        let history_revision = session["history_revision"].as_u64().unwrap_or(0);
-        let cached = self.context_cache.lock().unwrap().get(
-            &self.context_cache_key(sid),
-            through,
-            history_revision,
-        );
-        let (mut input, mut cursor) = match cached {
-            Some(cached) => cached,
-            None => {
-                let record = self.get(&webagent_storage::checkpoint::key(sid)).await?;
-                (
-                    webagent_storage::checkpoint::input(&session, record.as_ref()),
-                    through,
-                )
-            }
-        };
-        let rows = sqlx::query(
-            // Compaction call/result rows are activity only, never model context.
-            "SELECT seq,run_id,step,item FROM interactions WHERE session_id=? AND seq>? AND step NOT LIKE 'compaction:%' AND step NOT LIKE 'retry:%' AND step NOT LIKE 'preload:%' AND step NOT LIKE 'closing:%' AND step NOT LIKE 'usage:%' AND step NOT LIKE 'approval:%' ORDER BY seq",
-        )
-        .bind(sid)
-        .bind(cursor)
-        .fetch_all(&self.pool)
-        .await?;
-        for row in rows {
-            cursor = row.get::<i64, _>("seq");
-            if row.get::<String, _>("step") == "user" {
-                let rid: String = row.get("run_id");
-                if self
-                    .get(&format!("message_meta:{rid}"))
-                    .await?
-                    .is_some_and(|meta| meta["context_eligible"] == false || meta["queued"] == true)
-                {
-                    continue;
-                }
-            }
-            input.push(self.unseal(&row.get::<Vec<u8>, _>("item"))?);
-        }
-        self.context_cache.lock().unwrap().insert(
-            self.context_cache_key(sid),
-            through,
-            history_revision,
-            cursor,
-            input.clone(),
-        );
-        Ok(input)
-    }
-    /// Read public messages and their maximum sequence from one consistent user transaction.
-    pub async fn chat_snapshot(&self, sid: &str) -> Result<(Vec<Value>, i64)> {
-        let mut tx = self.pool.begin().await?;
-        let cursor = sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(MAX(seq),0) FROM chat WHERE session_id=?",
-        )
-        .bind(sid)
-        .fetch_one(&mut *tx)
-        .await?;
-        let rows = sqlx::query("SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq<=? ORDER BY seq")
-            .bind(sid).bind(cursor).fetch_all(&mut *tx).await?;
-        tx.commit().await?;
-        Ok((self.chat_rows(&rows)?, cursor))
-    }
-    /// Messages after `since`, plus the newest `recent` whatever their sequence, for a client
-    /// that already holds the rest; only those rows are decrypted.
-    pub async fn chat_snapshot_since(
-        &self,
-        sid: &str,
-        since: i64,
-        recent: i64,
-    ) -> Result<(Vec<Value>, i64)> {
-        let mut tx = self.pool.begin().await?;
-        let cursor = sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(MAX(seq),0) FROM chat WHERE session_id=?",
-        )
-        .bind(sid)
-        .fetch_one(&mut *tx)
-        .await?;
-        let rows = sqlx::query(
-            "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq<=? \
-             AND (seq>? OR seq>=COALESCE((SELECT seq FROM chat WHERE session_id=? ORDER BY seq DESC \
-             LIMIT 1 OFFSET ?),0)) ORDER BY seq",
-        )
-        .bind(sid)
-        .bind(cursor)
-        .bind(since)
-        .bind(sid)
-        .bind(recent.max(1) - 1)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok((self.chat_rows(&rows)?, cursor))
-    }
-    /// The newest `limit` public messages below `before`, oldest first, and the chat's lowest
-    /// sequence (0 when it has none), from one consistent transaction: an older page for a
-    /// reader that holds the newer part. Only those rows are decrypted.
-    pub async fn chat_snapshot_before(
-        &self,
-        sid: &str,
-        before: i64,
-        limit: i64,
-    ) -> Result<(Vec<Value>, i64)> {
-        let mut tx = self.pool.begin().await?;
-        let first = sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=?",
-        )
-        .bind(sid)
-        .fetch_one(&mut *tx)
-        .await?;
-        let mut rows = sqlx::query(
-            "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq<? \
-             ORDER BY seq DESC LIMIT ?",
-        )
-        .bind(sid)
-        .bind(before)
-        .bind(limit.max(1))
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        rows.reverse();
-        Ok((self.chat_rows(&rows)?, first))
-    }
-    /// The chat's lowest public message sequence, 0 when it has none.
-    pub async fn chat_first_seq(&self, sid: &str) -> Result<i64> {
-        Ok(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=?",
-            )
-            .bind(sid)
-            .fetch_one(&self.pool)
-            .await?,
-        )
-    }
-    fn chat_rows(&self, rows: &[sqlx::sqlite::SqliteRow]) -> Result<Vec<Value>> {
-        rows.iter()
-            .map(|row| {
-                Ok(json!({
-                    "seq":row.get::<i64,_>("seq"),"id":row.get::<String,_>("id"),
-                    "run_id":row.get::<String,_>("run_id"),"role":row.get::<String,_>("role"),
-                    "content":self.unseal(&row.get::<Vec<u8>,_>("content"))?,
-                    "created_at":row.get::<i64,_>("created_at")
-                }))
-            })
-            .collect()
-    }
-    /// Read bounded identity and public-chat counts without exposing private recovery input.
-    pub async fn session_summary(&self, sid: &str) -> Result<Value> {
-        let mut tx = self.pool.begin().await?;
-        let row = sqlx::query("SELECT value FROM docs WHERE key=?")
-            .bind(format!("session:{sid}"))
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| anyhow!("Session not found"))?;
-        let counts = sqlx::query(
-            "SELECT COUNT(*) AS total, COALESCE(MAX(seq),0) AS cursor FROM chat WHERE session_id=?",
-        )
-        .bind(sid)
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        let session = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
-        Ok(json!({
-            "id": sid,
-            "title": session["title"],
-            "created_at": session["created_at"],
-            "chat_count": counts.get::<i64, _>("total"),
-            "chat_cursor": counts.get::<i64, _>("cursor"),
-        }))
-    }
-    /// Page a known session public messages with validated bounds and a stable sequence cursor.
-    pub async fn chat_page(&self, sid: &str, after_seq: i64, limit: i64) -> Result<Value> {
-        if after_seq < 0 || !(1..=50).contains(&limit) {
-            return Err(anyhow!("Invalid chat page bounds"));
-        }
-        if self.get(&format!("session:{sid}")).await?.is_none() {
-            return Err(anyhow!("Session not found"));
-        }
-        let rows = sqlx::query(
-            "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?",
-        )
-        .bind(sid).bind(after_seq).bind(limit + 1)
-        .fetch_all(&self.pool).await?;
-        let has_more = rows.len() > limit as usize;
-        let mut messages = Vec::with_capacity(rows.len().min(limit as usize));
-        let mut next_seq = after_seq;
-        for row in rows.into_iter().take(limit as usize) {
-            next_seq = row.get::<i64, _>("seq");
-            messages.push(json!({
-                "seq": next_seq,
-                "id": row.get::<String, _>("id"),
-                "run_id": row.get::<String, _>("run_id"),
-                "role": row.get::<String, _>("role"),
-                "content": self.unseal(&row.get::<Vec<u8>, _>("content"))?,
-                "created_at": row.get::<i64, _>("created_at"),
-            }));
-        }
-        Ok(json!({"messages": messages, "next_seq": next_seq, "has_more": has_more}))
-    }
-    /// Project bounded recent run status for one session without pending arguments or provider state.
-    pub async fn run_summaries(&self, sid: &str, limit: i64) -> Result<Vec<Value>> {
-        if !(1..=50).contains(&limit) {
-            return Err(anyhow!("Invalid run summary limit"));
-        }
-        if self.get(&format!("session:{sid}")).await?.is_none() {
-            return Err(anyhow!("Session not found"));
-        }
-        let rows = sqlx::query(
-            "SELECT r.id,r.status,r.updated_at,d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? ORDER BY r.updated_at DESC,r.id DESC LIMIT ?",
-        )
-        .bind(sid).bind(limit).fetch_all(&self.pool).await?;
-        rows.iter()
-            .map(|row| {
-                let view = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
-                Ok(json!({
-                    "id": row.get::<String, _>("id"),
-                    // A parked run's index status hides its real one from busy checks.
-                    "status": if row.get::<String, _>("status") == "parked" { view["status"].clone() } else { json!(row.get::<String, _>("status")) },
-                    "error": view["error"],
-                    "uncertain": view["uncertain"],
-                    "turns": view["turns"],
-                    "updated_at": row.get::<i64, _>("updated_at"),
-                }))
-            })
-            .collect()
-    }
-    /// Read the next bounded public-chat delta after a caller sequence cursor.
-    pub async fn chat_events(&self, sid: &str, after: i64) -> Result<Vec<Value>> {
-        let rows = sqlx::query("SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq>? ORDER BY seq LIMIT 200")
-            .bind(sid).bind(after).fetch_all(&self.pool).await?;
-        rows.iter()
-            .map(|row| {
-                Ok(json!({
-                    "seq":row.get::<i64,_>("seq"),"id":row.get::<String,_>("id"),
-                    "run_id":row.get::<String,_>("run_id"),"role":row.get::<String,_>("role"),
-                    "content":self.unseal(&row.get::<Vec<u8>,_>("content"))?,
-                    "created_at":row.get::<i64,_>("created_at")
-                }))
-            })
-            .collect()
-    }
     /// Write a document; run documents also update the run index in the same
     /// transaction. Every other key goes through `StoreCore::put`.
-    pub async fn put(&self, key: &str, value: &Value) -> Result<()> {
+    async fn put(&self, key: &str, value: &Value) -> Result<()> {
         if !key.starts_with("run:") {
             return self.core.put(key, value).await;
         }
@@ -1057,33 +793,33 @@ impl Store {
         self.engine_repository().index_run(tx, run).await
     }
     /// List bounded nonterminal run views in admission order for scheduler recovery.
-    pub async fn active_runs(&self) -> Result<Vec<Value>> {
+    async fn active_runs(&self) -> Result<Vec<Value>> {
         self.engine_repository().active_runs().await
     }
     /// Session `sid`'s nonterminal run views in admission order, read through the session
     /// index: other conversations' runs are not decrypted and cannot crowd this one out.
-    pub async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
+    async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
         self.engine_repository().active_runs_for(sid).await
     }
     /// [`Self::active_runs`]'s length and whether `sid` has any unfinished run, without
     /// decrypting.
-    pub async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
+    async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
         self.engine_repository().active_runs_window(sid).await
     }
     /// List bounded recent session runs or application-wide failures using redacted stored views.
-    pub async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {
+    async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {
         self.engine_repository().recent_runs(sid).await
     }
     /// The session's newest run view (redacted stored view), or `None`.
-    pub async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>> {
+    async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>> {
         self.engine_repository().newest_run_view(sid).await
     }
     /// This database copy's run-change value and clock; `None` before the change tables exist.
-    pub async fn run_clock(&self) -> Result<Option<(String, i64)>> {
+    async fn run_clock(&self) -> Result<Option<(String, i64)>> {
         self.engine_repository().run_clock().await
     }
     /// The session's newest 100 run ids and the views of only those written after `after`.
-    pub async fn changed_runs(
+    async fn changed_runs(
         &self,
         sid: &str,
         after: i64,
@@ -1092,7 +828,7 @@ impl Store {
     }
     /// Stored run views carrying a run-health record (newest first, bounded) for a session's
     /// conversation tree, or for all of this user's runs.
-    pub async fn issue_views(&self, session: Option<&str>, since: i64) -> Result<Vec<Value>> {
+    async fn issue_views(&self, session: Option<&str>, since: i64) -> Result<Vec<Value>> {
         self.engine_repository()
             .health_views(session, since, 500)
             .await
@@ -1100,12 +836,12 @@ impl Store {
     /// Grouped run-health issues (counts, kinds, tool names and templates only), with the
     /// agent notes recorded for the same session tree. Resolved groups are hidden unless
     /// `include_resolved` is set.
-    pub async fn issues(&self, session: Option<&str>, since: i64) -> Result<Value> {
+    async fn issues(&self, session: Option<&str>, since: i64) -> Result<Value> {
         self.issues_scoped(session, since, false).await
     }
 
     /// The issues view for one session tree, with its resolutions applied.
-    pub async fn issues_scoped(
+    async fn issues_scoped(
         &self,
         session: Option<&str>,
         since: i64,
@@ -1119,51 +855,14 @@ impl Store {
             .await?;
         Ok(view)
     }
-    /// The whole shared review log, or one account's part of it: what an administrator
-    /// reviews. Same shape as a session's issues view, so a caller needs one reader.
-    pub async fn issues_all(
-        &self,
-        user: Option<&str>,
-        since: i64,
-        include_resolved: bool,
-    ) -> Result<Value> {
-        let views = self.review_issue_views(None, user, since, 2000).await?;
-        let mut view = webagent_engine::runtime::health::aggregate(&views);
-        view["notes"] = json!(self.review_notes(None, user).await.unwrap_or_default());
-        view["agent_issues"] = json!(self.agent_issues(None, user).await.unwrap_or_default());
-        self.annotate_resolutions(&mut view, None, user, include_resolved)
-            .await?;
-        Ok(view)
-    }
-
-    /// Append an encoded event to the application or user plane selected by session identity.
-    pub async fn event(&self, sid: &str, kind: &str, payload: &Value) -> Result<()> {
-        let destination = if sid.is_empty() {
-            &self.app_pool
-        } else {
-            &self.pool
-        };
-        docs::append_event(
-            destination,
-            sid,
-            kind,
-            &self.encode_for_pool(destination, payload)?,
-        )
-        .await
-    }
     // Save one checkpoint only if the caller still has the revision and, for
     // loop execution, the live lease it read. The override below is reserved
     // for deliberate recovery or access shutdown and still checks revision.
-    pub async fn save_run(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
+    async fn save_run(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
         self.engine_repository().save_run(run, kind, payload).await
     }
     /// Allow deliberate terminal shutdown without planner availability while preserving revision fences and failed staging.
-    pub async fn save_run_override(
-        &self,
-        run: &mut Value,
-        kind: &str,
-        payload: &Value,
-    ) -> Result<()> {
+    async fn save_run_override(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
         self.engine_repository()
             .save_run_override(run, kind, payload)
             .await
@@ -1171,14 +870,14 @@ impl Store {
     // Take temporary ownership of queued work in one transaction. A new
     // generation, lease epoch, and revision fence out a previous loop worker.
     #[cfg(test)]
-    pub async fn claim_run(&self, run: &mut Value, owner: &str, generation: &str) -> Result<bool> {
+    async fn claim_run(&self, run: &mut Value, owner: &str, generation: &str) -> Result<bool> {
         self.engine_repository()
             .claim_run(run, owner, generation)
             .await
     }
     #[cfg(test)]
     /// Reserve the SQLite writer before checking ownership so queue commits cannot stale the renewal snapshot.
-    pub async fn renew_run_lease(
+    async fn renew_run_lease(
         &self,
         rid: &str,
         generation: &str,
@@ -1190,7 +889,7 @@ impl Store {
             .await
     }
     /// Join or renew this loop's member row; `false` while a live loop runs with another count.
-    pub async fn beat_loop_member(
+    async fn beat_loop_member(
         &self,
         member: webagent_engine::partition::Member,
         owner: &str,
@@ -1219,7 +918,7 @@ impl Store {
     /// SLOT-COUNTERS: record this loop process's slot counters in its member row (the loop's
     /// serving heartbeat runs in the engine and does not pass through this Store, so
     /// `serve_loop` calls this on its own timer). Writes only its own row (index and owner).
-    pub async fn record_loop_counters(
+    async fn record_loop_counters(
         &self,
         member: webagent_engine::partition::Member,
         owner: &str,
@@ -1270,11 +969,11 @@ impl Store {
         Ok(())
     }
     /// The loop count when every loop of it is live (readiness), else `None`.
-    pub async fn loops_ready(&self) -> Result<Option<u32>> {
+    async fn loops_ready(&self) -> Result<Option<u32>> {
         self.engine_repository().loops_ready().await
     }
     /// Remove this loop's member row at the end of its drain.
-    pub async fn leave_loop_members(
+    async fn leave_loop_members(
         &self,
         member: webagent_engine::partition::Member,
         owner: &str,
@@ -1286,23 +985,12 @@ impl Store {
     // Validate and mark accepted commands as seen. The queued run remains the
     // authority for execution, so acknowledging a command does not erase work.
     #[cfg(test)]
-    pub async fn acknowledge_loop_commands(&self) -> Result<usize> {
+    async fn acknowledge_loop_commands(&self) -> Result<usize> {
         self.engine_repository().acknowledge_loop_commands().await
-    }
-    #[cfg(test)]
-    /// Read a bounded authenticated session-event delta after a sequence cursor.
-    pub async fn events(&self, sid: &str, after: i64) -> Result<Vec<Value>> {
-        docs::session_events(&self.pool, sid, after)
-            .await?
-            .into_iter()
-            .map(|(seq, kind, payload)| {
-                Ok(json!({"seq":seq,"kind":kind,"payload":self.unseal(&payload)?}))
-            })
-            .collect()
     }
     // Save related documents and their event together. For message admission,
     // this includes the queued run and retry receipt: either all exist or none do.
-    pub async fn atomic_docs_event(
+    async fn atomic_docs_event(
         &self,
         docs: Vec<(String, Value)>,
         sid: &str,
@@ -1314,7 +1002,7 @@ impl Store {
     }
     /// Save related documents when deliberately reviving a finished run: the terminal fence
     /// is lifted, while revision, generation and lease fences still apply.
-    pub async fn atomic_docs_event_override(
+    async fn atomic_docs_event_override(
         &self,
         docs: Vec<(String, Value)>,
         sid: &str,
@@ -1325,7 +1013,7 @@ impl Store {
             .await
     }
     /// Admit only supported first-message events with newly prepared session records in the same transaction.
-    pub async fn atomic_first_message(
+    async fn atomic_first_message(
         &self,
         docs: Vec<(String, Value)>,
         sid: &str,
@@ -1605,6 +1293,26 @@ impl Store {
             }
         }
         Ok(())
+    }
+    fn access_repository(&self) -> webagent_access::storage::Repository<'_, Store> {
+        webagent_access::storage::Repository::new(
+            &self.root,
+            &self.app_pool,
+            &self.agent_pool,
+            &self.agent_id,
+            &self.user_id,
+            self,
+        )
+    }
+    fn models_repository(&self) -> webagent_models::storage::Repository<'_, Store> {
+        webagent_models::storage::Repository::new(
+            &self.root,
+            &self.app_pool,
+            &self.agent_pool,
+            &self.agent_id,
+            &self.user_id,
+            self,
+        )
     }
 }
 #[path = "../../crates/modules/manager/host/repository.rs"]
@@ -3793,18 +3501,6 @@ impl webagent_access::storage::RecordCodec for Store {
         StoreCore::session_record_in(self, connection, sid)
     }
 }
-impl Store {
-    pub(crate) fn access_repository(&self) -> webagent_access::storage::Repository<'_, Self> {
-        webagent_access::storage::Repository::new(
-            &self.root,
-            &self.app_pool,
-            &self.agent_pool,
-            &self.agent_id,
-            &self.user_id,
-            self,
-        )
-    }
-}
 
 impl webagent_models::storage::RuntimeStorage for Store {
     fn models_pool(&self) -> &SqlitePool {
@@ -3867,18 +3563,6 @@ impl webagent_models::storage::RuntimeStorage for Store {
                 .await?;
             raw.map(|raw| StoreCore::unseal(&view, &raw)).transpose()
         }
-    }
-}
-impl Store {
-    pub(crate) fn models_repository(&self) -> webagent_models::storage::Repository<'_, Self> {
-        webagent_models::storage::Repository::new(
-            &self.root,
-            &self.app_pool,
-            &self.agent_pool,
-            &self.agent_id,
-            &self.user_id,
-            self,
-        )
     }
 }
 

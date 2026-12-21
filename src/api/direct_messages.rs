@@ -1,5 +1,6 @@
 //! Atomic session creation and first-message admission for the authenticated caller.
 use super::*;
+use crate::store::StoreRootExt;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]

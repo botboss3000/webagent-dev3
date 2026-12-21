@@ -5,6 +5,7 @@ use super::{
     Api, ApiError, App, Deserialize, HashMap, HeaderMap, HeaderValue, Json, Mutex, Path, PathBuf,
     Query, Request, Response, Sha256, State, StatusCode, Value,
 };
+use crate::store::StoreRootExt;
 use axum::response::IntoResponse;
 use axum::Extension;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

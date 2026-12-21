@@ -2,6 +2,7 @@
 //! Root fixture tests for session mode changes; the tool lives in
 //! `webagent_native_tools::mode`.
 use crate::api;
+use crate::store::StoreRootExt;
 use serde_json::json;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::CapabilityStore;

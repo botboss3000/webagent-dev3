@@ -2,6 +2,8 @@
 //! Administration module owns request checks and broker calls; the router enforces
 //! administrator authentication and CSRF first.
 use super::*;
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;

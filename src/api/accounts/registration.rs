@@ -1,4 +1,6 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::*;
 pub(crate) use access::configuration::{page_allowed, validate_configuration, validate_pages};
 #[cfg(test)]

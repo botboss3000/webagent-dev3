@@ -4,6 +4,8 @@
 #[cfg(test)]
 use super::Store;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use webagent_actions_host_storage::ActionStore;

@@ -7,6 +7,8 @@ use crate::access::{Permission, Relationship};
 #[cfg(test)]
 use crate::store::Store;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;

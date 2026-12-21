@@ -1,5 +1,7 @@
 //! Root composition for the actual Engine background service and lifecycle.
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use crate::tool_execution::Settings;
 #[cfg(test)]
 use crate::*;

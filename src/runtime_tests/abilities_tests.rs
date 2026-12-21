@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Ability catalog, tool schemas, skills, prompt slots and their revocation.
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;

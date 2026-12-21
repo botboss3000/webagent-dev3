@@ -1,5 +1,6 @@
 //! Runtime acceptance tests: Final publication, checkpoints, receipts and admission records.
 use super::*;
+use crate::store::StoreRootExt;
 
 #[tokio::test]
 async fn message_receipts_are_idempotent_and_conflicting_reuse_is_rejected() {

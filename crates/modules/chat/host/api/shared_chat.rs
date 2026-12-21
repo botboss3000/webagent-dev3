@@ -4,6 +4,7 @@ use crate::store::shared_chat::SharedSessionAccessStoreExt;
 use crate::store::shared_chat::SharedSessionStoreExt;
 use super::*;
 use crate::shared_chat;
+use crate::store::StoreRootExt;
 use axum::Extension;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;

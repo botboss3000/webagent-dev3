@@ -4,6 +4,7 @@
 //! onto the run's notice when the session loads.
 use crate::model_selection::ModelSelectionStoreExt;
 use super::{bad, conflict, json, now, ApiError, App, Json, StatusCode, Value};
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 
 type Answer = std::result::Result<Json<Value>, ApiError>;

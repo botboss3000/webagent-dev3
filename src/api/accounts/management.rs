@@ -1,4 +1,5 @@
 //! Route extraction and live Access/Storage composition for the native Accounts controllers.
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::{extract::Path, Extension, Json};
 use webagent_access_host_storage::AccessRepositoryStore;

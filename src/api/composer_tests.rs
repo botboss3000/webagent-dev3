@@ -2,6 +2,7 @@
 use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
 use crate::runtime_tests::{fixture, selection_fixture};
+use crate::store::StoreRootExt;
 use axum::body::Body;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tower::ServiceExt;

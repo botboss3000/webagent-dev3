@@ -1,5 +1,7 @@
 //! Root compatibility for Engine-owned lifetime and duplicate result context.
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use crate::*;
 #[cfg(test)]
 use webagent_engine::context::retention::fixture_record_dedup_origin as record_dedup_origin;

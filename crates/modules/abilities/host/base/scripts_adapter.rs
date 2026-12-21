@@ -17,6 +17,7 @@
 //! `saved` only records a proposal; the user approves, rejects or deletes saved scripts
 //! on the agent's Artifacts page through the routes at the end of this file. A saved
 //! script runs exactly like a session script, so its steps meet current policy every run.
+use crate::store::StoreRootExt;
 use crate::*;
 use anyhow::bail;
 use axum::Extension;

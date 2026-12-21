@@ -6,6 +6,7 @@ use super::{
     bad, conflict, json, now, required, status, terminal, uuid, ApiError, App, Json, Result,
     StatusCode, Value,
 };
+use crate::store::StoreRootExt;
 
 type Answer = std::result::Result<(StatusCode, Json<Value>), ApiError>;
 

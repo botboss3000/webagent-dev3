@@ -18,6 +18,7 @@ use webagent_notifications::cursor::{self, Args, Bounds};
 use webagent_notifications::outbox;
 use webagent_notifications::readers::{self, ReaderBody};
 
+use crate::store::StoreRootExt;
 use crate::{access, bad, conflict, now, Api, ApiError, App, State};
 
 #[path = "callbacks.rs"]

@@ -1,4 +1,6 @@
 //! Root compatibility for the Engine-owned typed failure evidence.
+#[cfg(test)]
+use crate::store::StoreRootExt;
 pub(crate) use webagent_engine::tools::failure::*;
 #[cfg(test)]
 mod tests {

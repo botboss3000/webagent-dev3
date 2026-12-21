@@ -1,6 +1,7 @@
 //! Additive split of nondefault agent records from the original shared agent DB.
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
 use crate::store::session::MainNotesStoreExt;
+use crate::store::StoreRootExt;
 use crate::{access, store::Store};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
@@ -497,9 +498,9 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::agent_storage::AgentStorageStoreExt;
     use crate::store::session::MainNotesStoreExt;
-    use super::*;
     #[tokio::test]
     async fn split_preserves_source_and_reopens_with_matching_records() {
         let dir = tempfile::tempdir().unwrap();

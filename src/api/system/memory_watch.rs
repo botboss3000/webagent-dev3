@@ -3,6 +3,8 @@
 //! program memory stays near its limit. Numbers only; nothing about accounts.
 use super::*;
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_system::memory::{self, Change, Watch};
 

@@ -15,6 +15,8 @@ use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_webapp::configuration::{app_settings, LIVE_SETTINGS};
 use webagent_webapp::feedback::{self, Limiter, Settings, Submission};
 
+#[cfg(test)]
+use crate::store::StoreRootExt;
 use crate::{bad, uuid, Api, ApiError, App};
 
 /// Outbound attempts counted for this API process; they start again at each restart.

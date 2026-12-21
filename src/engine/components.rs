@@ -1,5 +1,7 @@
 //! Root compatibility for the independently compiled Engine component owner.
 #[cfg(test)]
+use crate::store::StoreRootExt;
+#[cfg(test)]
 use crate::*;
 pub(crate) use webagent_engine::components::*;
 #[cfg(test)]

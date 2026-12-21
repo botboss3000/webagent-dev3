@@ -6,6 +6,7 @@
 //! The API (extension endpoints) and the loop (tools) are separate processes; both read the
 //! shared application store, the same way the harness bridge does. A device belongs to one
 //! WebAgent account and only ever receives that account's actions.
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::{http::HeaderMap, Extension};
 use tokio_util::sync::CancellationToken;

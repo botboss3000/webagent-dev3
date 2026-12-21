@@ -1,6 +1,7 @@
 //! Chat-owned session HTTP handlers: search, list, create, metadata, mode selection, read cursor and lifecycle.
 use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};

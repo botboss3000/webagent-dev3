@@ -1,4 +1,5 @@
 //! Credential form routes; the credential tools live in `webagent_native_tools::vault`.
+use crate::store::StoreRootExt;
 use crate::*;
 use axum::Extension;
 use serde::Deserialize;

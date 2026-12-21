@@ -7,6 +7,7 @@ use webagent_access_host_storage::AccountsInit;
 use webagent_access_host_storage::CapabilityStore;
 use webagent_chat_host_storage::TaskListStore;
 // The native catalog fixtures live with the native catalog (test-support feature).
+use crate::store::StoreRootExt;
 pub(crate) use webagent_native_catalog::test_support::{
     copy_native, native_catalog, synthetic_codebase_admin,
 };

@@ -1,6 +1,7 @@
 //! The caller's sidebar agent order, starred agents, starred-only filter and personally archived
 //! agents, in their own database.
 use super::*;
+use crate::store::StoreRootExt;
 use axum::Extension;
 use webagent_webapp::preferences::validate_agent_ids;
 #[derive(serde::Deserialize)]
@@ -64,24 +65,52 @@ mod tests {
     async fn sidebar_saves_per_user_and_refuses_stale_or_invalid_saves() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let admin = json!({"_user_id":"admin"});
-        let fresh = read(State(app.clone()), Extension(admin.clone())).await.unwrap().0;
-        assert_eq!(fresh["revision"], 0);
-        assert_eq!(fresh["order"], json!([]));
-        let saved = save(State(app.clone()), Extension(admin.clone()), update(&["b", "a"], &["a"], 0))
+        let fresh = read(State(app.clone()), Extension(admin.clone()))
             .await
             .unwrap()
             .0;
+        assert_eq!(fresh["revision"], 0);
+        assert_eq!(fresh["order"], json!([]));
+        let saved = save(
+            State(app.clone()),
+            Extension(admin.clone()),
+            update(&["b", "a"], &["a"], 0),
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(saved["revision"], 1);
-        let again = read(State(app.clone()), Extension(admin.clone())).await.unwrap().0;
+        let again = read(State(app.clone()), Extension(admin.clone()))
+            .await
+            .unwrap()
+            .0;
         assert_eq!(again["order"], json!(["b", "a"]));
         assert_eq!(again["starred"], json!(["a"]));
         assert_eq!(again["hide_unstarred"], true);
         assert_eq!(again["archived"], json!(["b"]));
         assert_eq!(fresh["archived"], json!([]));
         // A stale revision, duplicate ids and bad characters are all refused.
-        assert!(save(State(app.clone()), Extension(admin.clone()), update(&["a"], &[], 0)).await.is_err());
-        assert!(save(State(app.clone()), Extension(admin.clone()), update(&["a", "a"], &[], 1)).await.is_err());
-        assert!(save(State(app.clone()), Extension(admin.clone()), update(&["a/b"], &[], 1)).await.is_err());
+        assert!(save(
+            State(app.clone()),
+            Extension(admin.clone()),
+            update(&["a"], &[], 0)
+        )
+        .await
+        .is_err());
+        assert!(save(
+            State(app.clone()),
+            Extension(admin.clone()),
+            update(&["a", "a"], &[], 1)
+        )
+        .await
+        .is_err());
+        assert!(save(
+            State(app.clone()),
+            Extension(admin.clone()),
+            update(&["a/b"], &[], 1)
+        )
+        .await
+        .is_err());
         // Another account sees its own empty sidebar, not the admin's.
         let other = app
             .store
@@ -90,9 +119,14 @@ mod tests {
             .unwrap();
         let other_id = json!({"_user_id": other["user_id"].as_str().unwrap()});
         assert_eq!(
-            read(State(app.clone()), Extension(other_id)).await.unwrap().0["revision"],
+            read(State(app.clone()), Extension(other_id))
+                .await
+                .unwrap()
+                .0["revision"],
             0
         );
-        assert!(read(State(app), Extension(json!({"_user_id":"missing"}))).await.is_err());
+        assert!(read(State(app), Extension(json!({"_user_id":"missing"})))
+            .await
+            .is_err());
     }
 }
