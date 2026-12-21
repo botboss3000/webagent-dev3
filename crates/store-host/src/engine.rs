@@ -2,11 +2,8 @@
 //! Engine owns all checkpoint and lease decisions; these adapters keep existing resources.
 use super::*;
 use crate::history_retention::HistoryRetentionStoreExt;
-use crate::participation::ParticipationStoreExt;
-use crate::session::ChatSessionStoreExt;
 use crate::session_messaging::SessionMessagingStoreExt;
 use webagent_engine::ports::*;
-use webagent_files_host_storage::AttachmentStoreExt;
 pub type EngineRepository<'a> =
     webagent_engine::repository::Repository<'a, Store, Store, Store, Store, Store>;
 #[allow(async_fn_in_trait)]

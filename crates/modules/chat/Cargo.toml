@@ -3,6 +3,10 @@ name = "webagent-chat"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+# Test fixtures (a prompt tree in the state root, the repository defaults); root tests enable it.
+test-support = []
+
 [dependencies]
 anyhow = "1"
 hex = "0.4"

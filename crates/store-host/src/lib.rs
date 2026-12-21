@@ -65,7 +65,6 @@ pub mod main_notes;
 pub mod message_admission;
 pub mod module_records;
 pub mod naming;
-pub mod naming_config;
 pub mod participation;
 pub mod run_observation;
 pub mod session;

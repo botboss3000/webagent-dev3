@@ -1,11 +1,10 @@
 //! Durable storage for the three owners: application, agent, and user.
 //! A run revision and a time-limited lease stop stale processes from replacing
 //! newer progress. See docs/code-tour.md before following the SQL below.
-use webagent_access_host_storage::AccessRepositoryStore;
-use webagent_actions_host_storage::ActionStore;
 #[cfg(test)]
 use webagent_chat_host_storage::ArtifactStore;
-use webagent_chat_host_storage::{SharedChatStore, TaskListStore};
+#[cfg(test)]
+use webagent_chat_host_storage::TaskListStore;
 #[cfg(test)]
 mod activity_tests;
 mod agent_encryption;
@@ -55,14 +54,16 @@ pub(crate) mod storage_limits;
 #[path = "../../crates/modules/notifications/host/user_notices.rs"]
 mod user_notices;
 
-use crate::access;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
+#[cfg(test)]
 use sqlx::{Row, SqlitePool};
+#[cfg(test)]
 use std::path::Path;
-use std::{collections::HashMap, sync::Arc};
-use tokio::sync::RwLock;
+#[cfg(test)]
+use std::sync::Arc;
 
+#[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_host_core::StoreCore;
@@ -74,25 +75,15 @@ pub use webagent_storage_host::StorageStore;
 
 #[cfg(test)]
 use webagent_storage::{codec::load_or_create_key, recovery::recovery_digest};
-use webagent_storage::{
-    codec::{AgentKeys, Codec},
-    pool::UserPlane,
-};
 // The encryption switch is Storage-owned; existing callers keep the crate::store path.
 pub(crate) use webagent_storage::settings::{
     admin_encryption_enabled, read_settings, settings_path,
 };
 
-use crate::agent_storage::AgentStorageStoreExt;
-use crate::store::naming::SessionNamingStoreExt;
-use crate::store::participation::ParticipationStoreExt;
+#[cfg(test)]
 use crate::store::session::ChatSessionStoreExt;
 #[cfg(test)]
 use crate::store::session::FollowupQueueStoreExt;
-use crate::store::session_messaging::SessionMessagingStoreExt;
-use webagent_storage_host::prompt_slots::{
-    PROMPT_SLOT_CONTENT_MAX, PROMPT_SLOT_COUNT_MAX, PROMPT_SLOT_TOTAL_MAX,
-};
 
 /// The root storage handle: `webagent-storage-host`'s [`StorageStore`], whose resources and
 /// primitives are the shared [`StoreCore`] reached through `Deref`. Root-only record methods are
@@ -104,6 +95,7 @@ pub(crate) use context_assets::ContextAssetsStoreExt;
 pub(crate) use engine::EngineRepositoryExt;
 pub(crate) use message_admission::ManagerStoreExt;
 pub(crate) use module_records::ModuleRecordsStoreExt;
+#[cfg(test)]
 pub(crate) use webagent_storage_host::open_pool;
 
 // The storage core (StoreExt and the port impls) lives in `webagent-store-host`.
@@ -146,9 +138,8 @@ mod session_moved_tests;
 pub(crate) use webagent_store_host::store::StoreExt;
 pub(crate) use webagent_store_host::store::StoreExt as StoreRootExt;
 pub(crate) use webagent_store_host::{
-    attachments, background_tasks, context_assets, conversation_history, engine, followup_queue,
-    history_retention, main_notes, message_admission, module_records, naming, participation,
-    session, session_messaging,
+    attachments, background_tasks, context_assets, conversation_history, engine, history_retention,
+    message_admission, module_records, participation, session,
 };
 
 #[cfg(test)]

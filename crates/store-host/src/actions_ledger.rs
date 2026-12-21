@@ -6,7 +6,7 @@
 use crate::store::StoreExt;
 use crate::Store;
 use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use webagent_abilities::tool_definitions::{self, Window};
 use webagent_actions::intent::{self, field, valid_id};
 use webagent_actions::outcome;

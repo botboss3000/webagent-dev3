@@ -9,7 +9,7 @@ edition = "2021"
 # call each other in one cycle (the engine ports call chat records, chat records write through
 # the engine repository), so they form one crate.
 [features]
-test-support = ["webagent-storage-host/test-support", "webagent-host-core/test-support", "webagent-engine/test-support", "webagent-models/test-support", "webagent-native-catalog/test-support"]
+test-support = ["webagent-chat/test-support", "webagent-storage-host/test-support", "webagent-host-core/test-support", "webagent-engine/test-support", "webagent-models/test-support", "webagent-native-catalog/test-support"]
 
 [dependencies]
 anyhow = "1"

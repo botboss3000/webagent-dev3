@@ -1,5 +1,7 @@
 //! Mutable installation prompts; queued jobs retain a validated snapshot.
+#[cfg(test)]
 use crate::*;
+#[cfg(test)]
 pub(crate) use webagent_chat::naming::Config;
 // Chat owns the live session-naming prompt files; the host supplies the defaults directory argument.
 #[cfg(test)]
@@ -10,8 +12,10 @@ pub(crate) fn defaults() -> Result<Config> {
 pub(super) fn parse(value: &Value) -> Result<Config> {
     Config::parse_at(value, None, &crate::live_assets::fallback_directory())
 }
-// Loading for an installation root or a session is the storage core's (`webagent-store-host`).
-pub(crate) use webagent_store_host::naming_config::{for_session, load};
+// Loading for an installation root or a session is Chat's (`webagent_chat::naming`).
+#[cfg(test)]
+pub(crate) use webagent_chat::naming::load_config as load;
+pub(crate) use webagent_chat::naming::session_config as for_session;
 #[cfg(test)]
 mod tests {
     use super::*;

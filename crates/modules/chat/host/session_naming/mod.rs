@@ -1,6 +1,7 @@
 //! Optional System-role naming: no chat publication, tools or context mutation.
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
+#[cfg(test)]
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::SessionNamingStoreExt;
 #[cfg(test)]
@@ -16,7 +17,9 @@ pub(crate) fn validate_settings(value: &Value) -> Result<()> {
     )
 }
 use webagent_chat::naming::clean;
-pub(crate) use webagent_chat::naming::{fallback, validate_source_settings};
+#[cfg(test)]
+use webagent_chat::naming::fallback;
+pub(crate) use webagent_chat::naming::validate_source_settings;
 fn dispatch(session: &Value, state: &model_selection::FailoverState) -> Result<Value> {
     webagent_chat::naming::dispatch_at(
         session,

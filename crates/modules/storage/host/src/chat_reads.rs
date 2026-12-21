@@ -310,3 +310,19 @@ impl StorageStore {
             .collect()
     }
 }
+
+impl StorageStore {
+    /// One decoded document read inside a transaction, or `None`.
+    pub async fn history_doc(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?
+            .map(|raw| self.unseal(&raw))
+            .transpose()
+    }
+}

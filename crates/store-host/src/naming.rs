@@ -99,7 +99,7 @@ impl SessionNamingStoreExt for Store {
             };
             self.unseal(&raw)?
         };
-        let settings = match crate::naming_config::load(&self.root) {
+        let settings = match webagent_chat::naming::load_config(&self.root) {
             Ok(settings) => settings,
             // Optional title generation must not roll back the completed run.
             Err(_) => return self.skip_naming_configuration(tx, sid, &mut session).await,
@@ -168,7 +168,7 @@ impl SessionNamingStoreExt for Store {
         }
         // Legacy pending jobs gain one durable snapshot on their first claim.
         if session["auto_naming"]["config"].is_null() {
-            let settings = match crate::naming_config::load(&self.root) {
+            let settings = match webagent_chat::naming::load_config(&self.root) {
                 Ok(settings) => settings,
                 Err(_) => {
                     self.skip_naming_configuration(&mut tx, sid, &mut session)
@@ -179,7 +179,7 @@ impl SessionNamingStoreExt for Store {
             };
             session["auto_naming"]["config"] = json!(settings);
         }
-        let settings = crate::naming_config::for_session(&session)?;
+        let settings = webagent_chat::naming::session_config(&session)?;
         if session["auto_naming"]["attempts"].as_u64().unwrap_or(0) >= settings.max_job_attempts {
             session["auto_naming"]["stage"] = json!("exhausted");
             session["auto_naming"]["claim"] = Value::Null;
@@ -217,7 +217,7 @@ impl SessionNamingStoreExt for Store {
         }
         let selected: webagent_models::model_selection::SelectionPlan =
             serde_json::from_value(plan.clone())?;
-        let settings = crate::naming_config::for_session(&session)?;
+        let settings = webagent_chat::naming::session_config(&session)?;
         if selected.role != settings.model_role
             || selected.agent_id != session["agent_id"].as_str().unwrap_or("")
         {
@@ -262,7 +262,7 @@ impl SessionNamingStoreExt for Store {
         if !naming_owned(&session, claim) {
             return Ok(false);
         }
-        let settings = crate::naming_config::for_session(&session)?;
+        let settings = webagent_chat::naming::session_config(&session)?;
         let exhausted = title.is_none()
             && session["auto_naming"]["attempts"].as_u64().unwrap_or(0)
                 >= settings.max_job_attempts;

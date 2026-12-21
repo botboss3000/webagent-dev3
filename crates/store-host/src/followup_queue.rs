@@ -1,7 +1,5 @@
 //! Durable encrypted followups, serialized against publication in the user file.
 use super::{anyhow, json, Result, Store, Value};
-use crate::participation::ParticipationStoreExt;
-use crate::session::ChatSessionStoreExt;
 use crate::session::SessionMessagingStoreExt;
 use crate::StoreExt;
 use sqlx::Row;

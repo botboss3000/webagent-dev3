@@ -2,7 +2,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use webagent_models::model_selection::{FailoverState, ModelRole, SelectionPlan};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,4 +235,35 @@ pub fn naming_owned(session: &Value, claim: &str, now: u64) -> bool {
         && session["auto_naming"]["stage"] == "generating"
         && session["auto_naming"]["claim"] == claim
         && session["auto_naming"]["lease_until"].as_u64().unwrap_or(0) > now
+}
+
+/// The installation defaults directory; the repository's `config` tree in tests.
+fn defaults_directory() -> PathBuf {
+    if cfg!(any(test, feature = "test-support")) {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../config")
+    } else {
+        PathBuf::from("/usr/local/share/webagent/defaults")
+    }
+}
+
+/// Tests may place a prompt tree in their state root; installations always read the live files.
+#[cfg(any(test, feature = "test-support"))]
+fn fixture_source(root: &Path) -> Option<&Path> {
+    root.join(webagent_configuration::prompts::PROMPTS)
+        .is_dir()
+        .then_some(root)
+}
+#[cfg(not(any(test, feature = "test-support")))]
+fn fixture_source(_root: &Path) -> Option<&Path> {
+    None
+}
+
+/// The naming settings in force for this installation root.
+pub fn load_config(root: &Path) -> Result<Config> {
+    Config::load_at(root, fixture_source(root), &defaults_directory())
+}
+
+/// The naming settings recorded on a session.
+pub fn session_config(session: &Value) -> Result<Config> {
+    Config::for_session_at(session, None, &defaults_directory())
 }

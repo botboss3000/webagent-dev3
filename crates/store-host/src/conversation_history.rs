@@ -2,8 +2,6 @@
 //! Removed rows remain in the encrypted request receipt; executable runs are never cloned.
 use super::session::SessionPatchOutcome;
 use super::*;
-use crate::participation::ParticipationStoreExt;
-use crate::session::ChatSessionStoreExt;
 use crate::session::FollowupQueueStoreExt;
 use std::collections::{HashMap, HashSet};
 use webagent_files_host_storage::AttachmentStoreExt;
@@ -780,31 +778,5 @@ impl ConversationHistoryStoreExt for Store {
             .unwrap()
             .invalidate(&self.context_cache_key(sid));
         Ok(Saved(result))
-    }
-}
-
-/// Store methods of this file as a root-local extension trait (root split S1): the root's
-/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-#[allow(async_fn_in_trait)]
-pub trait ConversationHistoryUpkeepStoreExt {
-    async fn history_doc(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        key: &str,
-    ) -> Result<Option<Value>>;
-}
-impl ConversationHistoryUpkeepStoreExt for Store {
-    /// One decoded document read inside the history transaction, or `None`.
-    async fn history_doc(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        key: &str,
-    ) -> Result<Option<Value>> {
-        sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(key)
-            .fetch_optional(&mut **tx)
-            .await?
-            .map(|raw| self.unseal(&raw))
-            .transpose()
     }
 }
