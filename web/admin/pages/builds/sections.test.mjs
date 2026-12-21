@@ -61,6 +61,10 @@ test('coming lists open tasks with nothing running, newest activity first, and d
   // Last activity is the newest job's time, not the keep-alive heartbeat; a check's summary is not the task's name.
   assert.equal(ready.lastJob, NOW - 600);
   assert.equal(ready.summary, '');
+  // With the broker's last_activity_at the row says when the task really last changed.
+  const edited = splitSections(groups, [{label: 'ready', state: 'owned', heartbeat: NOW - 5, last_activity_at: NOW - 120}], NOW).coming[0];
+  assert.equal(edited.lastActivity, NOW - 120);
+  assert.equal(edited.lastActive, NOW - 120);
   assert.equal(parts.coming[1].dim, true);
   assert.equal(parts.coming[1].state.text, 'Editing');
 });

@@ -59,11 +59,13 @@ export function comingRow(task, group, now) {
   // The newest job's time stands for the task's last activity: the broker's heartbeat (and its idle_seconds,
   // counted from it) is a keep-alive every open task sends each minute, so it says nothing about work.
   const lastJob = Math.max(last?.finished_at || 0, last?.created_at || 0) || null;
-  const lastActive = lastJob || Number(task.created) || 0;
+  // The work item's last real change, when the broker sends it (last_activity_at); else the newest job.
+  const lastActivity = Number(task.last_activity_at) || null;
+  const lastActive = Math.max(lastActivity || 0, lastJob || 0) || Number(task.created) || 0;
   // A check job's summary is the check's own ("Isolated Cargo check"), not the task's.
   const summary = task.summary || (last && !isCheck(last) ? last.summary : '') || '';
   return {label: task.label, session: task.session || last?.session_name || '', summary,
-    modules, paths, state: comingState(task, last), opened: Number(task.created) || null, lastActive, lastJob,
+    modules, paths, state: comingState(task, last), opened: Number(task.created) || null, lastActive, lastJob, lastActivity,
     idle: lastActive ? Math.max(0, now - lastActive) : null, dim: lastActive ? now - lastActive > IDLE_DIM_SECONDS : false,
     jobId: last?.job_id || null};
 }

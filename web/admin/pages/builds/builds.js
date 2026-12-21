@@ -973,7 +973,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     name.textContent = provenance(row.summary).text || row.label;
     const when = document.createElement('span');
     when.className = 'bq-row-when';
-    when.textContent = row.lastJob ? 'last job ' + shortAge(nowSeconds - row.lastJob) + ' ago' : 'no job yet';
+    when.textContent = row.lastActivity ? 'active ' + shortAge(nowSeconds - row.lastActivity) + ' ago'
+      : row.lastJob ? 'last job ' + shortAge(nowSeconds - row.lastJob) + ' ago' : 'no job yet';
     top.append(name, when);
     const meta = document.createElement('p');
     meta.className = 'bq-row-meta';
@@ -1359,7 +1360,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   restore();
   void load();
   void loadAuditors();
-  const timer = setInterval(load, 5000);
+  // Every 10 s: the broker rebuilds its answer only when something changed, so a faster poll adds load, not news.
+  const timer = setInterval(load, 10000);
   const ticker = setInterval(() => { for (const draw of tickers) draw(); }, 1000);
   const onResize = () => stripSync();
   window.addEventListener('resize', onResize);
