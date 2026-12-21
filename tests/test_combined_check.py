@@ -192,6 +192,41 @@ class CombinedCheckTests(unittest.TestCase):
         self.assertEqual(("passed", "sidekick"), (rows["compile:core"]["status"], rows["compile:core"]["where"]))
         self.assertIn("compile:live (failed)", str(error))
 
+    def test_stable_is_exactly_the_stable_release_feature_set_without_its_optimization(self):
+        argv = module.check_argv("check", "stable")
+        release = module.Executor.live_recipe(stable=True)[2].splitlines()[-1].split()
+        self.assertEqual(["cargo", "build", "--workspace", "--profile", "stable"], release[:5])
+        self.assertEqual(sorted({*release[2:]} - {"--profile", "stable"}), sorted(argv[2:]))
+        self.assertEqual(["cargo", "check"], argv[:2])
+        self.assertIn("--workspace", argv)
+        self.assertNotIn("dev-boundaries", " ".join(argv))
+
+    def test_stable_runs_on_the_sidekick_after_core_and_here_when_handed_back(self):
+        calls = []
+        def sidekick(job, application, output, argv, recipe, timeout):
+            calls.append(recipe)
+            return None if recipe == "engine:rust1.90:check:stable-v1" else "remote log\n"
+        self.sidekick_fn = sidekick
+        job, phases, _, error = self.run_parts(["compile:stable", "compile:core", "compile:live"])
+        self.assertIsNone(error)
+        self.assertEqual(["engine:rust1.90:check:live-context-v1", "engine:rust1.90:check:core-v1",
+                          "engine:rust1.90:check:stable-v1"], calls)
+        self.assertEqual({"compile:live": "sidekick", "compile:core": "sidekick", "compile:stable": "server"},
+                         {part: row["where"] for part, row in self.rows(job).items()})
+        self.assertIn(module.check_argv("check", "stable"), [c[1] for c in phases.calls])
+        self.assertIs(False, self.rows(job)["compile:stable"]["tests_compiled"])
+        self.assertIn("check|stable|None", self.recorded)
+
+    def test_a_stable_only_compile_error_fails_the_check_and_only_that_part(self):
+        def sidekick(job, application, output, argv, recipe, timeout):
+            if recipe == "engine:rust1.90:check:stable-v1":
+                raise RuntimeError("error[E0433]: stable only")
+            return "remote log\n"
+        self.sidekick_fn = sidekick
+        job, _, _, error = self.run_parts(["compile:live", "compile:core", "compile:stable"])
+        self.assertIn("compile:stable (failed)", str(error))
+        self.assertEqual(["passed", "passed", "failed"], [row["status"] for row in self.rows(job).values()])
+
     def test_a_core_part_with_a_passed_certificate_is_reused(self):
         self.cached["check|core|None"] = {"job_id": "core-before", "log": "ok"}
         job, _, _, error = self.run_parts(["compile:core", "test:storage"])
@@ -338,6 +373,14 @@ class CombinedFinishTests(unittest.TestCase):
                 {"part": "compile:default", "status": "passed", "tests_compiled": True, "covered_by": "test build"},
                 {"part": "compile:core", "status": status, "tests_compiled": False}])
             self.assertEqual("compile", self.finish(item, digest)["check_route"])
+
+    def test_stable_is_not_required_as_release_evidence_and_alone_is_not_enough(self):
+        # No development release compiles the stable feature set; the core tests above pass without the part.
+        item, digest = self.checked("combined-stable-only", check_task="combined", core_part_required=True, check_parts_result=[
+            {"part": "compile:core", "status": "passed", "tests_compiled": False},
+            {"part": "compile:stable", "status": "passed", "tests_compiled": False}])
+        with self.assertRaisesRegex(ValueError, "no passed compile part that built test code"):
+            self.finish(item, digest)
 
     def test_a_combined_check_from_before_the_rule_stays_valid_without_core(self):
         # No core_part_required: created by a broker without compile:core (12-21 evidence such as 7a3f47a4).

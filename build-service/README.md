@@ -1338,7 +1338,7 @@ many Cargo targets for combined checks under `<state_root>/check-targets/<recipe
 With `0` every check compiles cold in its own empty target, as it always has (197 registry
 and 83 workspace crates, 210-374 s on the server, 12-21). Only `buildctl check --part ...`
 (combined checks) uses the folders, and only for their server compiles: the test build,
-compile:default's own command, and compile:live and compile:core when the sidekick does not
+compile:default's own command, and compile:live, compile:core and compile:stable when the sidekick does not
 take them.
 Standalone checks, the sidekick (already warm) and releases are unchanged.
 
@@ -2673,17 +2673,19 @@ optimized linked/live equivalence; release gates still apply.
 One request runs a change's checks as ONE job (planner-approved 12-21; measured on task root-split-p2a: 8 separate
 check jobs in 99 minutes, each filtered test check rebuilding the test executables from scratch in 316-811 s to run
 26-122 s of tests). `buildctl.py check TASK --expected SHA --request-id ID --part dependencies --part compile:default
---part compile:live --part compile:core --part test:storage --part test:attachment` (`--part` implies `--check combined`),
+--part compile:live --part compile:core --part compile:stable --part test:storage --part test:attachment` (`--part` implies `--check combined`),
 or build_work `check` with `check=combined` and `parts=[...]`. Parts: `dependencies`, `compile:default`, `compile:live`,
 `compile:core` (the release's core-features check: `-p webagent-v3 --bin webagent-v3 --no-default-features --features
-linked-context,stable-abilities`, the root without server-bins), `test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
+linked-context,stable-abilities`, the root without server-bins), `compile:stable` (what `rebuild --mode stable` compiles: `--workspace
+--no-default-features --features webagent-v3/live-context,webagent-v3/stable-abilities`, no `dev-boundaries`, type-checked without
+the stable profile's optimization and thin LTO), `test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
 `check=test` (release-grade evidence, run the way a release runs it). Needs enforced resource admission; each compile
 or test part gets the budget a single check of its kind gets (`timeout_seconds` x parts, at most 3600 s).
 
 Inside the job (`Executor.combined_check`): the dependency step once; ONE `cargo test --locked --offline --no-run`
 (the build a filtered check uses: every test target of the workspace, so a test module no filter selects that does not
 compile fails the check); every filter run against that build, one after another, with the same rerun-alone rule as
-a filtered check; `compile:live` and then `compile:core` beside the build on the sidekick when checks may use it
+a filtered check; `compile:live`, then `compile:core`, then `compile:stable` beside the build on the sidekick when checks may use it
 (`sidekick_compile_check`), each else here after it. `compile:default` is passed by the test build only when that build covers every target a default
 compile check does (`test_build_covers_default`: the whole-workspace default-features build, never one narrowed by
 package, feature or target); then it records `covered_by: "test build"` and `tests_compiled: true`. Otherwise it runs
@@ -2695,13 +2697,16 @@ combined job whose parts are all reused compiles nothing. A failed part names it
 test parts `not_run` (and a covered `compile:default` `failed`) while independent parts still finish, so one job
 reports everything wrong at once. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
 request's order of `{part, status: passed|failed|not_run|reused, seconds, reason?, failing_tests?, reused_from?,
-covered_by?, tests_compiled? (compile parts), where? (compile:live, compile:core: sidekick|server), rerun_passed_alone?}`, plus
+covered_by?, tests_compiled? (compile parts), where? (compile:live, compile:core, compile:stable: sidekick|server), rerun_passed_alone?}`, plus
 `combined_test_build {status, seconds, covers_default}`; the log ends with one `Part <part>: <status> in <s> s` line
 per part. `finish --if-checked` takes a combined check as compile-route evidence when a `compile:default` or
 `compile:live` part passed (or was reused) with `tests_compiled: true`, and, for a combined check created since
 `compile:core` existed (`core_part_required` on the check job), a `compile:core` part passed or was reused (12-21: AA1's
 combined check passed and its release failed in the core-features check); older combined checks stay valid and the
-release runs the core check itself either way. Test parts are filtered, so never release evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
+release runs the core check itself either way. `compile:stable` is never required: no development release compiles that
+feature set, so a break there cannot reach one; it is there to find the break before the next stable release does. `compile:live` and
+`compile:core` leave `dev-boundaries` off as well; what `compile:stable` adds is the linked ability crates together with the
+Administrator pack, the local worker and the helper binaries. Test parts are filtered, so never release evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
 
 ### Edited-waiter acquisition reconciliation
 

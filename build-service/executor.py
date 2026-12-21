@@ -4,7 +4,10 @@ from pathlib import Path
 # core: the release compile_test core-features check (no administrator, no local worker), so a check catches
 # unguarded optional-crate uses before the release does (#264).
 FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","live-context"),
-                  "core":("-p","webagent-v3","--bin","webagent-v3","--no-default-features","--features","linked-context,stable-abilities")}
+                  "core":("-p","webagent-v3","--bin","webagent-v3","--no-default-features","--features","linked-context,stable-abilities"),
+                  # stable: what `rebuild --mode stable` compiles (live_recipe(stable=True): ability crates linked, no
+                  # dev-boundaries), type-checked in the dev profile, so without its optimization and thin LTO.
+                  "stable":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/stable-abilities")}
 def check_profile(value=None):
     """Only fixed feature sets may select a compiler recipe; arbitrary Cargo arguments are forbidden."""
     if value is None:return "default"
@@ -65,19 +68,21 @@ def check_argv(task,profile=None):
 CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test targets; their checks record tests_compiled
 
 COMBINED_PARTS_LIMIT=16
+COMPILE_PARTS=tuple("compile:"+profile for profile in FEATURE_PROFILES)
+PARTS_TEXT=", ".join(("dependencies",*COMPILE_PARTS))+" or test:<filter>"
 COMBINED_COVERED="compile:default covered by the combined check's whole-workspace test build"
 def check_parts(value):
-    """A combined check's parts (README "Combined checks"): dependencies, compile:default, compile:live, compile:core and test:<filter>
+    """A combined check's parts (README "Combined checks"): dependencies, compile:<profile> and test:<filter>
     (a bounded filter as check=test takes it), 1-16, each once, in the caller's order. An unfiltered suite stays its own
     check=test: release-grade evidence, run the way a release runs it."""
     if not isinstance(value,list)or not 1<=len(value)<=COMBINED_PARTS_LIMIT or not all(isinstance(part,str)for part in value):
-        raise ValueError("parts is a list of 1-16 parts: dependencies, compile:default, compile:live, compile:core or test:<filter>")
+        raise ValueError("parts is a list of 1-16 parts: "+PARTS_TEXT)
     seen=[]
     for part in value:
         kind,_,arg=part.partition(":")
-        if part in("dependencies","compile:default","compile:live","compile:core"):pass
+        if part in("dependencies",*COMPILE_PARTS):pass
         elif kind=="test"and arg:test_filter(arg)
-        else:raise ValueError("Unknown check part "+part[:80]+": parts are dependencies, compile:default, compile:live, compile:core or test:<filter>")
+        else:raise ValueError("Unknown check part "+part[:80]+": parts are "+PARTS_TEXT)
         if part in seen:raise ValueError("Check part listed twice: "+part[:80])
         seen.append(part)
     return seen
@@ -2149,7 +2154,7 @@ class Executor:
 
     def combined_check(self,job,blob,timeout,extract,build_argv=None):
         """One job for a change's checks (README "Combined checks"): the dependency step once, ONE test build, every test
-        filter run against that build, compile:live then compile:core beside it on the sidekick (else here after it), and compile:default
+        filter run against that build, compile:live, compile:core then compile:stable beside it on the sidekick (else here after it), and compile:default
         from the test build when test_build_covers_default holds, else its own command. Each part gets its own verdict,
         seconds and certificate under the binding a single check of that kind uses, so either reuses the other's; a part
         with a passed certificate on these inputs is skipped. A failed part names itself and independent parts still
@@ -2196,7 +2201,7 @@ class Executor:
             raise
         if "dependencies"in rows:mark("dependencies","passed",started)
         # A kept check folder (scheduler.warm_check_targets) for this check's server compiles; off: none, as before.
-        if tests or any(pending(part)for part in("compile:default","compile:live","compile:core")):self.warm_check_take(job,blob,source,output)
+        if tests or any(pending(part)for part in COMPILE_PARTS):self.warm_check_take(job,blob,source,output)
         try:return self.combined_compiles_and_tests(job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left)
         except BaseException as error:
             # Still held here only on an unexpected end: kept only after a compile error (warm_trusted_failure).
@@ -2205,12 +2210,14 @@ class Executor:
     def combined_compiles_and_tests(self,job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left):
         """combined_check after its dependency step. With a kept check folder (warm_check_take) every server compile
         runs first and is audited, the folder goes back, then the test filters run the copied executables; without one
-        the order is as it always was (test build, tests, compile:default, then compile:live and compile:core)."""
-        # compile:live, then compile:core (the release's core-features check: the root without server-bins), each beside
+        the order is as it always was (test build, tests, compile:default, then compile:live, compile:core and compile:stable)."""
+        # compile:live, then compile:core (the release's core-features check: the root without server-bins), then
+        # compile:stable (the feature set only a stable release builds; never required as release evidence), each beside
         # the test build on the sidekick when checks may use it; a part the sidekick hands back (None) runs here afterwards.
-        side_parts=[part for part in("compile:live","compile:core")if pending(part)]
+        side_parts=[part for part in("compile:live","compile:core","compile:stable")if pending(part)]
         side_argv={"compile:live":(check_argv("check","live"),"engine:rust1.90:check:live-context-v1"),
-                   "compile:core":(check_argv("check","core"),"engine:rust1.90:check:core-v1")}
+                   "compile:core":(check_argv("check","core"),"engine:rust1.90:check:core-v1"),
+                   "compile:stable":(check_argv("check","stable"),"engine:rust1.90:check:stable-v1")}
         def beside():
             done={}
             for part in side_parts:

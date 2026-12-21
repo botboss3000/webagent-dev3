@@ -15202,7 +15202,7 @@ class Broker:
                             # The lighter merge route (README "Merged releases"): a passed default or live compile check
                             # on these exact inputs; a merged build still runs the whole suite.
                             if check_job.get("feature_profile") not in (None, "default", "live"):
-                                refused("a core-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
+                                refused("a "+str(check_job.get("feature_profile"))+"-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
                             if check_job.get("tests_compiled") is not True:
                                 refused("this compile check did not build test targets (it ran before compile checks did).",
                                         "Run check=check again on these inputs, then finish --if-checked.")
