@@ -427,13 +427,13 @@ function compactionFacts(data) {
   const add = (label, value, text = tokens) => { if (value > 0) settings.push([label, text(value)]); };
   add('Background summary starts (trigger)', controls.trigger_tokens);
   add('Run pauses to fold (ceiling)', controls.ceiling_tokens);
-  if (controls.tail_percent > 0 && controls.tail_cap_tokens > 0) {
-    settings.push(['Verbatim tail (kept at least)', `${controls.tail_percent}% of ceiling, ${Math.round(controls.tail_floor_tokens || 0).toLocaleString()}–${Math.round(controls.tail_cap_tokens).toLocaleString()} → ${tokens(controls.tail_tokens || 0)}`]);
+  if (controls.tail_percent > 0) {
+    settings.push(['Verbatim tail (kept at least)', `${controls.tail_percent}% of ceiling, at least ${Math.round(controls.tail_floor_tokens || 0).toLocaleString()} → ${tokens(controls.tail_tokens || 0)}`]);
   } else add('Verbatim tail', controls.tail_tokens);
   add('Minimum fold', controls.min_fold_tokens);
   add('Summary block size', controls.summary_tokens, (value) => `up to ${tokens(value)}`);
-  if (controls.merge_percent > 0 && controls.merge_cap_tokens > 0) {
-    settings.push(['Blocks merge past', `${controls.merge_percent}% of ceiling, at most ${Math.round(controls.merge_cap_tokens).toLocaleString()} → ${tokens(controls.merge_tokens || 0)} together (3+ blocks)`]);
+  if (controls.merge_percent > 0) {
+    settings.push(['Blocks merge past', `${controls.merge_percent}% of ceiling, at least ${Math.round(controls.merge_floor_tokens || 0).toLocaleString()} → ${tokens(controls.merge_tokens || 0)} together (3+ blocks)`]);
   } else add('Blocks merge past', controls.merge_tokens, (value) => `${tokens(value)} together (3+ blocks)`);
   if (controls.merge_tokens > 0) settings.push(['After a merge', '3 blocks: the older ones merged into 1, the newest 2 kept']);
   if (controls.summarizer) settings.push(['Summaries written by', controls.summarizer === 'self' ? 'the chat’s own model' : 'the System model']);

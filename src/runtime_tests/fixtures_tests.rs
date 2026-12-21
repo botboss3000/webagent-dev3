@@ -265,11 +265,39 @@ pub(crate) async fn standard_compaction_row(
     let entry = roster.roles[&model_selection::ModelRole::Standard]
         .entry_id
         .clone();
-    roster.compaction.insert(entry, row);
+    // Since the slider card the ceiling and output reservation are agent-wide: a fixture's
+    // row values become the agent's, and the row keeps the rest.
+    let (ceiling, output) = (row.ceiling_tokens, row.output_tokens);
+    roster.compaction.insert(entry, row.agent_row());
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap();
+    if ceiling.is_some() || output.is_some() {
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+            .bind("shared_default")
+            .fetch_one(&store.agent_pool)
+            .await
+            .unwrap();
+        let mut metadata = store.unseal_agent(&raw).unwrap();
+        if !metadata["compaction_thresholds"].is_object() {
+            metadata["compaction_thresholds"] = json!({});
+        }
+        let thresholds = &mut metadata["compaction_thresholds"];
+        if let Some(ceiling) = ceiling {
+            thresholds["agent_ceiling_tokens"] = json!(ceiling);
+        }
+        if let Some(output) = output {
+            thresholds["agent_output_tokens"] = json!(output);
+        }
+        sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
+            .bind(store.seal_agent(&metadata).unwrap())
+            .bind("shared_default")
+            .execute(&store.agent_pool)
+            .await
+            .unwrap();
+    }
 }
 
 // Runtime assertions change the authoritative roster entry; legacy settings remain

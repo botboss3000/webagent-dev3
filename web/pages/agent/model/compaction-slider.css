@@ -1,0 +1,87 @@
+/* The slider Context compaction card (compaction-slider.js): one bar from 0 to the agent's
+   ceiling, fixed context first, the same for every model, with draggable markers; the
+   picked marker's settings open under the bar. Theme tokens only. */
+.mcs { --mcs-fixed: color-mix(in oklab, var(--fg-1) 45%, transparent); --mcs-summary: oklch(0.58 0.17 320);
+  --mcs-hist: var(--accent); --mcs-bg: oklch(0.74 0.14 75); --mcs-margin: oklch(0.62 0.18 30);
+  --mcs-out: oklch(0.7 0.15 60);
+  display: grid; gap: 0; min-width: 0; margin-top: 12px; -webkit-tap-highlight-color: transparent; }
+.mcs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mcs-title { margin: 0; font-size: var(--font-body, 14px); font-weight: 650; color: var(--fg-1); }
+.mcs-chip { border: 1px solid var(--border); background: none; border-radius: 8px; padding: 5px 10px; color: var(--fg-2); cursor: pointer; font: inherit; font-size: 12.5px; min-height: 30px; }
+.mcs-chip:hover, .mcs-chip[aria-pressed="true"] { color: var(--fg-1); border-color: color-mix(in oklab, var(--fg-1) 35%, transparent); }
+
+.mcs-stage { position: relative; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.mcs-bar { position: relative; display: flex; height: 26px; border-radius: 7px; overflow: hidden; background: color-mix(in oklab, var(--fg-1) 6%, transparent); }
+.mcs-seg { flex: 0 0 auto; height: 100%; box-shadow: inset -1px 0 0 var(--bg-elev); cursor: pointer; transition: filter .15s, opacity .15s; }
+.mcs-seg:hover { filter: brightness(1.15); }
+.mcs-seg[hidden] { display: none; }
+.mcs-seg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mcs-seg.is-dim { opacity: .35; }
+.mcs .is-fixed { background: var(--mcs-fixed); }
+.mcs .is-summary { background: var(--mcs-summary); }
+.mcs .is-hist { background: var(--mcs-hist); opacity: .85; }
+.mcs .is-tail { background-color: var(--mcs-hist); background-image: repeating-linear-gradient(45deg, rgb(255 255 255 / .45) 0 1.5px, transparent 1.5px 4px), repeating-linear-gradient(-45deg, rgb(0 0 0 / .25) 0 1.5px, transparent 1.5px 4px); }
+.mcs .is-output { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--mcs-out) 75%, transparent) 0 3px, color-mix(in oklab, var(--mcs-out) 38%, transparent) 3px 6px); }
+.mcs .is-room { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--fg-1) 16%, transparent) 0 2px, transparent 2px 6px); }
+.mcs .is-margin { background: color-mix(in oklab, var(--mcs-margin) 70%, transparent); }
+
+.mcs-mk { position: absolute; width: 22px; margin-left: -11px; cursor: ew-resize; touch-action: none; z-index: 2; }
+.mcs-mk:focus-visible { outline: none; }
+.mcs-mk[hidden] { display: none; }
+.mcs-mk .mcs-line { position: absolute; left: 10px; top: 0; bottom: 0; width: 2px; background: var(--mk); border-radius: 1px; }
+.mcs-mk .mcs-knob { position: absolute; left: 5px; top: 50%; width: 12px; height: 20px; margin-top: -10px; border-radius: 6px; background: var(--bg-elev); border: 2px solid var(--mk); transition: transform .12s; box-shadow: 0 1px 3px rgb(0 0 0 / .35); box-sizing: border-box; }
+.mcs-mk:hover .mcs-knob, .mcs-mk.is-active .mcs-knob, .mcs-mk:focus-visible .mcs-knob { transform: scale(1.2); }
+.mcs-mk.is-active .mcs-knob { background: var(--mk); }
+.mcs-mk:focus-visible .mcs-knob { box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 45%, transparent); }
+.mcs-mk .mcs-tag { position: absolute; white-space: nowrap; font-size: 11.5px; line-height: 20px; height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid color-mix(in oklab, var(--mk) 55%, var(--border)); background: var(--bg-elev); color: var(--fg-1); font-variant-numeric: tabular-nums; box-sizing: border-box; }
+.mcs-mk .mcs-tag::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--mk); margin-right: 6px; }
+.mcs-mk.is-active .mcs-tag { background: color-mix(in oklab, var(--mk) 22%, var(--bg-elev)); border-color: var(--mk); }
+.mcs-mk-trigger { --mk: var(--mcs-bg); } .mcs-mk-tail { --mk: var(--accent); } .mcs-mk-merge { --mk: var(--mcs-summary); }
+.mcs-mk-output { --mk: var(--mcs-out); } .mcs-mk-ceiling { --mk: var(--fg-1); }
+
+.mcs-ends { display: flex; justify-content: space-between; gap: 8px; margin-top: -2px; font-size: 11px; color: var(--fg-3); }
+.mcs-warn { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.mcs-warn:empty { display: none; }
+.mcs-warn li { font-size: 12px; color: var(--danger); padding: 6px 10px; border-radius: 8px; background: color-mix(in oklab, var(--danger) 10%, transparent); }
+
+.mcs-panel { margin-top: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-0); animation: mcs-open .18s ease-out; }
+@keyframes mcs-open { from { opacity: 0; transform: translateY(-4px); } }
+.mcs-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 12px 0 14px; }
+.mcs-panel-head h4 { margin: 0; font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; color: var(--fg-1); }
+.mcs-panel-head h4 i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.mcs-panel-head p { margin: 3px 0 0; color: var(--fg-2); font-size: 12.5px; }
+.mcs-x { border: 0; background: none; color: var(--fg-2); cursor: pointer; width: 32px; height: 32px; border-radius: 8px; flex: none; font-size: 18px; line-height: 1; }
+.mcs-x:hover { background: var(--bg-1); color: var(--fg-1); }
+.mcs-readout { margin: 10px 14px 0; font-size: 12.5px; color: var(--fg-2); padding: 8px 10px; border-radius: 8px; background: var(--bg-1); }
+.mcs-readout[hidden] { display: none; }
+.mcs-readout b { color: var(--fg-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mcs-readout .is-ok { color: var(--success); } .mcs-readout .is-bad { color: var(--danger); }
+.mcs-fields { padding: 4px 14px 10px; }
+.mcs-sub-h { margin: 14px 0 2px; font-size: 11.5px; font-weight: 650; color: var(--fg-2); }
+.mcs-f { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.mcs-f:last-child { border-bottom: 0; }
+.mcs-f-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcs-f-label { font-weight: 600; font-size: 13px; color: var(--fg-1); }
+.mcs-scope { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: var(--bg-1); color: var(--fg-2); }
+.mcs-f.is-drafted .mcs-f-label::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: 2px; }
+.mcs-f-ctl { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.mcs-f-ctl input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; margin: 0; }
+.mcs-num { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); flex: none; }
+.mcs-num input { width: 92px; border: 0; background: none; padding: 6px 8px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; font-size: 16px; color: var(--fg-1); -moz-appearance: textfield; }
+.mcs-num input::-webkit-inner-spin-button { display: none; }
+.mcs-num span { padding-right: 8px; color: var(--fg-2); font-size: 12px; }
+.mcs-f-hint { margin: 4px 0 0; font-size: 12px; color: var(--fg-2); }
+.mcs-f-err { margin: 4px 0 0; font-size: 12px; color: var(--danger); }
+.mcs-f-err:empty { display: none; }
+.mcs-sw { appearance: none; width: 38px; height: 22px; border-radius: 11px; background: color-mix(in oklab, var(--fg-1) 22%, transparent); position: relative; cursor: pointer; flex: none; margin: 0; transition: background .15s; }
+.mcs-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.mcs-sw:checked { background: var(--accent); } .mcs-sw:checked::after { transform: translateX(16px); }
+.mcs-f-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mcs-f-row > div { min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .mcs *, .mcs { animation: none !important; transition: none !important; } }
+.mcs-ends .mcs-ceil { padding: 1px 8px; min-height: 24px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.mcs-ends { align-items: center; }
+.mcs-notes li.is-note { color: color-mix(in oklab, var(--warning) 80%, var(--fg-1)); background: color-mix(in oklab, var(--warning) 12%, transparent); }
+.mcs-num-sm input { width: 52px; }
+.mcs-f-fallback { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.mcs-f-sublabel { font-size: 12px; color: var(--fg-2); }

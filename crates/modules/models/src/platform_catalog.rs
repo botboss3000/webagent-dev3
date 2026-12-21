@@ -72,7 +72,12 @@ impl Entry {
             catalog: None,
         }
         .with_catalog(Some(&self.compaction));
-        let limits = crate::compaction::limits(None, &window, app_output_tokens, None)?;
+        let limits = crate::compaction::limits(
+            None,
+            &window,
+            app_output_tokens,
+            &crate::compaction::AgentCompaction::default(),
+        )?;
         (limits.trigger_tokens > limits.fold_tokens).then(|| {
             format!(
                 "{name}'s summary trigger must stay at or below 98% of its ceiling less its output \

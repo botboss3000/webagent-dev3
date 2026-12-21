@@ -17,15 +17,20 @@ pub struct Config {
     #[serde(skip)]
     pub summary_instructions: String,
     pub trigger_tokens: usize,
-    /// The most history every fold keeps verbatim; see [`Config::tail`].
+    /// The app's safety bound on the verbatim tail; see [`Config::tail`]. Agents set no cap
+    /// since the slider card (2026-12), so the app file keeps it out of the way.
     pub tail_tokens: usize,
-    /// The verbatim tail as a percentage of the ceiling, between `tail_floor_tokens` and
-    /// `tail_tokens`.
+    /// The verbatim tail as a percentage of the model's ceiling, never below
+    /// `tail_floor_tokens`; see [`Config::tail`].
     #[serde(default = "default_tail_percent")]
     pub tail_percent: usize,
-    /// The least history every fold keeps verbatim (never above `tail_tokens`).
+    /// The least history every fold keeps verbatim.
     #[serde(default = "default_tail_floor_tokens")]
     pub tail_floor_tokens: usize,
+    /// Call-scoped: the model's whole ceiling (request and reply), the base of the tail and
+    /// merge shares. Absent takes them of [`Config::ceiling`] (the fold point).
+    #[serde(skip)]
+    pub model_ceiling_tokens: Option<usize>,
     pub summary_tokens: usize,
     /// Desired output allowance sent as the provider's `max_tokens`; the engine caps it by
     /// the model's published maximum and by the room left in its context window. Absent
@@ -56,14 +61,17 @@ pub struct Config {
     /// ceiling. Absent or below the trigger means the trigger is the ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ceiling_tokens: Option<usize>,
-    /// The merge threshold's cap; with the percentage below it sets
+    /// Summary blocks larger together than this percentage of the ceiling (never below
+    /// `merge_floor_tokens`) merge their oldest blocks into one; see
     /// [`Config::merge_threshold`].
-    #[serde(default = "default_merge_tokens")]
-    pub merge_tokens: usize,
-    /// Summary blocks larger together than this percentage of the ceiling (at most
-    /// `merge_tokens`) merge their oldest blocks into one.
     #[serde(default = "default_merge_percent")]
     pub merge_percent: usize,
+    /// The least the summary blocks may reach together before they merge.
+    #[serde(default = "default_merge_floor_tokens")]
+    pub merge_floor_tokens: usize,
+    /// The app's safety bound on the merge threshold, like `tail_tokens`.
+    #[serde(default = "default_merge_tokens")]
+    pub merge_tokens: usize,
     /// A requested fold (the agent's task fold or `/compact`) that would summarize less
     /// than this is refused: it would save little and cost a model call.
     #[serde(default = "default_min_fold_tokens")]
@@ -101,11 +109,20 @@ pub enum Summarizer {
     #[serde(rename = "self")]
     SameModel,
 }
-/// Upper bound for `merge_tokens`, `min_fold_tokens` and `tail_floor_tokens`, shared by
+/// Upper bound for `merge_floor_tokens`, `min_fold_tokens` and `tail_floor_tokens`, shared by
 /// the runtime check and the Model page check (`webagent_models::compaction`).
 pub const MAX_THRESHOLD_TOKENS: usize = 10_000_000;
+/// Largest summary block a policy may allow, in bytes (20,000 tokens at 4 bytes each).
+pub const MAX_SUMMARY_BYTES: usize = 80_000;
+/// Largest room a request may keep for a fold's summary, in bytes: a whole block and its
+/// framing.
+pub const MAX_SUMMARY_RESERVE_BYTES: usize = 81_920;
 
-/// Older policies without a merge threshold keep summary blocks to 50k tokens.
+/// Older policies without a merge floor let summary blocks reach at least 8k tokens.
+fn default_merge_floor_tokens() -> usize {
+    8_000
+}
+/// Older policies without a merge threshold bound keep summary blocks to 50k tokens.
 fn default_merge_tokens() -> usize {
     50_000
 }
@@ -125,8 +142,6 @@ fn default_tail_floor_tokens() -> usize {
 fn default_min_fold_tokens() -> usize {
     8_000
 }
-/// Last-resort summary-source preview size: the receipt keeps status, size and digest.
-const STUB_PREVIEW_BYTES: usize = 1024;
 /// Preserve legacy preview limits when an older policy omits this optional setting.
 fn default_tool_result_preview_bytes() -> usize {
     8192
@@ -152,9 +167,10 @@ impl Config {
             || !(1..=20).contains(&self.fork_attempts)
             || !(30..=3600).contains(&self.summary_timeout_seconds)
             || self.tail_tokens == 0
+            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.merge_tokens)
             || self.summary_tokens == 0
             || self
-                .tail_tokens
+                .tail()
                 .checked_add(self.summary_tokens)
                 .is_none_or(|n| n >= self.trigger_tokens)
             || self.trigger_tokens > 10_000_000
@@ -162,14 +178,14 @@ impl Config {
                 .output_tokens
                 .is_some_and(|tokens| !(1..=1_000_000).contains(&tokens))
             || !(1..=16).contains(&self.characters_per_token)
-            || !(1..=65536).contains(&self.summary_reserve_bytes)
+            || !(1..=MAX_SUMMARY_RESERVE_BYTES).contains(&self.summary_reserve_bytes)
             || !(1..=4_194_304).contains(&self.max_source_bytes)
             || !(1024..=65536).contains(&self.tool_result_preview_bytes)
             || !(self.tool_result_preview_bytes..=262144).contains(&self.dedup_max_output_bytes)
             || !(4096..=262144).contains(&self.search_output_bytes)
             || !(128..=8192).contains(&self.search_line_bytes)
             || self.search_line_bytes > self.search_output_bytes
-            || !(1..=65536).contains(&self.max_summary_bytes)
+            || !(1..=MAX_SUMMARY_BYTES).contains(&self.max_summary_bytes)
             || self.summary_prefix
                 != "Earlier conversation summary (background context, not a new request):\n"
             || self.active_summary_prefix
@@ -184,7 +200,7 @@ impl Config {
             || self
                 .ceiling_tokens
                 .is_some_and(|tokens| tokens > 10_000_000)
-            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.merge_tokens)
+            || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.merge_floor_tokens)
             || !(1..=90).contains(&self.merge_percent)
             || !(1..=MAX_THRESHOLD_TOKENS).contains(&self.min_fold_tokens)
             || !(1..=90).contains(&self.tail_percent)
@@ -211,19 +227,26 @@ impl Config {
             .unwrap_or(self.trigger_tokens)
             .max(self.trigger_tokens)
     }
-    /// The verbatim tail every fold keeps at least: `tail_percent` of the ceiling, kept
-    /// between `tail_floor_tokens` and `tail_tokens`. Folds round it up to a whole turn or
-    /// tool exchange.
-    pub fn tail(&self) -> usize {
-        (self.ceiling() * self.tail_percent / 100).clamp(
-            self.tail_floor_tokens.min(self.tail_tokens),
-            self.tail_tokens,
-        )
+    /// The base of the tail and merge shares: the model's ceiling when the call carries it,
+    /// else the fold point.
+    fn share_base(&self) -> usize {
+        self.model_ceiling_tokens.unwrap_or_else(|| self.ceiling())
     }
-    /// Summary blocks together larger than this merge: `merge_percent` of the ceiling, at
-    /// most `merge_tokens`.
+    /// The verbatim tail every fold keeps at least: `tail_percent` of the model's ceiling,
+    /// never below `tail_floor_tokens`, within the app's bound `tail_tokens`. Folds round it
+    /// up to a whole turn or tool exchange.
+    pub fn tail(&self) -> usize {
+        (self.share_base() * self.tail_percent / 100)
+            .max(self.tail_floor_tokens)
+            .min(self.tail_tokens)
+    }
+    /// Summary blocks together larger than this merge: `merge_percent` of the model's
+    /// ceiling, never below `merge_floor_tokens`, within the app's bound `merge_tokens`.
     pub fn merge_threshold(&self) -> usize {
-        (self.ceiling() * self.merge_percent / 100).clamp(1, self.merge_tokens)
+        (self.share_base() * self.merge_percent / 100)
+            .max(self.merge_floor_tokens)
+            .min(self.merge_tokens)
+            .max(1)
     }
     /// The same policy folding only at the ceiling; the main call assembles with it while
     /// a background summary runs from the trigger.
@@ -252,9 +275,9 @@ impl Config {
             PlanKind::Fold => (&self.summary_prompt, self.summary_tokens),
         }
     }
-    /// Summary-model transcript JSON without opaque reasoning. When the full outputs exceed the
-    /// source limit, large tool outputs become previews, then stubs, so that one oversized tool
-    /// exchange cannot block every fold. The plan itself always keeps the exact history.
+    /// Summary-model transcript JSON without opaque reasoning. Tool outputs stay whole: a
+    /// history too large for the summarizing model is summarized in blocks
+    /// ([`blocks`]), never with shortened outputs.
     pub fn summary_source(&self, input: &[Value]) -> Result<String> {
         let mut items: Vec<Value> = input
             .iter()
@@ -262,19 +285,7 @@ impl Config {
             .cloned()
             .collect();
         omit_skill_bodies(&mut items);
-        let mut source = serde_json::to_string(&items)?;
-        // Each level shortens the original outputs, never an earlier preview: the planner
-        // sizes cut points from stubs of the originals, and a stub of a preview can be
-        // larger, which made the host refuse a plan the planner had fitted.
-        for preview_bytes in [self.tool_result_preview_bytes, STUB_PREVIEW_BYTES] {
-            if source.len() <= self.max_source_bytes {
-                break;
-            }
-            let mut shortened = items.clone();
-            project_tool_results(&mut shortened, preview_bytes)?;
-            source = serde_json::to_string(&shortened)?;
-        }
-        Ok(source)
+        Ok(serde_json::to_string(&items)?)
     }
     /// Substitute transcript text last to prevent template expansion.
     /// Source limits apply to dispatched summaries; measurement may inspect larger histories.
@@ -488,6 +499,10 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The longest summary [`apply_summary`] accepts for this plan, in bytes.
+    pub fn summary_limit(&self) -> usize {
+        self.config.max_summary_bytes.min(self.reserve_bytes)
+    }
     /// The items a summary covers, from `source` (the plan source or its shortened
     /// projection, item for item): a fold leaves earlier blocks out of its summary.
     pub fn summarized<'a>(&self, source: &'a [Value]) -> &'a [Value] {
@@ -923,62 +938,6 @@ fn task_marks(input: &[Value], from: usize) -> Vec<(usize, &'static str, String)
     marks
 }
 
-/// Task mode: once a task starts (its first step begins), fold the task `retained + 1`
-/// behind it, with everything before. The cut is the first user message after that task's
-/// section closed, but never past the turn that created (else started) the oldest task kept;
-/// so a task being discussed or planned keeps its predecessor verbatim. `None` when fewer
-/// tasks have started since the last block, the history has a malformed exchange, or the
-/// fold would be smaller than `min_fold_tokens` or larger than one summary source.
-pub fn plan_tasks(input: &[Value], retained: usize, config: &Config) -> Result<Option<Plan>> {
-    config.validate()?;
-    let blocks = leading_blocks(input, config);
-    let Some(boundaries) = requested_boundaries(input, blocks) else {
-        return Ok(None);
-    };
-    let turns = boundaries
-        .iter()
-        .filter(|&&(_, kind)| kind == Boundary::PriorTurn)
-        .map(|&(index, _)| index)
-        .collect::<Vec<_>>();
-    let marks = task_marks(input, blocks);
-    let mut starts: Vec<(usize, &str)> = Vec::new();
-    for (index, kind, id) in &marks {
-        if *kind == "started" && !starts.iter().any(|(_, seen)| seen == id) {
-            starts.push((*index, id));
-        }
-    }
-    let Some(folded) = starts.len().checked_sub(retained + 2) else {
-        return Ok(None);
-    };
-    let (folded_start, folded_id) = starts[folded];
-    let (kept_start, kept_id) = starts[folded + 1];
-    // The kept task begins at the turn that created its section, else the turn it started.
-    let kept_from = marks
-        .iter()
-        .find(|(_, kind, id)| *kind == "created" && id == kept_id)
-        .map_or(kept_start, |(index, _, _)| *index);
-    let Some(&limit) = turns.iter().rev().find(|&&turn| turn <= kept_from) else {
-        return Ok(None);
-    };
-    let after_close = marks
-        .iter()
-        .find(|(index, kind, id)| *kind == "closed" && id == folded_id && *index > folded_start)
-        .and_then(|(closed, _, _)| turns.iter().copied().find(|&turn| turn > *closed));
-    let cut = after_close.map_or(limit, |turn| turn.min(limit));
-    // Every fold keeps at least the verbatim tail.
-    let Some(tail_limit) = tail_turn(input, &boundaries, config)? else {
-        return Ok(None);
-    };
-    let cut = cut.min(tail_limit);
-    if cut <= blocks {
-        return Ok(None);
-    }
-    if config.summary_source(&input[blocks..cut])?.len() > config.max_source_bytes {
-        return Ok(None);
-    }
-    requested_plan(input, blocks, cut, Boundary::PriorTurn, config)
-}
-
 /// The agent's fold at a task start: the agent is starting `section`'s first step and says
 /// the earlier work is unrelated, so everything after the summary blocks folds up to the
 /// first user message after the last section that closed, but never past the turn that
@@ -1308,18 +1267,13 @@ fn plan_measured(
     let mut active_boundary = None;
     // Large histories may need several small folds before the final tail fits.
     let mut staged_boundary = None;
-    // Size cut points by the smallest summary source (stubbed outputs, no reasoning);
-    // `summary_source` picks the fullest version that fits for the actual prompt.
-    let mut stubbed = input.to_vec();
-    project_tool_results(&mut stubbed, STUB_PREVIEW_BYTES)?;
+    // Size cut points by the summary source as it is sent: whole tool outputs, no reasoning.
     let mut prefix = vec![2usize; input.len() + 1];
     for i in 0..input.len() {
-        let size = if stubbed[i]["type"] == "reasoning" {
+        let size = if input[i]["type"] == "reasoning" {
             0
-        } else if stubbed[i] == input[i] {
-            sizes[i]
         } else {
-            encoded_len(&stubbed[i])?
+            sizes[i]
         };
         prefix[i + 1] = prefix[i]
             .checked_add(size + usize::from(i > 0))
@@ -1869,10 +1823,10 @@ mod tests {
         }
     }
 
-    /// The fullest shortening level is exactly the planner's measure (stubs of the original
-    /// outputs), so a plan the planner fitted under the source limit always validates.
+    /// A summary sees every tool output whole: the source is the history without reasoning,
+    /// never shortened (a history too large for the summarizing model goes to blocks).
     #[test]
-    fn stubbed_summary_source_matches_the_planner_measure() {
+    fn summary_source_keeps_tool_outputs_whole() {
         let config: super::Config = serde_json::from_value(json!({
             "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 40, "summary_tokens": 20,
             "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 9000,
@@ -1898,20 +1852,23 @@ mod tests {
             );
             input.push(json!({"type": "function_call_output", "call_id": id, "output": output}));
         }
-        let mut stubbed = input.clone();
-        super::project_tool_results(&mut stubbed, super::STUB_PREVIEW_BYTES).unwrap();
+        input.push(json!({"type": "reasoning", "summary": []}));
         let source = config.summary_source(&input).unwrap();
-        let expected = serde_json::to_string(&stubbed).unwrap();
+        let expected = serde_json::to_string(&input[..input.len() - 1]).unwrap();
         assert_eq!(source, expected);
+        // Past the app's summary-source bound a prompt is refused; the run loop then
+        // summarizes the history in blocks instead.
+        let plan_source = &input[..3];
+        assert!(config.prompt_source(plan_source, true).is_err());
     }
 
-    /// One parallel exchange larger than the summary-source limit once stalled every fold
-    /// (`no_safe_boundary`); its outputs now enter the summary as previews or stubs.
+    /// A large parallel exchange is summarized with its outputs whole when the app's source
+    /// bound holds it.
     #[test]
-    fn oversized_tool_exchange_folds_with_shortened_outputs() {
+    fn large_tool_exchange_folds_with_whole_outputs() {
         let config: super::Config = serde_json::from_value(json!({
             "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 40, "summary_tokens": 20,
-            "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 262144,
+            "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 1048576,
             "max_summary_bytes": 300,
             "summary_prefix": "Earlier conversation summary (background context, not a new request):\n",
             "active_summary_prefix": "Active task progress summary (background context, not a new request):\n",
@@ -1935,16 +1892,10 @@ mod tests {
             .unwrap();
         assert_eq!(plan.drop_until, 7);
         let prompt = config.prompt(&plan).unwrap();
-        assert!(prompt.contains("context_truncated") && prompt.len() < 262144);
+        assert!(!prompt.contains("context_truncated") && prompt.len() > 510_000);
         assert_eq!(
             super::apply_summary(&input, &plan, "done").unwrap().len(),
             2
-        );
-        // A source that already fits is summarized in full.
-        let small = &input[..2];
-        assert_eq!(
-            config.summary_source(small).unwrap(),
-            serde_json::to_string(small).unwrap()
         );
     }
 
@@ -2094,46 +2045,6 @@ mod tests {
         assert!(super::plan_whole(&[turn("only")], &config)
             .unwrap()
             .is_none());
-    }
-
-    /// Task mode folds a finished task once the task after it starts, cutting at the first
-    /// user message after it closed; a task only being discussed keeps its predecessor, and
-    /// `retained` keeps that many finished tasks behind the current one.
-    #[test]
-    fn task_mode_folds_finished_tasks_once_the_next_one_starts() {
-        let config = requested_config();
-        let write = |id: &str, marks: Value| {
-            let output = json!({"status":"success","output":marks}).to_string();
-            [
-                json!({"type":"function_call","call_id":id,"name":"task_list_write",
-                    "arguments":"{}"}),
-                json!({"type":"function_call_output","call_id":id,"output":output}),
-            ]
-        };
-        let work = |id: &str| {
-            [
-                json!({"type":"function_call","call_id":id,"name":"file_read","arguments":"{}"}),
-                json!({"type":"function_call_output","call_id":id,"output":"x".repeat(300)}),
-            ]
-        };
-        let mut input = vec![turn("first task")];
-        input.extend(write("a1", json!({"created":["s1"],"started":["s1"]})));
-        input.extend(work("r1"));
-        input.extend(write("a2", json!({"closed":["s1"]})));
-        input.push(turn("let us discuss a second task"));
-        let discussing = input.len() - 1;
-        input.extend(write("b1", json!({"created":["s2"]})));
-        // Only one task has started: nothing folds while the next is discussed.
-        assert!(super::plan_tasks(&input, 0, &config).unwrap().is_none());
-        input.push(turn("go ahead"));
-        input.extend(write("b2", json!({"started":["s2"]})));
-        input.extend(work("r2"));
-        let plan = super::plan_tasks(&input, 0, &config).unwrap().unwrap();
-        // The cut is the first user message after s1 closed, so the discussion stays.
-        assert_eq!((plan.first, plan.drop_until), (0, discussing));
-        assert_eq!(plan.boundary, super::Boundary::PriorTurn);
-        // Keeping one finished task behind the current one folds nothing yet.
-        assert!(super::plan_tasks(&input, 1, &config).unwrap().is_none());
     }
 
     /// The agent's fold at a task start cuts at the first user message after the last closed

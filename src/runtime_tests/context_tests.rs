@@ -743,8 +743,7 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
                 .await
                 .unwrap();
             let mut metadata = store.unseal_agent(&raw).unwrap();
-            metadata["compaction_thresholds"] =
-                json!({"tail_tokens":1,"fold_when_cache_lost":false});
+            metadata["compaction_thresholds"]["fold_when_cache_lost"] = json!(false);
             sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
                 .bind(store.seal_agent(&metadata).unwrap())
                 .bind("shared_default")
