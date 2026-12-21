@@ -30,6 +30,8 @@ After a round of Rust edits, send these as ONE `check=combined` with `parts` (fo
 reports its own result, and a part already passed on these inputs is skipped.
 `web/` changes pass `ui_test` before finish; `build-service/` changes pass `python_test`.
 Include `compile:core` in that combined check: finish if_checked and then_release take it as evidence only then.
+Add `compile:stable` when you change features, optional crates, ability crates or crate boundaries: it compiles
+the feature set of `rebuild --mode stable`. It is never required.
 For `build-service/` changes, `python_test` with `python_tests: ["gate"]` runs exactly the files the release's
 broker test gate runs; passed on unchanged inputs, the release skips its own gate.
 In Auto mode, add `then_release: true` to that last check to have the broker finish for you when it passes;
