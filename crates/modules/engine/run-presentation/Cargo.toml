@@ -1,0 +1,14 @@
+[package]
+name = "webagent-run-presentation"
+version = "0.1.0"
+edition = "2021"
+
+# The public projection of a run record (root split run presentation): pure JSON over engine and
+# usage projections. Its own crate so the engine does not depend on usage.
+[dependencies]
+serde_json = "1"
+webagent-engine = { path = "..", default-features = false }
+webagent-usage = { path = "../../usage" }
+
+[lints]
+workspace = true

@@ -371,16 +371,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod context_summary_tests {
-    use super::*;
-    // CONTEXT-SUMMARY-REGRESSION: neither private fields nor malformed counts escape.
-    #[test]
-    fn summary_is_numeric_and_allowlisted() {
-        let mut run = json!({"context_assembly_report":{"version":1,"scope":"logical_call_envelope","envelope_bytes":100,"max_bytes":200,"history_json_bytes":50,"instruction_json_bytes":30,"schemas_json_bytes":20,"turn":1,"call":2,"private":"SECRET"}});
-        assert!(!public_context_summary(&run).to_string().contains("SECRET"));
-        assert_eq!(public_context_summary(&run)["envelope_bytes"], 100);
-        run["context_assembly_report"]["call"] = json!("SECRET");
-        assert!(public_context_summary(&run).is_null());
-    }
-}

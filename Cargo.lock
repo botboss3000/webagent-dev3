@@ -3180,6 +3180,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-run-presentation"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "webagent-engine",
+ "webagent-usage",
+]
+
+[[package]]
 name = "webagent-storage"
 version = "0.1.0"
 dependencies = [
@@ -3372,6 +3381,7 @@ dependencies = [
  "webagent-platform",
  "webagent-provider-contracts",
  "webagent-provider-projection",
+ "webagent-run-presentation",
  "webagent-storage",
  "webagent-storage-host",
  "webagent-system",

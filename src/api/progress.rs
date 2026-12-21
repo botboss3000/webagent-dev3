@@ -1,6 +1,7 @@
 //! A small, content-free view of an existing run. It reports only facts already
 //! saved by the Rust loop; it does not estimate completion or infer user goals.
 use serde_json::{json, Value};
+pub(crate) use webagent_run_presentation::known_phase;
 
 const CHECKPOINTS: [&str; 8] = [
     "admission",
@@ -28,14 +29,6 @@ fn known_status(value: &Value) -> Option<&str> {
     }
 }
 
-pub(crate) fn known_phase(value: &Value) -> Option<&str> {
-    match value.as_str()? {
-        "model" => Some("model"),
-        "tools" => Some("tools"),
-        "compacting" => Some("compacting"),
-        _ => None,
-    }
-}
 
 fn pending_state(run: &Value) -> Option<&str> {
     // A pending tool is private execution state. Its name and arguments never

@@ -10,40 +10,13 @@ use crate::store::StoreRootExt;
 use webagent_configuration::digest;
 use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
+// The public run projection is pure and lives in its own small crate (root split run presentation).
+use webagent_run_presentation::{public_context_summary, public_run};
 fn terminal(status: &str) -> bool {
     webagent_engine::runtime::failure::terminal(status)
 }
 fn status(run: &Value) -> &str {
     run["status"].as_str().unwrap_or("failed")
-}
-// CONTEXT-PUBLIC-SUMMARY: publish measured numeric totals only, never arbitrary
-// persisted report fields, overlays, schema descriptions or transcript content.
-fn public_context_summary(run: &Value) -> Value {
-    let report = &run["context_assembly_report"];
-    if report["version"] != 1 || report["scope"] != "logical_call_envelope" {
-        return Value::Null;
-    }
-    let fields = [
-        "envelope_bytes",
-        "max_bytes",
-        "history_json_bytes",
-        "instruction_json_bytes",
-        "schemas_json_bytes",
-        "turn",
-        "call",
-    ];
-    let mut summary = serde_json::Map::new();
-    for field in fields {
-        let Some(value) = report[field].as_u64() else {
-            return Value::Null;
-        };
-        summary.insert(field.into(), json!(value));
-    }
-    summary.insert(
-        "accounting".into(),
-        json!("serialized_json_bytes_not_provider_tokens"),
-    );
-    Value::Object(summary)
 }
 fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static str {
     if error.downcast_ref::<serde_json::Error>().is_some()
@@ -128,10 +101,6 @@ fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static 
     "unknown"
 }
 
-// Publish model identity at the pinned failover cursor, never credentials.
-fn public_run_model(run: &Value) -> Value {
-    webagent_engine::output::public_run_model(run)
-}
 async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
     let mut result = Vec::with_capacity(views.len());
     // Who may decide each row's approval, from a view that carries its requester (written in
@@ -165,48 +134,7 @@ async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
     shared_projection::runs_with(app, &mut result, &deciders).await?;
     Ok(result)
 }
-// Project existing public run fields and fixed host component-pause metadata without private context.
-/// Parallel calls awaiting recovery review: what ran, with which arguments, and the IDs
-/// needed to diagnose it and to resolve each call separately.
-fn uncertain_calls(run: &Value) -> Value {
-    let calls = run["batch"].as_array().map_or_else(Vec::new, |items| {
-        items
-            .iter()
-            // A call a restart left executing in a run under review is unresolved too.
-            .filter(|item| {
-                item["state"] == "uncertain"
-                    || (item["state"] == "executing" && run["status"] == "recovery")
-            })
-            .map(|item| {
-                let pending = &item["pending"];
-                json!({"call_id":pending["call_id"],"name":pending["name"],
-                    "arguments":pending["arguments"],"interaction_id":pending["id"],
-                    "transport_request_id":pending["failure"]["transport_request_id"]})
-            })
-            .collect()
-    });
-    json!(calls)
-}
 
-// `error` is the chat user's wording; the full cause reaches operators through the notice.
-fn public_run(run: &Value) -> Value {
-    json!({"id":run["id"],"session_id":run["session_id"],"status":run["status"],
-        "error":run["error"].as_str().map(webagent_engine::runtime::failure::public_error),
-        "component_pause":if run["status"]=="paused"&&run["component_pause"]["version"]==1&&run["component_pause"]["component"].as_str().is_some_and(crate::engine_components::working_component) {json!({"version":1,"component":run["component_pause"]["component"],"reason":"component_unavailable"})}else{Value::Null},
-        "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],
-        "parked":run["parked"] == true,
-        "phase":crate::task_progress::known_phase(&run["phase"]),
-        "uncertain_calls":uncertain_calls(run),
-        "tool_failure":tools::failure::project(&run["latest_tool_failure"]),
-        "attachments":run["attachments"].as_array().cloned().unwrap_or_default(),
-        "model":public_run_model(run),
-        "usage":usage::public(&run["usage"]),
-        "compactions":run["compactions"].as_u64().unwrap_or(0),
-        "context_controls":{"trigger_tokens":run["context_controls"]["trigger_tokens"].as_u64(),"tail_tokens":run["context_controls"]["tail_tokens"].as_u64(),"tail_cap_tokens":run["context_controls"]["tail_cap_tokens"].as_u64(),"tail_percent":run["context_controls"]["tail_percent"].as_u64(),"tail_floor_tokens":run["context_controls"]["tail_floor_tokens"].as_u64(),"characters_per_token":run["context_controls"]["characters_per_token"].as_u64(),"bytes_per_token":run["context_controls"]["bytes_per_token"].as_f64(),"ceiling_tokens":run["context_controls"]["ceiling_tokens"].as_u64(),"merge_tokens":run["context_controls"]["merge_tokens"].as_u64(),"merge_cap_tokens":run["context_controls"]["merge_cap_tokens"].as_u64(),"merge_percent":run["context_controls"]["merge_percent"].as_u64(),"min_fold_tokens":run["context_controls"]["min_fold_tokens"].as_u64(),"summary_tokens":run["context_controls"]["summary_tokens"].as_u64(),"summarizer":run["context_controls"]["summarizer"].as_str(),"output_reserve_tokens":run["context_controls"]["output_reserve_tokens"].as_u64(),"context_tokens":run["context_controls"]["context_tokens"].as_u64()},
-        "mode":run["dispatch_mode"],
-        "chat_model_revision":run["chat_model_revision"].as_u64(),
-        "context_summary":public_context_summary(run)})
-}
 // Explicit allowlists prevent arbitrary persisted fields becoming diagnostic text.
 fn public_assembly_attempt(event: &Value) -> Value {
     let Some(attempt) = event["attempt_id"]
