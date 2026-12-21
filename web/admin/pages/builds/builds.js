@@ -215,6 +215,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const details = new Map();
   const detailAt = new Map();
   const detailPending = new Set();
+  // When each task's progress was first asked for (client seconds), for "Broker did not answer for …".
+  const detailAsked = new Map();
   // Task cards whose "All steps" list is open; kept across the five-second refresh.
   const allSteps = new Set();
   let tickers = [];
@@ -899,7 +901,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const serverNow = () => Date.now() / 1000 + progress.offset;
     const model = cardModel({main, snapshot: fallback ? {...jobSnapshot, ...phaseStages(main)} : jobSnapshot,
       jobs: snapshot.jobs, now: serverNow(), reason: main.reason});
+    const asked = detailAsked.get(group.task_id);
     const block = detailBlock(model, {all: allSteps.has(group.key), age: ageNow, serverNow, job: main,
+      readAt: progress.job?.snapshot && Number.isFinite(progress.snapshotAt) ? progress.snapshotAt : null,
+      askedAt: () => (asked == null ? null : asked + progress.offset),
       onToggle: open => { if (open) allSteps.add(group.key); else allSteps.delete(group.key); }});
     card.append(block.node);
     if (fallback) {
@@ -939,14 +944,20 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const stale = groups.map(group => group.task_id).filter(id => id
       && (!detailAt.has(id) || now - detailAt.get(id) > DETAIL_TTL_MS) && !detailPending.has(id));
     if (!stale.length) return;
-    for (const id of stale) detailPending.add(id);
+    for (const id of stale) { detailPending.add(id); if (!detailAsked.has(id)) detailAsked.set(id, Date.now() / 1000); }
     let changed = false;
     await Promise.all(stale.map(async id => {
       try {
         const response = await fetch('/api/v3/builds/tasks/' + encodeURIComponent(id), {cache: 'no-store'});
         if (response.ok) {
           const data = await response.json();
-          if (data?.task) { details.set(id, data); changed = true; }
+          if (data?.task) {
+            // A job whose progress read failed this time keeps its last good snapshot (and its read time).
+            const before = new Map((details.get(id)?.task?.jobs || []).map(job => [job.job_id, job]));
+            data.task.jobs = (data.task.jobs || []).map(job => job.snapshot ? job : before.get(job.job_id)?.snapshot ? before.get(job.job_id) : job);
+            details.set(id, data);
+            changed = true;
+          }
         }
       } catch {
         // A failed read keeps the panel working from the admin job row.

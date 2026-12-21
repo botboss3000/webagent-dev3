@@ -192,7 +192,95 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     + (past.behind_job ? ' behind job ' + String(past.behind_job).slice(0, 8) + (past.behind_task ? ' (' + past.behind_task
       + (sessionOf(past.behind_task) ? ', session “' + sessionOf(past.behind_task) + '”' : '') + ')' : '') : '')
     + (past.phase ? ' before ' + plainPhase(past.phase) : '') : '';
-  return {mode, headline, waits, totals, rows, failure, merge, pastWait, check: checkFacts(main, detail), idle, live: !['done', 'failed'].includes(mode)};
+  // What the one verdict line needs (verdictLine): the wait (what, since or seconds, behind whom) or the working step.
+  let wait = null;
+  if (mode === 'waiting') {
+    const queue = snapshot.queue || {};
+    const blocker = queue.blocker || {};
+    const ahead = (snapshot.queued_behind || [])[0];
+    const aheadWho = ahead ? {task: ahead.name || ahead.task_id || String(ahead.job_id || '').slice(0, 8),
+      session: ahead.session || sessionOf(ahead.task_id)} : null;
+    if (main.status === 'needs_decision') {
+      wait = {what: 'a decision on source synchronization', seconds: null};
+    } else if (detail.waiting) {
+      const behind = detail.waiting.behind;
+      wait = {what: String(detail.waiting.label || words(detail.waiting.kind)).replace(/^Waiting for /, ''),
+        seconds: detail.waiting.seconds, behind: behind ? {task: behind.task_id || String(behind.job_id || '').slice(0, 8),
+          session: behind.session || sessionOf(behind.task_id)} : aheadWho};
+    } else if (main.status === 'queued') {
+      const what = blocker.kind === 'drain'
+        ? 'a broker install' + (blocker.task_id ? ' by task ' + blocker.task_id : '') + (blocker.session ? ' (session “' + blocker.session + '”)' : '')
+        : blocker.kind === 'uncertain_release' ? 'an uncertain release ' + String(blocker.job_id || '').slice(0, 8) + ' to be reconciled'
+        : blocker.kind === 'running_job' ? 'the build slot'
+        : blocker.kind === 'waiting_reason' ? blocker.detail
+        : 'its turn in the queue';
+      wait = {what, since: Number.isFinite(main.created_at) ? main.created_at : null, behind: aheadWho};
+    } else {
+      wait = {what: String(snapshot.verdict || 'a shared build slot').replace(/^waiting for /, '') + ' (a shared build slot)',
+        seconds: waiting[0]?.waited ?? null};
+    }
+  } else if (mode !== 'done' && mode !== 'failed' && main.phase === 'waiting_publication') {
+    // The publication slot: one release publishes at a time; this job has finished its build.
+    const at = (main.phase_history || []).filter(item => item.phase === 'waiting_publication').pop()?.at;
+    mode = 'waiting';
+    wait = {what: 'the publication slot (another release is publishing)', since: Number.isFinite(at) ? at : null};
+  }
+  // The working step: the running row with the freshest output.
+  const step = [...running].sort((a, b) => (a.idle ?? Infinity) - (b.idle ?? Infinity))[0] || null;
+  return {mode, headline, waits, totals, rows, failure, merge, pastWait, check: checkFacts(main, detail), idle,
+    wait, step, more: Math.max(0, running.length - 1), live: !['done', 'failed'].includes(mode)};
+}
+
+// The time a step may stay silent before the card says so: its normal p90, or five minutes unknown.
+const QUIET_DEFAULT_SECONDS = 300;
+// A progress read older than this is shown as such.
+export const STALE_READ_SECONDS = 30;
+
+// The one plain verdict line of a running or queued card, in this order: waiting (what, for how long,
+// behind whom); working (step, where, for how long, last output); silent past the step's p90 (amber) or
+// past 15 min (red, possibly stuck); the broker not answering. `age` is seconds since the snapshot was
+// read, `now` the server clock, `readAt` the server time of the last good read (null: none yet) and
+// `askedAt` when the card first asked for it. Returns {tone, text} or null for finished jobs.
+export function verdictLine(model, {age = 0, now = Date.now() / 1000, readAt = null, askedAt = null} = {}) {
+  if (!model.live) return null;
+  const silent = readAt != null ? now - readAt : askedAt != null ? now - askedAt : 0;
+  const asOf = readAt != null && silent > STALE_READ_SECONDS
+    ? ' · as of ' + new Date(readAt * 1000).toLocaleTimeString() + ', broker silent ' + ago(silent) : '';
+  if (model.wait) {
+    const w = model.wait;
+    const time = w.since != null ? now - w.since : w.seconds != null ? w.seconds + age : null;
+    const behind = w.behind?.task ? ', behind ' + w.behind.task + (w.behind.session ? ' (session “' + w.behind.session + '”)' : '') : '';
+    return {tone: 'waiting', text: 'Waiting, not working: ' + w.what + (time != null ? ' for ' + ago(time) : '') + behind + asOf};
+  }
+  if (readAt == null && askedAt != null && silent > STALE_READ_SECONDS) {
+    return {tone: 'silent', text: 'Broker did not answer for ' + ago(silent) + '; showing the state from the job list'};
+  }
+  const step = model.step;
+  const idle = step?.idle ?? model.idle;
+  const quiet = idle != null ? idle + age : null;
+  const p90 = step?.normal?.[1];
+  if (quiet != null && quiet > STUCK_SECONDS) {
+    return {tone: 'stuck', text: 'Possibly stuck: no output for ' + ago(quiet)
+      + (p90 ? ' (normal for this step is up to ' + ago(p90) + ')' : '') + asOf};
+  }
+  if (quiet != null && quiet > (p90 || QUIET_DEFAULT_SECONDS)) {
+    return {tone: 'quiet', text: 'No output for ' + ago(quiet) + (p90 ? ' (normal for this step is up to ' + ago(p90) + ')' : '')
+      + (step ? ' · ' + step.name : '') + asOf};
+  }
+  if (step) {
+    const seconds = (step.seconds || 0) + age;
+    return {tone: 'working', text: 'Working: ' + step.name + ' on ' + (step.where || 'server') + ' for ' + ago(seconds)
+      + (model.more ? ' (+' + model.more + ' beside it)' : '')
+      + (step.tests ? '; ' + step.tests.done + (step.tests.total ? ' of ' + step.tests.total : '') + ' tests done'
+        + (step.tests.failed ? ', ' + step.tests.failed + ' failed' : '') : '')
+      + (quiet != null ? '; last output ' + ago(quiet) + ' ago' + (step.line ? ': ' + step.line : '') : '') + asOf};
+  }
+  if (silent > STALE_READ_SECONDS) {
+    return {tone: 'silent', text: 'Broker did not answer for ' + ago(silent)
+      + (readAt != null ? '; showing the state from ' + new Date(readAt * 1000).toLocaleTimeString() : '')};
+  }
+  return {tone: 'working', text: 'Working' + (model.headline ? ': ' + model.headline : '')
+    + (quiet != null ? '; last output ' + ago(quiet) + ' ago' : '')};
 }
 
 const el = (tag, className, text) => {
@@ -262,7 +350,8 @@ function stepTable(rows, live) {
 
 // The whole detail block. `all` says whether every step shows; `onToggle(open)` remembers it.
 // `age()` is seconds since the snapshot was read; `serverNow()` is the server clock now.
-export function detailBlock(model, {all = false, onToggle = () => {}, age = () => 0, serverNow = () => Date.now() / 1000, job}) {
+export function detailBlock(model, {all = false, onToggle = () => {}, age = () => 0, serverNow = () => Date.now() / 1000, job,
+  readAt = null, askedAt = () => null}) {
   const box = el('section', 'tp-detail');
   box.dataset.mode = model.mode;
   box.setAttribute('aria-label', 'Build progress');
@@ -327,10 +416,15 @@ export function detailBlock(model, {all = false, onToggle = () => {}, age = () =
   const draw = () => {
     const seconds = model.live ? age() : 0;
     const now = serverNow();
-    headText.textContent = model.headline ? ' · ' + model.headline : '';
-    if (model.mode === 'working' && model.idle != null && model.rows.every(row => row.idle == null) && job?.status === 'running') {
-      headText.textContent += ' · last output ' + ago(model.idle + seconds) + ' ago';
-    }
+    // Running and queued cards: one plain verdict line (verdictLine); finished cards keep their word.
+    const verdict = verdictLine(model, {age: seconds, now, readAt, askedAt: askedAt()});
+    modeWord.hidden = Boolean(verdict);
+    headline.dataset.tone = verdict ? verdict.tone : '';
+    headText.textContent = verdict ? verdict.text : model.headline ? ' · ' + model.headline : '';
+    // No step data has ever arrived and the broker is silent: the verdict says so instead of stand-in rows.
+    const noData = verdict?.tone === 'silent' && readAt == null;
+    table.hidden = noData;
+    foot.hidden = noData;
     for (const [wait, item] of waitNodes) {
       // A wait with a start time counts on the server clock; one with seconds counts from the snapshot.
       const value = wait.since != null ? now - wait.since : wait.seconds != null && !wait.fixed ? wait.seconds + seconds : null;

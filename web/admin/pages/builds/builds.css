@@ -250,6 +250,13 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* The headline names the mode first: working, waiting, possibly stuck, done or stopped. */
 #tab-builds .tp-headline{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .tp-mode{text-transform:uppercase;letter-spacing:.03em;font-size:.8rem}
+/* The verdict line: one plain sentence, coloured by what it says. */
+#tab-builds .tp-headline[data-tone]:not([data-tone=""]){font-weight:600;color:var(--fg-1)}
+#tab-builds .tp-headline[data-tone=working]{color:var(--accent)}
+#tab-builds .tp-headline[data-tone=waiting],#tab-builds .tp-headline[data-tone=quiet],#tab-builds .tp-headline[data-tone=silent]{color:var(--warning)}
+#tab-builds .tp-headline[data-tone=stuck]{color:var(--danger)}
+/* A hidden step table or foot takes no space (they are grid and flex boxes). */
+#tab-builds .tp-stages[hidden],#tab-builds .tp-steps-foot[hidden]{display:none}
 #tab-builds .tp-detail[data-mode=working] .tp-mode{color:var(--accent)}
 #tab-builds .tp-detail[data-mode=waiting] .tp-mode{color:var(--warning)}
 #tab-builds .tp-detail[data-mode=stuck] .tp-mode,#tab-builds .tp-detail[data-mode=failed] .tp-mode{color:var(--danger)}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cardModel, stepRows, verdict} from './card-detail.js';
+import {cardModel, stepRows, verdict, verdictLine} from './card-detail.js';
 
 const NOW = 1797794400;
 const running = (over = {}) => ({job_id: 'job-1', task_id: 'task-a', operation: 'build_deploy', status: 'running',
@@ -126,4 +126,59 @@ test('stand-in rows before step data loads keep an unknown sample count', () => 
 
 test('no progress read yet means no last-output claim', () => {
   assert.equal(cardModel({main: running(), snapshot: {}, now: NOW}).idle, null);
+});
+
+const withSteps = steps => ({...stages, detail: {steps, waiting: null, totals: {slowest: []}}});
+
+test('verdict 1: a queued job waiting for a broker install names it, the time and who is ahead', () => {
+  const snapshot = {queue: {position: 2, blocker: {kind: 'drain', task_id: 'check-deps-fetch', session: 'Broker speed B1'}},
+    queued_behind: [{job_id: 'j1', task_id: 'root-split-r2c1', name: 'Root split R2c1', status: 'running'}]};
+  const model = cardModel({main: running({status: 'queued', created_at: NOW - 1500}), snapshot, now: NOW,
+    jobs: [{task_id: 'root-split-r2c1', session_name: 'Root split 1'}]});
+  const line = verdictLine(model, {now: NOW, readAt: NOW});
+  assert.equal(line.tone, 'waiting');
+  assert.equal(line.text, 'Waiting, not working: a broker install by task check-deps-fetch (session “Broker speed B1”) for 25.0 min, behind Root split R2c1 (session “Root split 1”)');
+});
+
+test('verdict 1: a resource lease from the broker detail names the holder', () => {
+  const snapshot = {...stages, detail: {steps: [], waiting: {kind: 'resource', label: 'Waiting for engine-check (component busy)', seconds: 700,
+    behind: {job_id: '92ff693a', task_id: 'queue-hold-alert', session: 'Queue hold'}}}};
+  const line = verdictLine(cardModel({main: running(), snapshot, now: NOW}), {now: NOW, readAt: NOW, age: 20});
+  assert.equal(line.text, 'Waiting, not working: engine-check (component busy) for 12.0 min, behind queue-hold-alert (session “Queue hold”)');
+});
+
+test('verdict 1: the publication slot is a wait, not work', () => {
+  const main = running({phase: 'waiting_publication', phase_history: [{phase: 'waiting_publication', at: NOW - 90}]});
+  const line = verdictLine(cardModel({main, snapshot: stages, now: NOW}), {now: NOW, readAt: NOW});
+  assert.equal(line.text, 'Waiting, not working: the publication slot (another release is publishing) for 90 s');
+});
+
+test('verdict 2: working names the step, where, time and last output', () => {
+  const model = cardModel({main: running(), now: NOW, snapshot: withSteps([
+    {id: '3a', name: 'tests', state: 'running', seconds: 120, normal: [170, 240], where: 'sidekick', idle_seconds: 40},
+    {id: '3b', name: 'optimized compile', state: 'running', seconds: 200, normal: [250, 420], where: 'server', idle_seconds: 3,
+      last_line: 'Compiling webagent-chat v0.1.0'}])});
+  assert.equal(verdictLine(model, {now: NOW, readAt: NOW}).text,
+    'Working: optimized compile on server for 3.3 min (+1 beside it); last output 3 s ago: Compiling webagent-chat v0.1.0');
+});
+
+test('verdict 3: silent past the step p90 is amber, past 15 min is red', () => {
+  const step = idle => withSteps([{id: '1', name: 'optimized compile', state: 'running', seconds: 900, normal: [250, 420], idle_seconds: idle}]);
+  const quiet = verdictLine(cardModel({main: running(), snapshot: step(500), now: NOW}), {now: NOW, readAt: NOW});
+  assert.equal(quiet.tone, 'quiet');
+  assert.equal(quiet.text, 'No output for 8.3 min (normal for this step is up to 7.0 min) · optimized compile');
+  const stuck = verdictLine(cardModel({main: running(), snapshot: step(1000), now: NOW}), {now: NOW, readAt: NOW});
+  assert.equal(stuck.tone, 'stuck');
+  assert.match(stuck.text, /^Possibly stuck: no output for 16\.6 min/);
+});
+
+test('verdict 4: a stale read keeps the line and says how old it is; no read at all says the broker is silent', () => {
+  const model = cardModel({main: running(), now: NOW, snapshot: withSteps([{id: '1', name: 'tests', state: 'running', seconds: 60, idle_seconds: 2}])});
+  assert.match(verdictLine(model, {now: NOW, readAt: NOW - 120}).text, /^Working: tests on server .* · as of .*, broker silent 2.0 min$/);
+  const none = verdictLine(cardModel({main: running(), snapshot: {}, now: NOW}), {now: NOW, readAt: null, askedAt: NOW - 95});
+  assert.deepEqual(none, {tone: 'silent', text: 'Broker did not answer for 95 s; showing the state from the job list'});
+});
+
+test('finished cards have no verdict line', () => {
+  assert.equal(verdictLine(cardModel({main: running({status: 'completed', finished_at: NOW}), snapshot: stages, now: NOW})), null);
 });
