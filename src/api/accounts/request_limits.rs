@@ -8,9 +8,12 @@ use std::time::{Duration, Instant};
 use webagent_access_host_storage::AccessRepositoryStore;
 
 /// Policy and settings as read at most every few seconds: the per-address check runs on
-/// every API request, and both files are live configuration.
+/// every API request, and both files are live configuration. The entry belongs to the store
+/// root it was read from and serves only that root: an installation has one root, so a
+/// request costs one path comparison; tests running side by side each read their own.
 struct Cached {
     at: Instant,
+    root: std::path::PathBuf,
     limits: webagent_accounts::RequestLimits,
     settings: Value,
 }
@@ -23,7 +26,10 @@ fn current(app: &App) -> (webagent_accounts::RequestLimits, Value) {
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(cached) = cache.as_ref().filter(|c| c.at.elapsed() < FRESH) {
+    if let Some(cached) = cache
+        .as_ref()
+        .filter(|c| c.root == app.store.root && c.at.elapsed() < FRESH)
+    {
         return (cached.limits, cached.settings.clone());
     }
     let limits = app
@@ -35,6 +41,7 @@ fn current(app: &App) -> (webagent_accounts::RequestLimits, Value) {
     let settings = webagent_accounts::trust_settings(&app.store.root).unwrap_or_else(|_| json!({}));
     *cache = Some(Cached {
         at: Instant::now(),
+        root: app.store.root.clone(),
         limits,
         settings: settings.clone(),
     });
