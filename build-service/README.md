@@ -2368,6 +2368,11 @@ Each housekeeping pass renews the lease of every running or queued job's task in
 (`Ownership.touch_many`) committed with `synchronous=NORMAL`, like a same-state heartbeat (12-21 group J:
 one FULL-sync transaction per job held the broker lock 2-3.5 s in start passes under compile load).
 
+Guarded requests (finish, apply) and listings run only the light housekeeping pass: leases, lapsed owners,
+settled and contested orphan claims. The rest (registry trim, wait-cycle log, retention, board, queued patch
+fits) runs at most once per `scheduler.housekeeping_full_seconds` (integer 10–600, default 30) and always on
+the 60 s tick.
+
 `ownership.sqlite` runs in write-ahead-log mode (set on the broker's first open of an older
 rollback-journal file; it stays set in the file). A heartbeat that leaves the task's state as
 it is commits with `synchronous=NORMAL`, an append with no disk sync, so a power cut can lose
