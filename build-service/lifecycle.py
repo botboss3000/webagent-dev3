@@ -339,13 +339,30 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
 # Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback"): a trial run of the
 # new broker before the swap, stacking over another open task's uncommitted install, and the automatic revert rules.
 SAFETY_DEFAULTS={"trial_ui_fixture":"web/shell/signed-out.browser.test.mjs","trial_timeout_seconds":600,
- "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":10800,"decision_hold_seconds":300}
+ "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":3600,"decision_hold_seconds":300}
+# Reviewed defaults that changed (key: (old, new)). Installers freeze the defaults into the live config, so a live value
+# still equal to the old default was not chosen by an operator: it reads as the new one, and the next install writes the
+# new one (12-21: 3 h became 60 min, since an unreleased install no longer holds other releases after its grace).
+SUPERSEDED_SAFETY_DEFAULTS={"unreleased_limit_seconds":(10800,3600)}
 def install_safety(scheduler=None):
  """scheduler.install_safety over this release's reviewed defaults (scheduler-defaults.json -> install_safety)."""
  try:reviewed=json.loads(Path(__file__).with_name("scheduler-defaults.json").read_text()).get("install_safety",{})
  except (OSError,ValueError,AttributeError):reviewed={}
  given=scheduler.get("install_safety") if isinstance(scheduler,dict) else None
- return {**SAFETY_DEFAULTS,**(reviewed if isinstance(reviewed,dict) else {}),**(given if isinstance(given,dict) else {})}
+ return {**SAFETY_DEFAULTS,**(reviewed if isinstance(reviewed,dict) else {}),**current_safety(given)}
+def current_safety(given):
+ """The live install_safety overrides without values that are only a superseded reviewed default."""
+ given=dict(given) if isinstance(given,dict) else {}
+ for key,(old,new) in SUPERSEDED_SAFETY_DEFAULTS.items():
+  if given.get(key)==old:given.pop(key)
+ return given
+def superseded_written(value):
+ """The config an install writes: a frozen superseded install_safety default replaced by the new one."""
+ scheduler=value.get("scheduler") if isinstance(value,dict) else None
+ safety=scheduler.get("install_safety") if isinstance(scheduler,dict) else None
+ if not isinstance(safety,dict):return value
+ newer={k:new for k,(old,new) in SUPERSEDED_SAFETY_DEFAULTS.items() if safety.get(k)==old}
+ return {**value,"scheduler":{**scheduler,"install_safety":{**safety,**newer}}} if newer else value
 def merge_holders(tree,installed,stale,dest):
  """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
  import tarfile,shutil,tempfile
@@ -813,7 +830,8 @@ def install(args):
  release=digest.hexdigest();value["service_dir"]=str(install_root/"releases"/release);cfg.validate(value)
  # The new release must accept the live config it will start with: refuse now instead of crash-looping the broker.
  reviewed_config=module("reviewed_config",reviewed/"config.py")
- try:value=carry_live_keys(value,reviewed_config,args.config);reviewed_config.validate(dict(value))
+ try:
+  value=superseded_written(carry_live_keys(value,reviewed_config,args.config));reviewed_config.validate(dict(value))
  except Exception as error:raise RuntimeError("The new release rejects the live broker config (remove or rename the setting first): "+str(error)[:300]) from None
  boot=boot_pin(value);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
  if boot:secure_dirs(boot_home)

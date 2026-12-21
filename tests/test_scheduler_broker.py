@@ -215,6 +215,31 @@ class SchedulerBrokerTests(unittest.TestCase):
         with patch.object(scheduler,"trim_registry",side_effect=AssertionError("full pass on a request")):
             scheduler.housekeeping(full=False)
         self.assertEqual(store.get(lapsed["key"])["state"],"orphaned")
+    def test_a_start_pass_inside_the_light_window_frees_a_clock_expired_blocker_and_starts_the_release(self):
+        """12-21 group F: _start_next takes the light pass, which still settles claims whose grace ran out by the
+        clock, so the queued release starts at that pass without waiting for a full pass."""
+        self.assertIn("differs",self.closeout("light-start-blocker",promoted="edited after release\n"))
+        blocker=next(i for i in self.broker.work.values() if i["task_id"]=="light-start-blocker")
+        scheduler=self.broker.scheduler;store=scheduler.store
+        self.broker.jobs[blocker["job_id"]]["finished_at"]=store.clock()
+        item=self.begin("light-start-release");self.write(item,"ui/main-panel/light-start.md","fixture\n")
+        folder=self.broker.state/str(uuid.uuid4());folder.mkdir()
+        (folder/"base.tar").write_bytes(self.runner.blob)
+        (folder/"task.tar").write_bytes(self.broker.scheduler_task_snapshot(Path(item["workspace_path"]).parent))
+        current=store.get(item["key"])
+        job={"job_id":folder.name,"task_id":item["task_id"],"user_id":item["user_id"],"workspace":item["workspace"],
+             "isolated":True,"status":"queued","operation":"plugin_deploy","created_at":1,"lease_until":time.time()+120,
+             "ownership_id":item["key"],"ownership_epoch":current["epoch"]}
+        self.broker.jobs[job["job_id"]]=job
+        for other in self.broker.jobs.values():other.setdefault("created_at",0)  # the closeout fixture's job has none
+        scheduler.full_pass_at=time.monotonic()  # a full pass just ran: the start pass gets the light one
+        with patch.object(scheduler,"trim_registry",side_effect=AssertionError("full pass on a start pass")), \
+             patch.object(store,"clock",return_value=store.clock()+scheduler.closeout_grace+1), \
+             patch.object(self.broker.pool,"submit")as submitted, patch.object(self.broker,"_sync_job",return_value=True):
+            with self.broker.lock:self.broker._start_next()
+            self.assertEqual(store.get(blocker["key"])["scopes"],[])
+            self.assertEqual({c.args[1]["job_id"]for c in submitted.call_args_list},{job["job_id"]})
+        self.broker.active_jobs.clear();self.broker.active=None
     def test_two_requests_inside_the_window_run_one_full_pass_and_the_tick_always_runs_it(self):
         scheduler=self.broker.scheduler;scheduler.full_pass_at=0.;full=[]
         with patch.object(scheduler,"trim_registry",side_effect=lambda:full.append(1)):

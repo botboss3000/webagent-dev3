@@ -10,6 +10,7 @@
   "registry_keep_finished": 200,
   "registry_high_water": 800,
   "housekeeping_full_seconds": 30,
+  "slow_hold_seconds": 2,
   "retention_days": 0,
   "reserve_bytes": 805306368,
   "reserve_percent": 10,
@@ -114,7 +115,7 @@
     "trial_timeout_seconds": 600,
     "rollback_window_seconds": 7200,
     "rollback_min_tasks": 2,
-    "unreleased_limit_seconds": 10800,
+    "unreleased_limit_seconds": 3600,
     "decision_hold_seconds": 300
   }
 }

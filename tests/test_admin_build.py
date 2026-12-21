@@ -2250,6 +2250,37 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(any("held" in l and "by v3_build_status" in l for l in lines), lines)
         self.assertGreaterEqual(host._PERF["locks"]["v3_build_status"]["max"], .2)
 
+    def test_slow_hold_watchdog_logs_the_holder_stack_once_per_hold_and_counts_waiters(self):
+        """12-21 group G: a hold past scheduler.slow_hold_seconds is named while it runs (holder's stack, waiters),
+        once per hold and at most once per min_gap, so a burst of long holds cannot flood broker-error.log."""
+        lock = host.BrokerLock()
+        entered, finish = threading.Event(), threading.Event()
+        def slow_holder_body():
+            with lock:
+                entered.set(); finish.wait(5)
+        holder = threading.Thread(target=host.call_labelled, args=("v3_build_work.finish", slow_holder_body))
+        waiter = threading.Thread(target=lambda: lock.acquire() and lock.release())
+        with patch.object(host, "broker_log") as log:
+            holder.start(); entered.wait(1); waiter.start()
+            for _ in range(100):
+                if lock.waiting:break
+                time.sleep(.01)
+            since = lock.held_since
+            self.assertIsNone(lock.watch_once(2, now=since + 1))  # under the threshold
+            text = lock.watch_once(2, now=since + 3)
+            self.assertIn("held 3.0s so far by v3_build_work.finish (1 waiting)", text)
+            self.assertIn("slow_holder_body", text)  # the holder's own frame, read while it holds
+            self.assertIsNone(lock.watch_once(2, now=since + 60))  # once per hold
+            finish.set(); holder.join(); waiter.join()
+            self.assertIsNone(lock.holder_ident); self.assertEqual(lock.waiting, 0)
+            with lock:
+                again = lock.held_since
+                self.assertIsNone(lock.watch_once(2, now=again + 3, min_gap=30))  # a new hold inside the gap
+            with lock:
+                self.assertIsNotNone(lock.watch_once(2, now=lock.held_since + 3, min_gap=0))
+        self.assertEqual(len(log.call_args_list), 2)
+        self.assertIsNone(lock.watch_once(2))  # not held
+
     def test_idle_counts_between_commands_and_stall_watch_logs_once(self):
         now = 10_000.0
         job = {"job_id": "j" * 8, "status": "running", "phase": "building_api",

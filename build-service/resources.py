@@ -350,8 +350,11 @@ class Resources:
                 hook=getattr(self,"preempt_checks",None)
                 if victims and callable(hook):
                     asked.update(victims);waiting.update(reason="preempting_checks",preempted=sorted(victims))
+                    # Why, on the stopped check's receipt and in broker-error.log (README "Release priority").
+                    trigger={"rule":"slice_refused"if slice_refused else"admission_headroom","phase":phase,"estimate_bytes":estimate,
+                             "available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"sampled_at":time.time()}
                     self.condition.release()
-                    try:hook(sorted(victims),job)
+                    try:hook(sorted(victims),job,trigger)
                     except Exception:pass  # a failed pre-emption only leaves the release waiting as before
                     finally:self.condition.acquire()
                 if job.get("resource_waiting")!=waiting:job["resource_waiting"]=waiting;report()
@@ -625,9 +628,19 @@ class Resources:
                     self.persist();self.condition.notify_all()
                     return copy.deepcopy(self.controls[token]["result"])
 
+    def pressure_recheck(self):
+        """Read memory again just before a pressure stop takes effect, under the broker lock (12-21: 9d24ed16 was
+        stopped on a reading up to 6 s old; the stop had waited 6.3 s for the broker lock). Returns the fresh
+        trigger, or None when memory is no longer low and the check keeps running."""
+        sample=self.sampler();reserve=self.reserve();threshold=self.policy.get("memory_pressure_percent",5)
+        cause="available_below_reserve"if sample["available"]<reserve else"memory_pressure"if sample["pressure"]["memory"]>threshold else None
+        if cause is None:return None
+        return {"rule":"pressure_controller","cause":cause,"available_bytes":sample["available"],"reserve_bytes":reserve,
+                "psi_some_avg10":sample["pressure"]["memory"],"psi_threshold_percent":threshold,"sampled_at":time.time(),"rechecked":True}
+
     def tick(self):
         """Sample real containers, reduce contention, and park/resume with hysteresis."""
-        sample=self.sampler()
+        sample=self.sampler();sampled_at=time.time()
         status=getattr(self.runner,"cleanup_status",None)
         if callable(status)and self.clock()-getattr(self,"last_disk_sample",-10)>=10:
             try:self.disk_status=status()
@@ -700,7 +713,12 @@ class Resources:
                 candidates=[n for n in candidates if self.rows[n].get("check")]
                 hook=getattr(self,"preempt_checks",None)
                 if candidates and first.get("preempt_checks")and callable(hook):
-                    try:hook([self.rows[candidates[0]]["job_id"]],{"job_id":releases[0]["job_id"],"task_id":releases[0].get("task_id")})
+                    trigger={"rule":"pressure_controller","cause":"available_below_reserve"if sample["available"]<self.reserve()else"memory_pressure",
+                             "available_bytes":sample["available"],"reserve_bytes":self.reserve(),
+                             "psi_some_avg10":sample["pressure"]["memory"],"psi_threshold_percent":self.policy.get("memory_pressure_percent",5),
+                             "psi_seconds":round(now-self.pressure_since,1)if self.pressure_since is not None else None,"sampled_at":sampled_at}
+                    try:hook([self.rows[candidates[0]]["job_id"]],{"job_id":releases[0]["job_id"],"task_id":releases[0].get("task_id")},trigger,
+                             self.pressure_recheck)
                     except Exception:pass  # the controller keeps running; the next tick tries again
                     candidates=[]
             if candidates and len(parked)<self.policy.get("max_parked",2):

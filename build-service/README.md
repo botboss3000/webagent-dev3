@@ -192,6 +192,16 @@ the live checkout or containers by hand. All commands below run **on the server*
    `scheduler.install_release_grace_seconds` (300) after the install so its owner can finish (12-21: a page
    release queued during group C's install published first and failed group C's release). The install owner's
    release of any kind goes to the front of the queue.
+   Holds that end by a clock wake the queue themselves (12-21: after group E's install a release waited 27 min,
+   far past the grace, because only a request or a finished job ran the queue): the release grace and the
+   install hold's lapse each set a timer for their end plus one second (`Broker._wake_queue_at`, one timer, the
+   earliest deadline wins), and the broker's minute tick runs the queue while anything waits (`queue_tick`), which
+   covers the holds housekeeping ends (parked claims, orphaned claims, leases). The owner of an install still
+   uncommitted gets a board note at the end of the grace and at 15 minutes ("your broker install ... is live and
+   uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is
+   queued or running; sent ages are kept in `install-reminders.json` in the job state), and the Builds page
+   Steward card shows the Steward incident `install_uncommitted` with its age from the end of the grace until
+   the install commits or is reverted.
    The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`): queued
    releases keep starting and it waits for those too, until nothing a restart would cut runs (seen twice 5 s
    apart); after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
@@ -414,8 +424,14 @@ parking frees no admission room. So when a release phase waits for headroom alon
 CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running check phases, youngest
 first, until their estimates cover the shortfall (none when stopping every check would still not make
 room, and never a release or another kind of job), and `Broker._preempt_checks` marks each check
-`preempt_requeue` and sets its stop event. `_execute_check` then removes its containers, fenced phase
-rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
+`preempt_requeue` and sets its stop event. Every stop records why (12-21: 9d24ed16 was stopped with no
+reason on record): `preemptions[].trigger` on the check's receipt and the `pre-empted` line in
+`broker-error.log` give the rule (`admission_headroom`, `slice_refused` or `pressure_controller` with
+cause `available_below_reserve` or `memory_pressure`), free memory, the reserve, the phase and its
+estimate or the memory pressure value, threshold and duration, and how long before acting it was sampled.
+A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
+first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
+`_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
 event; `_start_next` rebuilds it from its draft and it starts when headroom allows. Its task gets one
 board note. A check and a release compile never contend for cargo locks: each phase has its own
 `CARGO_TARGET_DIR` in its own output folder, and the release compile its own copy of the cargo home.
@@ -452,10 +468,14 @@ reaches its MemoryMax (23.56 GB) the kernel kills inside the slice by OOM score,
 start with `--oom-score-adj 800` (`Executor.oom_args`) so a check dies before a release compile (0).
 App containers are outside the build slice, so a slice limit never kills them.
 
-Start gaps: when a release leaves the slot, `_slot_freed` notes the time and its closeout seconds; each
+Start gaps: when a job leaves the release slot (a release, broker install, plugin or UI deploy; not a
+check or a parallel UI release), `_note_slot_freed` notes the time and its closeout seconds; each
 start pass adds its housekeeping, watcher, lock-wait and merge/precheck seconds; the next admitted
-release gets `start_gap` on its receipt (`after_job`, `seconds`, `steps` with the rest as `other`,
-`closeout_seconds`), so a gap between releases explains itself. Memory, disk,
+release or merged group gets `start_gap` on its receipt (`after_job`, `seconds`, `steps` with
+`idle_before_queued` when it was queued after the slot freed and the rest as `other`,
+`closeout_seconds`, and `finish_steps`: the parts of `finish_to_free` — `docs_launch`, `audit`, `join_early`,
+`publication_release`, `reconcile`, `lock_wait`, with the closeout in between), so a gap between releases
+explains itself. The deferred draft re-merge runs after the job leaves the slot (`after_publication_seconds`). Memory, disk,
 packaging and admission keys are described in their own sections below.
 
 ### App container capacity (`container_capacity`)
@@ -705,7 +725,16 @@ buildctl.py maintenance stacks (local operator only) writes every broker thread'
 name and Python stack (code locations, no values) to
 `coordination/diagnostics/stacks-<time>.txt` and keeps the newest 200. It runs
 before the broker lock and changes nothing, so a series of dumps taken a second
-apart shows which request or loop keeps a thread busy.
+apart shows which request or loop keeps a thread busy. In those dumps the broker's own frames
+are named `/proc/self/fd/N` (the protected main file), not `host.py`, and a thread whose
+innermost broker frame is a `with self.lock` line is waiting for the broker lock, not holding it.
+
+Slow-hold watchdog: while one broker-lock hold passes `scheduler.slow_hold_seconds` (default 2,
+1-60), a watchdog thread writes to `broker-error.log` "broker lock held Ns so far by LABEL
+(K waiting)" with the holder thread's current stack (code locations, no values). It reports
+each hold once and at most once per 30 s, so bursts cannot flood the log. The release-time line
+"broker lock held Ns by LABEL" (holds over 5 s) only names the holder; this names the code.
+(12-21: after group F, holds of 8-35 s remained that 1-per-second stack samples did not catch.)
 
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
 job starts except that exact local operator task's. Isolated task work (begin,
@@ -1793,10 +1822,16 @@ breaking or blocking the others. Settings are `scheduler.install_safety` (defaul
   "trial_timeout_seconds": 600,
   "rollback_window_seconds": 7200,
   "rollback_min_tasks": 2,
-  "unreleased_limit_seconds": 10800,
+  "unreleased_limit_seconds": 3600,
   "decision_hold_seconds": 300
 }
 ```
+
+Installs freeze these defaults into `build-service.json`, so a reviewed default that changes is listed in
+`lifecycle.SUPERSEDED_SAFETY_DEFAULTS` (key: old, new): a live value equal to the old default reads as the
+new one and the next install writes the new one (`lifecycle.superseded_written`). 12-21:
+`unreleased_limit_seconds` 10800 (3 h) became 3600, since other releases stop waiting for an unreleased
+install after its grace and run on its untested bytes; a value an operator chose stays.
 
 **Trial before the swap.** Before `broker_install` drains anything, the host helper runs
 `lifecycle.py trial --install-tree HASH` from the running release: the running broker keeps
@@ -2842,7 +2877,10 @@ oldest first, unless moved by hand, see "Manual queue order"). A queued job that
 `wait_cycles` is a diagnostic only; nothing breaks cycles.
 
 Waiting reasons (12-20): a queued release that `_start_next` skips carries why on its record
-(`waiting_reason`, `waiting_since`), saved only when the text changes and cleared at admission
+(`waiting_reason`, `waiting_since`), saved only when the text changes and cleared at admission; every queue
+pass stamps `waiting_checked_at` (also on the job's status view), so a reason is never read as current after
+the pass that judged it (12-21). The install release grace names its end time rather than counting down, so
+its text changes only when the hold does
 (`Broker._waiting`), in plain words naming the holder so the Builds card can show it as it is: the
 maintenance drain of which task's broker install, which session and since when (`_drain_reason`, the
 drain file's time); the running or earlier queued job that holds or is first in line for what it needs,

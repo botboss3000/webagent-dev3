@@ -16,6 +16,7 @@ def broker(state=None,jobs=None,owners=()):
     fake._maintenance=lambda:host.Broker._maintenance(fake)
     fake._install_hold=lambda:host.Broker._install_hold(fake)
     fake._install_owner_times=lambda:owners
+    fake.wakes=[];fake._wake_queue_at=fake.wakes.append
     return fake
 
 
@@ -34,6 +35,7 @@ class InstallHoldTests(unittest.TestCase):
         # Within the grace after the install: other releases wait for its owner to finish.
         fake=broker(owners=(("owner-task",now-60),))
         self.assertIn("owner-task",host.Broker._release_held(fake,{"job_id":"j","task_id":"page-task","operation":"ui_deploy"}))
+        self.assertEqual(fake.wakes,[now-60+300])  # the grace ends by the clock: the queue looks again then (12-21)
         # Past the grace with no release of the owner queued: others run (the unreleased limit still reverts it later).
         fake=broker(owners=(("owner-task",now-3600),))
         self.assertIsNone(host.Broker._release_held(fake,{"job_id":"j","task_id":"page-task"}))

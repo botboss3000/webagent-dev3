@@ -92,5 +92,99 @@ class WaitingReasonTests(unittest.TestCase):
         self.assertAlmostEqual(gap["seconds"], sum(gap["steps"].values()), delta=0.01)
         self.assertNotIn("_slot_freed", self.broker.__dict__)
 
+    def test_every_slot_job_notes_the_freed_slot_but_a_check_does_not(self):
+        # 12-21: release fa5cca1b started 16 s after broker install cb02ab25 left the slot, with no start_gap.
+        for operation in ("build_deploy", "host_service_deploy", "plugin_deploy", "ui_deploy"):
+            self.broker.__dict__.pop("_slot_freed", None)
+            self.broker._note_slot_freed({"job_id": "j-" + operation, "operation": operation,
+                                          "finished_at": time.time() - 3, "closeout_seconds": 0.5})
+            freed = self.broker._slot_freed
+            self.assertEqual(("j-" + operation, 0.5), (freed["job"], freed["closeout_seconds"]))
+            self.assertGreaterEqual(freed["steps"]["finish_to_free"], 3)
+        self.broker.__dict__.pop("_slot_freed", None)
+        self.broker._note_slot_freed({"job_id": "c", "operation": "check", "finished_at": time.time()})
+        self.broker._note_slot_freed({"job_id": "u", "operation": "ui_deploy", "parallel_ui": True})
+        self.assertNotIn("_slot_freed", self.broker.__dict__)
+
+    def test_a_release_queued_after_the_slot_freed_shows_the_idle_part(self):
+        # 12-21: b0cfc018 started 317 s after fa5cca1b freed the slot, but was queued only 10 s before it started.
+        freed = time.time() - 317
+        job = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        job["created_at"] = freed + 308
+        self.broker._slot_freed = {"at": freed, "job": "fa5cca1b-0000-4000-8000-000000000000",
+                                   "closeout_seconds": 5.3, "steps": {"finish_to_free": 30.8}}
+        self.assertIs(job, self.start()[0][1][0])
+        steps = job["start_gap"]["steps"]
+        self.assertAlmostEqual(308 - 30.8, steps["idle_before_queued"], delta=0.5)
+        self.assertLess(steps["other"], 15)
+        self.assertAlmostEqual(job["start_gap"]["seconds"], sum(steps.values()), delta=0.01)
+
+    def test_the_draft_re_merge_runs_after_the_slot_is_free_and_finish_steps_are_timed(self):
+        # 12-21: fa5cca1b left the slot 31 s after it finished (closeout 5 s); the open-draft re-merge ran in between.
+        job = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        (name, (started, blob)), = self.start()
+        started["status"] = "running"
+        self.broker.job_cancellations.setdefault(job["job_id"], host.threading.Event()).set()
+        self.broker.__dict__.setdefault("_after_publication", {})[job["job_id"]] = (job, {}, b"")
+        seen = []
+        def remerge(*pending):
+            seen.append((job["job_id"] in self.broker.active_jobs, self.broker.__dict__.get("_slot_freed", {}).get("job")))
+        with patch.object(self.broker, "_remerge_open_drafts", remerge):
+            self.broker._run(job, blob)
+        self.assertEqual([(False, job["job_id"])], seen)
+        self.assertIn("after_publication_seconds", job)
+        for step in ("join_early", "publication_release", "reconcile", "lock_wait"):
+            self.assertIn(step, job["finish_steps"])
+        self.assertEqual(job["finish_steps"], self.broker._slot_freed["finish_steps"])
+
+    def test_a_release_starting_during_the_draft_re_merge_starts_on_the_published_source(self):
+        # The re-merge runs after the slot is free, so the next release may start while it runs. A queued release
+        # never starts from a draft: finish sealed its base and edits, and admission merges them onto the live
+        # (just published) source, so the re-merge of open drafts cannot leave it on old source.
+        import threading
+        clash = self.queued({"v3/crates/c/src/lib.rs": "c1"})           # same lines as the publication; first in line
+        stale = self.queued({"v3/crates/a/src/lib.rs": "a1"})           # sealed before the publication
+        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/c/src/lib.rs": "published"})
+        prev = {"job_id": "prev"}
+        self.broker.__dict__.setdefault("_after_publication", {})["prev"] = (prev, {}, self.runner.blob)
+        entered, go = threading.Event(), threading.Event()
+        def remerge(*pending):
+            entered.set()
+            go.wait(5)
+        with patch.object(self.broker, "_remerge_open_drafts", remerge):
+            worker = threading.Thread(target=self.broker._after_publication_work, args=(prev,))
+            worker.start()
+            self.assertTrue(entered.wait(5))
+            calls = self.start()                                        # does not wait for the re-merge
+            self.assertTrue(worker.is_alive())
+            go.set()
+            worker.join(5)
+        (_, (started, candidate)), = calls
+        self.assertIs(stale, started)
+        files = host.release.entries(candidate, host.context_digest)
+        self.assertEqual(b"published", files["v3/crates/c/src/lib.rs"][1])
+        self.assertEqual(b"a1", files["v3/crates/a/src/lib.rs"][1])
+        # A sealed edit on the same lines is refused with its conflict named, never built on the old source.
+        self.assertEqual(("failed", "admission_failed"), (clash["status"], clash["phase"]))
+        self.assertEqual(["crates/c/src/lib.rs"], [c["path"] for c in clash["promotion_conflict"]["conflicts"]])
+
+    def test_a_merged_group_start_records_the_gap(self):
+        first = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        second = self.queued({"v3/crates/c/src/lib.rs": "c1"})
+        for job in (first, second):
+            job["check_evidence"] = {"status": "passed"}
+            job["workspace"] = str(fixtures.uuid.uuid4())
+        self.broker._slot_freed = {"at": time.time() - 16, "job": "cb02ab25-0000-4000-8000-000000000000",
+                                   "closeout_seconds": None, "steps": {"finish_to_free": 0.1}}
+        with patch.dict(host.CONFIG["scheduler"], {"merge_queued_releases": True, "merge_max_members": 4}):
+            calls = self.start()
+        group = calls[0][1][0]
+        self.assertEqual([first["job_id"], second["job_id"]], group["merge_members"])
+        self.assertGreaterEqual(group["start_gap"]["seconds"], 16)
+        self.assertEqual("cb02ab25-0000-4000-8000-000000000000", group["start_gap"]["after_job"])
+        saved = json.loads((self.state / (group["job_id"] + ".json")).read_text())
+        self.assertEqual(group["start_gap"], saved["start_gap"])
+        self.assertNotIn("_slot_freed", self.broker.__dict__)
+
 if __name__ == "__main__":
     unittest.main()

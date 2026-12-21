@@ -167,13 +167,19 @@ class ResourceTests(unittest.TestCase):
         with patch.object(m.os,"cpu_count",return_value=11):
             release=self.memory_scene(20,[10])
             asked=[]
-            def stop(job_ids,job):
+            def stop(job_ids,job,trigger=None,recheck=None):
                 asked.append((list(job_ids),job["job_id"]))
                 for row in self.scheduler.rows.values():
                     if row["job_id"]in job_ids:row["state"]="finished"   # the check's phase ended
-            self.scheduler.preempt_checks=stop
+            triggers=[]
+            def recorded(job_ids,job,trigger=None,recheck=None):
+                triggers.append(trigger);stop(job_ids,job)
+            self.scheduler.preempt_checks=recorded
             self.scheduler.enter("rel",release,"compile_release","engine-release-x","engine",timeout=5,hard_cap=12*G)
             self.assertEqual([(["check-0"],"release")],asked)
+            (trigger,)=triggers
+            self.assertEqual(("admission_headroom","compile_release"),(trigger["rule"],trigger["phase"]))
+            for key in ("estimate_bytes","available_bytes","reserve_bytes","sampled_at"):self.assertIn(key,trigger)
             self.assertEqual("admitted",self.scheduler.rows["rel"]["state"])
             self.assertEqual("preempting_checks",release["last_resource_wait"]["reason"])
 
@@ -182,7 +188,7 @@ class ResourceTests(unittest.TestCase):
         with patch.object(m.os,"cpu_count",return_value=11):
             release=self.memory_scene(40,[10])
             asked=[]
-            self.scheduler.preempt_checks=lambda job_ids,job:asked.append(job_ids)
+            self.scheduler.preempt_checks=lambda job_ids,job,trigger=None,recheck=None:asked.append(job_ids)
             self.scheduler.enter("rel",release,"compile_release","engine-release-y","engine",timeout=5,hard_cap=12*G)
             self.assertEqual([],asked)
             self.assertEqual("running",self.scheduler.rows["check0"]["state"])
@@ -231,7 +237,7 @@ class ResourceTests(unittest.TestCase):
             if value["operation"]=="stats":result=dict(result,memory={"rel":7*G,"chk":9*G}.get(value["container"],G))
             return result
         self.runner.resource_request=grown
-        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job:stopped.append(list(job_ids))
+        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job,trigger=None,recheck=None:stopped.append(list(job_ids))
         self.scheduler.tick()
         self.assertEqual([["check"]],stopped)
         self.assertEqual("running",self.scheduler.rows["rel"]["state"])
@@ -252,13 +258,14 @@ class ResourceTests(unittest.TestCase):
             self.runner.resource_request=slice
             self.scheduler.initialized=False
             stopped=[]
-            def stop(job_ids,job):
-                stopped.append(list(job_ids))
+            def stop(job_ids,job,trigger=None,recheck=None):
+                stopped.append(list(job_ids));self.slice_trigger=trigger
                 for row in self.scheduler.rows.values():
                     if row["job_id"]in job_ids:row["state"]="finished"
             self.scheduler.preempt_checks=stop
             self.scheduler.enter("rel",release,"compile_release","engine-release-z","engine",timeout=5,hard_cap=12*G)
             self.assertEqual([["check-0"]],stopped)
+            self.assertEqual("slice_refused",self.slice_trigger["rule"])
             self.assertEqual("admitted",self.scheduler.rows["rel"]["state"])
 
     def test_a_stopped_check_counts_what_it_really_holds(self):
@@ -317,9 +324,18 @@ class ResourceTests(unittest.TestCase):
         self.tearDown();self.setUp()
         # preempt_checks on: the check is stopped and queued again instead, the release keeps running.
         self.pressure_scene({**on,"preempt_checks":True})
-        stopped=[];self.scheduler.preempt_checks=lambda job_ids,job:stopped.append((list(job_ids),job["job_id"]))
+        stopped=[];triggers=[]
+        self.scheduler.preempt_checks=lambda job_ids,job,trigger=None,recheck=None:(stopped.append((list(job_ids),job["job_id"])),triggers.append(trigger))
         self.scheduler.tick()
         self.assertEqual([(["check"],"release")],stopped)
+        (trigger,)=triggers
+        self.assertEqual(("pressure_controller","available_below_reserve"),(trigger["rule"],trigger["cause"]))
+        self.assertEqual(int(.3*G),trigger["available_bytes"])
+        for key in ("reserve_bytes","psi_some_avg10","psi_threshold_percent","psi_seconds","sampled_at"):self.assertIn(key,trigger)
+        # The re-read at action time: still low gives a fresh trigger; recovered memory gives None (no stop).
+        self.assertEqual("available_below_reserve",self.scheduler.pressure_recheck()["cause"])
+        self.sample.update(available=6*G)
+        self.assertIsNone(self.scheduler.pressure_recheck())
         self.assertEqual(("running","running"),(self.scheduler.rows["rel"]["state"],self.scheduler.rows["chk"]["state"]))
         self.assertFalse(any(c["operation"]=="freeze"for c in self.runner.calls))
         self.tearDown();self.setUp()

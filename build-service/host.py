@@ -756,6 +756,10 @@ PARK_MAX_SECONDS = 3600
 PARK_WATCH_SECONDS = 15
 # How often the install watcher asks lifecycle.rollback_due whether the running broker install must be reverted.
 INSTALL_WATCH_SECONDS = 60
+# Reminders to the owner of a live, uncommitted broker install, at these ages (seconds; the first is the release grace).
+INSTALL_REMINDER_AGES = ("grace", 900)
+# One timer per broker for holds that end by a clock (_wake_queue_at).
+QUEUE_WAKE_GUARD = threading.Lock()
 
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
@@ -4276,6 +4280,24 @@ def request_key(name, action=None):
     return key
 
 
+def preempt_trigger_line(trigger):
+    """One plain line for broker-error.log saying which rule stopped a check and on what numbers."""
+    trigger = trigger or {}
+    gib = lambda key: "%.1f GiB" % (trigger[key] / 1024 ** 3) if isinstance(trigger.get(key), (int, float)) else "?"
+    parts = [str(trigger.get("rule", "unrecorded"))]
+    if trigger.get("cause"):
+        parts.append(str(trigger["cause"]))
+    if trigger.get("phase"):
+        parts.append("phase " + str(trigger["phase"]) + " needs " + gib("estimate_bytes"))
+    parts.append("available " + gib("available_bytes") + ", reserve " + gib("reserve_bytes"))
+    if trigger.get("psi_some_avg10") is not None:
+        parts.append("memory pressure some avg10 %s%% (threshold %s%%) for %ss" % (
+            trigger["psi_some_avg10"], trigger.get("psi_threshold_percent"), trigger.get("psi_seconds")))
+    if isinstance(trigger.get("sampled_at"), (int, float)):
+        parts.append("sampled %.1fs before acting" % (time.time() - trigger["sampled_at"]))
+    return "; ".join(parts)
+
+
 def broker_log(text):
     """A dated line in broker-error.log (stderr); content-free operational notices only."""
     print(time.strftime("%Y-%m-%d %H:%M:%S") + " " + text, file=sys.stderr, flush=True)
@@ -4300,10 +4322,20 @@ class BrokerLock:
     past SLOW_LOCK_SECONDS are logged with the holder, and each holder's longest hold is kept."""
     def __init__(self):
         self._lock, self._local, self.holder = threading.RLock(), threading.local(), None
+        # Read by the slow-hold watchdog (watch_once) from its own thread, never under the lock.
+        self.holder_ident, self.held_since, self.hold_seq, self.waiting = None, None, 0, 0
+        self._waiting_lock, self._reported, self._last_report = threading.Lock(), None, float("-inf")
 
     def acquire(self, blocking=True, timeout=-1):
         asked = time.monotonic()
-        if not self._lock.acquire(blocking, timeout):
+        with self._waiting_lock:
+            self.waiting += 1
+        try:
+            acquired = self._lock.acquire(blocking, timeout)
+        finally:
+            with self._waiting_lock:
+                self.waiting -= 1
+        if not acquired:
             return False
         depth = getattr(self._local, "depth", 0)
         self._local.depth = depth + 1
@@ -4311,6 +4343,7 @@ class BrokerLock:
             previous = self.holder
             self.holder = getattr(_LOCK_LABEL, "name", None) or threading.current_thread().name
             self._local.since = time.monotonic()
+            self.holder_ident, self.held_since, self.hold_seq = threading.get_ident(), self._local.since, self.hold_seq + 1
             if self._local.since - asked > SLOW_LOCK_SECONDS:
                 broker_log(f"{self.holder} waited {self._local.since - asked:.1f}s for the broker lock, last held by {previous}")
         return True
@@ -4319,6 +4352,7 @@ class BrokerLock:
         self._local.depth -= 1
         if self._local.depth == 0:
             held, holder = time.monotonic() - self._local.since, self.holder
+            self.holder_ident = self.held_since = None
             if held > SLOW_LOCK_SECONDS:
                 broker_log(f"broker lock held {held:.1f}s by {holder}")
             with _PERF_LOCK:
@@ -4333,6 +4367,24 @@ class BrokerLock:
 
     def __exit__(self, *exc):
         self.release()
+
+    def watch_once(self, threshold, now=None, min_gap=30.0):
+        """The slow-hold watchdog's check (scheduler.slow_hold_seconds): while one hold is past `threshold`, log the
+        holder's current stack and the number of waiting threads once, at most once per `min_gap` seconds, so the
+        cause of a long hold is named while it happens (a release-time log line only says who held it). Source
+        lines only, no argument values. Returns the logged text or None."""
+        now = time.monotonic() if now is None else now
+        ident, since, seq, holder, waiting = self.holder_ident, self.held_since, self.hold_seq, self.holder, self.waiting
+        if ident is None or since is None or now - since < threshold:
+            return None
+        if self._reported == seq or now - self._last_report < min_gap:
+            return None
+        self._reported, self._last_report = seq, now
+        frame = sys._current_frames().get(ident)
+        stack = "".join(traceback.format_stack(frame, limit=24)) if frame is not None else "  (holder frame unavailable)\n"
+        text = f"broker lock held {now - since:.1f}s so far by {holder} ({waiting} waiting); holder stack:\n" + stack.rstrip("\n")
+        broker_log(text)
+        return text
 
 
 def record_request(name, seconds, read, written, action=None):
@@ -5422,6 +5474,8 @@ class Broker:
                 try:found.update(self._uncertain_incidents(now))
                 except Exception:pass  # noqa: BLE001 - the queue-hold incident is advisory; the other rules stand
                 try:found.update(self._helper_incidents(now))
+                except Exception:pass  # noqa: BLE001 - advisory, like the others
+                try:found.update(self._install_incidents(now))
                 except Exception:pass  # noqa: BLE001 - advisory, like the others
                 return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
@@ -6691,6 +6745,18 @@ class Broker:
         return "" if hold is None else "; the release holding the queue is job %s (%s)" % (
             hold["job_id"], hold["operation"])
 
+    def _note_slot_freed(self, job):
+        """The slot is free from here; the next started job records what ran until it starts (start_gap).
+        Every release-slot job counts (releases, broker installs, plugin and UI deploys), so every start after one has
+        a gap; checks run beside releases and never hold the slot. finish_to_free includes its closeout
+        (closeout_seconds, shown on its own). Caller holds self.lock."""
+        if job.get("operation") == "check" or job.get("parallel_ui"):
+            return
+        finished = job.get("finished_at") or time.time()
+        self._slot_freed = {"at": finished, "job": job["job_id"], "closeout_seconds": job.get("closeout_seconds"),
+                            "finish_steps": dict(job.get("finish_steps") or {}),
+                            "steps": {"finish_to_free": round(time.time() - finished, 3)}}
+
     def _record_start_gap(self, job):
         """Put the time since the last release freed the slot on the job starting now, with what ran meanwhile
         (closeout of that release, then housekeeping, watchers, lock wait, merge sweep and precheck of each start
@@ -6700,16 +6766,25 @@ class Broker:
             return
         seconds = round(time.time() - gap["at"], 3)
         steps = {k: v for k, v in gap["steps"].items() if v is not None}
+        queued = job.get("created_at")
+        freed = gap["at"] + steps.get("finish_to_free", 0)
+        if isinstance(queued, (int, float)) and queued > freed:
+            # Queued after the slot freed: until then nothing waited (12-21 b0cfc018: 277 s of a 317 s gap). Start
+            # passes on the idle tick also count housekeeping, so cap it to keep the steps within the gap.
+            steps["idle_before_queued"] = round(max(0.0, min(queued - freed, seconds - sum(steps.values()))), 3)
         steps["other"] = round(max(0.0, seconds - sum(steps.values())), 3)
         job["start_gap"] = {"after_job": gap["job"], "slot_freed_at": gap["at"], "seconds": seconds, "steps": steps,
-                            "closeout_seconds": gap.get("closeout_seconds")}
+                            "closeout_seconds": gap.get("closeout_seconds"), "finish_steps": gap.get("finish_steps") or {}}
 
     def _waiting(self, job, reason):
         """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
         so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission."""
+        # Every evaluation stamps waiting_checked_at, so a reason is never read as current after its queue pass (12-21:
+        # a 10:11 verdict was still shown at 10:39). The receipt is saved when the text changes.
+        job["waiting_checked_at"] = time.time()
         if job.get("waiting_reason") != reason:
             job["waiting_reason"] = reason
-            job["waiting_since"] = time.time()
+            job["waiting_since"] = job["waiting_checked_at"]
             self._save(job)
 
     def _holder_name(self, job):
@@ -6893,7 +6968,11 @@ class Broker:
         state=self._maintenance()
         if state.get("drained") or not state.get("held"):return None
         limit=60*int(CONFIG.get("scheduler",{}).get("park_after_minutes")or 15)+300
-        return state.get("task_id") if time.time()-float(state.get("since")or 0)<limit else None
+        lapse=float(state.get("since")or 0)+limit
+        if time.time()>=lapse:return None
+        # It ends by the clock if its helper never resumes: the queue must look again then by itself.
+        self._wake_queue_at(lapse)
+        return state.get("task_id")
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
@@ -6906,9 +6985,39 @@ class Broker:
         for owner,at in (self._install_owner_times() if owners is None else owners):
             if owner==task:continue
             own=[j for j in self.jobs.values() if j.get("task_id")==owner and j.get("operation")in RELEASE_OPERATIONS and j.get("status")in("queued","running")]
-            if own or time.time()-at<grace:
+            if own:
                 return "waits for the release of task "+owner+", whose broker install is live and uncommitted (its bytes are untested until it commits)"
+            if time.time()-at<grace:
+                # The grace ends by the clock, with no request to wake the queue (12-21: a release waited 27 min after
+                # group E's 300 s grace until the owner's own release arrived): look again at its end.
+                self._wake_queue_at(at+grace)
+                # A fixed end time, not a countdown: the reason changes (and is saved and logged) only when the hold does.
+                return ("waits until %s (the install's release grace) for the release of task %s, whose broker install is "
+                        "live and uncommitted (its bytes are untested until it commits)"
+                        %(time.strftime("%H:%M:%S",time.localtime(at+grace)),owner))
         return None
+    def _wake_queue_at(self,deadline):
+        """Re-run the queue once at deadline + 1 s, for a hold that ends by a clock. One timer per broker: an earlier
+        deadline replaces a later one, and the wake schedules the next itself while anything is still held."""
+        with QUEUE_WAKE_GUARD:
+            timer=self.__dict__.get("_queue_wake")
+            if timer is not None and timer.is_alive() and self.__dict__.get("_queue_wake_at",0)<=deadline:return
+            if timer is not None:timer.cancel()
+            timer=threading.Timer(max(0.0,deadline-time.time())+1.0,self.queue_tick)
+            timer.daemon=True;timer.name="queue-wake"
+            self._queue_wake,self._queue_wake_at=timer,deadline
+            timer.start()
+    def queue_tick(self):
+        """Run the queue without a request while any job waits: every hold that ends by a clock (install grace and hold
+        lapse by their own timers; parked, orphaned and leased claims through housekeeping) is looked at again.
+        Called by _wake_queue_at and by the broker's 60 s tick. Returns whether the queue ran."""
+        if self.stopping:return False
+        with self.lock:
+            if not any(j.get("status")=="queued" for j in self.jobs.values()):return False
+        try:self._start_next()
+        except Exception as error:  # noqa: BLE001 - the next tick tries again
+            broker_log("queue tick failed: "+type(error).__name__+": "+str(error)[:200]);return False
+        return True
     def _install_owner_times(self):
         """(task, install time) of the running broker's uncommitted installs, oldest first; () otherwise."""
         try:
@@ -7050,6 +7159,8 @@ class Broker:
         the request once per running release and note the tasks. A request the helper already answered for this release
         (broker-rollback.done.json, reverted or not) is never repeated; the helper's note carries that outcome."""
         if not CONFIG.get("install_root"):return
+        try:self._install_reminders(time.time())
+        except Exception as error:broker_log("install reminder failed: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001 - advice only
         lifecycle=self._lifecycle();running=Path(CONFIG["service_dir"]).name
         lineage=lifecycle.read_lineage(CONFIG["install_root"])
         if not any(entry.get("release")==running for entry in lineage):return
@@ -7072,6 +7183,61 @@ class Broker:
                   +due["why"]+". Other sessions keep working. "+advice+" The host helper's next note says whether the revert worked.")
             try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
             except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
+
+    def _uncommitted_installs(self,now):
+        """(task, install time, age s, grace s, limit s) of each uncommitted broker install in the running broker's chain."""
+        settings=CONFIG.get("scheduler",{})
+        grace=float(settings.get("install_release_grace_seconds",300))
+        limit=int(self._lifecycle().install_safety(settings)["unreleased_limit_seconds"])
+        return [(owner,at,now-at,grace,limit) for owner,at in self._install_owner_times()]
+
+    def _install_reminders(self,now):
+        """Board notes to the owner of a live, uncommitted broker install (12-21): at the end of its release grace and at
+        15 min (INSTALL_REMINDER_AGES), once per install and age, while no release of its task is queued or running. A
+        broker that restarts late sends only the latest age reached; the ages sent are kept in install-reminders.json
+        beside the job receipts' state. Returns the tasks noted."""
+        installs=self._uncommitted_installs(now)
+        if not installs:return []
+        running=Path(CONFIG["service_dir"]).name;path=self.state/"install-reminders.json"
+        try:kept=json.loads(path.read_text()) if path.is_file() else {}
+        except (OSError,ValueError):kept={}
+        if not isinstance(kept,dict) or kept.get("release")!=running:kept={"release":running,"sent":[]}
+        sent=set(kept.get("sent") or ())
+        with self.lock:
+            busy={j.get("task_id") for j in self.jobs.values()
+                  if j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued","running")}
+        noted=[]
+        for owner,at,age,grace,limit in installs:
+            reached=[a for a in sorted(grace if a=="grace" else float(a) for a in INSTALL_REMINDER_AGES) if age>=a]
+            keys=["%s@%d:%d"%(owner,at,a) for a in reached]
+            if not reached or owner in busy or keys[-1] in sent:continue
+            text=("Automatic: your broker install %s is live and uncommitted for %d min; finish %s (its release tests, "
+                  "publishes and commits it). Without a release of the task it is reverted automatically %d min after the "
+                  "install.")%(running[:8],age//60,owner,limit//60)
+            try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":owner,"text":text[:1000]})
+            except Exception:continue  # noqa: BLE001 - not marked sent, so the next pass tries again
+            sent.update(keys);noted.append(owner)
+        if noted:
+            temporary=path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"release":running,"sent":sorted(sent)}));os.replace(temporary,path)
+        return noted
+
+    def _install_incidents(self,now):
+        """The Steward incident for each broker install still live and uncommitted after its release grace, with its age
+        (Builds page Steward card); it closes when the install commits or is reverted."""
+        found={}
+        for owner,at,age,grace,limit in self._uncommitted_installs(now):
+            if age<grace:continue
+            with self.lock:
+                who=self.event_owner(next((v for v in self.work.values() if v.get("task_id")==owner),None))
+            key="install_uncommitted:%s:%d"%(owner,at)
+            found[key]={"rule":"install_uncommitted","key":key,"since":at,
+                        "summary":("broker install of task %s is live and uncommitted for %d min; its release commits it, "
+                                   "otherwise it is reverted automatically at %d min")%(owner,age//60,limit//60),
+                        "task":owner,"session_name":who.get("session_name"),"session_id":who.get("session_id"),"timer":None,
+                        "detail":{"release":Path(CONFIG["service_dir"]).name,"installed_at":at,"age_seconds":int(age),
+                                  "limit_seconds":limit},"waiting_on_user":False}
+        return found
 
     def dashboard_changed(self, job):
         """Counts a change the Builds page shows (dashboard_mark) so its next read rebuilds the answer."""
@@ -7163,6 +7329,7 @@ class Broker:
                     view["phase_history"] = job.get("phase_history", [])[-32:]
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
+                        view["waiting_checked_at"] = job.get("waiting_checked_at")
                     if job["operation"] in HOT_OPERATIONS:
                         legacy_tests = {"status": "not_required",
                             "summary": "Compatible assets/plugin; no core Rust build required"}
@@ -7449,6 +7616,8 @@ class Broker:
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
                     group = self._merge_form(job, pending, live, changed, reserved)
                     if group is not None:
+                        self._record_start_gap(group[0])  # a merged group's start has its gap too
+                        self._save(group[0])
                         del base, task, live
                         self.active_jobs.add(group[0]["job_id"])
                         self.active = next(iter(self.active_jobs))
@@ -8462,18 +8631,27 @@ class Broker:
                 return True
         return False
 
-    def _preempt_checks(self, job_ids, release_job):
+    def _preempt_checks(self, job_ids, release_job, trigger=None, recheck=None):
         """Stop running checks so a waiting release phase gets their memory (README "Release priority"): each is
         marked preempt_requeue and its stop event set; _execute_check then queues it again (it starts again from
         its draft when headroom allows) instead of ending it cancelled. Called without the resource lock."""
         notes = []
         with self.lock:
+            if callable(recheck):
+                # The reading may be seconds old by the time the broker lock is ours: act on a fresh one.
+                fresh = recheck()
+                if fresh is None:
+                    broker_log("pre-emption for release " + release_job["job_id"][:8] + " dropped: memory no longer low "
+                               "when it would take effect (decided on: " + preempt_trigger_line(trigger) + ")")
+                    return
+                trigger = {**fresh, "decided": dict(trigger or {})}
             for job_id in job_ids:
                 job = self.jobs.get(job_id)
                 if (job is None or job.get("operation") != "check" or job.get("status") != "running"
                         or job.get("cancel_request") or job.get("revoked") or job.get("preempt_requeue")):
                     continue
-                job["preempt_requeue"] = {"by": release_job["job_id"], "task": release_job.get("task_id"), "at": time.time()}
+                job["preempt_requeue"] = {"by": release_job["job_id"], "task": release_job.get("task_id"), "at": time.time(),
+                                          "trigger": dict(trigger or {"rule": "unrecorded"})}
                 self._save(job)
                 self.job_cancellations.setdefault(job_id, threading.Event()).set()
                 if job.get("task_id"):
@@ -8481,7 +8659,8 @@ class Broker:
                                   "build (release priority: a release never waits for a check's memory); it is queued "
                                   "again and starts over from your draft by itself." % (
                                       job_id[:8], release_job["job_id"][:8], release_job.get("task_id") or "none")))
-                broker_log("check " + job_id[:8] + " pre-empted for release " + release_job["job_id"][:8])
+                broker_log("check " + job_id[:8] + " pre-empted for release " + release_job["job_id"][:8] + ": "
+                           + preempt_trigger_line(trigger))
         for task, text in notes:
             try:
                 self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task,
@@ -10066,14 +10245,28 @@ class Broker:
             self._save(job)
 
     def _after_publication_work(self, job):
-        """A closeout's deferred draft re-merge, run once the publication lock is free; never raises."""
+        """A closeout's deferred draft re-merge, run once the publication lock is free (from _run: once the job
+        left the build slot); its seconds go on the job as after_publication_seconds. Never raises."""
         pending = self.__dict__.get("_after_publication", {}).pop(job["job_id"], None)
         if pending is None:
             return
+        started = time.monotonic()
         try:
             self._remerge_open_drafts(*pending)
         except Exception as error:  # noqa: BLE001 - drafts re-merge again at the next release
             broker_log("release " + job["job_id"][:8] + " draft re-merge deferred: " + type(error).__name__)
+        with self.lock:
+            job["after_publication_seconds"] = round(time.monotonic() - started, 3)
+            if self.jobs.get(job.get("job_id")) is job:
+                self._save(job)
+
+    @staticmethod
+    def _finish_step(job, name, started):
+        """Record one step between a job's finish and it leaving the build slot in job["finish_steps"] (seconds,
+        README "Waiting reasons"); returns the new mark."""
+        now = time.monotonic()
+        job.setdefault("finish_steps", {})[name] = round(now - started, 3)
+        return now
 
     def _reconcile_build_ui_check(self, job, trusted, workspace):
         # Operator continuation after an uncertain UI check of a build release.
@@ -15438,14 +15631,17 @@ class Broker:
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
+            mark = time.monotonic()
             if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 self._docs_release_launch(job)
+            mark = self._finish_step(job, "docs_launch", mark)
             if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 try:
                     self.audit.mark_deployed(job["audit_id"], job["job_id"])
                     self._audit_advance(job["audit_id"])
                 except Exception as error:
                     broker_log("audit deploy record failed: " + type(error).__name__)
+            self._finish_step(job, "audit", mark)
             if job.get("merge_members"):
                 # Members' outcomes and closeouts never change the group's own outcome: a failure here is logged
                 # and left for _merge_sweep (merge_settled stays false), never turned into an uncertain release.
@@ -15505,8 +15701,10 @@ class Broker:
                     job["merge_settled"] = not self._merge_waiting(job)
                     self._save(job)
         finally:
+            mark = time.monotonic()
             self._join_early(job, early)
             (self.state / "execution" / job["job_id"] / "rollback-early.tar").unlink(missing_ok=True)
+            mark = self._finish_step(job, "join_early", mark)
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job = None
                 self.runner.job_context.event = None
@@ -15518,45 +15716,45 @@ class Broker:
                 try:
                     if boot_guard is not None:boot_guard.__exit__(None,None,None)
                 finally:
+                    if deploy_locked:self.ui_publication.release_locks(None)
+            mark = self._finish_step(job, "publication_release", mark)
+            try:
+                if job["status"] in ("cancelled", "failed") and hasattr(self, "resources"):
+                    # A cancel during container creation leaves a recovery_required phase that blocks all admission.
                     try:
-                        if deploy_locked:self.ui_publication.release_locks(None)
-                    finally:
-                        self._after_publication_work(job)
-            if job["status"] in ("cancelled", "failed") and hasattr(self, "resources"):
-                # A cancel during container creation leaves a recovery_required phase that blocks all admission.
-                try:
-                    self.resources.reconcile_stopped(job)
-                except Exception as error:
-                    broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(error).__name__}")
-            if job["status"] == "queued" and job.get("bump_request"):
-                self._bump_back(job)
-            with self.lock:
-                self._bump_dropped(job)
-                self._mirror_batch(job)
-                self.job_cancellations.pop(job["job_id"], None)
-                if job.get("parallel_ui"):
-                    self.active_ui = None
+                        self.resources.reconcile_stopped(job)
+                    except Exception as error:
+                        broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(error).__name__}")
+                if job["status"] == "queued" and job.get("bump_request"):
+                    self._bump_back(job)
+                mark = self._finish_step(job, "reconcile", mark)
+                with self.lock:
+                    self._finish_step(job, "lock_wait", mark)
+                    self._bump_dropped(job)
+                    self._mirror_batch(job)
+                    self.job_cancellations.pop(job["job_id"], None)
+                    if job.get("parallel_ui"):
+                        self.active_ui = None
+                        if job["status"] not in ("uncertain", "interrupted"):
+                            self._maybe_start_parallel_ui()
+                    else:
+                        self.active_jobs.discard(job["job_id"])
+                        self.active=next(iter(self.active_jobs),None)
+                        self._note_slot_freed(job)
+                    # Between builds, before the next queued job starts (builds stay queued all day, so the idle tick may
+                    # never fire near day 6; a refresh inside a release adds ~6 min, job 1b71d4d8 took 379 s): refresh old
+                    # dependency bases now; the next release compiles beside it and its packaging waits for the BuildKit lock.
+                    if job.get("operation") == "build_deploy" and job.get("status") == "completed":
+                        try:
+                            self.dependency_refresh_tick(after_release=True)
+                        except Exception as error:  # noqa: BLE001 - the idle tick and the in-release path remain
+                            broker_log("dependency refresh after release deferred: " + type(error).__name__)
                     if job["status"] not in ("uncertain", "interrupted"):
-                        self._maybe_start_parallel_ui()
-                else:
-                    self.active_jobs.discard(job["job_id"])
-                    self.active=next(iter(self.active_jobs),None)
-                    if job.get("operation") in ("build_deploy", "build"):
-                        # The slot is free from here; the next started job records what ran until it starts.
-                        # finish_to_free includes its closeout (closeout_seconds, shown on its own).
-                        self._slot_freed = {"at": job.get("finished_at") or time.time(), "job": job["job_id"],
-                                            "closeout_seconds": job.get("closeout_seconds"),
-                                            "steps": {"finish_to_free": round(time.time() - (job.get("finished_at") or time.time()), 3)}}
-                # Between builds, before the next queued job starts (builds stay queued all day, so the idle tick may
-                # never fire near day 6; a refresh inside a release adds ~6 min, job 1b71d4d8 took 379 s): refresh old
-                # dependency bases now; the next release compiles beside it and its packaging waits for the BuildKit lock.
-                if job.get("operation") == "build_deploy" and job.get("status") == "completed":
-                    try:
-                        self.dependency_refresh_tick(after_release=True)
-                    except Exception as error:  # noqa: BLE001 - the idle tick and the in-release path remain
-                        broker_log("dependency refresh after release deferred: " + type(error).__name__)
-                if job["status"] not in ("uncertain", "interrupted"):
-                    self._start_next()
+                        self._start_next()
+            finally:
+                # The deferred draft re-merge needs no build slot (12-21: it ran inside fa5cca1b's 31 s finish_to_free, its
+                # overlap notes at 11:25:48), so it runs once the slot is free and the next job had its start.
+                self._after_publication_work(job)
 
     def _check_health_and_browser(self, job):
         """The API and loop health checks, with the browser moving to the new API image beside them (B5).
@@ -15897,6 +16095,16 @@ def main():
                       + ("; processor cap waits for the next deploy" if outcome["cap_waits_for_deploy"] else ""), flush=True)
         except Exception:
             print("Container capacity update deferred", flush=True)
+    slow_hold = CONFIG.get("scheduler", {}).get("slow_hold_seconds", 2)
+    def lock_watchdog():
+        """Names the code behind a long broker-lock hold while it runs (BrokerLock.watch_once)."""
+        while True:
+            time.sleep(0.5)
+            try:
+                broker.lock.watch_once(slow_hold)
+            except Exception:  # noqa: BLE001 - diagnostics only; the broker must keep running
+                pass
+    threading.Thread(target=lock_watchdog, name="lock-watchdog", daemon=True).start()
     async def run():
         task = asyncio.create_task(serve(broker, listener))
         async def notice_postprocess():
@@ -15922,6 +16130,11 @@ def main():
                     await asyncio.to_thread(call_labelled, "scheduler_housekeeping", broker.scheduler_housekeeping)
                 except Exception:
                     print("Scheduler housekeeping deferred", flush=True)
+                try:
+                    # Holds that end by a clock are looked at without waiting for a request (12-21).
+                    await asyncio.to_thread(call_labelled, "queue_tick", broker.queue_tick)
+                except Exception:
+                    print("Queue tick deferred", flush=True)
                 try:
                     await asyncio.to_thread(call_labelled, "dependency_refresh_tick", broker.dependency_refresh_tick)
                 except Exception:

@@ -1693,20 +1693,38 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             job=self.broker.jobs[queued["job_id"]]
             call=self.broker.check_runs[queued["job_id"]]
             release={"job_id":"r"*8+"-0000-4000-8000-"+"0"*12,"task_id":"urgent-release"}
+            trigger={"rule":"pressure_controller","cause":"memory_pressure","available_bytes":22*1024**3,
+                     "reserve_bytes":5*1024**3,"psi_some_avg10":7.5,"psi_threshold_percent":5,"psi_seconds":5.2,"sampled_at":time.time()-6}
             def compile_then_stop(*_args,**_kwargs):
-                self.broker._preempt_checks([job["job_id"]],release)
+                self.broker._preempt_checks([job["job_id"]],release,trigger)
                 self.assertTrue(self.broker.job_cancellations[job["job_id"]].is_set())
                 raise PermissionError("host job stop requested; reconcile any interrupted effects")
             with patch.object(self.runner.executor,"check",side_effect=compile_then_stop), \
                     patch.object(self.broker,"_remove_job_containers",return_value=True), \
-                    patch.object(self.broker.scheduler.board,"call") as board:
+                    patch.object(self.broker.scheduler.board,"call") as board, \
+                    patch.object(fixtures.host,"broker_log") as logged:
                 self.broker._execute_check(*call)
         self.assertEqual(("queued","queued_check"),(job["status"],job["phase"]))
         self.assertNotIn("preempt_requeue",job)
         self.assertEqual(release["job_id"],job["preemptions"][-1]["by"])
+        # 12-21 9d24ed16: every stop says why, on the receipt and in broker-error.log.
+        self.assertEqual(trigger,job["preemptions"][-1]["trigger"])
+        line=next(c.args[0] for c in logged.call_args_list if "pre-empted" in c.args[0])
+        for part in ("pressure_controller","memory_pressure","available 22.0 GiB","reserve 5.0 GiB","some avg10 7.5% (threshold 5%) for 5.2s","sampled 6."):
+            self.assertIn(part,line)
         self.assertNotIn(job["job_id"],self.broker.job_cancellations)   # a fresh stop event when it runs again
         posted=[c.args[0] for c in board.call_args_list if c.args and c.args[0].get("action")=="post"]
         self.assertEqual([item["task_id"]],[p["to_task"] for p in posted]);self.assertIn("queued", posted[0]["text"])
+        # A pressure stop whose fresh reading shows memory recovered is dropped: the check keeps running.
+        job.update(status="running",phase="checking_source")
+        with patch.object(fixtures.host,"broker_log") as logged:
+            self.broker._preempt_checks([job["job_id"]],release,trigger,lambda:None)
+        self.assertNotIn("preempt_requeue",job)
+        self.assertIn("dropped: memory no longer low",logged.call_args.args[0])
+        fresh={**trigger,"available_bytes":3*1024**3,"cause":"available_below_reserve","rechecked":True}
+        self.broker._preempt_checks([job["job_id"]],release,trigger,lambda:dict(fresh))
+        self.assertEqual({**fresh,"decided":trigger},job["preempt_requeue"]["trigger"])
+        job.pop("preempt_requeue");job.update(status="queued",phase="queued_check")
         # Only a running check is stopped: the queued one is left alone.
         self.broker._preempt_checks([job["job_id"]],release)
         self.assertNotIn("preempt_requeue",job)
