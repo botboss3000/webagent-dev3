@@ -8,8 +8,13 @@ use crate::store::StoreRootExt;
 use crate::{ability_controls, live_tool_decision, session_agent_id, session_mode, App};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+// Skill selection receipts and selector checks are the Abilities crate's (the Engine applies them
+// to a run without the root).
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
+pub(crate) use webagent_abilities::selection::{
+    apply_selection, same_asset, valid_id, validate_load, LoadArgs, SkillArgs,
+};
 
 /// Route only fixed native skill discovery operations.
 pub fn owns(name: &str) -> bool {
@@ -24,37 +29,12 @@ pub(crate) struct ListArgs {
     #[serde(default)]
     include_available: bool,
 }
-#[derive(Deserialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LoadArgs {
-    #[serde(default)]
-    ability_id: String,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    skill_id: String,
-}
-/// The agent's `load_skill` input: one plain skill id, resolved to the single visible skill it names.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SkillArgs {
-    #[serde(default)]
-    skill: String,
-}
 /// Argument types of the skill tools, checked against their tool.json by the root test.
 #[cfg(test)]
 pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("list_skills", ListArgs),
     webagent_abilities::argument_type!("load_skill", SkillArgs),
 ];
-/// Reject paths and accept only bounded catalog identifiers.
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
 /// Match task words against current skill metadata with the catalog lexical matcher.
 fn skill_matches(skill: &Value, query: &str) -> bool {
     let words = crate::abilities::search_words(query);
@@ -124,37 +104,6 @@ async fn ranked_skills(query: &str, skills: Vec<Value>) -> (Vec<Value>, &'static
         })
         .collect();
     (rows, by)
-}
-/// Check a resolved selector's kind and ids before any lookup.
-fn validate_load(args: &LoadArgs) -> Result<()> {
-    if !valid_id(&args.ability_id) {
-        bail!(
-            "Invalid bundled skill selector: ability id `{}` is not a plain id",
-            args.ability_id
-        );
-    }
-    if !valid_id(&args.skill_id) {
-        bail!(
-            "Invalid bundled skill selector: skill id `{}` is not a plain id",
-            args.skill_id
-        );
-    }
-    if !matches!(
-        args.kind.as_str(),
-        "ability" | "tool" | "selectable" | "own"
-    ) {
-        bail!(
-            "Invalid bundled skill selector: kind `{}` is not ability, tool, selectable or own",
-            args.kind
-        );
-    }
-    if args.kind == "own" && args.ability_id != "base" {
-        bail!(
-            "Invalid bundled skill selector: an own skill must have ability id `base`, not `{}`",
-            args.ability_id
-        );
-    }
-    Ok(())
 }
 /// Check the agent's plain skill id before it resolves, naming the rule it breaks.
 fn validate_skill_id(id: &str) -> Result<()> {
@@ -249,12 +198,6 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
         version,
         fingerprint,
     })
-}
-/// Compare stable identity; observational body hashes and revisions never pin later reads.
-fn same_asset(left: &Value, right: &Value) -> bool {
-    left["ability_id"] == right["ability_id"]
-        && left["kind"] == right["kind"]
-        && left["skill_id"] == right["skill_id"]
 }
 /// Describe current exposure or retained selection after authorized source resolution.
 fn mark_availability(asset: &mut Value, loaded: &Value, tools: &Value) {
@@ -418,68 +361,6 @@ fn load_asset(current: &View, query: &LoadArgs) -> Result<Value> {
         )
     }
 }
-/// Persist selectors only after the caller fences the current native execution.
-pub(crate) fn apply_selection(run: &mut Value, result: &Value) {
-    if run["pending"]["name"] != "load_skill" || result["status"] != "success" {
-        return;
-    }
-    let asset = &result["output"];
-    let Ok(evidence) = serde_json::from_value::<SelectionEvidence>(asset.clone()) else {
-        return;
-    };
-    let args = run["pending"]["arguments"].clone();
-    let args = match args.as_str() {
-        Some(raw) => serde_json::from_str::<Value>(raw).unwrap_or(Value::Null),
-        None => args,
-    };
-    let Ok(pending) = serde_json::from_value::<SkillArgs>(args) else {
-        return;
-    };
-    // The receipt must resolve the same plain id the pending call named.
-    let same_selector = evidence.skill_id == pending.skill;
-    let selector = LoadArgs {
-        ability_id: evidence.ability_id.clone(),
-        kind: evidence.kind.clone(),
-        skill_id: evidence.skill_id.clone(),
-    };
-    if validate_load(&selector).is_err()
-        || evidence.activates
-        || !same_selector
-        || !valid_hash(&evidence.sha256)
-        || evidence.status != "loaded"
-        || evidence.bytes == 0
-        || evidence.context_source != "live_skill_catalog"
-        || !valid_hash(&evidence.catalog_version)
-        || !(evidence.source_kind == "untrusted_bundled_guidance"
-            && evidence.kind != "own"
-            && evidence.revision.is_none()
-            || evidence.source_kind == "untrusted_agent_skill"
-                && evidence.kind == "own"
-                && evidence.revision.is_some_and(|r| r > 0))
-    {
-        return;
-    }
-    let mut selections = run["loaded_skills"].as_array().cloned().unwrap_or_default();
-    if let Some(index) = selections.iter().position(|item| same_asset(item, asset)) {
-        // Older runs may carry observational receipt fields. Normalize the same
-        // identity in place so neither its order nor its future body is pinned.
-        selections[index] = json!({"ability_id":asset["ability_id"],"kind":asset["kind"],
-            "skill_id":asset["skill_id"]});
-        run["loaded_skills"] = json!(selections);
-        return;
-    }
-    selections.retain(|item| {
-        !(item["ability_id"] == asset["ability_id"]
-            && item["kind"] == asset["kind"]
-            && item["skill_id"] == asset["skill_id"])
-    });
-    // Receipt hashes/revisions attest this read; they never pin future guidance.
-    selections.push(
-        json!({"ability_id":asset["ability_id"],"kind":asset["kind"],
-        "skill_id":asset["skill_id"]}),
-    );
-    run["loaded_skills"] = json!(selections);
-}
 /// The texts `rank` embeds for an ability or selectable skill row.
 fn skill_texts(skill: &Value) -> Vec<String> {
     let examples: Vec<String> = skill["examples"]
@@ -520,27 +401,6 @@ pub(crate) async fn warm_inference(app: &App) -> Option<usize> {
     crate::api::inference::warm(items).await.then_some(count)
 }
 
-fn valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-#[derive(Deserialize)]
-struct SelectionEvidence {
-    ability_id: String,
-    kind: String,
-    skill_id: String,
-    sha256: String,
-    bytes: usize,
-    source_kind: String,
-    activates: bool,
-    #[serde(default)]
-    revision: Option<i64>,
-    status: String,
-    catalog_version: String,
-    context_source: String,
-}
 /// Return scope, observation metadata and, for a new load, the skill text itself. The text
 /// reaches the model as this tool result; after compaction the selector places it among the
 /// skills instead.

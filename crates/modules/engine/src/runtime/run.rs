@@ -803,84 +803,7 @@ impl<
     > Runtime<S, C, B, A, H, M, X>
 {
     pub fn append_tool(run: &mut Value, result: &Value) -> Result<()> {
-        // A repeat the level's warn-only repeat guard let run carries its warning.
-        let warned;
-        let result = match run["pending"].get_mut("repeat_warning").map(Value::take) {
-            Some(warning) if !warning.is_null() => {
-                let mut value = result.clone();
-                tools::retry_guard::add_repeat_warning(&mut value, &warning);
-                warned = value;
-                &warned
-            }
-            _ => result,
-        };
-        workflow::record_tool_result(run, result)?;
-        let previous_tools = run["selected_tools"].clone();
-        let previous_skills = run["loaded_skills"].clone();
-        X::apply_skill_selection(run, result);
-        crate::context_assets::record_tool_operation(
-            run,
-            result,
-            &previous_tools,
-            &previous_skills,
-        )?;
-        crate::tool_output::record(run, result)?;
-        super::health::record_result(run, result);
-        Self::friction_observe(run, result);
-        // Tool work this run did, for the turn-end task check; the core basics (task list,
-        // skills, time, mode) are not work.
-        if run["pending"]["name"]
-            .as_str()
-            .is_some_and(|name| !webagent_abilities::tool_definitions::is_core(name))
-        {
-            run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
-        }
-        // Failed tool calls this run, so a reply's `failed` status is checked against them.
-        if matches!(
-            result["status"].as_str(),
-            Some("rejected" | "failed" | "error" | "denied")
-        ) {
-            run["task_failures"] = json!(run["task_failures"].as_u64().unwrap_or(0) + 1);
-        }
-        let call_id = run["pending"]["call_id"].clone();
-        // A milestone result (config/chat/agent-output.json publish_hints) is followed by one
-        // reminder to publish, unless this step already published. The reminder is its own
-        // user message, never part of the output: the journal and the provenance fingerprint
-        // keep the tool's exact text, and a bridge client receives it as an appended message.
-        // In a parallel batch the message waits for the last result, so the batch's results
-        // stay together after their calls.
-        let batch_continues = run["batch"].as_array().is_some_and(|batch| {
-            batch
-                .last()
-                .is_some_and(|last| last["pending"]["call_id"] != call_id)
-        });
-        let publish = match (run["pending"]["name"].as_str(), crate::agent_output::read()) {
-            _ if batch_continues => None,
-            (Some(name), Ok(config)) => config
-                .matching_hint(name, result)
-                .filter(|_| !published_this_step(&run["input"], &config.publish_tool.name)),
-            _ => None,
-        };
-        let hint = publish;
-        let input = run["input"].as_array_mut().expect("run input is an array");
-        input.push(
-            json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}),
-        );
-        if let Some(hint) = hint {
-            input.push(json!({"role":"user","content":hint}));
-            // The journal saves the result before this message (repository.rs).
-            run["publish_hint_call"] = call_id;
-        } else {
-            run["publish_hint_call"] = Value::Null;
-        }
-        run["call_index"] = json!(
-            run["call_index"]
-                .as_u64()
-                .expect("run counters are numbers")
-                + 1
-        );
-        run["pending"] = Value::Null;
-        Ok(())
+        append_tool(run, result, X::apply_skill_selection)
     }
     // A read-only tool can be interrupted after the model call was journaled. Pair
     // that call with a content-free error result so any later context remains valid.
@@ -1350,21 +1273,6 @@ impl<
     /// `webagent_improvement_reports::events`) for [`Self::improvement_flush`], which compares
     /// them with the thresholds and files them in the issue tracker. The agent is not told:
     /// detection never changes the tool's result or adds a message.
-    fn friction_observe(run: &mut Value, result: &Value) {
-        use webagent_improvement_reports as reports;
-        let events = reports::events(run, result, |name| {
-            webagent_abilities::tool_definitions::is_core(name)
-        });
-        if events.is_empty() {
-            return;
-        }
-        if !run["improvement_events"].is_array() {
-            run["improvement_events"] = json!([]);
-        }
-        if let Some(pending) = run["improvement_events"].as_array_mut() {
-            pending.extend(events);
-        }
-    }
 
     /// Issue Reporting (docs/issue-reporting.md): file the friction noted on `run` since the
     /// last flush, with failed or stale builds noted since (`improvement_pending:<sid>`), in
@@ -7130,5 +7038,104 @@ mod ability_toggle_tests {
         assert!(!ability_on(&saved, "task_progress", true));
         assert!(ability_on(&json!({}), "task_progress", true));
         assert!(!ability_on(&json!({}), "issue_reporting", false));
+    }
+}
+
+/// Record one tool result in the run: the warn-only repeat warning, workflow, skill selection
+/// (`apply_skill_selection`: the policy's selection rule), context assets, tool output, health,
+/// improvement events, task counters, the function output and any publish reminder. A plain
+/// function so a ledger outside the runtime (the storage core's action recovery) can call it.
+pub fn append_tool(
+    run: &mut Value,
+    result: &Value,
+    apply_skill_selection: impl FnOnce(&mut Value, &Value),
+) -> Result<()> {
+    // A repeat the level's warn-only repeat guard let run carries its warning.
+    let warned;
+    let result = match run["pending"].get_mut("repeat_warning").map(Value::take) {
+        Some(warning) if !warning.is_null() => {
+            let mut value = result.clone();
+            tools::retry_guard::add_repeat_warning(&mut value, &warning);
+            warned = value;
+            &warned
+        }
+        _ => result,
+    };
+    workflow::record_tool_result(run, result)?;
+    let previous_tools = run["selected_tools"].clone();
+    let previous_skills = run["loaded_skills"].clone();
+    apply_skill_selection(run, result);
+    crate::context_assets::record_tool_operation(run, result, &previous_tools, &previous_skills)?;
+    crate::tool_output::record(run, result)?;
+    super::health::record_result(run, result);
+    friction_observe(run, result);
+    // Tool work this run did, for the turn-end task check; the core basics (task list,
+    // skills, time, mode) are not work.
+    if run["pending"]["name"]
+        .as_str()
+        .is_some_and(|name| !webagent_abilities::tool_definitions::is_core(name))
+    {
+        run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
+    }
+    // Failed tool calls this run, so a reply's `failed` status is checked against them.
+    if matches!(
+        result["status"].as_str(),
+        Some("rejected" | "failed" | "error" | "denied")
+    ) {
+        run["task_failures"] = json!(run["task_failures"].as_u64().unwrap_or(0) + 1);
+    }
+    let call_id = run["pending"]["call_id"].clone();
+    // A milestone result (config/chat/agent-output.json publish_hints) is followed by one
+    // reminder to publish, unless this step already published. The reminder is its own
+    // user message, never part of the output: the journal and the provenance fingerprint
+    // keep the tool's exact text, and a bridge client receives it as an appended message.
+    // In a parallel batch the message waits for the last result, so the batch's results
+    // stay together after their calls.
+    let batch_continues = run["batch"].as_array().is_some_and(|batch| {
+        batch
+            .last()
+            .is_some_and(|last| last["pending"]["call_id"] != call_id)
+    });
+    let publish = match (run["pending"]["name"].as_str(), crate::agent_output::read()) {
+        _ if batch_continues => None,
+        (Some(name), Ok(config)) => config
+            .matching_hint(name, result)
+            .filter(|_| !published_this_step(&run["input"], &config.publish_tool.name)),
+        _ => None,
+    };
+    let hint = publish;
+    let input = run["input"].as_array_mut().expect("run input is an array");
+    input
+        .push(json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}));
+    if let Some(hint) = hint {
+        input.push(json!({"role":"user","content":hint}));
+        // The journal saves the result before this message (repository.rs).
+        run["publish_hint_call"] = call_id;
+    } else {
+        run["publish_hint_call"] = Value::Null;
+    }
+    run["call_index"] = json!(
+        run["call_index"]
+            .as_u64()
+            .expect("run counters are numbers")
+            + 1
+    );
+    run["pending"] = Value::Null;
+    Ok(())
+}
+
+pub fn friction_observe(run: &mut Value, result: &Value) {
+    use webagent_improvement_reports as reports;
+    let events = reports::events(run, result, |name| {
+        webagent_abilities::tool_definitions::is_core(name)
+    });
+    if events.is_empty() {
+        return;
+    }
+    if !run["improvement_events"].is_array() {
+        run["improvement_events"] = json!([]);
+    }
+    if let Some(pending) = run["improvement_events"].as_array_mut() {
+        pending.extend(events);
     }
 }
