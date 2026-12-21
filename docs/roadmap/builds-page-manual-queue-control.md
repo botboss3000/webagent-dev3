@@ -1,6 +1,6 @@
 ---
 status: roadmap
-summary: Builds page manual queue control (user request 2026-12-20); after the general build optimisation; open question on a bumped release's partial work
+summary: Builds page manual queue control (user request 2026-12-20); broker actions in progress (broker task queue-order), page controls still to build
 ---
 
 # Builds page manual queue control (user request 2026-12-20)
@@ -31,4 +31,12 @@ What happens to a bumped release's partial work:
 Keeping looks cheaper, since the cache already serves retries and identical inputs. Still to
 settle: whether work that ran beside the compile (early UI tests, rollback save) is kept too.
 
-**Waits for:** the general build optimisation.
+**Broker side: in progress (broker task `queue-order`, session "Queue order control").** The broker
+actions `queue_move` and `queue_bump` (buildctl `queue move|bump`, build_work, and the request
+`v3_build_queue_move` the page will call) are described in `build-service/README.md` "Manual queue
+order". The open question above was settled as **discard**: a bumped release keeps none of its own
+partial work (its record returns to the one saved at admission); the next build reuses whatever the
+shared compile cache holds. Work beside the compile (early UI tests, rollback save) is not kept either.
+
+**Still to build:** the page controls themselves (move up/down, to front, bump), at phone width and
+desktop, calling `v3_build_queue_move` with action `queue_move` or `queue_bump`.

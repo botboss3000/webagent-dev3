@@ -75,6 +75,8 @@
           "rebuild_checkout",
           "wait",
           "cancel",
+          "queue_move",
+          "queue_bump",
           "maintenance",
           "note",
           "notes",
@@ -220,6 +222,15 @@
         "type": "string",
         "pattern": "^[a-f0-9]{64}$"
       },
+      "place": {
+        "type": "string",
+        "enum": [
+          "front",
+          "back",
+          "before",
+          "after"
+        ]
+      },
       "priority": {
         "type": "integer",
         "minimum": -2,
@@ -255,6 +266,9 @@
       "target_task_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{8,80}$"
+      },
+      "target_job_id": {
+        "type": "string"
       },
       "task_id": {
         "type": "string",
@@ -424,7 +438,7 @@
       "sync_decision": "sync_decision answers a preflight synchronization question: synchronize, proceed or cancel. It never authorises overwriting another writer.",
       "expected_sync_digest": "expected_sync_digest is the 64-hex digest the preflight synchronization question reported.",
       "task_key": "task_key is administrator-only: the task.id from takeover_preview of the other caller's task.",
-      "reason": "reason is 1 to 500 characters: the text of a note, or why an administrator acts on another task or clears a note.",
+      "reason": "reason is 1 to 500 characters: the text of a note, why an administrator acts on another task or clears a note, or why a job goes ahead of other sessions' jobs (queue_move, queue_bump; shown to every session passed).",
       "reconcile": "reconcile answers an uncertain release holding the queue (named by queue_held_by, waiting_reason or maintenance held_by): adopt (verify what is serving and promote its checked source) or mark_not_installed (close a hot UI release whose assets never went live). It takes job_id and reason and never rebuilds, restores or rolls back. Before choosing, read the broker's own check of that release: its note on the release's task board says what is served and which choice it proves (or why neither), and the receipt keeps it as uncertain_auto.",
       "target_task_id": "target_task_id is the Broker ID of the other task, for example the blocking task a wait, progress read or cycle names.",
       "note_id": "note_id is a note's id from a notes read.",
@@ -445,7 +459,9 @@
       "detail": "detail pages one part of a job per call, with optional offset (default 0): tests, artifacts, preparation or phases (up to 25 entries a page), log (the build log, 4 KB a page) or record (the whole job record as JSON text, 4 KB a page). Each page returns total, offset and next_offset. The default status result is compact: summary, counts, short reason and log; fields too big for it are listed in omitted_fields with their size; the whole report is on the Builds page for the user.",
       "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end.",
       "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does.",
-      "focus": "Only with action=status, job_id and detail=log: a sentence naming what you need from the build log (for example why the release build failed). The result's log holds only the matching lines of the whole log, not one 4 KB page; scout.picked_by says how they were picked."
+      "focus": "Only with action=status, job_id and detail=log: a sentence naming what you need from the build log (for example why the release build failed). The result's log holds only the matching lines of the whole log, not one 4 KB page; scout.picked_by says how they were picked.",
+      "place": "place is where the job goes in the build queue: front, back, before or after target_job_id; queue_move and queue_bump only.",
+      "target_job_id": "target_job_id is the queued job to go just before or after (place before or after only); an 8-character prefix of its Broker Job ID is enough."
     },
     "actions": {
       "complete": "acceptance and complete are local-operator close-out steps: an in-app release closes its task itself. Do not call them; after a release, record verification with evidence when its next_step asks.",
@@ -482,7 +498,9 @@
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
       "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
       "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed.",
-      "rebase": "rebase moves your open task's draft onto current live source. It takes broker_id, expected_revision, expected_epoch and request_id (from status), plus optional path lists keep_draft (keep your version of a conflicting file), take_live (take the live version) and revert (drop your change to the file). Use it when a release or status reports conflicts with unblock \"rebase\"; files changed on separate lines merge by themselves. A closed task is reopened first; a running release or check of the task must end first."
+      "rebase": "rebase moves your open task's draft onto current live source. It takes broker_id, expected_revision, expected_epoch and request_id (from status), plus optional path lists keep_draft (keep your version of a conflicting file), take_live (take the live version) and revert (drop your change to the file). Use it when a release or status reports conflicts with unblock \"rebase\"; files changed on separate lines merge by themselves. A closed task is reopened first; a running release or check of the task must end first.",
+      "queue_move": "queue_move takes job_id, place and, for before or after, target_job_id. It moves one queued job in the build queue. Moving your own job back, or ahead of only your own jobs, needs nothing more; passing another session's job or moving another session's job needs an administrator and a reason, which every session passed is told; a job already passed three times can only be passed by the user on the Builds page. The release of a live broker install always stays first. Use it only when the user asks for a different order.",
+      "queue_bump": "queue_bump takes job_id, place and, for before or after, target_job_id. It stops a running release build before any deployment effect and returns it to that place in the queue; its partial work is not kept. Bumping another session's build needs an administrator and a reason. Refused once deployment began; if deployment begins before the stop lands, the release finishes and the bump is dropped (queue_moves on the job says which). Use it only when the user asks to make room for a more urgent release."
     }
   },
   "match": {
