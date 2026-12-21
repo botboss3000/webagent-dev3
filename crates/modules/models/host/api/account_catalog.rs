@@ -1,5 +1,5 @@
 //! Account model preferences. Browser auth/CSRF are supplied by the owning router.
-use crate::AppExt;
+use webagent_app_models::ModelsAppExt;
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::State;
 use crate::{account_catalog::Preferences, Api, App};

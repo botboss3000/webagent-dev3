@@ -983,56 +983,9 @@ pub(crate) async fn call_api(
 pub(crate) async fn binding_valid(app: &App, run: &Value) -> bool {
     binding_valid_store(&app.store, run).await
 }
-pub(crate) async fn binding_valid_store(store: &Store, run: &Value) -> bool {
-    let binding = &run["module_binding"];
-    if binding.is_null() {
-        return true;
-    }
-    if binding["id"] == "automation" {
-        let aid = binding["automation_id"].as_str().unwrap_or("");
-        if aid.starts_with("main-notes-review-") || aid.starts_with("main-notes-action-") {
-            let Some(agent) = run["agent_id"].as_str() else {
-                return false;
-            };
-            let Ok(store) = store.for_agent(agent).await else {
-                return false;
-            };
-            let Ok(notes) = store.main_chat_state().await else {
-                return false;
-            };
-            if notes["session_id"] != run["session_id"] {
-                return false;
-            }
-            if notes["settings"]["enabled"] != true {
-                return false;
-            }
-            if aid.starts_with("main-notes-action-") {
-                let definition = store
-                    .module_state("automation")
-                    .await
-                    .ok()
-                    .map(|s| s["state"]["definitions"][aid].clone())
-                    .unwrap_or(Value::Null);
-                let current = crate::main_chat::scheduled_entry_current(&notes, aid, &definition);
-                // A completed action may publish its final model reply. A further
-                // tool dispatch has a pending call and still fails this live fence.
-                if !current && !(run["phase"] == "model" && run["pending"].is_null()) {
-                    return false;
-                }
-            }
-        }
-    }
-    let Some(id) = binding["id"].as_str() else {
-        return false;
-    };
-    generation(id).is_ok_and(|g| binding["generation"] == g)
-        && store
-            .get(&format!("module_install:{id}"))
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|v| v["enabled"] == true && v["generation"] == binding["generation"])
-}
+// The module-binding fence that model authorization also runs lives with the model methods
+// (`webagent-app-models`, root split M1); one copy serves Engine, Manager and Models.
+pub(crate) use webagent_app_models::binding_valid_store;
 // Remembered state is retained in full, but only a bounded UTF-8 prefix enters context.
 fn automation_prompt(prompt: &str, admission: &Value) -> Result<String> {
     if admission["event"].is_null() && admission["memory"].is_null() {

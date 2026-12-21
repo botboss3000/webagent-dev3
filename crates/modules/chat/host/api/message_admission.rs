@@ -1,7 +1,8 @@
 //! Message admission: the chat send endpoint and the shared preparation that turns a
 //! request into a durable user message and its run. Panel answers, follow-ups, direct
 //! messages and extension sends all admit through `prepare_message`/`send_message`.
-use crate::{AppExt, EngineAppExt};
+use crate::EngineAppExt;
+use webagent_app_models::ModelsAppExt;
 use super::chat::{command, current_workflow_policy};
 use super::{
     assembled_agent_instructions, attachments, bad, conflict, digest, json, key, memory,

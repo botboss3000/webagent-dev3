@@ -1,5 +1,6 @@
 // Shared application state and cross-boundary helpers used by API and loop.
-const DEFAULT_AGENT_MODEL: &str = "gpt-6-luna";
+// The default agent model and the model methods of `App` live in `webagent-app-models` (M1).
+pub(crate) use webagent_app_models::{ModelSessionAuthority, DEFAULT_AGENT_MODEL};
 
 // The application state is `webagent_app_state::App` (root split T3.0); its methods that
 // need root code are `AppExt` below.
@@ -17,88 +18,6 @@ use webagent_app_chat_access::session_agent_id;
 use webagent_app_state::{
     default_session_abilities, default_session_mode, required, status, terminal,
 };
-fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static str {
-    if error.downcast_ref::<serde_json::Error>().is_some()
-        || error.chain().any(|cause| cause.is::<serde_json::Error>())
-    {
-        return "plan_decode";
-    }
-    if error.downcast_ref::<sqlx::Error>().is_some()
-        || error.chain().any(|cause| cause.is::<sqlx::Error>())
-        || error.downcast_ref::<std::io::Error>().is_some()
-        || error.chain().any(|cause| cause.is::<std::io::Error>())
-    {
-        return "storage";
-    }
-    const KNOWN: &[(&str, &str)] = &[
-        (
-            "Legacy run has no pinned role; start a new message after choosing a Text model",
-            "plan_missing",
-        ),
-        ("Invalid pinned model plan identity", "plan_identity"),
-        ("Candidate missing", "candidate_missing"),
-        ("Selection candidates exhausted", "candidate_missing"),
-        ("Model entry removed", "candidate_missing"),
-        ("Model connection removed", "candidate_missing"),
-        (
-            "Pinned model is no longer available to this caller",
-            "model_grant",
-        ),
-        ("Model grant revoked", "model_grant"),
-        ("Candidate grant revoked", "candidate_grant"),
-        (
-            "Pinned model candidate is no longer authorized",
-            "candidate_grant",
-        ),
-        ("Model candidate is not authorized", "candidate_grant"),
-        ("Platform provenance removed", "platform"),
-        ("Platform provenance changed", "platform"),
-        ("Platform provenance missing from plan", "platform"),
-        ("Published model lacks role capability", "platform"),
-        (
-            "Selected model connection is unavailable",
-            "candidate_grant",
-        ),
-        ("Agent model roster required", "candidate_grant"),
-        ("Invalid agent model roster", "candidate_grant"),
-        ("Invalid model aliases", "candidate_grant"),
-        ("Text model required", "model_grant"),
-        ("Image model required", "model_grant"),
-        ("System model required", "model_grant"),
-        ("Voice model required", "model_grant"),
-        ("Decision model required", "model_grant"),
-        ("BYO model outside tier", "model_grant"),
-        ("Adopted platform transport changed", "platform"),
-        ("Selected model is outside agent roster", "candidate_grant"),
-        ("Role entry missing", "candidate_grant"),
-        ("Model connection missing", "candidate_grant"),
-        (
-            "Role model is incompatible or not authorized",
-            "candidate_grant",
-        ),
-        ("Account not found", "account"),
-        ("Account identity conflict", "account"),
-        ("Invalid access identity", "account"),
-        ("Guest access is not enabled", "account"),
-        ("Entitlement tier not found", "tier"),
-        ("Tier identity conflict", "tier"),
-        ("Invalid entitlement tier", "tier"),
-        ("Invalid entitlement grant", "tier"),
-        ("Membership identity or revision conflict", "membership"),
-        ("Membership capability level is missing", "membership"),
-        ("Agent directory entry missing", "agent_owner"),
-        ("Agent owner conflict", "agent_owner"),
-        ("Invalid agent metadata", "agent_owner"),
-    ];
-    for cause in error.chain() {
-        // Compare only exact internal messages; never return or log message text.
-        let message = cause.to_string();
-        if let Some((_, stage)) = KNOWN.iter().find(|(known, _)| *known == message.as_str()) {
-            return stage;
-        }
-    }
-    "unknown"
-}
 
 async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
     let mut result = Vec::with_capacity(views.len());
@@ -373,44 +292,6 @@ fn validate_system_summary_input(
 }
 
 #[cfg(test)]
-mod model_authorization_stage_tests {
-    use super::*;
-    #[test]
-    fn model_authorization_failure_stage_is_bounded_and_content_free() {
-        let malformed: serde_json::Error = serde_json::from_str::<Value>("{").unwrap_err();
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&anyhow::Error::new(malformed)),
-            "plan_decode"
-        );
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&anyhow::Error::new(
-                sqlx::Error::RowNotFound
-            )),
-            "storage"
-        );
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&anyhow::anyhow!("BYO model outside tier")),
-            "model_grant"
-        );
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&anyhow::anyhow!(
-                "Role model is incompatible or not authorized"
-            )),
-            "candidate_grant"
-        );
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&anyhow::anyhow!("Agent owner conflict")),
-            "agent_owner"
-        );
-        let hostile = anyhow::anyhow!("account secret: bearer-token and private model label");
-        assert_eq!(
-            bounded_model_authorization_failure_stage(&hostile),
-            "unknown"
-        );
-    }
-}
-
-#[cfg(test)]
 mod system_budget_tests {
     use super::*;
     // Different role profiles must not let a large Standard budget authorize a smaller System request.
@@ -503,8 +384,8 @@ fn control_root() -> PathBuf {
 async fn restore_worker_control(app: &App) -> Result<()> {
     marker(app, app.shutoff().await?)
 }
-/// `App` methods that need root code (shared chat, run publication, module bindings, model
-/// selection). The ones that need none are inherent on `webagent_app_state::App`.
+/// `App` methods that need root code (shared chat operations). The ones that need none are
+/// inherent on `webagent_app_state::App`; the model methods are `webagent_app_models::ModelsAppExt`.
 pub(crate) trait AppExt {
     /// Deletion is durable across API/loop processes. The epoch also catches a
     /// archive/restore occurring between polls; old work can never resume.
@@ -514,19 +395,6 @@ pub(crate) trait AppExt {
         cancel: CancellationToken,
         operation: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T>;
-    async fn selection(&self) -> Result<provider::ProviderSelection>;
-    /// Rehydrate published platform metadata at admission, then freeze it for this run.
-    async fn pin_model_plan(&self, plan: &mut model_selection::SelectionPlan) -> Result<()>;
-    async fn run_model_authorized(&self, run: &Value) -> bool;
-    async fn run_candidate(&self, run: &Value) -> Result<Option<model_selection::Candidate>>;
-    async fn tokens_for(
-        &self,
-        selection: &provider::ProviderSelection,
-        run: &Value,
-    ) -> Result<Value>;
-    /// An agent's effective model backup policy (app file with the agent's overlay).
-    async fn backup_policy(&self, agent: &str) -> webagent_models::backup_policy::BackupPolicy;
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::Store>;
 }
 impl AppExt for App {
     /// Deletion is durable across API/loop processes. The epoch also catches a
@@ -538,68 +406,6 @@ impl AppExt for App {
         operation: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
         crate::shared_chat::guard_operation(&self.store, sid, cancel, operation).await
-    }
-    async fn selection(&self) -> Result<provider::ProviderSelection> {
-        let value = self.store.agent_model().await?;
-        provider::ProviderSelection::parse(&value, DEFAULT_AGENT_MODEL)
-    }
-    /// Rehydrate published platform metadata at admission, then freeze it for this run.
-    async fn pin_model_plan(&self, plan: &mut model_selection::SelectionPlan) -> Result<()> {
-        self.models_runtime()
-            .pin_model_plan(
-                plan,
-                shared_chat::actor(self),
-                self.chat_access.as_ref().map(|a| a.session_id.as_str()),
-                &ModelSessionAuthority(&self.store),
-            )
-            .await
-    }
-    async fn run_model_authorized(&self, run: &Value) -> bool {
-        match self.run_candidate(run).await {
-            Ok(_) => true,
-            Err(error) => {
-                tracing::warn!(
-                    run_id = run["id"].as_str().unwrap_or("unknown"),
-                    stage = bounded_model_authorization_failure_stage(&error),
-                    "Pinned model authorization failed"
-                );
-                false
-            }
-        }
-    }
-    async fn run_candidate(&self, run: &Value) -> Result<Option<model_selection::Candidate>> {
-        if !crate::modules::binding_valid(self, run).await {
-            return Err(anyhow!("Module admission revoked"));
-        }
-        self.models_runtime()
-            .run_candidate(run, &ModelSessionAuthority(&self.store))
-            .await
-    }
-    async fn tokens_for(
-        &self,
-        selection: &provider::ProviderSelection,
-        run: &Value,
-    ) -> Result<Value> {
-        if !crate::modules::binding_valid(self, run).await {
-            return Err(anyhow!("Module admission revoked"));
-        }
-        self.models_runtime()
-            .tokens_for(selection, run, &ModelSessionAuthority(&self.store))
-            .await
-    }
-    /// An agent's effective model backup policy (app file with the agent's overlay).
-    async fn backup_policy(&self, agent: &str) -> webagent_models::backup_policy::BackupPolicy {
-        self.models_runtime().backup_policy(agent).await
-    }
-    fn models_runtime(&self) -> webagent_models::runtime::Runtime<'_, crate::store::Store> {
-        webagent_models::runtime::Runtime::new(
-            self.store.models_repository(),
-            self.provider.transport(),
-            &self.gate,
-            &self.refresh,
-            &self.login,
-            &self.stop,
-        )
     }
 }
 // Exit fixed offline smoke before state initialization; otherwise initialize the selected role at the shared v3 root.
@@ -1244,17 +1050,6 @@ async fn serve_http(
     graceful.shutdown().await;
 }
 
-struct ModelSessionAuthority<'a>(&'a Store);
-impl webagent_models::runtime::SessionAuthority for ModelSessionAuthority<'_> {
-    fn live_access<'a>(
-        &'a self,
-        user: &'a str,
-        session: &'a str,
-        agent: &'a str,
-    ) -> impl std::future::Future<Output = Result<access_policy::LiveAccess>> + Send + 'a {
-        shared_chat::live_access(self.0, user, session, agent)
-    }
-}
 // Root host state completes native adapters without teaching Engine authentication fields.
 #[derive(Clone)]
 struct EngineHostState {

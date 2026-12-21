@@ -3,7 +3,7 @@ use crate::access::Principal;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::storage_limits::StorageUsageStoreExt;
 use crate::store::StoreRootExt;
-use crate::AppExt;
+use webagent_app_models::ModelsAppExt;
 use crate::{Api, ApiError, App, State};
 use axum::{
     extract::{Path, Query},

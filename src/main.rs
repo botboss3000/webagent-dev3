@@ -46,6 +46,8 @@ mod engine_components;
 #[path = "../crates/modules/engine/host/mod.rs"]
 mod engine_runtime;
 use engine_runtime::EngineAppExt;
+// The model methods of `App` (root split M1); files that glob-import the root see them.
+use webagent_app_models::ModelsAppExt;
 #[path = "engine/sandbox.rs"]
 mod engine_sandbox;
 #[path = "../crates/modules/extensions/host/plugins.rs"]

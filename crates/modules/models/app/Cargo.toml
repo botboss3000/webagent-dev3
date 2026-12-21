@@ -1,0 +1,23 @@
+[package]
+name = "webagent-app-models"
+version = "0.1.0"
+edition = "2021"
+
+# The model methods of the application handle and the module-binding fence they run, below the
+# root package (root split M1). Static dispatch on the concrete `App`; boundary futures only.
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tracing = "0.1"
+webagent-access = { path = "../../access" }
+webagent-app-chat-access = { path = "../../chat/access" }
+webagent-app-state = { path = "../../../app-state" }
+webagent-boundary = { path = "../../../boundary" }
+webagent-chat = { path = "../../chat" }
+webagent-extensions-registry = { path = "../../extensions/registry" }
+webagent-models = { path = ".." }
+webagent-store-host = { path = "../../../store-host" }
+
+[lints]
+workspace = true

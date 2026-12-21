@@ -1,5 +1,5 @@
 //! Agent-scoped model administration. Installation oversight never implies credential ownership.
-use crate::AppExt;
+use webagent_app_models::ModelsAppExt;
 use crate::access::Principal;
 use crate::access::Relationship;
 #[cfg(test)]

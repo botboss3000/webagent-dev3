@@ -5,10 +5,10 @@ compile_error!("webagent-models-host-storage: test-support must not be enabled i
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 use anyhow::Result;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use serde_json::json;
 use serde_json::Value;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 pub use webagent_models::model_selection::*;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's

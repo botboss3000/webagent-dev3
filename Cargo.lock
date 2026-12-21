@@ -2473,6 +2473,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-app-models"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "tracing",
+ "webagent-access",
+ "webagent-app-chat-access",
+ "webagent-app-state",
+ "webagent-boundary",
+ "webagent-chat",
+ "webagent-extensions-registry",
+ "webagent-models",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-app-runs"
 version = "0.1.0"
 dependencies = [
@@ -3468,6 +3486,7 @@ dependencies = [
  "webagent-agents",
  "webagent-agents-host-storage",
  "webagent-app-chat-access",
+ "webagent-app-models",
  "webagent-app-runs",
  "webagent-app-state",
  "webagent-assets-contracts",
