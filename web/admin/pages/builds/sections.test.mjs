@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitSections, checkName, comingState, receiptStages, RECENT_RELEASES} from './sections.js';
+import {splitSections, checkName, comingState, receiptStages, combinedParts, RECENT_RELEASES} from './sections.js';
 
 const NOW = 1_800_000_000;
 const group = (task, jobs) => {
@@ -92,4 +92,18 @@ test('an older release draws its steps from its receipt; a step left open by an 
     {phase: 'frontend_tests', outcome: 'failed', seconds: 95, where: 'sidekick', reused_from: null}]}).detail.steps;
   assert.deepEqual(steps.map(step => [step.state, step.seconds, step.where]), [['done', 812, 'server'], ['failed', 95, 'sidekick']]);
   assert.equal(receiptStages({phase_timings: [{phase: 'x', seconds: null}]}), null);
+});
+
+test('a combined check lists its parts in request order, the test build after the dependencies', () => {
+  const job = {check_task: 'combined', check_parts: ['dependencies', 'test:storage', 'test:attachment', 'compile:live', 'compile:default'],
+    combined_test_build: {status: 'passed', seconds: 450.2, covers_default: true},
+    check_parts_result: [{part: 'dependencies', status: 'passed', seconds: 12.4}, {part: 'test:storage', status: 'failed', seconds: 122,
+      failing_tests: ['a::one', 'a::two', 'a::three', 'a::four']}, {part: 'test:attachment', status: 'not_run', seconds: 0, reason: 'the test build failed'},
+      {part: 'compile:live', status: 'passed', seconds: 107, where: 'sidekick'}, {part: 'compile:default', status: 'reused', seconds: 0}]};
+  assert.deepEqual(combinedParts(job).map(part => part.text), ['dependencies 12 s ✓', 'test build 450 s ✓',
+    'test:storage 122 s ✗: a::one, a::two, a::three', 'test:attachment not run: the test build failed', 'compile:live 107 s ✓ (sidekick)', 'compile:default reused']);
+  assert.equal(checkName(job), 'Combined check');
+  // Before the results arrive the requested parts show as pending; a row without parts shows nothing extra.
+  assert.deepEqual(combinedParts({check_task: 'combined', check_parts: ['dependencies']}).map(part => part.text), ['dependencies …']);
+  assert.deepEqual(combinedParts({check_task: 'check'}), []);
 });

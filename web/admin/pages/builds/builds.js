@@ -5,7 +5,7 @@ import {queueHoldBanner} from './queue-hold.js';
 import {parkedPanel} from './parked.js';
 import {stewardCard} from './steward.js';
 import {cardModel, detailBlock, plainPhase} from './card-detail.js';
-import {splitSections, checkName, isCheck, age as shortAge, firstLine, receiptStages, OLDER_PAGE} from './sections.js';
+import {splitSections, checkName, isCheck, combinedParts, age as shortAge, firstLine, receiptStages, OLDER_PAGE} from './sections.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
@@ -199,6 +199,19 @@ function beforeRelease(jobs, detail) {
     time.textContent = seconds == null ? '—' : minutes(seconds) + ' min';
     row.append(glyph, label, id, state, time);
     box.append(row);
+    // A combined check lists its parts under its row (sections.js combinedParts).
+    const parts = job ? combinedParts(job) : [];
+    if (parts.length) {
+      const line = document.createElement('p');
+      line.className = 'tp-step-parts';
+      parts.forEach((part, index) => {
+        const item = document.createElement('span');
+        item.dataset.tone = part.tone;
+        item.textContent = (index ? ' · ' : '') + part.text;
+        line.append(item);
+      });
+      box.append(line);
+    }
   }
   return box;
 }

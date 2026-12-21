@@ -13,7 +13,7 @@ export const IDLE_DIM_SECONDS = 86400;
 export const isCheck = job => Boolean(job?.check || job?.check_task) || job?.kind === 'check' || job?.operation === 'check';
 
 // Plain names for each kind of broker check, with the feature profile when it is not the default one.
-const CHECK_KINDS = {check: 'Compile check', test: 'Full test check', ui_test: 'Page test check',
+const CHECK_KINDS = {combined: 'Combined check', check: 'Compile check', test: 'Full test check', ui_test: 'Page test check',
   python_test: 'Broker Python check', clippy: 'Lint check', fmt: 'Format check', dependencies: 'Dependency check',
   crate: 'Crate compile check', merge_precheck: 'Merge check'};
 export function checkName(job, progress) {
@@ -106,4 +106,36 @@ export function receiptStages(job) {
     state: ['failed', 'interrupted', 'cancelled'].includes(item.outcome) ? 'failed' : 'done',
     seconds: item.seconds, normal: null, where: item.where || 'server', reused: Boolean(item.reused_from)}));
   return {status: job.status, finished_stages: [], detail: {steps}};
+}
+
+// The parts of a combined check (check_task "combined"), in request order, one short item each:
+// "dependencies 12 s ✓", "test build 450 s ✓" (when a test build ran, after the dependencies), "test:storage reused",
+// "compile:live 107 s ✓ (sidekick)", "test:attachment not run: the test build failed", "compile:default …" (pending).
+// A failed part names up to three failing tests. Empty when the row carries no parts (before the broker sends them).
+export function combinedParts(job) {
+  const rows = Array.isArray(job?.check_parts_result) ? job.check_parts_result
+    : (Array.isArray(job?.check_parts) ? job.check_parts.map(part => ({part, status: 'pending'})) : []);
+  const secs = value => Number.isFinite(value) ? Math.round(value) + ' s' : '';
+  const item = row => {
+    const status = row?.status || 'pending';
+    const name = String(row?.part || 'part');
+    if (status === 'reused') return {text: name + ' reused', tone: 'success'};
+    if (status === 'pending') return {text: name + ' …', tone: 'idle'};
+    if (status === 'not_run') return {text: name + ' not run' + (row.reason ? ': ' + firstLine(row.reason) : ''), tone: 'idle'};
+    const where = row.where ? ' (' + row.where + ')' : '';
+    if (status === 'failed') {
+      const tests = (row.failing_tests || []).slice(0, 3).join(', ');
+      return {text: name + ' ' + secs(row.seconds) + ' ✗' + where + (tests ? ': ' + tests : row.reason ? ': ' + firstLine(row.reason) : ''),
+        tone: 'danger'};
+    }
+    return {text: (name + ' ' + secs(row.seconds)).trim() + ' ✓' + where, tone: 'success'};
+  };
+  const items = rows.map(item);
+  const build = job?.combined_test_build;
+  if (build && build.status) {
+    const text = 'test build ' + secs(build.seconds) + (build.status === 'passed' ? ' ✓' : ' ✗');
+    const at = rows.findIndex(row => row?.part === 'dependencies');
+    items.splice(at + 1, 0, {text, tone: build.status === 'passed' ? 'success' : 'danger'});
+  }
+  return items;
 }

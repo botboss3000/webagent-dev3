@@ -529,3 +529,7 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* A stale progress read: the last known verdict and steps stay, greyed, with the time they were read. */
 #tab-builds .tp-detail.tp-old .tp-stages,#tab-builds .tp-detail.tp-old .tp-totals,#tab-builds .tp-detail.tp-old .tp-steps-foot{opacity:.55}
 #tab-builds .tp-headline[data-tone=old]:not([data-tone=""]){color:var(--fg-3);font-weight:500}
+/* A combined check's parts, under its Before release row. */
+#tab-builds .tp-step-parts{margin:0 0 6px 22px;font-size:.8rem;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .tp-step-parts [data-tone=danger]{color:var(--danger)}
+#tab-builds .tp-step-parts [data-tone=idle]{color:var(--fg-3)}
