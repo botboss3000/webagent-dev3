@@ -377,6 +377,26 @@ class HostTests(unittest.TestCase):
         self.assertIsNone(self.tick())                                                          # never compiled twice
         self.assertEqual(1, len(sidekick.compiles))
 
+    def test_a_release_that_conflicts_with_the_running_build_compiles_on_published_source(self):
+        """Release 6 (decf94bb, 12-21): stacking on the running build refused a shared Cargo.toml edit and nothing
+        was compiled. The release can only start if that build fails, and then on published source: compile that,
+        byte for byte what the release itself merges then."""
+        sidekick = self.stub()
+        a = self.queued({"v3/crates/b/src/lib.rs": "pub fn b() { 3; }\n"})    # the running build changes this line too
+        build = self.building()
+        self.assertIsNotNone(self.tick())
+        (job,) = self.jobs()
+        self.assertEqual("completed", job["status"])
+        self.assertIsNone(job["compile_ahead"]["base_job"])
+        self.assertIn("source conflict: crates/b/src/lib.rs", job["compile_ahead"]["stacking_conflict"])
+        published = self.broker._current_release_blob()
+        expected, _, _ = self.broker._merge_candidate([a], published, self.broker._checkout_live())
+        self.assertEqual(host.release.entries(expected, host.context_digest), sidekick.compiles[0][1])
+        self.assertEqual(b"pub fn b() { 3; }\n", sidekick.compiles[0][1]["v3/crates/b/src/lib.rs"][1])
+        self.assertIsNone(self.tick())                                                          # never compiled twice
+        self.assertEqual(1, len(sidekick.compiles))
+        self.assertEqual(("running", "queued"), (build["status"], a["status"]))
+
     def test_a_pre_empted_or_busy_compile_is_retried(self):
         sidekick = self.stub()
         self.queued({"v3/crates/a/src/lib.rs": "changed a"})
@@ -469,6 +489,7 @@ class SettingTests(unittest.TestCase):
             except Exception as error:  # later host checks (service accounts) may refuse in a sandbox, never for this key
                 self.assertNotIn("compile_ahead", str(error))
                 self.assertNotEqual("Invalid scheduler policy", str(error))  # the key is registered at all
+                self.assertNotIn("Invalid scheduler policy: unknown", str(error))  # (12-21: unknown keys are named)
 
     def test_sidekick_runs_the_phase_in_its_own_ahead_target(self):
         spec = importlib.util.spec_from_file_location("ahead_sidekick", SERVICE / "sidekick.py")

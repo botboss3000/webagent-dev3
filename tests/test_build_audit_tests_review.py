@@ -45,8 +45,9 @@ class TestsReviewTests(unittest.TestCase):
 
     def test_schemas_require_the_review(self):
         for ability, _tool in self.RUNNERS:
-            schemas = json.loads((ROOT / "abilities/Administrator" / ability / "schemas.json").read_text())
-            items = schemas[0]["parameters"]["properties"]["findings"]["items"]
+            # The verdict tool's definition lives in its tool folder since 12-18 (9578160a; schemas.json before).
+            schema = json.loads((ROOT / "abilities/Administrator" / ability / "tools" / _tool / (_tool + ".tool.json")).read_text())
+            items = schema["parameters"]["properties"]["findings"]["items"]
             self.assertIn("tests", items["required"])
             self.assertEqual(items["properties"]["tests"]["properties"]["coverage"]["enum"],
                              ["adequate", "weak", "missing", "not needed"])

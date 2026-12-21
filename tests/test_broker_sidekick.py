@@ -304,6 +304,21 @@ class HalfTests(unittest.TestCase):
         self.core_error=RuntimeError("core features failed")
         logs,state=self.run_half()
         self.assertIn("broker sidekick",logs);self.assertIs(state["core"][1],self.core_error)
+    def test_a_core_check_compile_error_on_the_sidekick_is_not_compiled_again_here(self):
+        """12-21 c69000fe: the core check failed on the sidekick with E0433 (31 s), then the server compiled it again
+        and failed the same way (143 s). A compile error is the compiler's own verdict (K2) and stands; a kill, a
+        timeout or a lost container still runs the check here."""
+        import inspect
+        verdict=RuntimeError("fixed command failed\nerror[E0433]: failed to resolve: use of undeclared crate\nerror: could not compile `webagent-v3`")
+        killed=RuntimeError("fixed command failed\nerror: could not compile `webagent-v3` (bin) (signal: 9, SIGKILL: kill)")
+        self.assertTrue(executor.Executor.compiler_failure(verdict))
+        self.assertFalse(executor.Executor.compiler_failure(killed))
+        self.assertFalse(executor.Executor.compiler_failure(ValueError("Core features check did not finish on the sidekick")))
+        source=(Path(__file__).resolve().parents[1]/"build-service/executor.py").read_text()
+        # The release path re-runs only what did not end on the compiler's verdict ...
+        self.assertIn("if core_error is not None and test_failure is None and not Executor.compiler_failure(core_error):",source)
+        # ... and so does an evidence check's fallback (core and live).
+        self.assertIn("value[1]is None or Executor.compiler_failure(value[1])",source)
     def test_busy_sidekick_or_changed_binaries_stop_the_half_for_a_local_run(self):
         with self.assertRaises(executor.SidekickDeclined):self.run_half(begin="busy")
         with self.assertRaises(executor.SidekickDeclined):self.run_half(accepting=False)

@@ -11,7 +11,9 @@ SOCKET = "/runtime/worker/tools.sock"
 
 class ContainerWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_identity_and_live_source_access(self):
-        if os.getuid() != 1100:
+        # Inside the v3 app container only: the broker's check container also runs as uid 1100 (12-21), so the
+        # worker socket, not the uid alone, says where this runs.
+        if os.getuid() != 1100 or not Path(SOCKET).exists():
             self.skipTest("run as application uid 1100 inside v3 container")
         # The Rust tool worker runs the same executable as webagent-worker 1103; the app is 1100.
         app_pid = next(int(p.name) for p in Path("/proc").iterdir() if p.name.isdigit()

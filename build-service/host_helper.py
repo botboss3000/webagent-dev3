@@ -777,8 +777,12 @@ class Helper:
             # A refused install must never leave the broker stopped on a half-written release.
             self.restore_broker(folder)
             raise
-        # lifecycle.py install leaves the unit stopped; start it before the health test.
-        run(["systemctl", "start", unit_name], 120)
+        # lifecycle.py install leaves the unit stopped; start it before the health test. A start that fails restores too.
+        try:
+            run(["systemctl", "start", unit_name], 120)
+        except Exception:
+            self.restore_broker(folder)
+            raise
         health = self.release_health(before, checks)
         if not health["healthy"]:
             self.log({"event": "broker_reverted", "id": request_id, "problem": health["problem"]})
@@ -806,10 +810,15 @@ class Helper:
             pass
 
     def revert_target(self, running):
-        """The supervised broker_install that installed the running broker and is not reverted yet, or None."""
+        """The supervised broker_install that installed the running broker over another release and is not reverted
+        yet, or None. A reinstall of the running release (its previous_release is that same release) is skipped: its
+        snapshot holds the running release itself, so restoring it reverted nothing and the broker never asked again
+        (12-21: the revert after 77077f27 landed on 595e2896 itself)."""
         records = [self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json"))]
         return max((r for r in records if r["action"] == "broker_install" and r["state"] == "done" and not r.get("reverted_by")
-                    and (r.get("result") or {}).get("installed_release") == running), key=lambda r: r.get("finished_at") or 0, default=None)
+                    and (r.get("result") or {}).get("installed_release") == running
+                    and Path(str((r.get("result") or {}).get("previous_release") or "")).name != running),
+                   key=lambda r: r.get("finished_at") or 0, default=None)
 
     def revert_mark(self):
         """Written before an automatic revert drains the broker, removed once it resumed: a leftover mark means the helper

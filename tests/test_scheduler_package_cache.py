@@ -150,7 +150,14 @@ class RuntimeRecipeTests(unittest.TestCase):
 
     def test_application_packaging_has_no_package_download_or_registry_base(self):
         output = self.runtime.package_dockerfile(self.dockerfile, "api")
-        self.assertNotIn("apt-get", output)
+        # Packaging installs nothing new. Its only package step is the security refresh of libraries the pinned base
+        # already holds (2d7000be, 10-24: `--only-upgrade`, lists removed), so a reused runtime base still gets fixes.
+        steps = [step for step in output.split("\nRUN ")[1:] if "apt-get" in step]
+        self.assertEqual(len(steps), 2, steps)
+        for step in steps:
+            self.assertIn("apt-get install -y --no-install-recommends --only-upgrade ", step)
+            self.assertIn("rm -rf /var/lib/apt/lists/*", step)
+            self.assertNotIn("pip install", step)
         self.assertNotIn("FROM debian", output)
         self.assertNotIn("FROM rust", output)
         self.assertNotIn("FROM cloudflare", output)
@@ -177,16 +184,19 @@ class RuntimeRecipeTests(unittest.TestCase):
     def test_voice_dependency_is_prepared_whole_and_consumed_offline_by_name(self):
         recipe = self.runtime.dependency_recipe(self.dockerfile, "voice")
         self.assertIn("FROM debian:bookworm-slim@sha256:", recipe["dockerfile"])
-        self.assertIn("pip install", recipe["dockerfile"])
+        # The voice base fetches pinned, checksummed archives (bbcd34ee, 11-05: Rust voice, no Python packages).
+        self.assertIn("sha256sum -c -", recipe["dockerfile"])
         self.assertIn('webagent.runtime-base.role="voice"', recipe["dockerfile"])
         self.assertEqual(recipe["stage"], "webagent_dependency_voice")
         output = self.runtime.package_dockerfile(self.dockerfile, "api")
         self.assertIn("FROM webagent_dependency_voice AS voice", output)
         self.assertIn("COPY --from=voice /opt/inference /opt/inference", output)
-        self.assertNotIn("pip install", output)
+        self.assertNotIn("sha256sum -c -", output)
         self.assertNotIn("FROM debian", output)
         api = self.runtime.runtime_recipe(self.dockerfile, "api", b"helper")["key"]
-        changed = self.dockerfile.replace("numpy==2.4.6", "numpy==2.4.5")
+        # A changed voice archive pin (the voice stage only) changes the voice base, never the api base.
+        changed = self.dockerfile.replace("sherpa-onnx-v2.0.1-linux-x64-shared-lib.tar.bz2", "sherpa-onnx-v2.0.2-linux-x64-shared-lib.tar.bz2", 1)
+        self.assertNotEqual(changed, self.dockerfile)
         self.assertEqual(api, self.runtime.runtime_recipe(changed, "api", b"helper")["key"])
         self.assertNotEqual(recipe["key"], self.runtime.dependency_recipe(changed, "voice")["key"])
         self.assertNotEqual(recipe["key"], self.runtime.dependency_recipe(self.dockerfile, "voice", 2)["key"])
@@ -220,11 +230,16 @@ class RuntimeRecipeTests(unittest.TestCase):
         self.assertNotIn("dependency_voice", self.runtime.package_dockerfile(plain, "api"))
         with self.assertRaises(KeyError):
             self.runtime.dependency_recipe(plain, "voice")
-        for text in (
+        mutations = (
             self.dockerfile.replace("    && chmod -R a+rX /opt/inference\n", "    && chmod -R a+rX /opt/inference\nCOPY v3/src /opt/inference/src\n", 1),
-            self.dockerfile.replace("python3-venv ca-certificates curl", "python3-venv ca-certificates curl --mount=type=bind,target=/x", 1),
+            # The voice stage installs "python3 ca-certificates curl bzip2" since bbcd34ee (11-05; python3-venv before).
+            self.dockerfile.replace("python3 ca-certificates curl bzip2", "python3 ca-certificates curl bzip2 --mount=type=bind,target=/x", 1),
             self.dockerfile.replace("AS voice", "AS speech", 1),
-        ):
+        )
+        for text in mutations:
+            # Each mutation must really change the recipe, or the refusal below proves nothing (12-21: two no-ops).
+            self.assertNotEqual(text, self.dockerfile)
+        for text in mutations:
             with self.subTest(text=text[:20]), self.assertRaises((ValueError, KeyError)):
                 self.runtime.dependency_recipe(text, "voice")
         unpinned = self.dockerfile.replace(

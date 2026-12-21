@@ -80,7 +80,8 @@ class DocsPackageManifestTests(unittest.TestCase):
     def test_manifest_schema_and_runner_name_the_same_tool(self):
         plugin = json.loads((PACKAGE / "plugin.json").read_text())
         ability = json.loads((PACKAGE / "docs_audit.json").read_text())
-        schemas = json.loads((PACKAGE / "schemas.json").read_text())
+        # Tool definitions live in tool folders since 12-18 (9578160a; schemas.json before).
+        schemas = [json.loads((PACKAGE / "tools" / name / (name + ".tool.json")).read_text()) for name in plugin["tools"]]
         names = [schema["name"] for schema in schemas]
         self.assertEqual(plugin["tools"], ["docs_audit_verdict"])
         self.assertEqual(ability["tools"], ["docs_audit_verdict"])

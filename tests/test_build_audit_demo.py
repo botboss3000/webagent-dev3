@@ -73,6 +73,8 @@ class DemoAuditTests(unittest.TestCase):
                     "criterion": "typo-fixed", "verdict": "met",
                     "evidence": "The single-line edit fixes the sentence without changing scope.",
                     "required_change": "", "user_input_needed": False,
+                    # Every finding carries the auditor's test review since 12-16 (e50c6fe9).
+                    "tests": {"coverage": "not needed", "missing_cases": []},
                 }],
             },
         })
@@ -109,6 +111,8 @@ class DemoAuditTests(unittest.TestCase):
                     "criterion": "typo-fixed", "verdict": "met",
                     "evidence": "The deployed doc now reads 'the' and the sentence is correct.",
                     "required_change": "", "user_input_needed": False,
+                    # Every finding carries the auditor's test review since 12-16 (e50c6fe9).
+                    "tests": {"coverage": "not needed", "missing_cases": []},
                 }],
             },
         })

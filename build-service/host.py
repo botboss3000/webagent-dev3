@@ -2255,7 +2255,7 @@ PYTHON_TEST_ID=re.compile(r"tests/(test_[a-z0-9_]+)\.py(?:::([A-Za-z_][A-Za-z0-9
 def python_test_target(value):
     """A unittest name from tests/test_x.py or tests/test_x.py::Class[.test]; anything else is refused."""
     match=PYTHON_TEST_ID.fullmatch(value)if isinstance(value,str)else None
-    if not match:raise ValueError("python_tests entries are tests/test_x.py or tests/test_x.py::Class.test_name")
+    if not match:raise ValueError("python_tests entries are tests/test_x.py or tests/test_x.py::Class.test_name, or [\"gate\"] alone")
     return match[1]+("."+match[2]if match[2]else"")
 
 def unittest_failures(text):
@@ -4442,7 +4442,8 @@ def write_performance(path):
 STAGE_OF = {"dependency": "dependencies", "compile_test": "compile tests", "test": "run tests",
     "compile_linked": "release build", "compile_release": "release build", "live_smoke": "release build",
     "package": "package release", "building_loop": "package release", "preparing_plugins": "package release",
-    "preparing_ui": "UI build and tests", "frontend_tests": "UI build and tests", "fmt": "format check"}
+    "preparing_ui": "UI build and tests", "frontend_tests": "UI build and tests", "fmt": "format check",
+    "broker_tests": "broker tests"}
 # A standalone check runs its execution steps inside checking_source, as a release does inside building_api.
 STEP_PHASES = {"building_api", "checking_source"}
 # ui_test runs early beside a compile too (shown under Background); frontend_tests owns the UI stage.
@@ -4782,6 +4783,7 @@ def step_name(phase, recipe, target=None):
              "early_rollback_save": "rollback save", "early_ui_tests": "early page tests", "rollback_export": "rollback save (deploy)",
              "preparing_plugins": "plugin build", "plugin_compile": "plugin compile", "preparing_ui": "UI build",
              "frontend_tests": "UI tests", "fmt": "format check", "ui_test": "UI tests", "building_loop": "loop build",
+             "broker_tests": "broker tests",
              "waiting_publication": "wait for the publication slot", "recreate_api": "deploy: recreate api",
              "recreate_loop": "deploy: recreate loop", "syncing_browser": "deploy: sync browser", "syncing_worker": "deploy: sync worker",
              "checking_candidate_images": "deploy: check candidate images", "checking_runtime_mounts": "deploy: check runtime mounts",
@@ -8697,7 +8699,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "early_work", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -9681,7 +9683,16 @@ class Broker:
                 running["job"] = job
                 self._save(job)
             base = (self.state / build_id / "candidate.tar").read_bytes()
-            merged, _, _ = self._merge_candidate(members, base, self._checkout_live())
+            checkout = self._checkout_live()
+            try:
+                merged, _, _ = self._merge_candidate(members, base, checkout)
+            except release.SourceConflict as conflict:
+                # On top of the running build the next release conflicts (root splits all edit Cargo.toml), so if
+                # that build succeeds the release is refused at its own start anyway. It compiles only if the build
+                # fails, and then on today's published source: compile exactly that instead of nothing.
+                merged, _, _ = self._merge_candidate(members, self._current_release_blob(), checkout)
+                job["compile_ahead"].update(base_job=None, stacking_conflict=str(conflict)[:300])
+                self._save(job)
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job, self.runner.job_context.event = job, event
             claimed = False  # the executor releases the sidekick from here on
@@ -12723,8 +12734,10 @@ class Broker:
         python_targets=None
         if "python_tests"in args or task=="python_test":
             if task!="python_test"or not isinstance(args.get("python_tests"),list)or not 1<=len(args["python_tests"])<=16:
-                raise ValueError("python_tests is a list of 1-16 test IDs (tests/test_x.py or tests/test_x.py::Class.test_name) for check=python_test")
-            python_targets=sorted({python_test_target(v)for v in args["python_tests"]})
+                raise ValueError("python_tests is a list of 1-16 test IDs (tests/test_x.py or tests/test_x.py::Class.test_name), or [\"gate\"] for the files a broker release's test gate would run, for check=python_test")
+            # ["gate"]: exactly the release gate's file set (broker_gate_tests of the task's changed paths), resolved
+            # when the check runs, so a passed check on the same inputs lets the release skip its gate.
+            python_targets=["gate"]if args["python_tests"]==["gate"]else sorted({python_test_target(v)for v in args["python_tests"]})
         then_release=args.get("then_release")
         if then_release is not None:
             # README "Release when passed": only a check finish --if-checked would take as evidence can carry it, so
@@ -12944,7 +12957,13 @@ class Broker:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
                 if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source")if k in result}
-            elif task=="python_test":log=self.python_test_check(job,root,job["python_test_selection"],timeout)
+            elif task=="python_test":
+                targets=job["python_test_selection"]
+                if targets==["gate"]:
+                    targets=broker_gate_tests(root,job.get("changed_paths")or self._task_changed_paths(job))
+                    job["python_gate_files"]=targets
+                    if not targets:raise ValueError("No broker test reaches this task's changed build-service files; a release runs no test gate")
+                log=self.python_test_check(job,root,targets,timeout)
             elif self.resources.enabled:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
@@ -15568,6 +15587,55 @@ class Broker:
             yield
         finally:os.close(fd)
 
+    def _task_changed_paths(self, job):
+        """A check's changed paths when its receipt has none: the task's draft against its baseline."""
+        item = next((i for i in self.work.values() if i.get("task_id") == job.get("task_id")), None)
+        try:
+            return self.scheduler.waiter_changes(item) if item and item.get("workspace_path") else []
+        except (OSError, ValueError, KeyError):
+            return []
+
+    def _gate_check(self, job, targets):
+        """A passed python_test check that lets this release skip its broker test gate: same task, byte-identical
+        inputs, and it ran every gate file (README "Broker test gate"). Returns (check job or None, reason)."""
+        if not targets:
+            return None, "no gate files"
+        best, reason = None, "no passed python_test check of this task"
+        for other in self.jobs.values():
+            if other.get("check_task") != "python_test" or other.get("task_id") != job.get("task_id"):
+                continue
+            if other.get("status") != "completed" or (other.get("python_test_result") or {}).get("status") != "passed":
+                continue
+            if other.get("inputs_sha256") != job.get("inputs_sha256"):
+                reason = "python_test check %s ran on other inputs" % other["job_id"][:8]; continue
+            ran = set(other.get("python_gate_files") or [t.split(".")[0] for t in other.get("python_test_selection") or []
+                                                         if "." not in t])
+            missing = sorted(set(targets) - ran)
+            if missing:
+                reason = "python_test check %s did not run %d gate file(s): %s" % (other["job_id"][:8], len(missing), ", ".join(missing[:5]))
+                continue
+            if best is None or other.get("finished_at", 0) > best.get("finished_at", 0):
+                best = other
+        return best, (None if best else reason)
+
+    def _python_gate(self, job):
+        """A broker release's test gate: every broker test file reaching a changed module, new failures only. A passed
+        check covering every gate file on byte-identical inputs replaces the run; the choice is on the receipt
+        (python_gate_choice). Its own phase, broker_tests, so a 5-minute gate does not look like an admitted job."""
+        targets = broker_gate_tests(job["release_root"], job.get("changed_paths", ()))
+        check, reason = self._gate_check(job, targets)
+        if not targets:
+            job["python_gate"], job["python_gate_choice"] = None, {"source": "none", "reason": "no broker test reaches a changed module"}
+        elif check is not None:
+            job["python_gate"] = "Reused python_test check %s on identical inputs (%d gate files)" % (check["job_id"], len(targets))
+            job["python_gate_choice"] = {"source": "check", "job_id": check["job_id"], "files": len(targets)}
+        else:
+            self._phase(job, "broker_tests")
+            job["python_gate_choice"] = {"source": "ran", "files": len(targets), "reason": reason}
+            started = time.monotonic()
+            job["python_gate"] = self.python_test_check(job, Path(job["release_root"]), targets, 540)
+            job["python_gate_choice"]["seconds"] = round(time.monotonic() - started, 1)
+
     def _run_ui_hot(self, job, blob):
         """Compile independent packages outside publication, then rebase and revalidate under its short lock."""
         if any(engine_component_source_path(path)for path in job.get("changed_paths",[]))and not self.runner.engine_hot_swappable():
@@ -15580,8 +15648,7 @@ class Broker:
         # failures only). Run it before publication starts, so a failure is an ordinary failed
         # release (reopenable, queue free) rather than an uncertain one holding the release queue.
         if job["operation"]=="host_service_deploy"and"python_gate"not in job:
-            targets=broker_gate_tests(job["release_root"],job.get("changed_paths",()))
-            job["python_gate"]=self.python_test_check(job,Path(job["release_root"]),targets,540)if targets else None
+            self._python_gate(job)
             self._save(job)
         if self.ui_publication.enabled(job):
             return self.ui_publication.run(job,blob,self._run_ui_hot_locked)
@@ -15610,8 +15677,7 @@ class Broker:
             self.runner.validate_ui(job["job_id"], job["changed_paths"], baseline=job["operation"]=="plugin_deploy")
         # Normally already run by _run_ui_hot before publication; kept for direct callers.
         if job["operation"]=="host_service_deploy"and"python_gate"not in job:
-            targets=broker_gate_tests(job["release_root"],job.get("changed_paths",()))
-            if targets:job["python_gate"]=self.python_test_check(job,Path(job["release_root"]),targets,540)
+            self._python_gate(job)
         self._save(job)
         prepared = release.snapshot(Path(job["release_root"]), CONTEXT, context_digest)
         if context_digest(prepared)[0] != job["inputs_sha256"]:

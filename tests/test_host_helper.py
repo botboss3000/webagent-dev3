@@ -703,6 +703,26 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(json.loads((folder / "broker-rollback.done.json").read_text())["outcome"]["reverted"])
         self.assertIsNone(self.helper.auto_revert())
 
+    def test_a_revert_skips_a_reinstall_of_the_running_release(self):
+        """12-21: the auto-revert after 77077f27 restored the snapshot of a reinstall of 595e2896, i.e. 595e2896
+        itself, and the broker never asked again. The install that brought the release in over another one is reverted."""
+        first = self.installed()
+        again = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": self.TREE, "allow_stale_tree": True}})
+        record = self.helper.load(again["id"])
+        record.update(state="done", result={"installed_release": "new", "previous_release": "/releases/new"}, finished_at=2000.0)
+        self.helper.save(record)
+        self.assertEqual(self.helper.revert_target("new")["id"], first["id"])
+        self.revert_request("new")
+        outcome = self.auto_revert([])
+        self.assertTrue(outcome["reverted"], outcome)
+        self.assertIn("/releases/old", self.config.read_text())
+        self.assertEqual(self.helper.load(first["id"])["reverted_by"], outcome["request"])
+        # Only reinstalls left: nothing a revert could go back to.
+        first = self.helper.load(first["id"]); first.pop("reverted_by"); first["result"]["previous_release"] = "/releases/new"
+        self.helper.save(first)
+        self.assertIsNone(self.helper.revert_target("new"))
+
     def test_a_revert_request_for_another_release_changes_nothing(self):
         request, install = self.install()
         target = self.helper.load(request["id"])
@@ -729,6 +749,18 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(0o644, self.config.stat().st_mode & 0o777)
         # A failed install still resumes the broker.
         self.assertIn("resume", self.commands[-1])
+
+    def test_a_failed_start_after_the_install_restores_the_previous_release(self):
+        self.helper.profile["health_seconds"] = 0
+        request, install = self.install()
+        def run(command, timeout=30):
+            if command[:2] == ["systemctl", "start"]:
+                raise RuntimeError("Job for webagent-build-development.service failed")
+            return self.fake(command).stdout
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            self.helper.install_broker(request["args"], request["id"], run)
+        self.assertIn("/releases/old", self.config.read_text())
+        self.assertIn("/releases/old", self.unit.read_text())
 
     def test_a_status_call_that_times_out_is_one_failed_attempt_not_a_refusal(self):
         """12-21: dc5ec0ff was refused because its broker took 60 s to start and the first status call timed out."""

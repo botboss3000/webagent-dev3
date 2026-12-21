@@ -104,7 +104,7 @@ class ReleaseGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
             job = {"job_id": str(uuid.uuid4()), "operation": "host_service_deploy", "release_root": temp,
-                   "changed_paths": ["v3/build-service/host.py"]}
+                   "changed_paths": ["v3/build-service/host.py"], "lease_until": time.time() + 120}
             broker._save = lambda item: None
             with patch.object(host, "broker_gate_tests", return_value=["test_fix"]), \
                     patch.object(broker, "python_test_check", side_effect=RuntimeError("1 new failure")), \
@@ -114,6 +114,62 @@ class ReleaseGateTests(unittest.TestCase):
                     broker._run_ui_hot(job, b"tree")
             publish.assert_not_called()
             self.assertFalse(job.get("effects_started"))
+
+    def gate_release(self, broker, temp, inputs="i" * 64):
+        job = {"job_id": str(uuid.uuid4()), "operation": "host_service_deploy", "release_root": temp, "task_id": "gate-task",
+               "inputs_sha256": inputs, "changed_paths": ["v3/build-service/host.py"], "lease_until": time.time() + 120}
+        broker._save = lambda item: None
+        return job
+
+    def passed_check(self, broker, files, inputs="i" * 64, gate=True):
+        check = {"job_id": str(uuid.uuid4()), "operation": "check", "check_task": "python_test", "task_id": "gate-task",
+                 "status": "completed", "inputs_sha256": inputs, "finished_at": time.time(),
+                 "python_test_result": {"status": "passed"}}
+        if gate:check["python_gate_files"] = files
+        else:check["python_test_selection"] = files
+        broker.jobs[check["job_id"]] = check
+        return check
+
+    def test_a_passed_check_covering_every_gate_file_on_identical_inputs_replaces_the_gate(self):
+        """12-21 group I: the release skips its broker test gate only for full coverage on byte-identical inputs."""
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            job = self.gate_release(broker, temp)
+            check = self.passed_check(broker, ["test_a", "test_b"])
+            with patch.object(host, "broker_gate_tests", return_value=["test_a", "test_b"]), \
+                    patch.object(broker, "python_test_check") as ran, \
+                    patch.object(broker.ui_publication, "enabled", return_value=True), patch.object(broker.ui_publication, "run"):
+                broker._run_ui_hot(job, b"tree")
+            ran.assert_not_called()
+            self.assertEqual(job["python_gate_choice"], {"source": "check", "job_id": check["job_id"], "files": 2})
+            self.assertNotIn("broker_tests", [p["phase"] for p in job.get("phase_history", [])])
+
+    def test_the_gate_runs_in_its_own_phase_when_no_check_covers_it_and_says_why(self):
+        cases = [("other inputs", dict(inputs="o" * 64), "ran on other inputs"),
+                 ("a gate file missing", dict(), "did not run 1 gate file(s): test_b"),
+                 ("a hand-picked check that left a file out", dict(gate=False), "did not run 1 gate file(s): test_b")]
+        for label, kwargs, reason in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+                job = self.gate_release(broker, temp)
+                self.passed_check(broker, ["test_a"] if "inputs" not in kwargs else ["test_a", "test_b"], **kwargs)
+                with patch.object(host, "broker_gate_tests", return_value=["test_a", "test_b"]), \
+                        patch.object(broker, "python_test_check", return_value="Python tests: ran 9; 0 new failure(s)") as ran, \
+                        patch.object(broker.ui_publication, "enabled", return_value=True), patch.object(broker.ui_publication, "run"):
+                    broker._run_ui_hot(job, b"tree")
+                ran.assert_called_once()
+                self.assertEqual(job["python_gate_choice"]["source"], "ran")
+                self.assertIn(reason, job["python_gate_choice"]["reason"])
+                self.assertIn("broker_tests", [p["phase"] for p in job["phase_history"]])
+                self.assertEqual(host.progress_note({"phase": "broker_tests"}), "Testing...")
+
+    def test_a_gate_check_request_is_accepted_and_resolved_to_the_gate_file_set(self):
+        broker = host.Broker(Path(tempfile.mkdtemp()) / "jobs", fixtures.FakeRunner())
+        with self.assertRaisesRegex(ValueError, "gate"):  # "gate" stands alone
+            broker.cargo_request({"task_id": "gate-task", "task": "python_test", "expected_inputs_sha256": "a" * 64,
+                                       "python_tests": ["gate", "tests/test_x.py"]}, {"user_id": "u"}, "w")
+        source = Path(host.__file__).read_text()
+        self.assertIn('python_targets=["gate"]if args["python_tests"]==["gate"]', source)
 
     def test_a_regex_search_that_backtracks_forever_is_stopped(self):
         with tempfile.TemporaryDirectory() as temp:

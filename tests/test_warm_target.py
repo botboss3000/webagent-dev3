@@ -414,7 +414,8 @@ class WarmConfigTests(unittest.TestCase):
         # Valid values pass these rules; later host checks (service accounts) may refuse in a sandbox, never for them.
         for days in (1,90):
             try:config_module.validate({**config_module.defaults(),"scheduler":{**defaults,"warm_target_in_place":True,"warm_target_cold_rebuild_days":days}})
-            except Exception as error:(self.assertNotIn("warm_target",str(error)),self.assertNotEqual("Invalid scheduler policy",str(error)))
+            except Exception as error:(self.assertNotIn("warm_target",str(error)),self.assertNotEqual("Invalid scheduler policy",str(error)),
+                                              self.assertNotIn("Invalid scheduler policy: unknown",str(error)))
         for key,value in (("warm_target_in_place","yes"),("warm_target_in_place",1),("warm_target_cold_rebuild_days",0),
             ("warm_target_cold_rebuild_days",91),("warm_target_cold_rebuild_days",7.0),("warm_target_cold_rebuild_days",True)):
             with self.assertRaises(ValueError,msg=key):config_module.validate({**config_module.defaults(),"scheduler":{**defaults,key:value}})

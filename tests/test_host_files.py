@@ -14,6 +14,23 @@ spec.loader.exec_module(files_module)
 APP, OTHER = 1100, 4242
 
 
+def operator_account(test, home):
+    """The test user's account name. The broker's check container runs as uid 1100 with no passwd entry (12-21):
+    there a stand-in account for that uid and gid is looked up instead, so the file service still becomes "the
+    operator" (its own ids, no root needed)."""
+    import pwd
+    from unittest import mock
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        name, real = "operator-stand-in", files_module.pwd.getpwnam
+        entry = pwd.struct_passwd((name, "x", os.getuid(), os.getgid(), "", str(home), "/bin/sh"))
+        stand_in = mock.patch.object(files_module.pwd, "getpwnam", lambda wanted: entry if wanted == name else real(wanted))
+        stand_in.start()
+        test.addCleanup(stand_in.stop)
+        return name
+
+
 class FilesBase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -34,7 +51,7 @@ class FilesBase(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         profile = {**files_module.DEFAULTS, "state": str(self.state), "app_uid": APP,
-                   "operator_account": pwd.getpwuid(os.getuid()).pw_name,
+                   "operator_account": operator_account(self, root),
                    "files_checkout": str(self.home / "code"),
                    "files_locked": [str(self.home / "state"), str(self.home / "runtime")]}
         self.files = files_module.Files(profile, clock=lambda: self.now)
@@ -208,7 +225,7 @@ class TerminalTests(unittest.TestCase):
         self.state = Path(self.temp.name)
         self.now = 1000.0
         profile = {**files_module.DEFAULTS, "state": str(self.state), "app_uid": APP,
-                   "operator_account": pwd.getpwuid(os.getuid()).pw_name, "terminal_max": 2}
+                   "operator_account": operator_account(self, self.state), "terminal_max": 2}
         self.files = files_module.Files(profile, clock=lambda: self.now)
         patch = mock.patch.object(files_module.os, "setgroups", lambda groups: None)
         patch.start()

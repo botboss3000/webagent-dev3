@@ -547,6 +547,18 @@ def carry_live_keys(value,reviewed_config,config_path):
  # are never carried (carrying them made every install after 283f1747 refuse the config, 12-21).
  derived=set(getattr(reviewed_config,"DERIVED_KEYS",("service_uid","service_gid","service_home","source_uid")))
  return {**{k:v for k,v in live.items() if k not in value and k not in derived},**value}
+def validate_beside(check,value,other):
+ """check.validate(value), tolerating the scheduler keys only the other release knows (a newer release's keys in the
+ file, or an older one's on a rollback). A release without that tolerance validates strictly, as before. Returns the
+ keys tolerated; a key neither release knows is still refused."""
+ import inspect
+ keys=set((value.get("scheduler") or {}) if isinstance(value,dict) else ())-set(getattr(check,"SCHEDULER_KEYS",()) or ())
+ tolerated=sorted(keys&set(getattr(other,"SCHEDULER_KEYS",()) or ()))
+ try:lenient="newer_keys" in inspect.signature(check.validate).parameters
+ except (TypeError,ValueError):lenient=False
+ if lenient:check.validate(dict(value),newer_keys=tolerated)
+ else:check.validate(dict(value))
+ return tolerated if lenient else []
 def config_dry_run(config_path,code,running=None,reviewed=None):
  """The config half of an install, written nowhere (installdry, 12-21): the settings view this install builds with the
  running release's config.py, the keys the new release carries over, then the JSON it would write validated by BOTH
@@ -558,11 +570,11 @@ def config_dry_run(config_path,code,running=None,reviewed=None):
  value={k:v for k,v in running.load(str(config_path)).items() if k in keys};problems=[]
  if isinstance(value.get("scheduler"),dict):value["scheduler"]={k:x for k,x in value["scheduler"].items() if k not in ignored}
  value["service_dir"]=str(Path(value.get("install_root") or "/var/lib/webagent")/"releases"/("0"*64))
- try:running.validate(dict(value));value=carry_live_keys(value,reviewed,config_path)
+ try:validate_beside(running,value,reviewed);value=carry_live_keys(value,reviewed,config_path)
  except Exception as error:problems.append("building the config: "+str(error)[:200])
- written=json.loads(json.dumps(value))
+ written=json.loads(json.dumps(value));tolerated={}
  for name,check in (("running",running),("new",reviewed)):
-  try:check.validate(dict(written))
+  try:tolerated[name]=validate_beside(check,written,reviewed if name=="running" else running)
   except Exception as error:problems.append("the "+name+" release rejects the config it would start with: "+str(error)[:200])
  # Both releases' lists and the 12-21 four: a release whose list lost one must not let it through.
  derived=sorted(({"service_uid","service_gid","service_home","source_uid"}|set(getattr(running,"DERIVED_KEYS",()))|set(getattr(reviewed,"DERIVED_KEYS",())))&set(written))
@@ -571,7 +583,8 @@ def config_dry_run(config_path,code,running=None,reviewed=None):
  lost=sorted(k for k in before if k not in after and k not in ignored)
  if lost:problems.append("live scheduler settings would be lost: "+", ".join(lost))
  if problems:raise RuntimeError("Install config dry run failed, nothing installed; the running broker is unchanged: "+"; ".join(problems))
- return {"top":[len(raw),len(written)],"scheduler":[len(before),len(after)],"added":sorted(set(after)-set(before))}
+ return {"top":[len(raw),len(written)],"scheduler":[len(before),len(after)],"added":sorted(set(after)-set(before)),
+         **({"tolerated":{k:v for k,v in tolerated.items() if v}} if any(tolerated.values()) else {})}
 def ensure_trial(value,code,tree_dir,settings,config_path):
  """Run the trial for this exact broker code unless a passing receipt for the same bytes is under 6 h old.
  Starts as root, runs the stages as the service account, keeps a root-owned receipt; refuses the install on failure,
@@ -827,11 +840,11 @@ def install(args):
  digest.update(b"scheduler-defaults.json\0"+(reviewed/"scheduler-defaults.json").read_bytes())
  digest.update(b"ui-test.Dockerfile\0"+(reviewed/"ui-test.Dockerfile").read_bytes())
  digest.update(b"compiler.Dockerfile\0"+(reviewed/"compiler.Dockerfile").read_bytes())
- release=digest.hexdigest();value["service_dir"]=str(install_root/"releases"/release);cfg.validate(value)
+ release=digest.hexdigest();value["service_dir"]=str(install_root/"releases"/release);cfg.validate(value,newer_keys=True)
  # The new release must accept the live config it will start with: refuse now instead of crash-looping the broker.
  reviewed_config=module("reviewed_config",reviewed/"config.py")
  try:
-  value=superseded_written(carry_live_keys(value,reviewed_config,args.config));reviewed_config.validate(dict(value))
+  value=superseded_written(carry_live_keys(value,reviewed_config,args.config));validate_beside(reviewed_config,value,cfg)
  except Exception as error:raise RuntimeError("The new release rejects the live broker config (remove or rename the setting first): "+str(error)[:300]) from None
  boot=boot_pin(value);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
  if boot:secure_dirs(boot_home)
@@ -976,7 +989,10 @@ def main():
   print(json.dumps(operation.apply(args.config,args.candidate_config,args.task_id,args.dry_run)));return
  if not args.config:parser.error("--config is required")
  config=cfg.load(args.config);os.environ["WEBAGENT_BUILD_CONFIG"]=args.config
- if args.action=="validate":print(json.dumps({"valid":True,"instance":config["instance"]}));return
+ if args.action=="validate":
+  # Strict: the check for a hand edit of the settings file before a restart refuses any unknown key (a typo), while
+  # the broker's own start tolerates a newer release's keys (config.load).
+  config=cfg.load(args.config,newer_keys=());print(json.dumps({"valid":True,"instance":config["instance"]}));return
  if args.action in {"start","stop"}:
   if os.geteuid()!=0:raise PermissionError("Lifecycle requires root")
   subprocess.run(["systemctl",args.action,"webagent-build-"+config["instance"]+".service"],check=True);return

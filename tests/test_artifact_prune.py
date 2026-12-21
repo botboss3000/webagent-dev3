@@ -1,5 +1,5 @@
 """Artifact pruner: defers while a build is in a release step, may overlap compile/test steps, never crashes on job records."""
-import importlib.util,json,tempfile,unittest,unittest.mock
+import importlib.util,json,os,tempfile,unittest,unittest.mock
 from pathlib import Path
 SPEC=importlib.util.spec_from_file_location("artifact_prune",Path(__file__).parents[1]/"build-service/artifact_prune.py")
 prune=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(prune)
@@ -26,12 +26,13 @@ class CloseoutHoldTests(unittest.TestCase):
         """A completed isolated release finished at t=0 whose files are older than the age grace."""
         with tempfile.TemporaryDirectory()as root:
             root=Path(root);jid="0845a771-30b4-4e94-9149-ec723040144f";key="a"*64
-            for path in (root/jid,root/"coordination/trees"/key):path.mkdir(parents=True)
+            for path in (root/jid,root/"coordination/trees"/key):path.mkdir(parents=True);os.utime(path,(0,0))
             jobs={jid:{"job_id":jid,"status":"completed","isolated":True,"finished_at":0,**(job or {})},
                   "b"*8:{"job_id":"b"*8,"status":"completed","isolated":True,"finished_at":now},"c"*8:{"job_id":"c"*8,"status":"completed","isolated":True,"finished_at":now}}
             items={key:{"task_id":"docs","status":"closed","job_id":jid,"finished_at":0,**(task or {})}}
-            with unittest.mock.patch.object(prune.pathlib.Path,"stat",return_value=type("S",(),{"st_mtime":0})()):
-                return {p.name for p in prune.plan(root,items,jobs,[],now,grace=86400)},prune.closeout_holds(items,jobs,now,86400)
+            # Real files dated t=0 (12-21: a Path.stat stub carrying only st_mtime broke exists()/is_symlink() under the
+            # check container's Python 3.12, whose pathlib reads st_mode through stat()).
+            return {p.name for p in prune.plan(root,items,jobs,[],now,grace=86400)},prune.closeout_holds(items,jobs,now,86400)
     def test_a_pending_closeout_keeps_its_release_files_until_the_grace_ends(self):
         kept,held=self.plan(7300)
         self.assertEqual(kept,set());self.assertEqual(list(held.values()),["docs"])

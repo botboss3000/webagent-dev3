@@ -1,5 +1,5 @@
 """Installation-owned paths and identities, never model arguments."""
-import json,math,os,pwd,re,stat
+import json,math,os,pwd,re,stat,sys
 from pathlib import Path
 # Reviewed scheduler defaults merged with protected installation JSON. Config: build-service/scheduler-defaults.json -> mode, orphan_after_seconds and resource thresholds.
 MEMORY_KEYS={"compiler_memory_default_bytes","compiler_memory_min_bytes","compiler_memory_max_bytes","allow_live_memory_increase"}
@@ -145,7 +145,11 @@ def ignored_keys(value):
  return [k for k in IGNORED_KEYS if isinstance(value,dict)and k in value]+["scheduler."+k for k in IGNORED_SCHEDULER_KEYS if k in scheduler]
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
-def validate(value):
+# Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
+SCHEDULER_KEYS=frozenset({"install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+# Unknown scheduler keys a lenient validate let through in this process (load() names them once).
+NEWER_KEYS_SEEN=set()
+def validate(value,newer_keys=()):
  """Validate installation authority, topology and the bounded API process/thread budget."""
  if not isinstance(value,dict):raise ValueError("Configuration must be an object")
  # Keys validate() itself derives from the accounts are recomputed below: a config that already carries them (a
@@ -160,7 +164,14 @@ def validate(value):
  # Retired Code Index keys (code_index_ledger_max_bytes, post_deployment_indexing,
  # documentation_review_order) stay accepted so existing installed configs still load.
  policy=v.get("scheduler",{})
- if not isinstance(policy,dict)or set(policy)-{"install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days"}-RESOURCE_KEYS-TUNING_KEYS-UNCERTAIN_KEYS-PRIORITY_KEYS:raise ValueError("Invalid scheduler policy")
+ if not isinstance(policy,dict):raise ValueError("Invalid scheduler policy")
+ unknown=sorted(set(policy)-SCHEDULER_KEYS)
+ # A key this release does not know was written by a newer release (its installer freezes its own defaults): a
+ # caller may tolerate it (newer_keys: True for any, else the names it accepts) and it then passes through
+ # unread, so a rollback or an older installer never refuses or drops it. Any other unknown key is refused.
+ refused=[k for k in unknown if newer_keys is not True and k not in set(newer_keys or ())]
+ if refused:raise ValueError("Invalid scheduler policy: unknown "+", ".join(refused)[:300])
+ if unknown:NEWER_KEYS_SEEN.update(unknown)
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -337,7 +348,9 @@ def layout(c):
  return {"/code":str(checkout),"/state":str(c.get("app_state_root") or checkout/"data"),
   "/workspaces":str(c.get("workspace_root") or checkout/"workspaces"),
   "/runtime":str(runtime),"/runtime/gate":str(runtime.parent/"gate-runtime")}
-def load(path=None):
+def load(path=None,newer_keys=True):
+ """The installed settings. Starting tolerates scheduler keys of a newer release (newer_keys=True, named once);
+ checking a hand edit passes newer_keys=() so an unknown key, a typo included, is refused (lifecycle.py validate)."""
  path=path or os.environ.get("WEBAGENT_BUILD_CONFIG")
  if path:
   target=Path(path)
@@ -348,7 +361,14 @@ def load(path=None):
    if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_uid!=0 or before.st_mode&0o022 or before.st_size>16384:raise PermissionError("Root-owned bounded configuration required")
    raw=os.read(fd,16385);after=os.fstat(fd)
    if (before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns):raise ValueError("Configuration raced an edit")
-   return validate(json.loads(raw))
+   # The installed file may hold scheduler keys of a newer release (a revert, an older installer): start anyway and
+   # say once which keys this release ignores, instead of a broker that refuses to start (12-21).
+   value=validate(json.loads(raw),newer_keys=newer_keys)
+   if NEWER_KEYS_SEEN and not getattr(load,"named",None):
+    load.named=True
+    print("build-service config: scheduler keys this release does not read are ignored (a newer release wrote them): "
+          +", ".join(sorted(NEWER_KEYS_SEEN)),file=sys.stderr,flush=True)
+   return value
   finally:os.close(fd)
  # Source-only CLI/test defaults; installed services receive protected config.
  v=defaults();uid=os.getuid() or Path(v["checkout_root"]).stat().st_uid

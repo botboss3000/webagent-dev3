@@ -2371,7 +2371,8 @@ class Executor:
             logs+=state.pop("logs","")
             # What the sidekick did not finish, or finished with an error (a fallback or pre-emption may have cut it
             # off), runs here: this server's result decides, as for a release's core check.
-            done_there=lambda value:value if value and value[1]is None else None
+            # A compile error there is the compiler's own verdict and stands as well (K2): no second compile here.
+            done_there=lambda value:value if value and(value[1]is None or Executor.compiler_failure(value[1]))else None
             checks=[done_there(state.get("core"))or self.core_check(job,application,output),
                     done_there(state.get("live"))or self.live_check(job,application,output)]
         else:
@@ -4392,8 +4393,10 @@ exit 0
                 logs+=state.pop("logs","")
                 selection=state.get("selection")
                 core_log,core_error=state.get("core")or("",ValueError("Core features check did not finish on the sidekick"))
-                if core_error is not None and test_failure is None:
-                    # It failed or never finished there (a fallback): the check here decides.
+                if core_error is not None and test_failure is None and not Executor.compiler_failure(core_error):
+                    # It never finished there (a fallback, a kill, a lost container): the check here decides. A compile
+                    # error is the compiler's own verdict and stands (K2; 12-21: c69000fe failed the same E0433 again here,
+                    # 143 s after the sidekick's 31 s).
                     core_log,core_error=self.core_check(job,application,output)
         else:
             prepare_target();target_ready.set()

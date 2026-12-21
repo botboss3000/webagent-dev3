@@ -987,7 +987,7 @@ def main():
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
     check.add_argument("--ui-test",action="append",metavar="FILE[::NAME]",help="check=ui_test only: run just this fixture file, or one exact test in it (repeatable); the result is marked partial and lists skipped fixtures")
-    check.add_argument("--python-test",action="append",metavar="tests/test_x.py[::Class.test]",help="check=python_test only (required there, 1-16, repeatable): the broker Python tests to run; check=dependencies refreshes and verifies the task's locked downloads (operator only), the step a release adding a crate needs first")
+    check.add_argument("--python-test",action="append",metavar="tests/test_x.py[::Class.test]",help="check=python_test only (required there, 1-16, repeatable): the broker Python tests to run, or `gate` alone for exactly the files a broker release's test gate would run (a passed gate check on identical inputs lets the release skip its gate); check=dependencies refreshes and verifies the task's locked downloads (operator only), the step a release adding a crate needs first")
     check.add_argument("--then-release",action="store_true",help="release when passed (README \"Release when passed\"): the broker submits this task's finish --if-checked itself when the check passes on unchanged inputs; edits to the task are refused until then (check-release-cancel lifts that)")
     cancel=commands.add_parser("check-release-cancel",help="drop the task's pending release-when-passed; the check keeps running and edits are accepted again")
     cancel.add_argument("task_id")

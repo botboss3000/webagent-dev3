@@ -182,7 +182,9 @@ class ComponentBuildTests(unittest.TestCase):
     def test_packaged_services_and_reviewed_compiler_stage_are_complete(self):
         docker=(ROOT/"Dockerfile").read_text()
         stage=docker[docker.index("FROM rust:"):docker.index("FROM debian:",docker.index("FROM rust:"))]
-        self.assertEqual(hashlib.sha256(stage.encode()).hexdigest(),executor.MOLD_COMPILER_STAGE_SHA256)
+        # The live stage is the newest reviewed one (NO_UI_..., ui/ retired); the Mold stage it pinned moved on twice
+        # (abilities moved, ui/ removed), so the pin failed on every release (12-21, as test_compiler_mold).
+        self.assertEqual(hashlib.sha256(stage.encode()).hexdigest(),executor.NO_UI_COMPILER_STAGE_SHA256)
         for identity,(binary,*_)in NEW.items():
             self.assertIn(binary,executor.BINARIES)
             self.assertIn(f"install -Dm755 /build/target/release/{binary} /out/{binary}",docker)

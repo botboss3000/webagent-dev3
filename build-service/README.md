@@ -134,7 +134,13 @@ the live checkout or containers by hand. All commands below run **on the server*
    `host_service_deploy` release runs the same check before it switches (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
    module, directly or through another test module) and fails on a new failure; other releases
-   never run these tests. Each test runs under `PYTHON_TEST_WATCHDOG`: after
+   never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
+   2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
+   (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the
+   release skips its gate only when a passed check of the same task ran every gate file on byte-identical
+   inputs (a finish that merges newer checkout files changes the inputs, so the gate runs). The receipt's
+   `python_gate_choice` says which: `check` (with its job), `ran` (with the reason no check qualified and the
+   seconds) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG`: after
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
@@ -853,7 +859,7 @@ check=fmt runs `rustfmt --edition 2021 --check` and check=clippy runs `cargo cli
 
 The coordinated engine recipe compiles one release root binary: the live (`live-context`) build that is deployed. The linked-mode reference is the default-features debug binary that `compile_test` already builds and the workspace suite exercises; it runs the fixed offline context smoke right after the test compile, and the live smoke must produce identical prepared results (`optimized_mode_equivalence.linked_profile: debug`). No linked release binary is compiled, shipped or run (boot has no linked fallback). The live compile runs beside the full suite from a verified private source copy, after the release base is re-attested. Built-input attestation for UI rebases (`linked_stable.compiled_inputs`) names the deployed live closure. The live binary is always compiled; there is no equivalence-skip path.
 
-`compile_test` also runs `cargo check` of the root with the Core tier's features (`--no-default-features --features linked-context,stable-abilities`, the set `crates/app-shell/package.py` builds installers with), so a missing `administrator` or `local-worker` gate fails the release instead of the next installer build. Its log prints `Core features check: N s`. A stable release runs it at the end of `compile_test`; a dev `build_deploy` runs the same command as its own phase (`compile_test`, recipe `engine:rust1.90:compile_test:core-v1`, same target and incremental setting) beside the suite, on the sidekick when the sidekick runs the suite (re-run here if it fails or never finishes there). A suite failure is still the failure reported; otherwise a failed core check fails the release before deployment, and a compile whose core check did not pass is never kept for reuse. The stage table leaves this phase out of "compile tests".
+`compile_test` also runs `cargo check` of the root with the Core tier's features (`--no-default-features --features linked-context,stable-abilities`, the set `crates/app-shell/package.py` builds installers with), so a missing `administrator` or `local-worker` gate fails the release instead of the next installer build. Its log prints `Core features check: N s`. A stable release runs it at the end of `compile_test`; a dev `build_deploy` runs the same command as its own phase (`compile_test`, recipe `engine:rust1.90:compile_test:core-v1`, same target and incremental setting) beside the suite, on the sidekick when the sidekick runs the suite (re-run here only if it never finished there: a kill, a timeout or a lost container; a compile error there is the compiler's verdict and fails the release without a second compile, 12-21: c69000fe compiled the same E0433 twice, 31 s there and 143 s here). A suite failure is still the failure reported; otherwise a failed core check fails the release before deployment, and a compile whose core check did not pass is never kept for reuse. The stage table leaves this phase out of "compile tests".
 
 A dev release's live compile also adds `webagent-v3/dev-boundaries` (`DEV_BOUNDARY_FEATURE`, the
 build-time boundary checks of crate `webagent-boundary`) when the captured root `Cargo.toml` declares that
@@ -1833,6 +1839,20 @@ new one and the next install writes the new one (`lifecycle.superseded_written`)
 `unreleased_limit_seconds` 10800 (3 h) became 3600, since other releases stop waiting for an unreleased
 install after its grace and run on its untested bytes; a value an operator chose stays.
 
+**Scheduler keys of another release.** The installer writes the running release's own defaults, so a new
+release's scheduler key reaches the file one install later, and a revert restores the settings file saved
+before the install (host helper `restore_broker`: config, unit and boot pin together). Still, no broker may
+fail to start on a key it does not know (12-21): `config.validate` refuses an unknown scheduler key by name
+("Invalid scheduler policy: unknown KEY") unless the caller tolerates it as another release's
+(`newer_keys`), and then it passes through unread, so an installer that rewrites the file keeps it.
+`config.load` (the broker, buildctl and every tool at start) tolerates all of them and prints once which
+keys this release ignores. The install checks (`lifecycle.validate_beside`, in `config_dry_run` and
+`install`) tolerate only keys the other release knows (`config.SCHEDULER_KEYS`), so a key neither release
+reads (a typo) is still refused before anything changes. A release older than this rule validates
+strictly, as before. That tolerance is only for starting: an operator's hand edit of the settings file is
+checked with `lifecycle.py validate --config FILE` before a restart, which loads it strictly
+(`config.load(newer_keys=())`) and refuses any key this release does not read, a typo included.
+
 **Trial before the swap.** Before `broker_install` drains anything, the host helper runs
 `lifecycle.py trial --install-tree HASH` from the running release: the running broker keeps
 building meanwhile. The trial first checks the install queue (`install_turn` with `peek`, which
@@ -1922,7 +1942,11 @@ helper start. The answer goes to `broker-rollback.done.json`, owned like its fol
 the broker never asks again for the same running release, so a revert that cannot run (for example an
 install not made by the helper, `MANUAL_INSTALL`) is reported once and left to an operator. The helper's
 notes give the real outcome: reverted with the health test passed or failed, not reverted and why, and a
-broker still drained when the resume failed.
+broker still drained when the resume failed. The install it reverts is the one that brought the running
+release in over another release (`Helper.revert_target`): a reinstall of the running release saved that
+same release as its last-known-good, so restoring it reverted nothing (12-21, after 77077f27) and is
+skipped; with only reinstalls on record nothing is reverted and an operator decides. A failed
+`systemctl start` after the install restores the saved release like a failed health test.
 
 **Truthful install requests.** One `broker_install` request per task, tree and stale-tree choice: a repeat request
 for the same `task_id`, `tree_hash` and `allow_stale_tree` while one is pending, approved (waiting or queued), running,
@@ -3014,7 +3038,7 @@ It is a release request made early, so:
   lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit. The outcome is on the check
   (`then_release_outcome`, `then_release_job`), the release says `submitted_by: then_release` and
   `then_release_check`, and an ended intent posts one board line on the task.
-- In the app (planned, separate app release): build_work admits `then_release` under its own authority, which
+- In the app (live since 21c1937b): build_work admits `then_release` under its own authority, which
   passes only where a finish would run without asking for approval (the deploy gate is Auto for the session's
   mode); otherwise the check is refused with that reason. The app's renewal pass re-checks that authority, so a
   change revokes the check and nothing is released.

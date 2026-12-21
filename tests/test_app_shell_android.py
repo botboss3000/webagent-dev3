@@ -1,10 +1,11 @@
 """Android 16 KB page alignment in crates/app-shell/package.py: the linker argument per target
 and the readelf check that fails the build."""
 import importlib.util
-import stat
 import tempfile
+import types
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[1] / "crates/app-shell/package.py"
@@ -48,11 +49,21 @@ class Alignment(unittest.TestCase):
                 archive.writestr("lib/arm64-v8a/libgood.so", b"x")
                 archive.writestr("lib/x86_64/libother.so", b"x")
                 archive.writestr("assets/not-native.so.txt", b"x")
-            fake = folder / "readelf"
-            fake.write_text("#!/bin/sh\ncase \"$2\" in *libother.so) cat <<'EOT'\n"
-                            + listing(aligned) + "EOT\n;; *) cat <<'EOT'\n" + listing("0x4000") + "EOT\n;; esac\n")
-            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-            package.check_page_alignment([str(apk)], str(fake))
+            # A stand-in for the readelf run, not a script: the broker's check container mounts /tmp noexec and
+            # the tree read-only, so no written program can run there (12-21).
+            calls = []
+            def readelf(command, **kwargs):
+                calls.append(command)
+                self.assertEqual(command[:2], ["readelf-stand-in", "-lW"])
+                self.assertTrue(kwargs.get("check"))
+                text = listing(aligned) if command[2].endswith("libother.so") else listing("0x4000")
+                return types.SimpleNamespace(returncode=0, stdout=text, stderr="")
+            try:
+                with mock.patch.object(package.subprocess, "run", readelf):
+                    package.check_page_alignment([str(apk)], "readelf-stand-in")
+            finally:
+                # Both native libraries were read, the asset that only looks like one was not.
+                self.assertEqual(sorted(Path(c[2]).name for c in calls), ["libgood.so", "libother.so"])
 
     def test_check_passes_when_every_library_is_aligned(self):
         self.check("0x4000")

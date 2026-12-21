@@ -27,12 +27,13 @@ class BootstrapTests(unittest.TestCase):
    config={"app_uid":os.getuid(),"app_gid":os.getgid()}
    with patch.object(deploy.os,"geteuid",return_value=0):
     deploy.initialize_state(root,config)
-    self.assertEqual((root/"data/config").stat().st_mode&0o777,0o770)
-    # Configuration is live source; nothing is copied into the state root.
-    self.assertEqual(list((root/"data/config").iterdir()),[])
-    (root/"data/config/app-settings.json").write_text('{"preserved":true}')
+    self.assertEqual((root/"data").stat().st_mode&0o777,0o770)
+    # Configuration is live source and state/config is no longer made (f44fc9c2, 11-08: engine controls moved beside
+    # their code): nothing is created or copied inside the state root.
+    self.assertEqual(list((root/"data").iterdir()),[])
+    (root/"data/app-settings.json").write_text('{"preserved":true}')
     deploy.initialize_state(root,config)
-    self.assertEqual((root/"data/config/app-settings.json").read_text(),'{"preserved":true}')
+    self.assertEqual((root/"data/app-settings.json").read_text(),'{"preserved":true}')
    import shutil
-   shutil.rmtree(root/"data/config");(root/"data/config").symlink_to(root/"config",target_is_directory=True)
+   shutil.rmtree(root/"data");(root/"data").symlink_to(root/"config",target_is_directory=True)
    with patch.object(deploy.os,"geteuid",return_value=0),self.assertRaises(OSError):deploy.initialize_state(root,config)

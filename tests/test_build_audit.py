@@ -19,6 +19,12 @@ def finding(criterion, verdict="met", change=""):
     return {"criterion": criterion, "verdict": verdict, "evidence": "checked", "required_change": change}
 
 
+
+def tool_schemas(package, names):
+    """Each tool's definition from its tool folder (tools/<name>/<name>.tool.json), which replaced schemas.json
+    for isolated plugins on 12-18 (9578160a)."""
+    return [json.loads((Path(package) / "tools" / name / (name + ".tool.json")).read_text()) for name in names]
+
 class StartingTierTests(unittest.TestCase):
     def test_docs_copy_and_styling_start_low(self):
         self.assertEqual(audit.starting_tier(["docs/guide.md", "web/app.css", "web/copy/en.json"])[0], "low")
@@ -418,7 +424,7 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
     def test_package_matches_isolated_loader_contract(self):
         manifest = json.loads((self.PACKAGE / "plugin.json").read_text())
         ability = json.loads((self.PACKAGE / "postbuild_audit.json").read_text())
-        schemas = json.loads((self.PACKAGE / "schemas.json").read_text())
+        schemas = tool_schemas(self.PACKAGE, manifest["tools"])
         self.assertEqual(manifest["id"], "postbuild_audit")
         self.assertEqual(manifest["dispatch"], "isolated")
         self.assertEqual(manifest["protocol"], 1)
@@ -433,7 +439,6 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(ability["owner_tier"], ["administrator"])
         self.assertEqual(len(names), len(set(names)))
         for schema in schemas:
-            self.assertEqual(schema["type"], "function")
             self.assertEqual(schema["parameters"]["type"], "object")
             self.assertIs(schema["parameters"]["additionalProperties"], False)
         for path in manifest["build"]["inputs"] + manifest["build"]["assets"]:
@@ -795,9 +800,10 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
     def test_package_manifest_plugin_and_schemas_match_the_isolated_contract(self):
         manifest = json.loads((self.package / "prebuild_audit.json").read_text())
         plugin = json.loads((self.package / "plugin.json").read_text())
-        schemas = json.loads((self.package / "schemas.json").read_text())
+        schemas = tool_schemas(self.package, ["prebuild_audit_verdict"])
         self.assertEqual(manifest["kind"], "ability")
-        self.assertEqual(manifest["tools"], ["prebuild_audit_verdict"])
+        # The auditor's read-only task_view tool joined the verdict tool on 12-16 (de516514).
+        self.assertEqual(manifest["tools"], ["prebuild_audit_task_view", "prebuild_audit_verdict"])
         self.assertEqual(manifest["owner_tier"], ["administrator"])
         self.assertEqual(plugin["id"], "prebuild_audit")
         self.assertEqual(plugin["dispatch"], "isolated")
@@ -805,9 +811,9 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(plugin["interface"], 1)
         self.assertEqual(plugin["runtime"], "python3")
         self.assertEqual(plugin["entrypoint"], "runner.py")
-        self.assertEqual(plugin["schemas"], "schemas.json")
         self.assertEqual(plugin["effect"], "write")
-        self.assertEqual(plugin["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(plugin["tools"], ["prebuild_audit_task_view", "prebuild_audit_verdict"])
+        self.assertNotIn("schemas", plugin)
         self.assertEqual(schemas[0]["name"], "prebuild_audit_verdict")
         self.assertEqual(schemas[0]["parameters"]["type"], "object")
         self.assertFalse(schemas[0]["parameters"]["additionalProperties"])
