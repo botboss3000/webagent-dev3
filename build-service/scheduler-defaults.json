@@ -77,6 +77,7 @@
   "merge_precheck": false,
   "merge_light_max_members": 2,
   "merge_shared_build_files": false,
+  "merge_wait_seconds": 0,
   "session_reconcile": "own",
   "uncertain_auto_resolve": "observe",
   "uncertain_alert_minutes": 5,

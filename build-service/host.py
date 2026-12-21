@@ -668,6 +668,10 @@ SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
 # How long a check queued by a local caller stays valid while it waits: no app session
 # renews its lease. Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
+# README "Release when passed": the check kinds finish --if-checked takes as evidence, and how far past its own time
+# limit a running check may go before its pending release ends by the clock (the check is taken as lost).
+THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
+THEN_RELEASE_GRACE_SECONDS = 300
 
 
 def rejection_kind(error, text):
@@ -6745,6 +6749,344 @@ class Broker:
         return "" if hold is None else "; the release holding the queue is job %s (%s)" % (
             hold["job_id"], hold["operation"])
 
+    # ---- Release when passed (README "Release when passed") -------------------------------------------------------
+    # A check sent with then_release is a release request made early. The task's draft is frozen while it is pending
+    # (the checked bytes are the released bytes); when the check passes on unchanged inputs the broker sends the task's
+    # own finish --if-checked through handle(), the entry an external finish uses, under the identity the check was
+    # requested with, and only while that identity still holds (lease renewed by the app, job not revoked, same owner
+    # and ownership epoch). Anything else ends the intent with a reason and a board line. The intent also ends by the
+    # clock: when the check's lease lapses or it runs THEN_RELEASE_GRACE_SECONDS past its own time limit.
+
+    def _then_release_frozen(self, item, what):
+        """Refuse a draft change while the task's release-when-passed is pending."""
+        pending = (item or {}).get("then_release")
+        if pending:
+            raise ValueError(what + " is refused: release-when-passed is pending on check " + str(pending.get("check"))[:8]
+                             + " and the checked bytes are the ones it releases. Wait for that release, or drop it with"
+                             " build_work action=check_release_cancel (buildctl check-release-cancel "
+                             + str(item.get("task_id")) + "); the check keeps running.")
+
+    def _then_release_end(self, item, outcome, note=False):
+        """End the task's pending release-when-passed with outcome (under the broker lock). Returns the board text."""
+        pending = (item or {}).pop("then_release", None)
+        if not pending:
+            return None
+        job = self.jobs.get(pending.get("check") or "")
+        if job is not None:
+            job["then_release_outcome"] = outcome
+            job["then_release_ended_at"] = time.time()
+            self._save(job)
+        self._save_work()
+        text = ("release-when-passed on check " + str(pending.get("check"))[:8] + " ended: " + outcome
+                + ". Nothing was released by it; the task is open for edits again.")
+        if note:
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
+                                           "to_task": item.get("task_id"), "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - the board line is informative; the receipt holds the outcome
+                pass
+        return text
+
+    def then_release_cancel(self, task_id, trusted, workspace):
+        """The owner drops its pending release-when-passed; the check itself keeps running."""
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+            raise ValueError("Bounded task ID required")
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered in this session")
+            pending = item.get("then_release")
+            if not pending:
+                return {"task_id": task_id, "then_release": None, "note": "No release-when-passed was pending."}
+            self._then_release_end(item, "not released: cancelled by the task's owner")
+            return {"task_id": task_id, "then_release": "cancelled", "check_job_id": pending.get("check"),
+                    "note": "The check keeps running; edits are accepted again. Finish yourself when ready."}
+
+    def _then_release_due(self, now):
+        """(submits, notes) under the broker lock: intents whose check passed, and board lines for ended ones."""
+        submits, notes = [], []
+        for item in list(self.work.values()):
+            pending = item.get("then_release")
+            if not pending:
+                continue
+            job = self.jobs.get(pending.get("check") or "")
+            intent = (job or {}).get("then_release") or {}
+            reason = None
+            if job is None:
+                reason = "the check record is gone"
+            elif item.get("status") == "closed" and job.get("then_release_outcome") == "submitting":
+                submits.append((item, job))  # sent before a restart: the repeat finish returns the same job
+                continue
+            elif item.get("status") != "open":
+                reason = "the task was closed another way (finish or abandon)"
+            elif ((job.get("user_id"), job.get("workspace")) != (item.get("user_id"), item.get("workspace"))
+                  or intent.get("ownership_epoch") != item.get("ownership_epoch")):
+                reason = "the task changed owner"
+            elif job.get("revoked"):
+                reason = "the requester's build or deploy authority changed (the check was revoked)"
+            elif job.get("status") in ("queued", "running"):
+                if job.get("lease_until", 0) <= now:
+                    reason = "the check's lease lapsed (its session stopped renewing it)"
+                elif (job.get("status") == "running" and job.get("started_at")
+                      and now > job["started_at"] + job.get("check_timeout", 600) + THEN_RELEASE_GRACE_SECONDS):
+                    reason = "the check ran past its own time limit"
+                else:
+                    continue
+            elif job.get("status") != "completed":
+                reason = "the check ended " + str(job.get("status"))
+            elif item.get("last_check_job_id") != job["job_id"]:
+                reason = "a later check replaced it"
+            elif job.get("lease_until", 0) <= now:
+                reason = "the requester's lease lapsed before the release could be sent"
+            if reason is not None:
+                notes.append((item.get("task_id"), self._then_release_end(item, "not released: " + reason)))
+                continue
+            job["then_release_outcome"] = "submitting"
+            self._save(job)
+            submits.append((item, job))
+        return submits, notes
+
+    def _then_release_pass(self):
+        """Act on every pending release-when-passed once (a check end and the watcher call it; never under the lock)."""
+        with self.lock:
+            submits, notes = self._then_release_due(time.time())
+        for item, job in submits:
+            self._then_release_submit(item, job)
+        for task, text in notes:
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - informative only
+                pass
+        if submits or notes or any((job.get("merge_wait") or {}).get("outcome") is None and job.get("merge_wait")
+                                   and job.get("status") == "queued" for job in list(self.jobs.values())):
+            # A waiting release starts (alone or merged) on the next queue pass; its deadline is checked there.
+            with self.lock:
+                self._start_next()
+
+    def _then_release_submit(self, item, job):
+        """Send the task's finish --if-checked as its requester would: the same handle() entry, its own identity."""
+        intent = job.get("then_release") or {}
+        local = intent.get("local") is True
+        trusted = {"user_id": job["user_id"], "session_id": job["workspace"],
+                   # The app renews this check's lease while the caller's authority holds; never longer than it allows.
+                   "lease_until": min(job.get("lease_until", 0), time.time() + (4 * 3600 if local else 200)),
+                   "access_fingerprint": job["access_fingerprint"],
+                   **({"local_caller": True} if local else {}),
+                   **({"administrator": True} if intent.get("administrator") else {}),
+                   **({"session_name": intent["session_name"]} if intent.get("session_name") else {})}
+        expected = (job.get("check_result") or {}).get("inputs_sha256") or job.get("inputs_sha256")
+        # The entry the requester's own finish uses: buildctl sends v3_build_work, the app build_work.
+        request = {"id": "then-release-" + job["job_id"], "name": "v3_build_work" if local else "build_work",
+                   "workspace": job["workspace"], "trusted": trusted,
+                   "arguments": {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": expected,
+                                 "if_checked": True, **(intent.get("finish") or {})}}
+        try:
+            # Finish on a closed task with the same digest is idempotent: a pass repeated after a restart returns the job.
+            result = self.handle(request)
+            release_job = (result or {}).get("job_id")
+            outcome, ok = ("released as job " + str(release_job)[:8], True) if release_job else ("not released: finish returned no job", False)
+        except Exception as error:  # noqa: BLE001 - the refusal is the outcome, recorded and posted
+            release_job, ok = None, False
+            outcome = "not released: finish refused: " + scrub(str(error), self.runner.secrets)[:400]
+        with self.lock:
+            if ok:
+                item.pop("then_release", None)
+                job.update(then_release_outcome=outcome, then_release_job=release_job, then_release_ended_at=time.time())
+                released = self.jobs.get(release_job)
+                if released is not None:
+                    released.update(submitted_by="then_release", then_release_check=job["job_id"])
+                    self._save(released)
+                self._save(job)
+                self._save_work()
+                text = None
+            else:
+                text = self._then_release_end(item, outcome)
+        if text:
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
+                                           "to_task": item.get("task_id"), "text": text[:1000]})
+            except Exception:  # noqa: BLE001 - informative only
+                pass
+
+    THEN_RELEASE_TICK_SECONDS = 30
+
+    def _then_release_ensure_watch(self):
+        """A watcher thread exists only while some release-when-passed is pending; it ends itself when none is."""
+        if self.stopping or not any(item.get("then_release") for item in list(self.work.values())):
+            return
+        thread = self.__dict__.get("_then_release_thread")
+        if thread is not None and thread.is_alive():
+            return
+        self._then_release_thread = threading.Thread(target=self._then_release_watch, name="then-release-watch", daemon=True)
+        self._then_release_thread.start()
+
+    def _then_release_watch(self):
+        while not self.stopping:
+            try:
+                self._then_release_pass()
+            except Exception as error:  # noqa: BLE001 - a failed pass is retried on the next tick
+                broker_log("then_release pass failed: " + type(error).__name__)
+            with self.lock:
+                if not any(item.get("then_release") for item in self.work.values()):
+                    return
+            time.sleep(self.THEN_RELEASE_TICK_SECONDS)
+
+    # ---- Merge wait (README "Merge wait") -------------------------------------------------------------------------
+    # A merge-eligible release about to start alone on a free slot may wait up to scheduler.merge_wait_seconds (0: off)
+    # for another task's running check that declared release-when-passed, when its release would build with this one.
+    # Only a declared intent is a signal: a release with nobody declared never waits. One wait per release, with its
+    # own fixed deadline; the outcome (merged, or went alone and why) is recorded on both releases.
+    MERGE_WAIT_SIZE_SLACK_SECONDS = 300
+    MERGE_WAIT_MIN_SAMPLES = 5
+    MERGE_WAIT_NOTES_SECONDS = 30
+    MERGE_WAIT_RELEASE = "go without me"
+
+    def _merge_wait_baselines(self):
+        completed = sum(1 for job in self.jobs.values() if job.get("status") == "completed")
+        if getattr(self, "_stage_baselines", (None,))[0] != completed:
+            self._stage_baselines = (completed, stage_baselines(list(self.jobs.values())))
+        return self._stage_baselines[1]
+
+    def _merge_wait_said_go(self, wait, now):
+        """Whether either task's board holds a 'go without me' note posted since the wait began (read every 30 s)."""
+        if now - wait.get("notes_read_at", 0) < self.MERGE_WAIT_NOTES_SECONDS:
+            return wait.get("go_without")
+        wait["notes_read_at"] = now
+        for task in (wait.get("task"), wait["with"].get("task")):
+            listed = self.scheduler.board.notes(task, 50) or {}
+            for note in listed.get("notes") or []:
+                if (note.get("author") != "broker" and (note.get("at") or 0) >= wait["started_at"]
+                        and str(note.get("text") or "").strip().strip(".!").lower() == self.MERGE_WAIT_RELEASE):
+                    wait["go_without"] = "a \"go without me\" note on " + str(task)
+                    return wait["go_without"]
+        return None
+
+    def _merge_wait_reason(self, head, pending, head_changed):
+        """The waiting text while head waits for a declared check, else None (head starts now). Under the lock."""
+        wait = head.get("merge_wait")
+        if wait and wait.get("outcome"):
+            return None  # one wait per release
+        settings = self._merge_settings() or {}
+        limit = settings.get("merge_wait_seconds", 0)
+        now = time.time()
+
+        def stop(reason):
+            if wait:
+                wait["ending"] = reason  # _merge_wait_settle records it once the merge is decided
+            return None
+
+        if type(limit) is not int or limit <= 0 or not self._merge_policy()[0]:
+            return stop("merge_wait_seconds is off")
+        if any((self.jobs.get(key) or {}).get("operation") in RELEASE_OPERATIONS for key in self.active_jobs):
+            return stop("a release is running")
+        if any(job is not head and job.get("status") == "queued" and job.get("isolated") for job in pending):
+            return stop("another release is queued")  # the merge decides with what is queued now (B's included)
+        if self._install_hold() is not None:
+            return stop("a broker install is pending")
+        if wait:
+            check = self.jobs.get(wait["with"]["check"]) or {}
+            item = next((i for i in list(self.work.values()) if (i.get("then_release") or {}).get("check") == check.get("job_id")), None)
+            if now >= wait["until"]:
+                return stop("the wait ran out after %ds" % round(now - wait["started_at"]))
+            if item is None:
+                return stop("its release-when-passed ended (" + str(check.get("then_release_outcome") or check.get("status")) + ")")
+            said = self._merge_wait_said_go(wait, now)
+            if said:
+                return stop(said)
+            return self._merge_wait_text(wait, now)
+        baselines = self._merge_wait_baselines()
+        shared = scheduler_module.merge_shared_paths(settings)
+        mine = {path for path in head_changed or ()} - set(shared)
+        evidence = self.jobs.get((head.get("check_evidence") or {}).get("job_id") or "") or {}
+        if not (evidence.get("started_at") and evidence.get("finished_at")):
+            return None  # no measured check of its own to compare sizes with: never wait
+        own_check = evidence["finished_at"] - evidence["started_at"]
+        best = None
+        for item in list(self.work.values()):
+            intent = item.get("then_release")
+            if not intent or item.get("task_id") == head.get("task_id") or item.get("status") != "open":
+                continue
+            check = self.jobs.get(intent.get("check") or "")
+            if not check or check.get("status") != "running" or not check.get("started_at") or check.get("revoked"):
+                continue
+            progress = job_progress(check, baselines, now)
+            if (baselines.get(progress.get("class")) or {}).get("jobs", 0) < self.MERGE_WAIT_MIN_SAMPLES:
+                continue  # no estimate: never wait
+            remaining = (progress.get("remaining_seconds") or [None])[0]
+            if remaining is None or remaining > limit:
+                continue
+            # Size guard: a small release never waits on a big one. A check's own build time tracks the release's
+            # compile (release classes are the same for both), so B's check (elapsed + remaining) may exceed A's
+            # passed check by at most MERGE_WAIT_SIZE_SLACK_SECONDS.
+            theirs = now - check["started_at"] + remaining
+            if theirs > own_check + self.MERGE_WAIT_SIZE_SLACK_SECONDS:
+                continue
+            # Its release would join: disjoint changed files apart from the shared build files the switch allows.
+            if mine & (set(check.get("changed_paths") or ()) - set(shared)):
+                continue
+            if best is None or remaining < best[2]:
+                best = (item, check, remaining, theirs)
+        if best is None:
+            return None
+        item, check, remaining, theirs = best
+        intent = check.get("then_release") or {}
+        wait = head["merge_wait"] = {
+            "task": head.get("task_id"), "started_at": now, "until": now + min(1.5 * remaining, limit),
+            "estimate_seconds": round(remaining), "limit_seconds": limit,
+            "sizes": {"own_check_seconds": round(own_check), "their_check_seconds": round(theirs)},
+            "with": {"task": item.get("task_id"), "check": check["job_id"],
+                     "session": intent.get("session_name") or (item.get("provenance") or {}).get("session_name")}}
+        self._save(head)
+        minutes = max(1, round((wait["until"] - now) / 60))
+        for task, other in ((head.get("task_id"), item.get("task_id")), (item.get("task_id"), head.get("task_id"))):
+            text = (str(head.get("task_id")) + " is waiting up to " + str(minutes) + "m so " + str(item.get("task_id"))
+                    + "'s release (when its check passes) builds with it. Reply \"go without me\" on " + str(other)
+                    + "'s board to start it now.")
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "passive": True,
+                                           "to_task": task, "text": text})
+            except Exception:  # noqa: BLE001 - informative only
+                pass
+        broker_log("merge wait: %s waits up to %ds for %s (check %s, about %ds left)"
+                   % (head.get("task_id"), round(wait["until"] - now), item.get("task_id"), check["job_id"][:8], remaining))
+        return self._merge_wait_text(wait, now)
+
+    def _merge_wait_text(self, wait, now):
+        left = max(0, round((wait["until"] - now) / 60))
+        session = wait["with"].get("session")
+        return ("waits up to %dm for %s%s: its check ends in about %dm and its release would build with this one "
+                "(merge_wait_seconds=%d)" % (max(1, left), wait["with"]["task"],
+                                             ' (session "%s")' % session if session else "",
+                                             max(1, round(wait["estimate_seconds"] / 60)), wait["limit_seconds"]))
+
+    def _merge_wait_settle(self, head, group):
+        """Record a finished wait's outcome on the waiting release and on the release it waited for (under the lock)."""
+        wait = head.get("merge_wait")
+        if not wait or wait.get("outcome"):
+            return
+        now = time.time()
+        members = (group[0].get("merge_members") or []) if group else []
+        # Its release: the member of this group from that task, else the newest release that task queued.
+        mine = [self.jobs.get(key) or {} for key in members]
+        theirs = next((job for job in mine if job.get("task_id") == wait["with"]["task"]), None) or max(
+            (job for job in self.jobs.values() if job.get("task_id") == wait["with"]["task"]
+             and job.get("operation") in RELEASE_OPERATIONS and job.get("status") == "queued"),
+            key=lambda job: job.get("created_at") or 0, default=None)
+        if theirs is not None and theirs["job_id"] in members:
+            outcome = "merged"
+        else:
+            outcome = "went alone: " + (wait.get("ending") or ("its release did not join the merge" if theirs else "its release did not arrive"))
+        wait.update(seconds=round(now - wait["started_at"]), outcome=outcome, ended_at=now)
+        wait.pop("notes_read_at", None)
+        if outcome != "merged":
+            head["merge_note"] = "not merged: waited %ds for %s; %s" % (wait["seconds"], wait["with"]["task"], outcome[len("went alone: "):])
+        self._save(head)
+        if theirs is not None:
+            theirs["merge_wait"] = {"role": "waited for", "seconds": wait["seconds"], "outcome": outcome,
+                                    "with": {"task": head.get("task_id"), "job": head["job_id"]}}
+            self._save(theirs)
+        broker_log("merge wait: %s %s after %ds" % (head.get("task_id"), outcome, wait["seconds"]))
+
     def _note_slot_freed(self, job):
         """The slot is free from here; the next started job records what ran until it starts (start_gap).
         Every release-slot job counts (releases, broker installs, plugin and UI deploys), so every start after one has
@@ -7491,6 +7833,7 @@ class Broker:
         step("housekeeping")
         self._precheck_ensure_watch()
         self._ahead_ensure_watch()
+        self._then_release_ensure_watch()
         step("watchers")
         with self.lock:
             step("lock_wait")
@@ -7606,8 +7949,14 @@ class Broker:
                                 reason=scrub(str(error), self.runner.secrets),
                                 finished_at=time.time())
                             self._save(follower)
+                if controlled and not resuming and scheduler_module.merge_eligible(job):
+                    # README "Merge wait": a short wait for a declared release-when-passed check (off by default).
+                    waiting = self._merge_wait_reason(job, pending, changed)
+                    if waiting is not None:
+                        self._waiting(job, waiting)
+                        continue
                 job.pop("bump_hold", None)  # starting now, as head or alone: merges normally from here on
-                job.pop("merge_note", None)
+                self._merge_note_keep(job)
                 if controlled and not resuming and not scheduler_module.merge_eligible(job):
                     # A left-out release says why (12-21: inapp waited behind root-split-a1, which had no evidence).
                     self._merge_left_out(job, pending, "the release ahead of it ("+str(job.get("task_id"))+", job "+job["job_id"][:8]
@@ -7615,6 +7964,7 @@ class Broker:
                 if controlled and not resuming and scheduler_module.merge_eligible(job):
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
                     group = self._merge_form(job, pending, live, changed, reserved)
+                    self._merge_wait_settle(job, group)
                     if group is not None:
                         self._record_start_gap(group[0])  # a merged group's start has its gap too
                         self._save(group[0])
@@ -8710,7 +9060,7 @@ class Broker:
             broker_log("merge not formed: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
             return None
         for member in members:
-            member.pop("merge_note", None)  # in a group now: an earlier left-out note no longer applies
+            self._merge_note_keep(member)  # in a group now: an earlier left-out note no longer applies
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
 
     def _check_inputs_diff(self, check_job, folder, task_blob):
@@ -8732,9 +9082,22 @@ class Broker:
         return "%d file%s differ%s: %s" % (len(differ), "s" * (len(differ) != 1), "" if len(differ) != 1 else "s",
                                            ", ".join(differ[:8]) + (" (+%d more)" % (len(differ) - 8) if len(differ) > 8 else ""))
 
+    MERGE_NOTE_HISTORY = 5
+
+    @classmethod
+    def _merge_note_keep(cls, job):
+        """Move a release's current left-out note (merge_note) into merge_note_history (newest last, at most
+        MERGE_NOTE_HISTORY) as it starts or joins a group, so why it did not merge stays readable on the receipt
+        (12-21: M1 and AA1 left no reason). The caller saves the job."""
+        note = job.pop("merge_note", None)
+        if note:
+            history = job.setdefault("merge_note_history", [])
+            history.append(note)
+            del history[:-cls.MERGE_NOTE_HISTORY]
+
     def _merge_left_out(self, head, pending, reason):
         """Record on every other queued release that could merge why it is not in a group with head now (merge_note,
-        replaced at each start, cleared when the release itself starts). Merging off: nothing is written."""
+        replaced at each start, moved to merge_note_history when the release itself starts). Merging off: nothing is written."""
         if not self._merge_policy()[0]:
             return
         now = time.time()
@@ -10047,6 +10410,7 @@ class Broker:
     # keep_draft/take_live/revert (the rebase action) settle named files first: keep_draft takes the draft's file as already
     # holding the live text plus its change, take_live restarts the file from live source, revert drops the draft's change.
     def rebase_draft(self, item, keep_draft=(), take_live=(), revert=()):
+        self._then_release_frozen(item, "A rebase")
         tree = Path(item["workspace_path"]).parent
         named = lambda paths: {"v3/" + p.removeprefix("v3/").lstrip("/") for p in paths}
         keep_draft, take_live, revert = named(keep_draft), named(take_live), named(revert)
@@ -10132,7 +10496,8 @@ class Broker:
         carried = other.get("checks_carried") or {}
         crates = [c for c in affected if c != "ui"]
         # Keep the check kinds the landed paths cannot reach: Rust checks when only UI files moved, ui_test when only crates did.
-        kinds = (None if not affected else ["check", "test", "crate", "fmt", "clippy"] if not crates
+        # combined carries like check and test (12-21: it was missing, so a combined check never survived a re-merge).
+        kinds = (None if not affected else ["check", "test", "crate", "fmt", "clippy", "combined"] if not crates
                  else ["ui_test"] if "ui" not in affected else [])
         if kinds is None or kinds:
             same = carried.get("inputs_sha256") == old
@@ -12310,7 +12675,7 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
@@ -12360,6 +12725,23 @@ class Broker:
             if task!="python_test"or not isinstance(args.get("python_tests"),list)or not 1<=len(args["python_tests"])<=16:
                 raise ValueError("python_tests is a list of 1-16 test IDs (tests/test_x.py or tests/test_x.py::Class.test_name) for check=python_test")
             python_targets=sorted({python_test_target(v)for v in args["python_tests"]})
+        then_release=args.get("then_release")
+        if then_release is not None:
+            # README "Release when passed": only a check finish --if-checked would take as evidence can carry it, so
+            # the release the broker submits on a pass is never refused for the kind of check it was.
+            if then_release is not True:raise ValueError("then_release must be true when sent")
+            if source!="draft"or task not in THEN_RELEASE_KINDS:
+                raise ValueError("then_release goes only with a check finish --if-checked takes as evidence: check=test, check=check "
+                                 "(default or live), check=combined with a compile part, or a full check=ui_test on the draft")
+            if task=="check"and profile not in("default","live"):raise ValueError("then_release needs check=check with the default or live profile")
+            if task=="combined"and not any(part in("compile:default","compile:live")for part in parts or()):
+                raise ValueError("then_release with check=combined needs a compile:default or compile:live part")
+            if task=="ui_test"and "ui_tests"in args:raise ValueError("then_release needs a full check=ui_test, without ui_tests")
+        # The finish the broker sends carries what the caller's own finish would: the app's server-side user intent
+        # for the build audit, and the cited requests and stage part. Finish validates them when it runs.
+        finish_args={key:args[key]for key in("intent","requests","part")if key in args}
+        if finish_args and not then_release:raise ValueError("intent, requests and part go with a check only together with then_release")
+        if len(canonical(finish_args))>256*1024:raise ValueError("then_release finish arguments are too large (256 KB at most)")
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
         if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format, Clippy and crate checks require enforced resource admission")
         cap=executor_module.compiler_cap(args.get("compiler_memory_cap"))
@@ -12371,6 +12753,7 @@ class Broker:
         if profile!="default":signature+=[{"feature_profile":profile}]
         if source!="draft":signature+=[{"source":source}]
         if parts:signature+=[{"parts":parts}]
+        if then_release:signature+=[{"then_release":True}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
         with self.lock:
             self._incoming_lease(trusted)
@@ -12399,6 +12782,8 @@ class Broker:
                 changed_paths=sorted(changed)
             if any(j.get("task_id")==task_id and self._owned(j,trusted,workspace)and j["status"]in {"running","queued"}and (j["operation"]!="check"or self.scheduler.mode!="enforce"or not request_id)for j in self.jobs.values()):
                 raise ValueError("This task already has pending execution")
+            # A new check would replace the one the pending release is waiting for (finish reads the latest check).
+            self._then_release_frozen(item,"A new check")
             ownership_value=None
             if self.scheduler.mode=="enforce":
                 if task in {"dependencies","runtime_readability"}:
@@ -12413,10 +12798,17 @@ class Broker:
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
-                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
+                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             superseded=self._take_check_place(job)
+            if then_release:
+                # The caller as it is now: the broker submits the finish under exactly this identity, and only while the
+                # app keeps renewing this check's lease (it revokes the job when build or deploy authority changes).
+                job["then_release"]={"requested_at":time.time(),"administrator":trusted.get("administrator")is True,
+                                     "local":trusted.get("local_caller")is True,"session_name":session_name(trusted),
+                                     "ownership_epoch":item.get("ownership_epoch"),**({"finish":finish_args}if finish_args else{})}
+                item["then_release"]={"check":job_id,"at":time.time()}
             self.jobs[job_id]=job;self._save(job)
             item["last_check_job_id"]=job_id
             item["last_activity_at"]=time.time();item.pop("leftover_notice",None);self._save_work()
@@ -12630,6 +13022,9 @@ class Broker:
         with self.lock:
             self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
             self._start_next()
+        if job.get("then_release"):
+            # README "Release when passed": act on it now, outside the lock (the submit goes through handle()).
+            threading.Thread(target=self._then_release_pass,name="then-release",daemon=True).start()
         return job["check_result"]
 
     def broker_arguments(self,request,args):
@@ -12643,7 +13038,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -13372,10 +13767,13 @@ class Broker:
         if name=="build_work"and args.get("action")=="check":
             # The operator entry (buildctl check, broker-cycle): every argument cargo_request takes, parts included
             # (README "Combined checks"; 12-21 --part was refused here while cargo_request accepted it).
-            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts"}
+            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part"}
             if set(args)-allowed:
                 raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-allowed)))
-            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{})},trusted,workspace)
+            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part")if key in args}},trusted,workspace)
+        if name=="build_work"and args.get("action")=="check_release_cancel":
+            if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
+            return self.then_release_cancel(args.get("task_id"),trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":
                 if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume","hold"}:raise PermissionError("Operator or administrator maintenance required")
@@ -13902,6 +14300,7 @@ class Broker:
                     if receipt["request_sha256"] != digest:
                         raise ValueError("request_id reused with changed source apply")
                     return dict(receipt)
+                self._then_release_frozen(item, "This edit")
                 isolated = item.get("mode") == "isolated"
                 if (self.active is not None or self.active_ui is not None) and not isolated:
                     raise ValueError("build active; source apply denied")
@@ -14426,6 +14825,8 @@ class Broker:
                         ownership = self.scheduler.store.reclaim(before["id"], owner, request_id, reason=reason, administrator=bool(admin or not same_owner))
                     item["ownership_epoch"] = ownership["epoch"]
                     item.pop("suspended_by", None)
+                    # A taken-over task never releases on the earlier owner's pending release-when-passed.
+                    self._then_release_end(item, "not released: the task was taken over", note=True)
                     # The taking chat now works on the task: record it on the task, so that chat's lookups by label
                     # find it and the creating chat is refused. The key, draft folder and ownership record stay.
                     operator = bool(trusted.get("local_caller"))
@@ -14643,6 +15044,15 @@ class Broker:
                                        and row.get("tests_compiled") is True for row in check_job.get("check_parts_result") or []):
                                 refused("this combined check has no passed compile part that built test code.",
                                         "Add compile:default (or compile:live) to the parts, run it on these inputs, then finish --if-checked.")
+                            # The release also runs the core-features check (the root without server-bins; 12-21: AA1's
+                            # combined check passed and its release failed there). Combined checks created before this
+                            # rule (no core_part_required) stay valid; the release still runs the core check itself.
+                            if check_job.get("core_part_required") and not any(
+                                    row.get("part") == "compile:core" and row.get("status") in ("passed", "reused")
+                                    for row in check_job.get("check_parts_result") or []):
+                                refused("this combined check has no passed compile:core part; the release runs the core-features "
+                                        "check (the root without server-bins) and the evidence must cover it.",
+                                        "Add --part compile:core, run the check on these inputs, then finish --if-checked.")
                         elif task_kind == "ui_test":
                             ui = check_job.get("ui_test_result") or {}
                             if ui.get("partial") or ui.get("probe"):

@@ -982,12 +982,15 @@ def main():
     check.add_argument("--request-id",required=True)
     check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies","combined"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
     check.add_argument("--test-filter",help="check=test only: run the tests whose names contain this text")
-    check.add_argument("--part",action="append",metavar="PART",help="check=combined (implied by --part), repeatable, 1-16: dependencies, compile:default, compile:live or test:<filter>; one job, one test build, one verdict per part (README \"Combined checks\")")
+    check.add_argument("--part",action="append",metavar="PART",help="check=combined (implied by --part), repeatable, 1-16: dependencies, compile:default, compile:live, compile:core or test:<filter>; one job, one test build, one verdict per part (README \"Combined checks\")")
     check.add_argument("--feature-profile",choices=("default","live","core"))
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
     check.add_argument("--ui-test",action="append",metavar="FILE[::NAME]",help="check=ui_test only: run just this fixture file, or one exact test in it (repeatable); the result is marked partial and lists skipped fixtures")
     check.add_argument("--python-test",action="append",metavar="tests/test_x.py[::Class.test]",help="check=python_test only (required there, 1-16, repeatable): the broker Python tests to run; check=dependencies refreshes and verifies the task's locked downloads (operator only), the step a release adding a crate needs first")
+    check.add_argument("--then-release",action="store_true",help="release when passed (README \"Release when passed\"): the broker submits this task's finish --if-checked itself when the check passes on unchanged inputs; edits to the task are refused until then (check-release-cancel lifts that)")
+    cancel=commands.add_parser("check-release-cancel",help="drop the task's pending release-when-passed; the check keeps running and edits are accepted again")
+    cancel.add_argument("task_id")
     waive=commands.add_parser("ui-waive",help="set the task's per-test UI waivers (README \"Per-test UI waivers\"); no --test clears them")
     waive.add_argument("task_id")
     waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
@@ -1028,7 +1031,10 @@ def main():
         if args.ui_test:request["ui_tests"]=args.ui_test
         if args.python_test:request["python_tests"]=args.python_test
         if args.part:request["parts"]=args.part
+        if args.then_release:request["then_release"]=True
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="check-release-cancel":
+        print(json.dumps(call("build_work",{"action":"check_release_cancel","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="ui-waive":
         if args.test and not args.reason:parser.error("--reason is required with --test")
         rows=[{"test":t,"reason":args.reason}for t in args.test]

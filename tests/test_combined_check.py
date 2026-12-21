@@ -38,6 +38,7 @@ class CombinedCheckTests(unittest.TestCase):
         self.worker = module.Executor(runner, None, {"state_root": self.temp.name})
         self.recorded, self.cached = [], {}
         self.sidekick = None   # what sidekick_compile_check returns: None runs compile:live here
+        self.sidekick_fn = None  # or a stand-in for sidekick_compile_check itself
 
     def run_parts(self, parts, phases=None, build_argv=None):
         job = {"job_id": str(uuid.uuid4()), "check_parts": parts}
@@ -52,7 +53,7 @@ class CombinedCheckTests(unittest.TestCase):
                 patch.object(self.worker, "cached_check_result", side_effect=cached), \
                 patch.object(self.worker, "record_check_result", side_effect=lambda job, binding, key, log: self.recorded.append(key)), \
                 patch.object(self.worker, "dependencies", return_value="dependencies ok\n"), \
-                patch.object(self.worker, "sidekick_compile_check", side_effect=lambda *a, **k: self.sidekick), \
+                patch.object(self.worker, "sidekick_compile_check", side_effect=self.sidekick_fn or (lambda *a, **k: self.sidekick)), \
                 patch.object(self.worker, "phase", side_effect=phases):
             try:
                 log = self.worker.combined_check(job, b"snapshot", 600, extract, build_argv=build_argv)
@@ -147,9 +148,61 @@ class CombinedCheckTests(unittest.TestCase):
         self.assertEqual("sidekick", self.rows(job)["compile:live"]["where"])
         self.assertNotIn(module.check_argv("check", "live"), [c[1] for c in phases.calls])
 
+    def test_core_runs_beside_the_build_on_the_sidekick_after_live(self):
+        calls = []
+        def sidekick(job, application, output, argv, recipe, timeout):
+            calls.append((list(argv), recipe))
+            return "remote %s log\n" % recipe
+        self.sidekick_fn = sidekick
+        job, phases, _, error = self.run_parts(["compile:live", "compile:core", "test:storage"])
+        self.assertIsNone(error)
+        rows = self.rows(job)
+        self.assertEqual([module.check_argv("check", "live"), module.check_argv("check", "core")], [c[0] for c in calls])
+        self.assertEqual("engine:rust1.90:check:core-v1", calls[1][1])
+        self.assertEqual(("passed", "sidekick", False), (rows["compile:core"]["status"], rows["compile:core"]["where"],
+                                                         rows["compile:core"]["tests_compiled"]))
+        self.assertNotIn(module.check_argv("check", "core"), [c[1] for c in phases.calls])  # not run again here
+        self.assertIn("check|core|None", self.recorded)
+
+    def test_core_runs_here_when_the_sidekick_hands_it_back_and_its_compile_error_fails_only_that_part(self):
+        order = []
+        def phases(job, phase, kind, source, output, argv, recipe, *args, **kwargs):
+            order.append(recipe)
+            if recipe == "engine:rust1.90:check:core-v1":
+                raise RuntimeError("error[E0433]: cannot find `guest_retention`")
+            return Phases()(job, phase, kind, source, output, argv, recipe)
+        job, _, _, error = self.run_parts(["compile:default", "compile:live", "compile:core", "test:storage"], phases=phases)
+        rows = self.rows(job)
+        self.assertIn("compile:core (failed)", str(error))
+        self.assertEqual(("failed", "passed", "passed", "passed"), tuple(rows[p]["status"] for p in
+                         ("compile:core", "compile:live", "compile:default", "test:storage")))
+        self.assertEqual(("server", "server"), (rows["compile:live"]["where"], rows["compile:core"]["where"]))
+        self.assertEqual(["engine:rust1.90:compile_test", "engine:rust1.90:test", "engine:rust1.90:check:live-context-v1",
+                          "engine:rust1.90:check:core-v1"], order)
+
+    def test_a_sidekick_compile_error_in_live_still_runs_core(self):
+        def sidekick(job, application, output, argv, recipe, timeout):
+            if "live-context" in argv:
+                raise RuntimeError("error[E0425]: live only")
+            return "remote core log\n"
+        self.sidekick_fn = sidekick
+        job, _, _, error = self.run_parts(["compile:live", "compile:core"])
+        rows = self.rows(job)
+        self.assertEqual(("failed", "sidekick"), (rows["compile:live"]["status"], rows["compile:live"]["where"]))
+        self.assertEqual(("passed", "sidekick"), (rows["compile:core"]["status"], rows["compile:core"]["where"]))
+        self.assertIn("compile:live (failed)", str(error))
+
+    def test_a_core_part_with_a_passed_certificate_is_reused(self):
+        self.cached["check|core|None"] = {"job_id": "core-before", "log": "ok"}
+        job, _, _, error = self.run_parts(["compile:core", "test:storage"])
+        self.assertIsNone(error)
+        row = self.rows(job)["compile:core"]
+        self.assertEqual(("reused", "core-before", False), (row["status"], row["reused_from"], row["tests_compiled"]))
+
     def test_parts_are_validated(self):
         self.assertEqual(["dependencies", "test:a"], module.check_parts(["dependencies", "test:a"]))
-        for bad in ([], ["test:"], ["test"], ["compile:core"], ["compile:default", "compile:default"],
+        self.assertEqual(["compile:core"], module.check_parts(["compile:core"]))
+        for bad in ([], ["test:"], ["test"], ["compile:other"], ["compile:default", "compile:default"],
                     ["test:a b"], ["test:x"] * 1 + ["test:%d" % i for i in range(16)], "compile:default"):
             with self.assertRaises(ValueError):
                 module.check_parts(bad)
@@ -175,7 +228,7 @@ class CombinedRequestTests(unittest.TestCase):
             self.call("v3_cargo_task", {**args, "task": "combined", "parts": ["compile:default"]})
         with patch.object(self.broker.resources, "enabled", True):
             with self.assertRaisesRegex(ValueError, "Unknown check part"):
-                self.call("v3_cargo_task", {**args, "task": "combined", "parts": ["compile:core"]})
+                self.call("v3_cargo_task", {**args, "task": "combined", "parts": ["compile:other"]})
 
     def test_a_combined_request_records_its_parts_and_a_budget_per_part(self):
         item, args = self.request("combined-queued")
@@ -232,6 +285,17 @@ class CombinedCliEntryTests(unittest.TestCase):
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual(("combined", ["dependencies", "compile:default", "test:storage"]), (job["check_task"], job["check_parts"]))
 
+    def test_buildctl_check_with_compile_core_queues_a_combined_check_that_requires_it(self):
+        item = self.begin("combined-cli-core")
+        tree = Path(item["workspace_path"]).parent
+        digest = self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))
+        request = self.cli_request(item["task_id"], "--expected", digest, "--request-id", "combined-cli-core",
+                                   "--part", "compile:default", "--part", "compile:core")
+        with patch.object(self.broker.resources, "enabled", True), patch.object(self.broker, "_start_next"):
+            result = self.call("build_work", request)
+        job = self.broker.jobs[result["job_id"]]
+        self.assertEqual((["compile:default", "compile:core"], True), (job["check_parts"], job["core_part_required"]))
+
     def test_the_operator_check_entry_still_refuses_unknown_arguments(self):
         item = self.begin("combined-cli-unknown")
         with self.assertRaisesRegex(ValueError, "Unsupported check arguments: shards"):
@@ -259,6 +323,27 @@ class CombinedFinishTests(unittest.TestCase):
             {"part": "test:storage", "status": "passed"}])
         result = self.finish(item, digest)
         self.assertEqual("compile", result["check_route"])
+
+    def test_a_new_combined_check_without_core_is_refused_and_says_what_to_add(self):
+        item, digest = self.checked("combined-no-core", check_task="combined", core_part_required=True, check_parts_result=[
+            {"part": "compile:default", "status": "passed", "tests_compiled": True, "covered_by": "test build"},
+            {"part": "compile:live", "status": "passed", "tests_compiled": True}])
+        with self.assertRaisesRegex(ValueError, "no passed compile:core part.*Add --part compile:core"):
+            self.finish(item, digest)
+
+    def test_a_new_combined_check_with_core_passed_or_reused_gives_the_compile_route(self):
+        for status in ("passed", "reused"):
+            item, digest = self.checked("combined-core-" + status, check_task="combined", core_part_required=True,
+                                        check_parts_result=[
+                {"part": "compile:default", "status": "passed", "tests_compiled": True, "covered_by": "test build"},
+                {"part": "compile:core", "status": status, "tests_compiled": False}])
+            self.assertEqual("compile", self.finish(item, digest)["check_route"])
+
+    def test_a_combined_check_from_before_the_rule_stays_valid_without_core(self):
+        # No core_part_required: created by a broker without compile:core (12-21 evidence such as 7a3f47a4).
+        item, digest = self.checked("combined-old", check_task="combined", check_parts_result=[
+            {"part": "compile:default", "status": "passed", "tests_compiled": True, "covered_by": "test build"}])
+        self.assertEqual("compile", self.finish(item, digest)["check_route"])
 
     def test_filtered_test_parts_alone_are_not_release_evidence(self):
         item, digest = self.checked("combined-tests-only", check_task="combined", check_parts_result=[

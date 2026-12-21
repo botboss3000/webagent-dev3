@@ -67,17 +67,17 @@ CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test target
 COMBINED_PARTS_LIMIT=16
 COMBINED_COVERED="compile:default covered by the combined check's whole-workspace test build"
 def check_parts(value):
-    """A combined check's parts (README "Combined checks"): dependencies, compile:default, compile:live and test:<filter>
+    """A combined check's parts (README "Combined checks"): dependencies, compile:default, compile:live, compile:core and test:<filter>
     (a bounded filter as check=test takes it), 1-16, each once, in the caller's order. An unfiltered suite stays its own
     check=test: release-grade evidence, run the way a release runs it."""
     if not isinstance(value,list)or not 1<=len(value)<=COMBINED_PARTS_LIMIT or not all(isinstance(part,str)for part in value):
-        raise ValueError("parts is a list of 1-16 parts: dependencies, compile:default, compile:live or test:<filter>")
+        raise ValueError("parts is a list of 1-16 parts: dependencies, compile:default, compile:live, compile:core or test:<filter>")
     seen=[]
     for part in value:
         kind,_,arg=part.partition(":")
-        if part in("dependencies","compile:default","compile:live"):pass
+        if part in("dependencies","compile:default","compile:live","compile:core"):pass
         elif kind=="test"and arg:test_filter(arg)
-        else:raise ValueError("Unknown check part "+part[:80]+": parts are dependencies, compile:default, compile:live or test:<filter>")
+        else:raise ValueError("Unknown check part "+part[:80]+": parts are dependencies, compile:default, compile:live, compile:core or test:<filter>")
         if part in seen:raise ValueError("Check part listed twice: "+part[:80])
         seen.append(part)
     return seen
@@ -2147,7 +2147,7 @@ class Executor:
 
     def combined_check(self,job,blob,timeout,extract,build_argv=None):
         """One job for a change's checks (README "Combined checks"): the dependency step once, ONE test build, every test
-        filter run against that build, compile:live beside it on the sidekick (else here after it), and compile:default
+        filter run against that build, compile:live then compile:core beside it on the sidekick (else here after it), and compile:default
         from the test build when test_build_covers_default holds, else its own command. Each part gets its own verdict,
         seconds and certificate under the binding a single check of that kind uses, so either reuses the other's; a part
         with a passed certificate on these inputs is skipped. A failed part names itself and independent parts still
@@ -2193,11 +2193,20 @@ class Executor:
                 elif pending(part):rows[part].update(status="not_run",reason="the dependency step failed")
             raise
         if "dependencies"in rows:mark("dependencies","passed",started)
-        live=None
-        if pending("compile:live"):
-            live_argv,live_recipe=check_argv("check","live"),"engine:rust1.90:check:live-context-v1";live_started=time.monotonic()
-            # Beside the test build on the sidekick when checks may use it; None means it runs here afterwards.
-            live=self.background(lambda:self.sidekick_compile_check(job,application,output,live_argv,live_recipe,left()),"combined-live")
+        # compile:live, then compile:core (the release's core-features check: the root without server-bins), each beside
+        # the test build on the sidekick when checks may use it; a part the sidekick hands back (None) runs here afterwards.
+        side_parts=[part for part in("compile:live","compile:core")if pending(part)]
+        side_argv={"compile:live":(check_argv("check","live"),"engine:rust1.90:check:live-context-v1"),
+                   "compile:core":(check_argv("check","core"),"engine:rust1.90:check:core-v1")}
+        def beside():
+            done={}
+            for part in side_parts:
+                started=time.monotonic()
+                try:done[part]=(self.sidekick_compile_check(job,application,output,*side_argv[part],left()),None,started)
+                except PermissionError:raise
+                except Exception as error:done[part]=(None,error,started)
+            return done
+        side=self.background(beside,"combined-side")if side_parts else None
         build_ok=None
         if tests:
             started=time.monotonic()
@@ -2241,18 +2250,16 @@ class Executor:
             except PermissionError:raise
             except Exception as error:mark("compile:default","failed",started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error))
             else:mark("compile:default","passed",started,tests_compiled="--tests"in argv);part_logs["compile:default"]=text;logs.append(text)
-        if live is not None:
-            try:remote=live.result()
-            except PermissionError:raise
-            except Exception as error:mark("compile:live","failed",live_started,reason=str(error)[-300:],tests_compiled=False,where="sidekick");logs.append(str(error))
-            else:
-                if remote is None:
-                    try:remote=self.phase(job,"compile_test","engine",application,output,live_argv,live_recipe,left())
-                    except PermissionError:raise
-                    except Exception as error:mark("compile:live","failed",live_started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error));remote=None
-                    else:rows["compile:live"]["where"]="server"
-                else:rows["compile:live"]["where"]="sidekick"
-                if remote is not None:mark("compile:live","passed",live_started,tests_compiled="--tests"in live_argv);part_logs["compile:live"]=remote;logs.append(remote)
+        for part,(remote,error,started)in(side.result()if side is not None else{}).items():
+            argv,recipe=side_argv[part]
+            if error is not None:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="sidekick");logs.append(str(error));continue
+            if remote is None:
+                try:remote=self.phase(job,"compile_test","engine",application,output,argv,recipe,left())
+                except PermissionError:raise
+                except Exception as error:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="server");logs.append(str(error));continue
+                rows[part]["where"]="server"
+            else:rows[part]["where"]="sidekick"
+            mark(part,"passed",started,tests_compiled="--tests"in argv);part_logs[part]=remote;logs.append(remote)
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         for part,(binding,key)in bindings.items():
             if rows[part]["status"]=="passed":self.record_check_result(job,binding,key,part_logs.get(part,""))

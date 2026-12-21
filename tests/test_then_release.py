@@ -1,0 +1,210 @@
+"""Release when passed (build-service/README.md "Release when passed", design work/combined-check/design-merge-wait.md,
+planner-approved 12-21): a check sent with then_release freezes the task's draft, and on a pass with unchanged inputs
+the broker sends the task's own finish --if-checked through handle() under the requester's identity. Anything else
+ends the intent with a reason; it also ends by the clock. Also: combined checks carry across an independent re-merge."""
+import time
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+import test_queue_merge as qm
+from test_build_service import DraftRemergeTests
+
+host = qm.host
+scheduler = qm.scheduler
+
+
+class ThenReleaseTests(unittest.TestCase):
+    from test_merge_light_route import FinishEvidenceTests as _evidence
+    tearDown = _evidence.tearDown
+    call = _evidence.call
+    begin = _evidence.begin
+    action = _evidence.action
+    write = _evidence.write
+
+    def setUp(self):
+        self._evidence.setUp(self)
+        # The watcher thread stays off: each test runs the pass itself.
+        watch = patch.object(host.Broker, "_then_release_ensure_watch", lambda self: None)
+        watch.start()
+        self.addCleanup(watch.stop)
+
+    def digest(self, item):
+        return self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(Path(item["workspace_path"]).parent))
+
+    def pending(self, label, status="completed", **check):
+        """A task with a then_release check (the record cargo_request writes), as the broker holds it."""
+        item = self.begin(label)
+        self.write(item, "README.md", label + "\n")
+        digest = self.digest(item)
+        job_id = str(uuid.uuid4())
+        job = {"job_id": job_id, "operation": "check", "status": status, "inputs_sha256": digest, "check_task": "test",
+               "rust_tests": {"status": "passed"}, "task_id": item["task_id"], "created_at": time.time(),
+               "started_at": time.time() - 60, "check_timeout": 600, "user_id": self.trusted["user_id"],
+               "workspace": self.workspace, "lease_until": time.time() + 600, "access_fingerprint": self.trusted["access_fingerprint"],
+               "check_result": {"inputs_sha256": digest, "status": status},
+               "then_release": {"requested_at": time.time(), "administrator": False, "local": True,
+                                "session_name": "Tests", "ownership_epoch": item.get("ownership_epoch")}, **check}
+        self.broker.jobs[job_id] = job
+        item["last_check_job_id"] = job_id
+        item["then_release"] = {"check": job_id, "at": time.time()}
+        self.broker.pool = qm.Recorder()
+        return item, job
+
+    def releases(self, item):
+        return [j for j in self.broker.jobs.values() if j.get("task_id") == item["task_id"] and j.get("operation") != "check"]
+
+    # ---- request ------------------------------------------------------------------------------------------------
+
+    def check(self, item, **extra):
+        return self.call("build_work", {"action": "check", "task_id": item["task_id"], "expected_inputs_sha256": self.digest(item),
+                                        "request_id": "req-" + uuid.uuid4().hex[:12], **extra})
+
+    def test_only_an_evidence_kind_may_carry_it(self):
+        item = self.begin("then-release-kinds")
+        self.write(item, "README.md", "kinds\n")
+        with self.assertRaisesRegex(ValueError, "then_release goes only with a check finish --if-checked takes"):
+            self.check(item, check="fmt", then_release=True)
+        with self.assertRaisesRegex(ValueError, "then_release must be true"):
+            self.check(item, check="test", then_release=False)
+        with self.assertRaisesRegex(ValueError, "only together with then_release"):
+            self.check(item, check="test", intent={"raw_messages": []})
+
+    def test_the_request_records_the_intent_and_freezes_the_draft(self):
+        item = self.begin("then-release-freeze")
+        self.write(item, "README.md", "freeze\n")
+        self.broker.pool = qm.Recorder()
+        result = self.check(item, check="test", then_release=True, requests=["u3"])
+        job = self.broker.jobs[result["job_id"]]
+        self.assertEqual(job["job_id"], item["then_release"]["check"])
+        self.assertEqual({"requests": ["u3"]}, job["then_release"]["finish"])
+        self.assertIs(True, job["then_release"]["local"])
+        # Every way the draft could change is refused, naming the way out.
+        with self.assertRaisesRegex(ValueError, "release-when-passed is pending on check " + job["job_id"][:8]
+                                    + ".*check_release_cancel"):
+            self.write(item, "README.md", "edited after the check\n")
+        with self.assertRaisesRegex(ValueError, "release-when-passed is pending"):
+            self.broker.rebase_draft(item)
+        # The owner drops it: the check keeps running, edits are accepted again.
+        reply = self.call("build_work", {"action": "check_release_cancel", "task_id": item["task_id"]})
+        self.assertEqual("cancelled", reply["then_release"])
+        self.assertNotIn("then_release", item)
+        self.assertEqual("not released: cancelled by the task's owner", job["then_release_outcome"])
+        self.assertIn(job["status"], ("queued", "running"))
+        self.write(item, "README.md", "edited after the cancel\n")
+
+    # ---- submit ---------------------------------------------------------------------------------------------------
+
+    def test_a_pass_on_unchanged_inputs_sends_exactly_one_finish(self):
+        item, job = self.pending("then-release-pass")
+        self.broker._then_release_pass()
+        released = self.releases(item)
+        self.assertEqual(1, len(released))
+        release = released[0]
+        self.assertEqual(("then_release", job["job_id"]), (release["submitted_by"], release["then_release_check"]))
+        self.assertEqual(("passed", job["job_id"]), (release["check_evidence"]["status"], release["check_evidence"]["job_id"]))
+        self.assertEqual(release["job_id"], job["then_release_job"])
+        self.assertTrue(job["then_release_outcome"].startswith("released as job " + release["job_id"][:8]))
+        self.assertEqual("closed", item["status"])
+        self.assertNotIn("then_release", item)
+        # A second pass (and a pass repeated after a restart mid-submit) adds nothing.
+        self.broker._then_release_pass()
+        job["then_release_outcome"] = "submitting"
+        item["then_release"] = {"check": job["job_id"], "at": time.time()}
+        self.broker._then_release_pass()
+        self.assertEqual(1, len(self.releases(item)))
+        self.assertNotIn("then_release", item)
+
+    def test_an_in_app_requester_releases_through_the_app_entry(self):
+        item, job = self.pending("then-release-in-app")
+        job["then_release"]["local"] = False
+        seen = []
+        handle = self.broker.handle
+        self.broker.handle = lambda request: seen.append(request) or handle(request)
+        self.broker._then_release_pass()
+        self.assertEqual("build_work", seen[0]["name"])
+        self.assertNotIn("local_caller", seen[0]["trusted"])
+        self.assertLessEqual(seen[0]["trusted"]["lease_until"], time.time() + 200)  # never longer than the app allows
+        self.assertEqual(1, len(self.releases(item)))
+
+    def test_a_failed_check_releases_nothing_and_says_why(self):
+        item, job = self.pending("then-release-failed", status="failed")
+        self.broker._then_release_pass()
+        self.assertEqual([], self.releases(item))
+        self.assertEqual("open", item["status"])
+        self.assertNotIn("then_release", item)
+        self.assertEqual("not released: the check ended failed", job["then_release_outcome"])
+
+    def test_a_changed_owner_or_revoked_authority_releases_nothing(self):
+        item, job = self.pending("then-release-owner")
+        job["then_release"]["ownership_epoch"] = (item.get("ownership_epoch") or 0) + 1
+        self.broker._then_release_pass()
+        self.assertEqual([], self.releases(item))
+        self.assertEqual("not released: the task changed owner", job["then_release_outcome"])
+        item, job = self.pending("then-release-revoked")
+        job["revoked"] = True
+        self.broker._then_release_pass()
+        self.assertEqual([], self.releases(item))
+        self.assertIn("authority changed", job["then_release_outcome"])
+
+    def test_it_ends_by_the_clock_when_the_check_is_lost(self):
+        item, job = self.pending("then-release-lease", status="running")
+        job["lease_until"] = time.time() - 1
+        self.broker._then_release_pass()
+        self.assertIn("lease lapsed", job["then_release_outcome"])
+        self.assertNotIn("then_release", item)
+        item, job = self.pending("then-release-overrun", status="running")
+        job["started_at"] = time.time() - 600 - host.THEN_RELEASE_GRACE_SECONDS - 5
+        self.broker._then_release_pass()
+        self.assertEqual("not released: the check ran past its own time limit", job["then_release_outcome"])
+        item, job = self.pending("then-release-still-running", status="running")
+        self.broker._then_release_pass()
+        self.assertIn("then_release", item)  # a running check inside its limit keeps the intent
+
+    def test_a_refused_finish_is_the_outcome(self):
+        item, job = self.pending("then-release-refused")
+        job["inputs_sha256"] = job["check_result"]["inputs_sha256"] = "e" * 64  # finish refuses: digest does not match
+        self.broker._then_release_pass()
+        self.assertEqual([], self.releases(item))
+        self.assertTrue(job["then_release_outcome"].startswith("not released: finish refused: "))
+        self.assertNotIn("then_release", item)
+
+    def test_a_take_over_ends_it(self):
+        item, job = self.pending("then-release-takeover", status="running")
+        self.broker._then_release_end(item, "not released: the task was taken over")
+        self.assertEqual("not released: the task was taken over", job["then_release_outcome"])
+        self.assertNotIn("then_release", item)
+
+
+class CombinedCarryTests(unittest.TestCase):
+    """12-21: combined was missing from the kinds a re-merge keeps, so a combined check never survived one."""
+    from test_scheduler_broker import SchedulerBrokerTests as _base
+    setUp = DraftRemergeTests.setUp
+    tearDown = DraftRemergeTests.tearDown
+    call = DraftRemergeTests.call
+    begin = DraftRemergeTests.begin
+    write = DraftRemergeTests.write
+    publish = DraftRemergeTests.publish
+    notes = DraftRemergeTests.notes
+    stored = DraftRemergeTests.stored
+    digest = DraftRemergeTests.digest
+
+    def test_a_ui_release_keeps_a_combined_check(self):
+        open_draft = self.begin("carry-combined-open")
+        released = self.begin("carry-combined-ui")
+        self.write(open_draft, "docs/r.md", "A\nb\nc\nd\ne\n")
+        self.write(open_draft, "src/open_extra.rs", "fn open() {}\n")
+        self.write(released, "docs/r.md", "a\nb\nc\nd\nE\n")
+        self.write(released, "web/carry.js", "export const x = 1;\n")
+        before = self.digest(open_draft)
+        job, _ = self.publish(released)
+        job["changed_paths"] = ["v3/docs/r.md", "v3/web/carry.js"]
+        self.broker._remerge_open_drafts(job, released, self.runner.blob)
+        carried = self.stored(open_draft)["checks_carried"]
+        self.assertIn("combined", carried["kinds"])
+        self.assertIn(before, host.checked_digests(self.stored(open_draft), carried["inputs_sha256"], "combined"))
+
+
+if __name__ == "__main__":
+    unittest.main()

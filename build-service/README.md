@@ -2542,17 +2542,18 @@ optimized linked/live equivalence; release gates still apply.
 One request runs a change's checks as ONE job (planner-approved 12-21; measured on task root-split-p2a: 8 separate
 check jobs in 99 minutes, each filtered test check rebuilding the test executables from scratch in 316-811 s to run
 26-122 s of tests). `buildctl.py check TASK --expected SHA --request-id ID --part dependencies --part compile:default
---part compile:live --part test:storage --part test:attachment` (`--part` implies `--check combined`), or build_work
-`check` with `check=combined` and `parts=[...]`. Parts: `dependencies`, `compile:default`, `compile:live`,
-`test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
+--part compile:live --part compile:core --part test:storage --part test:attachment` (`--part` implies `--check combined`),
+or build_work `check` with `check=combined` and `parts=[...]`. Parts: `dependencies`, `compile:default`, `compile:live`,
+`compile:core` (the release's core-features check: `-p webagent-v3 --bin webagent-v3 --no-default-features --features
+linked-context,stable-abilities`, the root without server-bins), `test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
 `check=test` (release-grade evidence, run the way a release runs it). Needs enforced resource admission; each compile
 or test part gets the budget a single check of its kind gets (`timeout_seconds` x parts, at most 3600 s).
 
 Inside the job (`Executor.combined_check`): the dependency step once; ONE `cargo test --locked --offline --no-run`
 (the build a filtered check uses: every test target of the workspace, so a test module no filter selects that does not
 compile fails the check); every filter run against that build, one after another, with the same rerun-alone rule as
-a filtered check; `compile:live` beside the build on the sidekick when checks may use it (`sidekick_compile_check`),
-else here after it. `compile:default` is passed by the test build only when that build covers every target a default
+a filtered check; `compile:live` and then `compile:core` beside the build on the sidekick when checks may use it
+(`sidekick_compile_check`), each else here after it. `compile:default` is passed by the test build only when that build covers every target a default
 compile check does (`test_build_covers_default`: the whole-workspace default-features build, never one narrowed by
 package, feature or target); then it records `covered_by: "test build"` and `tests_compiled: true`. Otherwise it runs
 its own `check_argv` command and `tests_compiled` says whether that command built test targets.
@@ -2563,11 +2564,13 @@ combined job whose parts are all reused compiles nothing. A failed part names it
 test parts `not_run` (and a covered `compile:default` `failed`) while independent parts still finish, so one job
 reports everything wrong at once. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
 request's order of `{part, status: passed|failed|not_run|reused, seconds, reason?, failing_tests?, reused_from?,
-covered_by?, tests_compiled? (compile parts), where? (compile:live: sidekick|server), rerun_passed_alone?}`, plus
+covered_by?, tests_compiled? (compile parts), where? (compile:live, compile:core: sidekick|server), rerun_passed_alone?}`, plus
 `combined_test_build {status, seconds, covers_default}`; the log ends with one `Part <part>: <status> in <s> s` line
 per part. `finish --if-checked` takes a combined check as compile-route evidence when a `compile:default` or
-`compile:live` part passed (or was reused) with `tests_compiled: true`; test parts are filtered, so never release
-evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
+`compile:live` part passed (or was reused) with `tests_compiled: true`, and, for a combined check created since
+`compile:core` existed (`core_part_required` on the check job), a `compile:core` part passed or was reused (12-21: AA1's
+combined check passed and its release failed in the core-features check); older combined checks stay valid and the
+release runs the core check itself either way. Test parts are filtered, so never release evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
 
 ### Edited-waiter acquisition reconciliation
 
@@ -2984,6 +2987,61 @@ queued, with only its own output; an unattributed failure checks the older half 
 alone while the rest wait. Anything else (sidekick off or busy, a disconnect, a false alarm) is inconclusive and
 changes nobody. A start never waits for it: a build that starts cancels the running check, and so do a changed
 set and a broker restart. Design: control project `work/broker-monitoring/design-merge-precheck.md`.
+
+Combined checks carry across an independent re-merge like `check` and `test` (`_carry_checks` kinds; 12-21 they were
+missing, so a combined check never survived one).
+
+### Release when passed
+
+A check may carry `then_release: true` (`buildctl check --then-release`; build_work `check` argument
+`then_release`, plus the app's server-side `intent` and the optional `requests` and `part` a finish would send).
+It is a release request made early, so:
+
+- Only a check finish --if-checked takes as evidence may carry it: `check=test`, `check=check` (default or live),
+  `check=combined` with a `compile:default` or `compile:live` part, or a full `check=ui_test` on the draft.
+- From the request the task's draft is frozen (`_then_release_frozen`): source applies (file edits and writes), a
+  rebase and a new check are refused with the way out named. `build_work action=check_release_cancel` (`buildctl
+  check-release-cancel TASK`) drops the intent; the check keeps running.
+- When the check ends, and every 30 s while any intent is pending (`_then_release_watch`), `_then_release_pass`
+  acts: on a pass with unchanged inputs it sends the task's own `finish` with `if_checked` and the stored finish
+  arguments through `handle()` (the app entry `build_work` for an app requester, `v3_build_work` for the local
+  operator), under the identity the check was requested with: its user, session, administrator flag and access
+  fingerprint, and the check job's lease, which the app renews only while the requester's build and deploy authority
+  holds (it revokes the job otherwise). Finish then makes every check an external finish makes. Finish on the
+  closed task is idempotent, so a pass repeated after a restart mid-submit returns the same job.
+- Nothing is sent when the check failed, went stale or was cancelled, a later check replaced it, the task was
+  closed, abandoned or taken over (owner or ownership epoch changed), the check was revoked, or by the clock: its
+  lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit. The outcome is on the check
+  (`then_release_outcome`, `then_release_job`), the release says `submitted_by: then_release` and
+  `then_release_check`, and an ended intent posts one board line on the task.
+- In the app (planned, separate app release): build_work admits `then_release` under its own authority, which
+  passes only where a finish would run without asking for approval (the deploy gate is Auto for the session's
+  mode); otherwise the check is refused with that reason. The app's renewal pass re-checks that authority, so a
+  change revokes the check and nothing is released.
+
+### Merge wait
+
+`scheduler.merge_wait_seconds` (default 0 = off, at most 900, read live). In `_start_next`, a merge-eligible
+release A about to start on a free slot waits only when merging is on, no release runs, no other release is
+queued, no broker install is pending, and another open task B has a running check with release-when-passed
+(`_merge_wait_reason`) whose:
+
+- estimated remaining time (`job_progress` p50 sum, class with at least 5 jobs) is at most the setting;
+- changed paths are disjoint from A's (shared build files aside when `merge_shared_build_files` is on);
+- total (elapsed plus remaining) is at most A's own evidence check's duration plus 300 s (size guard: a small
+  release never waits on a big one; release classes are the same for both, so the checks stand in for them).
+
+A release with nobody declared never waits. The wait is one per release with its own fixed deadline,
+`min(1.5 × estimate, setting)`; A stays queued with the waiting reason
+`waits up to 4m for <B> (session "<name>"): its check ends in about 3m and its release would build with this one`,
+and both tasks get a board line inviting "go without me". The wait ends when B's release is queued (the merge then
+forms as usual), at the deadline, when B's intent ends, on a "go without me" note on either task, or when any
+condition above stops holding. `_merge_wait_settle` records `merge_wait` on A (seconds, with: task, check, session;
+estimate, sizes, outcome `merged` or `went alone: <reason>`) and on B's release (`role: waited for`), and an A that
+went alone gets `merge_note: not merged: waited Ns for <B>; <reason>`. A queued release passed over by another head
+also gets `merge_note` (`not merged: <reason>`); when the release starts or joins a group, the note moves to
+`merge_note_history` on its receipt (newest last, at most 5) instead of being deleted. Design: control project
+`work/combined-check/design-merge-wait.md`.
 
 ### Manual queue order
 

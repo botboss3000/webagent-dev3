@@ -42,6 +42,29 @@ class LeftOutNoteTests(unittest.TestCase):
         self.start()
         self.assertEqual([a["job_id"], c["job_id"]], self.group_of(a)["merge_members"])
         self.assertNotIn("merge_note", c)
+        self.assertEqual([{"reason": "not merged: an earlier start"}], c["merge_note_history"])   # kept, not deleted
+
+    def test_the_reason_stays_on_the_receipt_after_the_left_out_release_starts(self):
+        # 12-21 M1/AA1: M1's note was deleted when it started, so nothing on its receipt said why it built alone.
+        head = self.queued({"v3/crates/a/src/lib.rs": "a"}, session="one", check_evidence=None)
+        overlap = self.queued({"v3/crates/c/src/lib.rs": "c"}, session="two")
+        self.start()
+        reason = overlap["merge_note"]["reason"]
+        head["status"] = "completed"                         # the head's build ends; the slot frees
+        self.broker.active_jobs.discard(head["job_id"])
+        self.start()
+        self.assertIs(overlap, self.pool.calls[-1][1][0])
+        self.assertNotIn("merge_note", overlap)
+        self.assertEqual(reason, overlap["merge_note_history"][-1]["reason"])
+
+    def test_the_history_keeps_the_newest_five(self):
+        job = {}
+        for n in range(7):
+            job["merge_note"] = {"reason": "not merged: %d" % n}
+            host.Broker._merge_note_keep(job)
+        self.assertEqual(["not merged: %d" % n for n in range(2, 7)], [note["reason"] for note in job["merge_note_history"]])
+        host.Broker._merge_note_keep(job)              # no current note: nothing changes
+        self.assertEqual(5, len(job["merge_note_history"]))
 
     def test_merging_off_writes_nothing(self):
         self.queued({"v3/crates/a/src/lib.rs": "a"}, session="a1", check_evidence=None)
