@@ -6,8 +6,8 @@ use webagent_chat_host_storage::SharedChatStore;
 
 #[cfg(test)]
 mod tests {
-    use crate::store::shared_chat::SharedSessionStoreExt;
     use super::*;
+    use crate::store::shared_chat::SharedSessionStoreExt;
     #[tokio::test]
     async fn backfill_skips_an_unreadable_account_and_runs_once_per_account() {
         let root = tempfile::tempdir().unwrap();
@@ -266,7 +266,7 @@ impl SharedSessionAccessStoreExt for Store {
         if value["status"] == "pending" {
             value["status"] = json!(status);
             value["resolved_by"] = json!(actor);
-            value["resolved_at"] = json!(crate::now());
+            value["resolved_at"] = json!(webagent_host_core::now());
             self.write_document(&mut tx, &key, &value).await?;
             sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES(?,'help_changed',?)")
                 .bind(sid)

@@ -181,7 +181,7 @@ mod tests {
         let source = json!([{"role":"user","content":"history"}]);
         run["input"] = json!([{"role":"assistant","content":"summary"}]);
         run["compactions"] = json!(1);
-        store.save_run(&mut run,"context_compacted",&json!({"source":source,"source_digest":crate::digest(&source),"dropped_items":1,"segment_id":"r-1"})).await.unwrap();
+        store.save_run(&mut run,"context_compacted",&json!({"source":source,"source_digest":webagent_configuration::digest(&source),"dropped_items":1,"segment_id":"r-1"})).await.unwrap();
         for actor in ["admin", "participant"] {
             let state = store
                 .context_assets("s", "shared_default", actor)

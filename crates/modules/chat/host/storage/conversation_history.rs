@@ -46,7 +46,7 @@ impl ConversationHistoryStoreExt for Store {
         }
         let session_key = format!("session:{sid}");
         let receipt_key = format!("receipt:session:history:{sid}:{}", body.client_request_id);
-        let fingerprint = crate::digest(&json!({"body":body,"fork":forking}));
+        let fingerprint = webagent_configuration::digest(&json!({"body":body,"fork":forking}));
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         sqlx::query("UPDATE docs SET key=key WHERE key=?")
@@ -809,11 +809,11 @@ impl ConversationHistoryUpkeepStoreExt for Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::session::ChatSessionStoreExt;
-    use crate::store::conversation_history::ConversationHistoryStoreExt;
-    use crate::store::session::FollowupQueueStoreExt;
-    use crate::store::participation::ParticipationStoreExt;
     use super::*;
+    use crate::store::conversation_history::ConversationHistoryStoreExt;
+    use crate::store::participation::ParticipationStoreExt;
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::store::session::FollowupQueueStoreExt;
     /// Create two completed public/private exchanges in isolated encrypted storage for history lifecycle tests.
     async fn fixture() -> (tempfile::TempDir, Store) {
         let root = tempfile::tempdir().unwrap();

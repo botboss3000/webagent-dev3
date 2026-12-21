@@ -15,26 +15,8 @@ use webagent_chat::configuration::{
     parse_chat_preferences, read_chat_document, ChatModePreferences,
 };
 
-/// Read one agent's stored overlay record through that agent's database.
-async fn record(store: &Store, agent: &str, document: &str) -> Result<Value> {
-    let view = store.for_agent(agent).await?;
-    overlays::read(&view.agent_pool, &view, agent, document).await
-}
-
-/// Effective chat preferences for an agent: the installation file (`LIVE_PREFERENCES`) with
-/// that agent's valid overlay.
-pub(crate) async fn effective_chat(
-    store: &Store,
-    base: &std::path::Path,
-    agent: &str,
-) -> Result<Value> {
-    let base = read_chat_document(base).await?;
-    Ok(overlays::effective(
-        "chat",
-        &base,
-        &record(store, agent, "chat").await?["overlay"],
-    ))
-}
+// The overlay record and effective chat document reads live with the chat storage crate.
+pub(crate) use webagent_chat_host_storage::chat_config::{effective_chat, record};
 
 /// Execution-mode preferences (default mode, Auto confirmation) for sessions of this agent.
 pub(crate) async fn preferences(app: &App, agent: &str) -> Result<ChatModePreferences> {

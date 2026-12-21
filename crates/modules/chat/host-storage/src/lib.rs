@@ -5,6 +5,7 @@
 //! on `Store`. Chat records that need root-compiled code (sessions, history, participation,
 //! follow-ups, messaging, naming, Main Notes) stay in `crates/modules/chat/host/storage/`.
 pub mod artifacts;
+pub mod chat_config;
 pub mod search;
 pub mod shared_chat;
 pub mod task_list;

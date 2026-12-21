@@ -16,12 +16,8 @@ use webagent_chat::messaging::{
 };
 pub(crate) use webagent_chat::messaging::{owns, starts};
 
-/// Key prefix of a background notice staged for a parent conversation
-/// (`background_notice:<parent>:<event>`, written by the storage half of this module); its
-/// delivery receipt is `receipt:` + the rest.
-pub(crate) const NOTICE_PREFIX: &str = "background_notice:";
-/// The first key after every [`NOTICE_PREFIX`] key (`;` follows `:`).
-pub(crate) const NOTICE_END: &str = "background_notice;";
+// Background notice keys (written by the storage half of this module) are Chat's.
+pub(crate) use webagent_chat::messaging::NOTICE_PREFIX;
 /// Argument types of the cross-session tools, checked against their tool.json by the root
 /// test. `notify` is declared by `start_session` only.
 #[cfg(test)]

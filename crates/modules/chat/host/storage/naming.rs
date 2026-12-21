@@ -112,7 +112,7 @@ impl SessionNamingStoreExt for Store {
         session["auto_naming"]["config"] = json!(settings);
         session["auto_naming"]["stage"] = json!("queued");
         session["auto_naming"]["system_plan"] = plan;
-        session["auto_naming"]["queued_at"] = json!(crate::now());
+        session["auto_naming"]["queued_at"] = json!(webagent_host_core::now());
         // Sparse encrypted queue markers keep discovery scoped to pending
         // jobs, rather than decrypting completed session checkpoints.
         sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
@@ -198,8 +198,8 @@ impl SessionNamingStoreExt for Store {
             .saturating_add(1);
         session["auto_naming"]["stage"] = json!("generating");
         session["auto_naming"]["claim"] = json!(crate::uuid());
-        session["auto_naming"]["lease_until"] = json!(crate::now() + 30);
-        session["auto_naming"]["last_attempt_at"] = json!(crate::now());
+        session["auto_naming"]["lease_until"] = json!(webagent_host_core::now() + 30);
+        session["auto_naming"]["last_attempt_at"] = json!(webagent_host_core::now());
         session["auto_naming"]["attempts"] = json!(attempts);
         self.naming_save(&mut tx, sid, &mut session, true).await?;
         tx.commit().await?;
@@ -214,7 +214,8 @@ impl SessionNamingStoreExt for Store {
         if !naming_owned(&session, claim) {
             return Ok(false);
         }
-        let selected: crate::model_selection::SelectionPlan = serde_json::from_value(plan.clone())?;
+        let selected: webagent_models::model_selection::SelectionPlan =
+            serde_json::from_value(plan.clone())?;
         let settings = crate::session_naming::config::for_session(&session)?;
         if selected.role != settings.model_role
             || selected.agent_id != session["agent_id"].as_str().unwrap_or("")
@@ -241,7 +242,7 @@ impl SessionNamingStoreExt for Store {
         if !naming_owned(&session, claim) {
             return Ok(false);
         }
-        session["auto_naming"]["lease_until"] = json!(crate::now() + 30);
+        session["auto_naming"]["lease_until"] = json!(webagent_host_core::now() + 30);
         self.naming_save(&mut tx, sid, &mut session, false).await?;
         tx.commit().await?;
         Ok(true)
@@ -285,7 +286,7 @@ impl SessionNamingStoreExt for Store {
             // Fixed diagnostic label only; never provider payloads or input.
             session["auto_naming"]["last_error"] = json!("Title generation unavailable");
             session["auto_naming"]["retry_at"] =
-                json!(crate::now() + settings.recovery_retry_delay_seconds);
+                json!(webagent_host_core::now() + settings.recovery_retry_delay_seconds);
         }
         if exhausted {
             sqlx::query("DELETE FROM docs WHERE key=?")
@@ -315,7 +316,7 @@ impl SessionNamingStoreExt for Store {
             return Ok(());
         }
         let text = message["content"].as_str().unwrap_or("");
-        session["title"] = json!(crate::session_naming::fallback(text));
+        session["title"] = json!(webagent_chat::naming::fallback(text));
         let source = if text.trim().is_empty() {
             message["context_content"].as_str().unwrap_or("Attachments")
         } else {
@@ -330,11 +331,11 @@ impl SessionNamingStoreExt for Store {
 }
 // Naming eligibility rules are Chat-owned; the host supplies the clock.
 fn naming_due(session: &Value, recovery: bool) -> bool {
-    webagent_chat::naming::naming_due(session, recovery, crate::now())
+    webagent_chat::naming::naming_due(session, recovery, webagent_host_core::now())
 }
 use webagent_chat::naming::naming_participation;
 fn naming_owned(session: &Value, claim: &str) -> bool {
-    webagent_chat::naming::naming_owned(session, claim, crate::now())
+    webagent_chat::naming::naming_owned(session, claim, webagent_host_core::now())
 }
 
 #[cfg(test)]

@@ -251,12 +251,12 @@ impl ChatSessionStoreExt for Store {
                 .as_u64()
                 .unwrap_or(0)
                 .saturating_add(1);
-            session["last_active_at"] = json!(crate::now());
+            session["last_active_at"] = json!(webagent_host_core::now());
             session["flag"] = json!("complete");
             session["flag_source"] = json!("system");
             session["notification"] = json!("Build audit passed");
             session["notification_pending"] = json!(false);
-            session["flag_set_at"] = json!(crate::now());
+            session["flag_set_at"] = json!(webagent_host_core::now());
             session["flag_dismissed"] = json!(false);
             session["metadata_revision"] = json!(revision);
             self.write_document(&mut tx, &session_key, &session).await?;
@@ -374,7 +374,7 @@ impl ChatSessionStoreExt for Store {
         webagent_storage::revisions::session_facts(
             &self.pool,
             |raw| self.unseal(raw),
-            crate::now() as i64,
+            webagent_host_core::now() as i64,
         )
         .await
     }
@@ -504,7 +504,7 @@ impl ChatSessionStoreExt for Store {
         let Some(facts) = self.session_facts().await else {
             return Ok(0);
         };
-        let cutoff = (crate::now() as i64).saturating_sub(
+        let cutoff = (webagent_host_core::now() as i64).saturating_sub(
             i64::try_from(retention_days.saturating_mul(86_400)).unwrap_or(i64::MAX),
         );
         let due: Vec<String> = facts
@@ -594,7 +594,7 @@ impl ChatSessionStoreExt for Store {
                 .fetch_optional(&mut *tx)
                 .await?;
             let usage = match raw {
-                Some(raw) => crate::usage::public(&self.unseal(&raw)?),
+                Some(raw) => webagent_usage::public(&self.unseal(&raw)?),
                 None => Value::Null,
             };
             summary["message_count"] = json!(count);
@@ -614,7 +614,7 @@ impl ChatSessionStoreExt for Store {
         }
         let session_key = format!("session:{sid}");
         let receipt_key = format!("receipt:session:patch:{sid}:{}", patch.client_request_id);
-        let fingerprint = crate::digest(patch);
+        let fingerprint = webagent_configuration::digest(patch);
         let _guard = self.context_gate.write().await;
         // Every early return rolls back at once: a dropped transaction releases its
         // write lock only when sqlx's queued ROLLBACK runs, and a following
@@ -750,11 +750,17 @@ impl ChatSessionStoreExt for Store {
             // Retain uncertain-effect evidence; deletion never authorizes replay.
             if run["uncertain"] == true
                 || (run["pending"]["state"] == "executing"
-                    && !crate::tools::is_read(run["pending"]["name"].as_str().unwrap_or("")))
-                || crate::parallel_batch::executing_write(&run)
+                    && !webagent_native_catalog::is_read(
+                        run["pending"]["name"].as_str().unwrap_or(""),
+                    ))
+                || webagent_engine::runtime::batch::executing_write::<
+                    webagent_native_catalog::tool_execution::NativeActions,
+                >(&run)
             {
                 run["uncertain"] = json!(true);
-                crate::parallel_batch::mark_uncertain_writes(&mut run);
+                webagent_engine::runtime::batch::mark_uncertain_writes::<
+                    webagent_native_catalog::tool_execution::NativeActions,
+                >(&mut run);
             }
             run["status"] = json!("cancelled");
             run["error"] = json!("Session not found");
@@ -857,7 +863,8 @@ impl ChatSessionStoreExt for Store {
         }
         let key = format!("session:{sid}");
         let receipt_key = format!("receipt:session:lifecycle:{sid}:{}", body.client_request_id);
-        let fingerprint = crate::digest(&json!({"body":body,"unarchive":unarchive}));
+        let fingerprint =
+            webagent_configuration::digest(&json!({"body":body,"unarchive":unarchive}));
         let _guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         sqlx::query("UPDATE docs SET key=key WHERE key=?")
@@ -925,7 +932,7 @@ impl ChatSessionStoreExt for Store {
             session["archived_at"] = if unarchive {
                 Value::Null
             } else {
-                json!(crate::now())
+                json!(webagent_host_core::now())
             };
             session["metadata_revision"] = json!(revision);
             self.write_document(&mut tx, &key, &session).await?;
@@ -1023,7 +1030,7 @@ impl ChatSessionStoreExt for Store {
         let mut tx = self.pool.begin().await?;
         let key = format!("session:{sid}");
         let receipt_key = format!("receipt:session:delete:{sid}:{}", body.client_request_id);
-        let fingerprint = crate::digest(body);
+        let fingerprint = webagent_configuration::digest(body);
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(&key)
             .execute(&mut *tx)
@@ -1272,7 +1279,7 @@ impl ChatSessionStoreExt for Store {
         let tombstone = with_session_metadata(
             &json!({"id":sid,"agent_id":session["agent_id"],"status":"deleted",
             "title":"","metadata_revision":revision,"execution_epoch":session["execution_epoch"],
-            "uncertain_effects":uncertain_effects,"deleted_at":crate::now()}),
+            "uncertain_effects":uncertain_effects,"deleted_at":webagent_host_core::now()}),
             None,
         )?;
         // Bypass prepare_session_document only for this lifecycle-owned tombstone.

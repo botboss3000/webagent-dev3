@@ -17,7 +17,7 @@ impl ModuleRecordsStoreExt for Store {
             return Ok(false);
         }
         if let Some(name) = run["pending"]["name"].as_str() {
-            if !crate::tools::is_read(name) {
+            if !webagent_native_catalog::is_read(name) {
                 return Ok(false);
             }
         }
@@ -66,7 +66,9 @@ impl ModuleRecordsStoreExt for Store {
                     return Ok(false);
                 };
                 if item["type"] == "function_call" {
-                    if !item["name"].as_str().is_some_and(crate::tools::is_read)
+                    if !item["name"]
+                        .as_str()
+                        .is_some_and(webagent_native_catalog::is_read)
                         || !calls.insert(call_id.to_owned())
                     {
                         return Ok(false);

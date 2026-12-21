@@ -3,7 +3,7 @@ use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
-use crate::{abilities, access_policy, tools, App, Store, DEFAULT_AGENT_MODEL};
+use crate::{abilities, access_policy, tools, App, DEFAULT_AGENT_MODEL};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::sync::Arc;

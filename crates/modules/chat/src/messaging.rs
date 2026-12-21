@@ -5,6 +5,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
 
+/// Key prefix of a background notice staged for a parent conversation
+/// (`background_notice:<parent>:<event>`); its delivery receipt is `receipt:` + the rest.
+pub const NOTICE_PREFIX: &str = "background_notice:";
+/// The first key after every [`NOTICE_PREFIX`] key (`;` follows `:`).
+pub const NOTICE_END: &str = "background_notice;";
+
 pub fn starts(name: &str) -> bool {
     matches!(name, "start_session" | "start_spawn" | "delegate_to_agent")
 }

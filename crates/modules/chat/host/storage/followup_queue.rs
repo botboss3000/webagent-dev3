@@ -228,7 +228,7 @@ impl FollowupQueueStoreExt for Store {
             .await?
         {
             let v = self.unseal(&raw)?;
-            if v["digest"] != crate::digest(body) {
+            if v["digest"] != webagent_configuration::digest(body) {
                 return Err(anyhow!("Queue request identifier reused"));
             }
             return Ok(v["result"].clone());
@@ -293,11 +293,11 @@ impl FollowupQueueStoreExt for Store {
             }
         }
         self.queue_write_tx(&mut t, &mut q).await?;
-        let result = crate::followup_queue::public(&q);
+        let result = webagent_chat::followup::public(&q);
         self.write_document(
             &mut t,
             &key,
-            &json!({"digest":crate::digest(body),"result":result}),
+            &json!({"digest":webagent_configuration::digest(body),"result":result}),
         )
         .await?;
         t.commit().await?;
@@ -522,7 +522,7 @@ impl FollowupQueueStoreExt for Store {
             .as_str()
             .unwrap_or("shared_default")
             .to_owned();
-        let config = crate::chat_config::effective_chat(
+        let config = webagent_chat_host_storage::chat_config::effective_chat(
             self,
             std::path::Path::new(webagent_chat::configuration::LIVE_PREFERENCES),
             &agent,

@@ -85,7 +85,7 @@ impl MainNotesStoreExt for Store {
         let owner = self
             .main_chat_raw(KEY)
             .await?
-            .unwrap_or_else(crate::main_chat::empty);
+            .unwrap_or_else(webagent_chat::main_chat::empty);
         for field in AGENT_FIELDS {
             state[field] = owner[field].clone();
         }
@@ -216,7 +216,7 @@ impl MainNotesStoreExt for Store {
                     if archived {
                         owner.cancel_session_work(&mut tx, sid).await?;
                         session["status"] = json!("archived");
-                        session["archived_at"] = json!(crate::now());
+                        session["archived_at"] = json!(webagent_host_core::now());
                         session["execution_epoch"] = json!(session["execution_epoch"]
                             .as_u64()
                             .unwrap_or(0)
@@ -360,7 +360,7 @@ impl MainNotesStoreExt for Store {
         let mut state = raw
             .map(|v| self.unseal(&v))
             .transpose()?
-            .unwrap_or_else(crate::main_chat::empty);
+            .unwrap_or_else(webagent_chat::main_chat::empty);
         state["agent_id"] = json!(self.agent_id);
         // A non-owner's change runs under the agent's current settings (write mode ...); the
         // copy saved with their notes is only ever replaced on the next read.
@@ -454,7 +454,7 @@ impl MainNotesStoreExt for Store {
                 }
             };
             if quiet {
-                let mut state = state.unwrap_or_else(crate::main_chat::empty);
+                let mut state = state.unwrap_or_else(webagent_chat::main_chat::empty);
                 state["agent_id"] = json!(self.agent_id);
                 self.agent_settings_into(&keys, &mut state).await?;
                 return Ok(state);
@@ -464,7 +464,7 @@ impl MainNotesStoreExt for Store {
         let mut state = self
             .main_chat_raw(&keys.state)
             .await?
-            .unwrap_or_else(crate::main_chat::empty);
+            .unwrap_or_else(webagent_chat::main_chat::empty);
         state["agent_id"] = json!(self.agent_id);
         self.agent_settings_into(&keys, &mut state).await?;
         Ok(state)
@@ -478,7 +478,7 @@ mod transition_tests {
     async fn interrupted_agent_transition_replays_exact_owner_receipt() {
         let (root, app) = crate::runtime_tests::fixture().await;
         let store = app.store.clone();
-        let mut state = crate::main_chat::empty();
+        let mut state = webagent_chat::main_chat::empty();
         state["revision"] = json!(1);
         state["settings"]["enabled"] = json!(true);
         state["session_id"] = json!("recovered");

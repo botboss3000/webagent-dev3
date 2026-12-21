@@ -3,7 +3,9 @@
 //! newer progress. See docs/code-tour.md before following the SQL below.
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_actions_host_storage::ActionStore;
-use webagent_chat_host_storage::{ArtifactStore, SharedChatStore, TaskListStore};
+#[cfg(test)]
+use webagent_chat_host_storage::ArtifactStore;
+use webagent_chat_host_storage::{SharedChatStore, TaskListStore};
 #[cfg(test)]
 mod activity_tests;
 mod agent_encryption;
@@ -86,6 +88,7 @@ use tokio::sync::RwLock;
 use webagent_access_host_storage::AccountsInit;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_host_core::StoreCore;
+#[cfg(test)]
 use webagent_storage::recovery::recovery_item_digest;
 #[cfg(test)]
 use webagent_storage_host::publication::near_duplicate;
@@ -95,7 +98,6 @@ pub use webagent_storage_host::StorageStore;
 use webagent_storage::{codec::load_or_create_key, recovery::recovery_digest};
 use webagent_storage::{
     codec::{AgentKeys, Codec},
-    docs,
     pool::UserPlane,
 };
 // The encryption switch is Storage-owned; existing callers keep the crate::store path.
@@ -932,7 +934,7 @@ impl StoreRootExt for Store {
             webagent_system::memory::report(
                 webagent_system::memory::container(),
                 webagent_system::memory::allocator_every(std::time::Duration::from_secs(60)),
-                crate::now(),
+                webagent_host_core::now(),
             )
         })
         .await
@@ -1719,7 +1721,7 @@ mod tests {
             .save_run(
                 &mut checkpoint,
                 "context_compacted",
-                &json!({"run_id":"r1","segment_id":"r1-1","source_digest":crate::digest(&source),
+                &json!({"run_id":"r1","segment_id":"r1-1","source_digest":webagent_configuration::digest(&source),
                     "source":source,"dropped_items":1}),
             )
             .await
@@ -1783,7 +1785,7 @@ mod tests {
             .save_run(
                 &mut checkpoint,
                 "context_compacted",
-                &json!({"run_id":"r1","segment_id":"r1-1","source_digest":crate::digest(&source),
+                &json!({"run_id":"r1","segment_id":"r1-1","source_digest":webagent_configuration::digest(&source),
                     "source":source,"dropped_items":1}),
             )
             .await
@@ -2726,7 +2728,7 @@ mod tests {
                 .fetch_one(&store.pool)
                 .await
                 .unwrap();
-        assert!(before > crate::now() as i64);
+        assert!(before > webagent_host_core::now() as i64);
         for (generation, owner, attempt_epoch) in [
             ("wrong-generation", "renew-owner", epoch),
             ("renew-generation", "wrong-owner", epoch),
@@ -2784,7 +2786,7 @@ mod tests {
             .await
             .unwrap();
         let failure=sqlx::query("UPDATE run_index SET lease_expires_at=? WHERE id=? AND lease_owner=? AND lease_epoch=?")
-            .bind(crate::now() as i64+30).bind("renew-run").bind("renew-owner").bind(run["lease_epoch"].as_i64().unwrap())
+            .bind(webagent_host_core::now() as i64+30).bind("renew-run").bind("renew-owner").bind(run["lease_epoch"].as_i64().unwrap())
             .execute(&mut *old).await.unwrap_err();
         assert_eq!(
             failure
@@ -3558,7 +3560,7 @@ impl webagent_manager::storage::RecordEffects for PortStore {
         StoreCore::encode_user_record(self, value)
     }
     fn public_usage(&self, value: &Value) -> Value {
-        crate::usage::public(value)
+        webagent_usage::public(value)
     }
     fn record_usage(&self, record: &mut Value, response: &Value) {
         crate::usage::record(record, response)

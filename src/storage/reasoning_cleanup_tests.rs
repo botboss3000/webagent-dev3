@@ -34,7 +34,7 @@ async fn cleanup_failure_rolls_back_and_keeps_the_job() {
             &mut run,
             "context_compacted",
             &json!({"run_id":"active",
-        "segment_id":"active-1","source_digest":crate::digest(&source),
+        "segment_id":"active-1","source_digest":webagent_configuration::digest(&source),
         "source":source,"dropped_items":2}),
         )
         .await
@@ -127,7 +127,7 @@ async fn compacted_reasoning_is_retired_after_reopen_without_changing_tail() {
             &mut run,
             "context_compacted",
             &json!({"run_id":"active",
-        "segment_id":"active-1","source_digest":crate::digest(&source),
+        "segment_id":"active-1","source_digest":webagent_configuration::digest(&source),
         "source":source,"dropped_items":3}),
         )
         .await

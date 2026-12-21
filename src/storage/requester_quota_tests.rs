@@ -450,7 +450,7 @@ mod tests {
         // Ceiling 4: the agent cap is 2; two runless slots and the review are ahead.
         let ready = || waiting.requester_claim_ready_within(&mine, "loop-test", capacity(4));
         assert!(!ready().await.unwrap());
-        let now = crate::now() as i64;
+        let now = webagent_host_core::now() as i64;
         assert_eq!(store.release_left_behind_slots(now).await.unwrap(), 0);
         assert!(!ready().await.unwrap());
         let later = now + LEFT_BEHIND_SECONDS + 1;
@@ -639,7 +639,7 @@ mod tests {
         let alerts = webagent_engine::usage_ledger::current_owner_alerts(
             &store.app_pool,
             &id(0),
-            webagent_engine::usage_ledger::day(crate::now()),
+            webagent_engine::usage_ledger::day(webagent_host_core::now()),
         )
         .await
         .unwrap();
@@ -692,7 +692,7 @@ mod tests {
         assert!(!ready(&accounts[2], &r2).await);
         assert!(!ready(&accounts[3], &r3).await);
         // A week later the waiting runs still hold their places: nothing expires them.
-        let week = crate::now() as i64 + 7 * 86_400;
+        let week = webagent_host_core::now() as i64 + 7 * 86_400;
         store.release_left_behind_slots(week).await.unwrap();
         let held: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM requester_run_slots WHERE run_id IN ('p2-a','p3-a') AND released=0",

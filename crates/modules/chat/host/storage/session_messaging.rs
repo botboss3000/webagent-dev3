@@ -58,7 +58,7 @@ impl SessionMessagingStoreExt for Store {
         &self,
         connection: &mut sqlx::SqliteConnection,
     ) -> Result<usize> {
-        let now = i64::try_from(crate::now()).unwrap_or(i64::MAX);
+        let now = i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX);
         if let Some((facts, _)) =
             webagent_storage::revisions::read_session_facts(connection, |raw| self.unseal(raw), now)
                 .await
@@ -253,7 +253,7 @@ impl SessionMessagingStoreExt for Store {
                 .and_then(|v| v["revision"].as_u64())
                 .unwrap_or(0)
                 + 1;
-            let request = json!({"revision":revision,"state":{"request_id":crate::digest(&json!([source,run["id"],pending["id"]])),"actor_id":self.current_user_id(),"agent_id":entry["agent_id"],"destination":"handoff","target_session_id":target,"session_id":source,"expires_at":crate::now()+120}});
+            let request = json!({"revision":revision,"state":{"request_id":webagent_configuration::digest(&json!([source,run["id"],pending["id"]])),"actor_id":self.current_user_id(),"agent_id":entry["agent_id"],"destination":"handoff","target_session_id":target,"session_id":source,"expires_at":webagent_host_core::now()+120}});
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&key).bind(self.seal(&request)?).execute(&mut *tx).await?;
             touched.push(key);
         }
@@ -363,7 +363,7 @@ impl SessionMessagingStoreExt for Store {
         let mode = raw
             .map(|v| self.unseal(&v))
             .transpose()?
-            .unwrap_or_else(crate::default_session_mode);
+            .unwrap_or_else(webagent_engine::runtime::policy::default_session_mode);
         if mode != b["target_mode_raw"] {
             bail!("Recipient mode changed");
         }
@@ -476,7 +476,7 @@ impl SessionMessagingStoreExt for Store {
         };
         let marker = format!(
             "{}{parent}:{}",
-            crate::session_messaging::NOTICE_PREFIX,
+            webagent_chat::messaging::NOTICE_PREFIX,
             notice.event_key
         );
         let sent = format!("receipt:background_notice:{}", notice.event_key);
@@ -517,7 +517,7 @@ impl SessionMessagingStoreExt for Store {
         let record = json!({"key":marker,"event_key":notice.event_key,"session_id":parent,
    "source":if spawn {"sub_agent"} else {"session"},"child_session_id":sid,"child_title":session["title"],
    "child_agent_id":session["agent_id"],"spawn":session["parent_session_id"]==parent,"status":notice.status,"run_id":notice.run_id,
-   "reply":reply,"attachments":attachments,"tool":if notice.status=="waiting_approval"{run["pending"]["name"].clone()}else{Value::Null},"reason":end_reason(run),"created_at":crate::now()});
+   "reply":reply,"attachments":attachments,"tool":if notice.status=="waiting_approval"{run["pending"]["name"].clone()}else{Value::Null},"reason":end_reason(run),"created_at":webagent_host_core::now()});
         self.write_document(tx, &marker, &record).await
     }
 }
@@ -589,7 +589,6 @@ mod core_spawn_tests {
 #[cfg(test)]
 mod notice_tests {
     use super::*;
-    use crate::store::session::SessionMessagingStoreExt;
 
     /// A notice carries the reply's image captures, bounded, and nothing that is not one.
     #[test]

@@ -4,7 +4,7 @@ use crate::agent_storage::AgentStorageStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
-use crate::{App, Store};
+use crate::App;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;

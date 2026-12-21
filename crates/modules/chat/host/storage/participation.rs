@@ -593,8 +593,8 @@ impl ParticipationStoreExt for Store {
         .bind(QUEUED_END)
         .bind(webagent_chat::followup::LEDGER_PREFIX)
         .bind(webagent_chat::followup::LEDGER_END)
-        .bind(crate::session_messaging::NOTICE_PREFIX)
-        .bind(crate::session_messaging::NOTICE_END)
+        .bind(webagent_chat::messaging::NOTICE_PREFIX)
+        .bind(webagent_chat::messaging::NOTICE_END)
         .fetch_one(&self.pool)
         .await?)
     }
@@ -1239,7 +1239,7 @@ mod dispatch_work_table_tests {
         assert_eq!(webagent_storage::dispatch_work::MESSAGE_QUEUED, QUEUED);
         assert_eq!(
             webagent_storage::dispatch_work::NOTICE,
-            crate::session_messaging::NOTICE_PREFIX
+            webagent_chat::messaging::NOTICE_PREFIX
         );
         assert_eq!(
             webagent_storage::dispatch_work::LEDGER,
