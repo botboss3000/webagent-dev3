@@ -302,13 +302,13 @@ fn capacity(ceiling: usize) -> webagent_engine::ports::Capacity {
     webagent_engine::ports::Capacity { ceiling }
 }
 
-/// Test 1: six ordinary accounts send at once to an agent that runs at most five at once:
-/// all six are admitted (the agent's cap queues, it does not refuse), five start, and the
-/// sixth starts once one of them ends.
+/// Test 1: six ordinary accounts send at once to an agent that runs at most five at once (the
+/// built-in cap, half the ceiling of 10): all six are admitted (the cap queues, it does not
+/// refuse), five start, and the sixth starts once one of them ends.
 #[tokio::test]
 async fn the_sixth_of_six_admitted_at_once_waits_for_a_place() {
     let (_root, app) = fixture().await;
-    roomy_tiers(&app, Some(json!({"max_active_runs_per_agent":5})));
+    roomy_tiers(&app, None);
     let mut people = Vec::new();
     for n in 0..6 {
         let caller = member(&app, &format!("six-{n}")).await;

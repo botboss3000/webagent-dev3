@@ -1039,50 +1039,6 @@
       "bounds": "validator"
     },
     {
-      "id": "access.run_limits.max_active_runs_per_agent",
-      "description": "Active runs (queued, running or waiting for approval) non-administrators may have on one agent at once. Null means half the loop's maximum concurrent runs, at least 2.",
-      "type": "integer",
-      "pointer": "/run_limits/max_active_runs_per_agent",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "a public agent may run 3 visitors at once",
-        "raise the per-agent run cap to 8"
-      ],
-      "areas": [
-        "agents",
-        "limits",
-        "runs"
-      ],
-      "min": 1,
-      "max": 1000,
-      "bounds": "validator",
-      "nullable": true
-    },
-    {
-      "id": "access.run_limits.agent_daily_turns",
-      "description": "Model turns non-administrators together may use on one agent per day (UTC). Null means no limit.",
-      "type": "integer",
-      "pointer": "/run_limits/agent_daily_turns",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "each agent serves at most 2000 turns a day",
-        "no daily turn cap per agent"
-      ],
-      "areas": [
-        "agents",
-        "limits",
-        "cost"
-      ],
-      "min": 1,
-      "max": 10000000,
-      "bounds": "validator",
-      "nullable": true
-    },
-    {
       "id": "access.run_limits.command_cpu_seconds_per_run",
       "description": "Processor seconds all shell and python commands of one run (workspace and Sandbox) may use together; past it the run's further commands are refused. Administrators are not limited.",
       "type": "integer",
@@ -1215,6 +1171,8 @@
     "/request_limits/**": "Request rate limits; tuned in policy.json, not offered in v1.",
     "/pages/**": "Which account levels may open each app page; a security setting changed only on its access page or by a reviewed source edit.",
     "/revision": "Internal revision counter.",
+    "/run_limits/max_active_runs_per_agent": "Retired: runs at once are set per agent and capability level.",
+    "/run_limits/agent_daily_turns": "Retired: daily turns are set per agent and capability level.",
     "/tier_order": "Account level order; changed with the account levels themselves.",
     "/tiers/*/id": "Internal tier identity.",
     "/tiers/*/model_policy/**": "Ability, tool and model grants act as ceilings (Q8); handled in a later step.",

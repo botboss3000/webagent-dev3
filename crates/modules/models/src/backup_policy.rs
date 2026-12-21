@@ -122,8 +122,8 @@ impl BackupPolicy {
             (
                 !self.retry_delays_seconds.is_empty()
                     && self.retry_delays_seconds.len() <= 5
-                    && self.retry_delays_seconds.iter().all(|d| *d <= 300),
-                "retry_delays_seconds needs 1-5 entries of at most 300",
+                    && self.retry_delays_seconds.iter().all(|d| *d <= 120),
+                "retry_delays_seconds needs 1-5 entries of at most 120",
             ),
             (self.jitter_percent <= 100, "jitter_percent must be 0-100"),
             (
@@ -264,6 +264,8 @@ mod tests {
         );
         assert_eq!(BackupPolicy::effective(&base, &json!({"unknown":1})), base);
         assert!(merged(&base, &json!([])).is_err());
+        assert!(merged(&base, &json!({"retry_delays_seconds":[120]})).is_ok());
+        assert!(merged(&base, &json!({"retry_delays_seconds":[121]})).is_err());
     }
 
     #[test]

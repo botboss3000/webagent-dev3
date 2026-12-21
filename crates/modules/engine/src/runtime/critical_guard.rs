@@ -72,6 +72,7 @@ impl<
         name: &str,
         args: &Value,
         settings: &Value,
+        warn_only: bool,
     ) -> Result<Option<Value>> {
         let Some(definition) = webagent_abilities::tool_definitions::get(name) else {
             return Ok(None);
@@ -82,6 +83,8 @@ impl<
         } else {
             Mode::parse(setting)
         };
+        // The caller's level turned the guard off (Runtime): judge and record, never hold.
+        let mode = if warn_only && mode == Mode::Enforce { Mode::Record } else { mode };
         if !definition.critical || mode == Mode::Off {
             return Ok(None);
         }

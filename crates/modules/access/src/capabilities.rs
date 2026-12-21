@@ -36,6 +36,10 @@ pub struct CapabilityLevel {
     /// `max_active_runs` caps it (absent: that cap). Operators are not limited by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_at_once: Option<u32>,
+    /// Runtime settings (run limits, guards, model retries); `effective` caps them by every
+    /// level above.
+    #[serde(default)]
+    pub runtime: crate::runtime::RuntimeLimits,
     /// Set by `CapabilityLevels::effective`: this level's rungs (it, then the levels
     /// below it) and saved tool permissions, followed by each level above it.
     #[serde(skip)]
@@ -297,6 +301,7 @@ impl Default for CapabilityLevels {
                         daily_turns: None,
                         monthly_turns: None,
                         runs_at_once: None,
+                        runtime: Default::default(),
                         chain: Vec::new(),
                         ability_chain: Vec::new(),
                     },
@@ -487,14 +492,14 @@ impl CapabilityLevels {
         Ok(problems)
     }
     /// Carries a save of level `saved` down the ladder. A level below that would now get
-    /// more of a tool or more visibility than the level above it follows it down. A level
-    /// that was Off together with the level above it follows that level back on, except
-    /// that a tool's tool.json default for the lower level wins when it differs from the
-    /// upper level's default. `before` is the ladder as saved; each changed level's
-    /// revision moves on.
-    pub fn follow_upper(&mut self, before: &Self, saved: &str) {
+    /// more of a tool or more visibility than the level above it follows it down. A raise
+    /// never flows down: a lower level that matched the upper level's old value keeps it and
+    /// is returned as `(level, key)` so the page can offer to update it. `before` is the
+    /// ladder as saved; each changed level's revision moves on.
+    pub fn follow_upper(&mut self, before: &Self, saved: &str) -> Vec<(String, String)> {
+        let mut kept = Vec::new();
         let Some(start) = self.order.iter().position(|id| id == saved) else {
-            return;
+            return kept;
         };
         let order = self.order.clone();
         for at in start + 1..order.len() {
@@ -525,16 +530,10 @@ impl CapabilityLevels {
                 let low_default = level_tool_permission(&none, &lower_rungs, &key);
                 let target = if low.meet(high) != low {
                     low.meet(high)
-                } else if high_before == Some(Permission::Off)
-                    && high != Permission::Off
-                    && low == Permission::Off
-                {
-                    if low_default == level_tool_permission(&none, &upper_rungs, &key) {
-                        high
-                    } else {
-                        low_default.meet(high)
-                    }
                 } else {
+                    if high_before.is_some_and(|was| was != high && was.meet(high) == was && low == was) {
+                        kept.push((order[at].clone(), key));
+                    }
                     continue;
                 };
                 // The lower level's tool.json default needs no saved override.
@@ -565,13 +564,15 @@ impl CapabilityLevels {
                     .collect();
                 for key in keys {
                     let (high, low) = (exposure(high_map, &key), exposure(low_map, &key));
-                    let target = if low > high
-                        || (high_before.map(|map| exposure(map, &key)) == Some(Exposure::Off)
-                            && high != Exposure::Off
-                            && low == Exposure::Off)
-                    {
+                    let target = if low > high {
                         high
                     } else {
+                        if high_before
+                            .map(|map| exposure(map, &key))
+                            .is_some_and(|was| was < high && low == was)
+                        {
+                            kept.push((order[at].clone(), key));
+                        }
                         continue;
                     };
                     let fallback = if key == "*" {
@@ -611,13 +612,12 @@ impl CapabilityLevels {
                 };
                 let high = exposure(&upper.ability_exposure, &key);
                 let high_was = upper_before.map(|l| exposure(&l.ability_exposure, &key));
-                let target = if low > high
-                    || (high_was == Some(Exposure::Off)
-                        && high != Exposure::Off
-                        && low == Exposure::Off)
-                {
+                let target = if low > high {
                     high
                 } else {
+                    if high_was.is_some_and(|was| was < high && low == was) {
+                        kept.push((order[at].clone(), key));
+                    }
                     continue;
                 };
                 let fallback = if key == "*" {
@@ -638,10 +638,21 @@ impl CapabilityLevels {
                 }
                 changed = true;
             }
+            let runtime_before = upper_before.map(|l| l.runtime.clone()).unwrap_or_default();
+            let mut runtime_kept = Vec::new();
+            changed |= lower
+                .runtime
+                .follow(&upper.runtime, &runtime_before, &mut runtime_kept);
+            kept.extend(
+                runtime_kept
+                    .into_iter()
+                    .map(|key| (order[at].clone(), format!("runtime.{key}"))),
+            );
             if changed {
                 lower.revision = lower.revision.saturating_add(1);
             }
         }
+        kept
     }
     /// Saves keep the ladder in order: a save is refused when it adds an out-of-order case
     /// that `before` (the saved ladder) did not have. Cases saved before this rule stay
@@ -711,6 +722,7 @@ impl CapabilityLevels {
             meet_exposure(&mut result.ability_ceilings, &upper.ability_exposure);
             meet_exposure(&mut result.tool_exposure, &upper.tool_exposure);
             meet_exposure(&mut result.skill_exposure, &upper.skill_exposure);
+            result.runtime = result.runtime.meet(&upper.runtime);
         }
         Ok(result)
     }
@@ -756,6 +768,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         expected: u64,
     ) -> Result<CapabilityLevels> {
         level.validate()?;
+        level.runtime.validate()?;
         // Retired fields, as `from_metadata` drops them on read.
         level.ability_permissions.clear();
         level.tool_permissions.remove("*");

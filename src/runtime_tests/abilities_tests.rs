@@ -1337,6 +1337,18 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
         .unwrap();
     assert_eq!(codebase["available"], false);
     assert_eq!(codebase["effective"]["permission"], "off");
+    // A step limit set on the operator level flows down; raising it again does not, and the
+    // save reports the lower level that kept the old limit.
+    for (steps, kept) in [(10, json!([])), (50, json!([{"level":"member","key":"runtime.max_steps"}]))] {
+        let (_, latest) = call(&app, &token, "a", "GET", path, Value::Null).await;
+        let mut operator = latest["capability_levels"]["levels"]["operator"].clone();
+        operator["runtime"]["max_steps"] = json!(steps);
+        let update = json!({"expected_revision": latest["capability_levels"]["revision"], "level": operator});
+        let (status, saved) = call(&app, &token, "a", "PUT", operator_path, update).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(saved["kept_lower"], kept);
+        assert_eq!(saved["capability_levels"]["levels"]["limited"]["runtime"]["max_steps"], 10);
+    }
 }
 
 #[tokio::test]

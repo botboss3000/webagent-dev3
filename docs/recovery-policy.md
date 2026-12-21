@@ -73,8 +73,11 @@ Other limits on model calls:
 | --- | --- | --- | --- |
 | `response_start_seconds` | 60 | `config/chat/model-backup.json` | A provider that has not started answering by then counts as a temporary failure |
 | `streaming.stall_seconds` | 120 | `config/models/models-runtime.json` | A stream with no new data for this long counts as a temporary failure |
-| `workflow.max_attempts` | 3 | `config/engine/loop-runtime.json` | Model calls allowed within one turn; reaching it pauses the run: after failed calls the chat shows "The model is unreachable" (with the agent administrator's contact email from Identity → Profile, when set) and administrators get a `model_unreachable` activity row with the model, provider, recovery tried and last error |
-| `workflow.max_turns` | 80 | `config/engine/loop-runtime.json` | Turns allowed in one run (0 = no limit); reaching it pauses the run with "This run reached its limit of N steps" |
+| Attempts per step (`runtime.max_attempts`) | 3 (1–10) | Agent abilities page → Runtime, per capability level | Model calls allowed within one turn; reaching it pauses the run: after failed calls the chat shows "The model is unreachable" (with the agent administrator's contact email from Identity → Profile, when set) and administrators get a `model_unreachable` activity row with the model, provider, recovery tried and last error |
+| Steps per run (`runtime.max_steps`) | no limit | Agent abilities page → Runtime, per capability level | Turns allowed in one run; reaching it pauses the run with "This run reached its limit of N steps" |
+| Run time (`runtime.max_run_seconds`) | no limit | Agent abilities page → Runtime, per capability level | Wall-clock seconds from the run's first step; reaching it pauses the run, and continuing it starts a new time budget |
+
+Runtime settings live on each capability level (`CapabilityLevel.runtime`, `crates/modules/access/src/runtime.rs`). A lower level follows an upper level's reductions; a raise never flows down, and the save returns `kept_lower` so the page offers "Update lower levels". The same settings turn the repeat guard and the tool (critical) guard to warn only: a held repeat runs with a `repeat_warning`, and a failing guard verdict is recorded but does not hold the call. There are no admin-wide step or attempt limits.
 
 Run errors shown in chat are split by reader (`failure::public_error`). Chat users read
 the action they can take; setup, policy and internal errors read "This agent needs its

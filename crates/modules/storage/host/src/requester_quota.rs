@@ -858,8 +858,8 @@ impl StorageStore {
     /// there), so people past that limit wait in arrival order and never expire; for a
     /// non-administrator, its place
     /// among the owner's held slots is within the owner's total, among the agent's held
-    /// non-administrator slots is within `run_limits.max_active_runs_per_agent` (default half
-    /// the server's ceiling, at least 2), and fewer runs are going in all loops than the
+    /// non-administrator slots is within the built-in agent cap (half the server's ceiling,
+    /// at least 2), and fewer runs are going in all loops than the
     /// ceiling less `reserved_admin_runs` (an administrator: the whole ceiling), which then
     /// counts this run (`running_runs`). Places follow the slot sequence, so each line is
     /// served in order.
@@ -920,7 +920,7 @@ impl StorageStore {
             }
         }
         if !admin {
-            if let Some(cap) = limits.agent_cap(capacity.ceiling) {
+            if let Some(cap) = webagent_access::run_limits::RunLimits::agent_cap(capacity.ceiling) {
                 let place: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND sequence <= (SELECT sequence FROM requester_run_slots WHERE run_id=?)")
                     .bind(&access.agent_id)
                     .bind(rid)

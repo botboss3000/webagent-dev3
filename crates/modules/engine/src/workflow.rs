@@ -80,12 +80,45 @@ pub fn digest_input(input: &Input) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(input)?)))
 }
 
+/// Whether a run has used its wall-clock budget: the run's clock starts the first time it is
+/// checked; when `limit` seconds have passed the clock is cleared (so a continued run starts a
+/// new budget) and the limit is returned. No limit: `None`.
+pub fn clock_exceeded(run: &mut Value, limit: Option<u32>, now: u64) -> Option<u32> {
+    let limit = limit?;
+    let Some(started) = run["clock_started"].as_u64() else {
+        run["clock_started"] = json!(now);
+        return None;
+    };
+    if now.saturating_sub(started) < u64::from(limit) {
+        return None;
+    }
+    if let Some(map) = run.as_object_mut() {
+        map.remove("clock_started");
+    }
+    Some(limit)
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use serde_json::json;
+
+    #[test]
+    fn wall_clock_budget_starts_pauses_and_restarts() {
+        let mut run = json!({});
+        assert_eq!(super::clock_exceeded(&mut run, None, 100), None);
+        assert!(run.get("clock_started").is_none());
+        assert_eq!(super::clock_exceeded(&mut run, Some(60), 100), None);
+        assert_eq!(super::clock_exceeded(&mut run, Some(60), 159), None);
+        assert_eq!(super::clock_exceeded(&mut run, Some(60), 160), Some(60));
+        assert!(run.get("clock_started").is_none());
+        assert_eq!(super::clock_exceeded(&mut run, Some(60), 500), None);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub schema_version: u32,
-    pub max_turns: u64,
-    pub max_attempts: u64,
     pub max_context_bytes: usize,
     pub max_publication_bytes: usize,
     pub modules: BTreeMap<String, Vec<String>>,
@@ -94,8 +127,7 @@ impl Policy {
     pub fn resolve(overrides: Option<&Value>) -> Result<Self> {
         let defaults =
             crate::runtime::config::Config::<crate::runtime::config::UnboundSchemas>::default();
-        let mut value = json!({"schema_version":1,"max_turns":defaults.workflow.max_turns,
-            "max_attempts":defaults.workflow.max_attempts,"max_context_bytes":defaults.context.max_context_bytes,
+        let mut value = json!({"schema_version":1,"max_context_bytes":defaults.context.max_context_bytes,
             "max_publication_bytes":defaults.workflow.max_publication_bytes,"modules":defaults.workflow.modules});
         if let Some(overrides) = overrides {
             let fields = overrides
@@ -106,9 +138,7 @@ impl Policy {
             }
         }
         let policy: Self = serde_json::from_value(value)?;
-        // max_turns has no ceiling; 0 means no turn limit.
         if policy.schema_version != 1
-            || !(1..=3).contains(&policy.max_attempts)
             || !(1024..=4_194_304).contains(&policy.max_context_bytes)
             || !(1..=262144).contains(&policy.max_publication_bytes)
         {
@@ -194,28 +224,11 @@ mod tests {
         })
     }
     #[test]
-    fn defaults_and_tightening() {
-        assert_eq!(Policy::resolve(None).unwrap().max_turns, 50);
-        assert_eq!(
-            Policy::resolve(Some(&json!({"max_turns":2})))
-                .unwrap()
-                .max_turns,
-            2
-        );
-        // The live file decides the turn budget; 0 means no limit.
-        for turns in [0, 500] {
-            assert_eq!(
-                Policy::resolve(Some(&json!({ "max_turns": turns })))
-                    .unwrap()
-                    .max_turns,
-                turns
-            );
-        }
-    }
-    #[test]
     fn rejects_unsafe_or_unknown_configuration() {
         for value in [
-            json!({"max_attempts":4}),
+            // Step and attempt limits moved to each agent's capability levels.
+            json!({"max_attempts":3}),
+            json!({"max_turns":80}),
             json!({"schema_version":2}),
             json!({"disable_authorization":true}),
             json!({"modules":{"pre_tool":["unknown"]}}),

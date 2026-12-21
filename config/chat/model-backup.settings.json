@@ -23,7 +23,7 @@
       "min": 0,
       "max": 5,
       "bounds": "validator",
-      "notes": "The engine also stops a call after workflow.max_attempts dispatches (loop-runtime.json, 3), which counts the first try; more retries need that raised too."
+      "notes": "The engine also stops a call after its capability level's attempts per turn (agent Runtime settings, 3 when unset, up to 10), which counts the first try; more retries need that raised too."
     },
     {
       "id": "chat.model_backup.retry_delays_seconds",

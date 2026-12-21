@@ -1436,11 +1436,14 @@ async fn workflow_policy_is_authenticated_validated_and_live() {
         .unwrap();
     let mut loop_peer = app.clone();
     loop_peer.runtime = Arc::new(RwLock::new(loop_runtime::Config::default()));
-    let _ = workflow_policy_set(State(app.clone()), Json(json!({"max_turns":2})))
-        .await
-        .unwrap();
+    let _ = workflow_policy_set(
+        State(app.clone()),
+        Json(json!({"max_publication_bytes":2048})),
+    )
+    .await
+    .unwrap();
     let current = current_workflow_policy(&app).await.unwrap();
-    assert_eq!(current.max_turns, 2);
+    assert_eq!(current.max_publication_bytes, 2048);
     assert_ne!(first, current.revision().unwrap());
     assert!(workflow_policy_set(
         State(app.clone()),
@@ -1448,10 +1451,16 @@ async fn workflow_policy_is_authenticated_validated_and_live() {
     )
     .await
     .is_err());
-    assert_eq!(current_workflow_policy(&app).await.unwrap().max_turns, 2);
     assert_eq!(
-        current_workflow_policy(&loop_peer).await.unwrap().max_turns,
-        2
+        current_workflow_policy(&app).await.unwrap().max_publication_bytes,
+        2048
+    );
+    assert_eq!(
+        current_workflow_policy(&loop_peer)
+            .await
+            .unwrap()
+            .max_publication_bytes,
+        2048
     );
     std::fs::write(&app.runtime_path, b"{}").unwrap();
     assert!(current_workflow_policy(&loop_peer).await.is_err());

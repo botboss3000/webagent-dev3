@@ -803,6 +803,17 @@ impl<
     > Runtime<S, C, B, A, H, M, X>
 {
     pub fn append_tool(run: &mut Value, result: &Value) -> Result<()> {
+        // A repeat the level's warn-only repeat guard let run carries its warning.
+        let warned;
+        let result = match run["pending"].get_mut("repeat_warning").map(Value::take) {
+            Some(warning) if !warning.is_null() => {
+                let mut value = result.clone();
+                tools::retry_guard::add_repeat_warning(&mut value, &warning);
+                warned = value;
+                &warned
+            }
+            _ => result,
+        };
         workflow::record_tool_result(run, result)?;
         let previous_tools = run["selected_tools"].clone();
         let previous_skills = run["loaded_skills"].clone();
@@ -2658,6 +2669,7 @@ impl<
                     tools::scout::judged_as(&name, &args),
                     &args,
                     &visibility["settings"],
+                    !access.capability_level.runtime.critical_guard_on(),
                 )
                 .await?
             {
@@ -2736,7 +2748,14 @@ impl<
                     tools::retry_guard::mark_running(&mut run, &name, &args, prior, id, &retry);
                 }
             }
-            match tools::retry_guard::admit(&mut run, &name, &args, &call_id, &retry, None) {
+            let (admission, warning) = tools::retry_guard::warn_only(
+                tools::retry_guard::admit(&mut run, &name, &args, &call_id, &retry, None),
+                access.capability_level.runtime.repeat_guard_on(),
+            );
+            if let Some(warning) = warning {
+                run["pending"]["repeat_warning"] = warning;
+            }
+            match admission {
                 tools::retry_guard::Admission::Run => {}
                 tools::retry_guard::Admission::Approve => {
                     tools::retry_guard::require_approval(&mut run["pending"], &args, &retry);
@@ -3566,18 +3585,31 @@ impl<
                     call_context.as_ref(),
                 )
                 .await?;
-                // max_turns 0 means no limit.
-                let turn_limit = workflow_policy.max_turns;
+                // The requester's capability level sets the run limits (unset: no limit).
+                let runtime = &access.capability_level.runtime;
                 let attempts = run["attempt"].as_u64().expect("run counters are numbers");
-                if turn_limit != 0
-                    && run["turns"].as_u64().expect("run counters are numbers") >= turn_limit
+                if let Some(turn_limit) = runtime.max_steps {
+                    if run["turns"].as_u64().expect("run counters are numbers")
+                        >= u64::from(turn_limit)
+                    {
+                        run["status"] = json!("paused");
+                        run["error"] =
+                            json!(format!("This run reached its limit of {turn_limit} steps"));
+                        app.save(&mut run).await?;
+                        return Ok(());
+                    }
+                }
+                if let Some(seconds) =
+                    crate::workflow::clock_exceeded(&mut run, runtime.max_run_seconds, crate::now())
                 {
                     run["status"] = json!("paused");
-                    run["error"] =
-                        json!(format!("This run reached its limit of {turn_limit} steps"));
+                    run["error"] = json!(format!(
+                        "This run reached its time limit of {seconds} seconds; continue it to start a new time budget"
+                    ));
                     app.save(&mut run).await?;
                     return Ok(());
                 }
+                let max_attempts = u64::from(runtime.attempts());
                 // C5: the daily usage limits of the requester's account level and of the agent
                 // (administrators are never limited). Over a limit the run pauses with the reason
                 // and gives its run slot back; the owner continues it once the day has turned.
@@ -3603,7 +3635,7 @@ impl<
                     app.save(&mut run).await?;
                     return Ok(());
                 }
-                if attempts >= workflow_policy.max_attempts {
+                if attempts >= max_attempts {
                     run["status"] = json!("paused");
                     // Retries are reset by a completed reply, so any left mean this call's
                     // model kept failing.
@@ -3611,9 +3643,8 @@ impl<
                         super::failure::model_unreachable(
                             &mut run,
                             &format!(
-                                "{attempts} of {} model calls for this step used \
-                                 (workflow.max_attempts)",
-                                workflow_policy.max_attempts
+                                "{attempts} of {max_attempts} model calls for this step used \
+                                 (Runtime: attempts per turn)"
                             ),
                             webagent_models::model_selection::FailureKind::Protocol,
                         );

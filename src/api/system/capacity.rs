@@ -77,7 +77,7 @@ struct Limits {
     reserved_admin_runs: u64,
     /// Ordinary runs start while fewer than this many runs are going.
     ordinary_limit: Option<u64>,
-    /// Non-administrator runs one agent may hold at once.
+    /// Non-administrator runs one agent may hold at once (built in: half the ceiling, at least 2).
     agent_cap: Option<u64>,
 }
 
@@ -380,7 +380,7 @@ fn limits(app: &App) -> anyhow::Result<Limits> {
         max_active_runs: ceiling,
         reserved_admin_runs: u64::from(run_limits.reserved_admin_runs),
         ordinary_limit: run_limits.ordinary_ceiling(global).map(wide),
-        agent_cap: run_limits.agent_cap(global).map(wide),
+        agent_cap: crate::access::run_limits::RunLimits::agent_cap(global).map(wide),
     })
 }
 

@@ -263,8 +263,12 @@ impl Default for Tools {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
-    pub max_turns: u64,
-    pub max_attempts: u64,
+    /// Retired app-wide step and attempt limits: each agent's capability levels set them now
+    /// (`access::runtime`). The live file may still hold them until it is next saved.
+    #[serde(default, rename = "max_turns", skip_serializing)]
+    pub retired_max_turns: Option<serde_json::Value>,
+    #[serde(default, rename = "max_attempts", skip_serializing)]
+    pub retired_max_attempts: Option<serde_json::Value>,
     pub max_publication_bytes: usize,
     pub modules: BTreeMap<String, Vec<String>>,
 }
@@ -400,8 +404,8 @@ impl<C: SchemaCatalog> Default for Config<C> {
             },
             tools: Tools::default(),
             workflow: Workflow {
-                max_turns: 50,
-                max_attempts: 3,
+                retired_max_turns: None,
+                retired_max_attempts: None,
                 max_publication_bytes: 262144,
                 modules: BTreeMap::new(),
             },
@@ -413,14 +417,14 @@ impl<C: SchemaCatalog> Default for Config<C> {
 impl<C: SchemaCatalog> Config<C> {
     pub fn policy(&self) -> Result<workflow::Policy> {
         workflow::Policy::resolve(Some(
-            &serde_json::json!({"schema_version":1,"max_turns":self.workflow.max_turns,"max_attempts":self.workflow.max_attempts,"max_publication_bytes":self.workflow.max_publication_bytes,"modules":self.workflow.modules,"max_context_bytes":self.context.max_context_bytes}),
+            &serde_json::json!({"schema_version":1,"max_publication_bytes":self.workflow.max_publication_bytes,"modules":self.workflow.modules,"max_context_bytes":self.context.max_context_bytes}),
         ))
     }
     pub fn apply_policy(&mut self, p: &workflow::Policy) {
         self.context.max_context_bytes = p.max_context_bytes;
         self.workflow = Workflow {
-            max_turns: p.max_turns,
-            max_attempts: p.max_attempts,
+            retired_max_turns: None,
+            retired_max_attempts: None,
             max_publication_bytes: p.max_publication_bytes,
             modules: p.modules.clone(),
         };

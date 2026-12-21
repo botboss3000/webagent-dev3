@@ -448,6 +448,7 @@ impl<
                         tools::scout::judged_as(&name, &args),
                         &args,
                         &visibility["settings"],
+                        !access.capability_level.runtime.critical_guard_on(),
                     )
                     .await?
                 {
@@ -502,14 +503,21 @@ impl<
             if result.is_none() {
                 let retry = A::retry(&name);
                 let call_id = model_call["call_id"].as_str().unwrap_or("").to_owned();
-                match tools::retry_guard::admit(
-                    &mut run,
-                    &name,
-                    &args,
-                    &call_id,
-                    &retry,
-                    Some(&admitted),
-                ) {
+                let (admission, warning) = tools::retry_guard::warn_only(
+                    tools::retry_guard::admit(
+                        &mut run,
+                        &name,
+                        &args,
+                        &call_id,
+                        &retry,
+                        Some(&admitted),
+                    ),
+                    access.capability_level.runtime.repeat_guard_on(),
+                );
+                if let Some(warning) = warning {
+                    pending["repeat_warning"] = warning;
+                }
+                match admission {
                     tools::retry_guard::Admission::Run => {}
                     tools::retry_guard::Admission::Approve => {
                         tools::retry_guard::require_approval(&mut pending, &args, &retry);
@@ -861,6 +869,11 @@ impl<
                             &retry,
                         );
                     }
+                    let mut value = value;
+                    tools::retry_guard::add_repeat_warning(
+                        &mut value,
+                        &current["batch"][idx]["pending"]["repeat_warning"],
+                    );
                     current["batch"][idx]["result"] = value;
                     current["batch"][idx]["state"] = json!("done");
                     if current["status"] == "recovery" && uncertain_count(&current) == 0 {

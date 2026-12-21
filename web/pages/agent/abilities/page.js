@@ -9,6 +9,7 @@ import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
 import { buildPolicyControls, effectiveLabel, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
+import { buildRuntimeCard } from './runtime.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
@@ -113,6 +114,9 @@ export async function renderAbilities(host, request, options) {
   const contextCard = lookCard({ title: 'Context', className: 'ab-context-card',
     hint: 'What the abilities add to every request now, and the level these settings are for.' });
   columns.main.append(registerCard.element);
+  if (canManage && data.capability_levels?.levels?.[levelId]) {
+    columns.main.append(buildRuntimeCard({ data, levelId, scope, request }));
+  }
   columns.side.append(contextCard.element);
   const overview = buildAbilitiesOverview();
   overview.update(compositionResult, abilities, slots);

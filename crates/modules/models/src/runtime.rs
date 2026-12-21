@@ -316,15 +316,31 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             kept.push(candidate);
         }
         plan.candidates = kept;
-        plan.backup_policy = Some(self.backup_policy(&plan.agent_id).await);
+        // The caller's capability level may set its own retry rules (Runtime settings).
+        let access = match session {
+            Some(session) => authority.live_access(actor, session, &plan.agent_id).await.ok(),
+            None => self.store.live_access(actor, &plan.agent_id).await.ok(),
+        };
+        let level = access
+            .as_ref()
+            .and_then(|a| a.capability_level.runtime.model_backup.clone());
+        plan.backup_policy = Some(self.backup_policy_for(&plan.agent_id, level.as_ref()).await);
         Ok(())
     }
     /// The agent's effective backup policy: the app policy with its valid overlay, if any.
     /// An unreadable overlay never blocks a run; the app policy applies.
     pub async fn backup_policy(&self, agent: &str) -> crate::backup_policy::BackupPolicy {
+        self.backup_policy_for(agent, None).await
+    }
+    /// The agent's backup policy with a capability level's Runtime retry rules over it.
+    pub async fn backup_policy_for(
+        &self,
+        agent: &str,
+        level: Option<&serde_json::Value>,
+    ) -> crate::backup_policy::BackupPolicy {
         use crate::backup_policy::{overlay_key, BackupPolicy};
         let base = BackupPolicy::live();
-        match self
+        let agent_policy = match self
             .store
             .storage
             .agent_document(agent, &overlay_key(agent))
@@ -332,6 +348,10 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         {
             Ok(Some(record)) => BackupPolicy::effective(&base, &record["overlay"]),
             _ => base,
+        };
+        match level {
+            Some(overlay) => BackupPolicy::effective(&agent_policy, overlay),
+            None => agent_policy,
         }
     }
     pub async fn provider_start_for(

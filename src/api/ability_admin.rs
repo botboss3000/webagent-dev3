@@ -422,6 +422,14 @@ pub(crate) async fn level_set(
         .store
         .for_user(identity["_user_id"].as_str().ok_or_else(denied)?)
         .await?;
+    // Lower levels a raise here leaves at their old value, for the page's "Update lower
+    // levels" offer (raises never flow down).
+    let kept = {
+        let mut probe = levels.clone();
+        let before = probe.clone();
+        probe.levels.insert(level.clone(), body.level.clone());
+        probe.follow_upper(&before, &level)
+    };
     let saved = actor_store
         .save_capability_level(&id, body.level, body.expected_revision)
         .await
@@ -437,7 +445,11 @@ pub(crate) async fn level_set(
         drop(_guard);
         crate::main_chat::follow_ability(&app, &id, main_notes_after).await?;
     }
-    Ok(Json(json!({"capability_levels":saved})))
+    let kept: Vec<Value> = kept
+        .into_iter()
+        .map(|(level, key)| json!({"level":level,"key":key}))
+        .collect();
+    Ok(Json(json!({"capability_levels":saved,"kept_lower":kept})))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

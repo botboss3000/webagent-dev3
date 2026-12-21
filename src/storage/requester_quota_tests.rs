@@ -287,7 +287,6 @@ mod tests {
     #[tokio::test]
     async fn five_free_accounts_cannot_hold_a_sixth_users_turn() {
         let (_root, store) = opened().await;
-        set_run_limits(&store, json!({"max_active_runs_per_agent":100}));
         let owners = free_accounts(&store, &["f1", "f2", "f3", "f4", "f5", "f6"]).await;
         // Account order: five accounts with two queued runs each, then the sixth with one.
         let mut queued = Vec::new();
@@ -299,13 +298,16 @@ mod tests {
                 queued.push((me.clone(), (owner.clone(), r)));
             }
         }
-        // The server's ceiling is 10 with one slot kept for administrators: 9 ordinary runs.
+        // A ceiling of 24 (agent cap 12, above the 11 held slots, which count by arrival)
+        // with 14 runs of other agents going and one slot kept for administrators leaves 9
+        // ordinary places.
+        going(&store, 14).await;
         let mut active = 0;
         let mut started = Vec::new();
         for (requester, (owner, r)) in webagent_engine::runtime::scheduler::fair_order(queued, None)
         {
             if owner
-                .requester_claim_ready_within(&r, "loop-test", capacity(10))
+                .requester_claim_ready_within(&r, "loop-test", capacity(24))
                 .await
                 .unwrap()
             {
@@ -804,7 +806,6 @@ mod tests {
         free.daily_turns = Some(2);
         let revision = free.revision;
         store.save_entitlement_tier(free, revision).await.unwrap();
-        set_run_limits(&store, json!({"agent_daily_turns":3}));
         let pool = &store.app_pool;
         let me = user.current_user_id().to_owned();
         let access = store.live_access(&me, "shared_default").await.unwrap();
@@ -822,23 +823,7 @@ mod tests {
             "{refused}"
         );
         assert!(refusal_on(pool, &access, day + 1).await.unwrap().is_none());
-        // The agent's own limit counts every non-administrator; administrators are never limited.
-        let other = &free_accounts(&store, &["daily2"]).await[0];
-        let other_access = store
-            .live_access(other.current_user_id(), "shared_default")
-            .await
-            .unwrap();
-        record_on(
-            pool,
-            other.current_user_id(),
-            Some("shared_default"),
-            day,
-            Turn::default(),
-        )
-        .await
-        .unwrap();
-        let agent = refusal_on(pool, &other_access, day).await.unwrap().unwrap();
-        assert!(agent.contains("this agent allows 3"), "{agent}");
+        // Administrators are never limited.
         let admin = store
             .live_access(store.current_user_id(), "shared_default")
             .await
@@ -965,19 +950,19 @@ mod tests {
             .unwrap());
     }
 
-    /// A retried recovery run cannot use its given-back place to pass the per-agent cap or the
-    /// server's ceiling: it waits its turn under both.
+    /// A retried recovery run cannot use its given-back place to pass the server's ceiling: it
+    /// waits its turn.
     #[tokio::test]
-    async fn a_retried_recovery_run_stays_within_the_agent_cap_and_the_ceiling() {
+    async fn a_retried_recovery_run_stays_within_the_ceiling() {
         let (_root, store) = opened().await;
-        set_run_limits(&store, json!({"max_active_runs_per_agent":1}));
         let owners = free_accounts(&store, &["ra", "rb"]).await;
         let (a, b) = (&owners[0], &owners[1]);
         let first = run_on("first", a.current_user_id(), "shared_default");
         a.reserve_requester_run(&first).await.unwrap();
         a.put("run:first", &first).await.unwrap();
+        // A ceiling of 2 less the administrators' reserved place leaves one ordinary place.
         assert!(a
-            .requester_claim_ready_within(&first, "loop-test", capacity(10))
+            .requester_claim_ready_within(&first, "loop-test", capacity(2))
             .await
             .unwrap());
         // It goes into recovery: the loop gives back its server place, the reconcile its slot.
@@ -986,18 +971,18 @@ mod tests {
         a.put("run:first", &recovery).await.unwrap();
         a.release_run_place("first").await.unwrap();
         a.reconcile_requester_slots().await.unwrap();
-        // Another account's run takes the agent's one place.
+        // Another account's run takes the one ordinary place.
         let other = run_on("other", b.current_user_id(), "shared_default");
         b.reserve_requester_run(&other).await.unwrap();
         b.put("run:other", &other).await.unwrap();
         assert!(b
-            .requester_claim_ready_within(&other, "loop-test", capacity(10))
+            .requester_claim_ready_within(&other, "loop-test", capacity(2))
             .await
             .unwrap());
-        // Retried, "first" waits behind it: the agent cap holds.
+        // Retried, "first" waits behind it: the ceiling holds.
         a.put("run:first", &first).await.unwrap();
         assert!(!a
-            .requester_claim_ready_within(&first, "loop-test", capacity(10))
+            .requester_claim_ready_within(&first, "loop-test", capacity(2))
             .await
             .unwrap());
         let mut done = other.clone();
@@ -1005,7 +990,7 @@ mod tests {
         b.put("run:other", &done).await.unwrap();
         b.reconcile_requester_slots().await.unwrap();
         b.release_run_place("other").await.unwrap();
-        // The agent has room again, but the server's ordinary ceiling is full: it still waits.
+        // That place is free again, but a larger server's ordinary ceiling is full: it still waits.
         going(&store, 9).await;
         assert!(!a
             .requester_claim_ready_within(&first, "loop-test", capacity(10))

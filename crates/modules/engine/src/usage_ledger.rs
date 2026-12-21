@@ -1,6 +1,6 @@
 //! Daily usage ledger in the shared `app.db`: per requester and per agent, per UTC day, the
 //! model turns, tokens and known provider cost (numbers and ids only, no content). Daily turn
-//! limits (account levels' `daily_turns`, the policy's `run_limits.agent_daily_turns`) are
+//! limits (account levels' `daily_turns`; agents' capability levels set their own) are
 //! checked against it at message admission and before each model turn; cost is recorded and
 //! shown, never limited (plus tier spec 8.1). Rows older than [`RETENTION_DAYS`] are deleted by
 //! the first write of each day.
@@ -272,10 +272,6 @@ pub async fn refusal_on(
         if let Some(refusal) = daily_refusal(mine, Some(limit), "your account level") {
             return Ok(Some(refusal));
         }
-    }
-    if let Some(limit) = access.run_limits.agent_daily_turns {
-        let agent = counted(pool, AGENT, &access.agent_id, day).await?;
-        return Ok(daily_refusal(agent, Some(limit), "this agent"));
     }
     Ok(None)
 }

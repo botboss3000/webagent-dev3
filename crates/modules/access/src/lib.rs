@@ -871,6 +871,7 @@ pub mod credential_authorization;
 pub mod policy_file;
 pub mod repository;
 pub mod run_limits;
+pub mod runtime;
 pub mod saved_approvals;
 pub mod storage;
 pub mod widget_trial;

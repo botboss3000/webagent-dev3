@@ -363,31 +363,21 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
     assert_eq!(own(&levels, "member", "python"), Some(Permission::Off));
     assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Off));
     assert_eq!(levels.levels["member"].revision, 2);
-    // Back on: both follow Operator's choice.
-    set(&mut levels, "operator", "python", Permission::Ask);
-    assert_eq!(own(&levels, "member", "python"), Some(Permission::Ask));
-    assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Ask));
-    // tool.json gives Member Ask and Visitor Deny for fixture_write; back on they keep those.
-    set(&mut levels, "operator", "fixture_write", Permission::Off);
+    // Back on: lower levels keep Off and are reported so the page can offer to update them.
+    let mut next = levels.clone();
+    next.levels
+        .get_mut("operator")
+        .unwrap()
+        .tool_permissions
+        .insert("python".into(), Permission::Ask);
+    let kept = next.follow_upper(&levels, "operator");
     assert_eq!(
-        own(&levels, "member", "fixture_write"),
-        Some(Permission::Off)
+        kept,
+        vec![("member".to_string(), "python".to_string())]
     );
-    set(&mut levels, "operator", "fixture_write", Permission::Auto);
-    assert_eq!(own(&levels, "member", "fixture_write"), None);
-    assert_eq!(own(&levels, "visitor", "fixture_write"), None);
-    let effective = |levels: &CapabilityLevels, id: &str| {
-        levels
-            .effective(id)
-            .unwrap()
-            .tool_permission("fixture_write")
-    };
-    assert_eq!(effective(&levels, "member"), Permission::Ask);
-    assert_eq!(effective(&levels, "visitor"), Permission::Off);
-    // A level that was not Off with the one above stays where it was when that one rises.
-    set(&mut levels, "member", "python", Permission::Off);
-    set(&mut levels, "operator", "python", Permission::Auto);
+    levels = next;
     assert_eq!(own(&levels, "member", "python"), Some(Permission::Off));
+    assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Off));
     // Visibility follows the same way, a skill off on Member and back on.
     let mut next = levels.clone();
     next.levels
@@ -407,11 +397,9 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
         .unwrap()
         .skill_exposure
         .insert("notes".into(), Exposure::OnRequest);
-    next.follow_upper(&off, "member");
-    assert_eq!(
-        next.levels["visitor"].skill_exposure["notes"],
-        Exposure::OnRequest
-    );
+    let kept = next.follow_upper(&off, "member");
+    assert_eq!(kept, vec![("visitor".to_string(), "notes".to_string())]);
+    assert_eq!(next.levels["visitor"].skill_exposure["notes"], Exposure::Off);
     // Raising a lower level above the one over it is still refused.
     let mut raised = next.clone();
     raised
@@ -670,7 +658,7 @@ fn upper_ability_off_caps_unset_lower_levels_without_rewriting_them() {
 }
 
 #[test]
-fn ability_override_saves_carry_explicit_lower_levels_down_and_back_on() {
+fn ability_override_saves_carry_lower_levels_down_but_never_back_on() {
     install_ability_test_defaults();
     let mut levels = CapabilityLevels::default();
     levels
@@ -723,7 +711,7 @@ fn ability_override_saves_carry_explicit_lower_levels_down_and_back_on() {
         .contains_key("fixture_operator"));
     assert!(off.levels["member"].revision > levels.levels["member"].revision);
     assert!(off.levels["visitor"].revision > levels.levels["visitor"].revision);
-    // Back on: explicit lower offs follow up, then entries equal to the manifest default are dropped.
+    // Back on: lower levels keep Off and are reported for the 'Update lower levels' offer.
     let mut on = off.clone();
     on.levels
         .get_mut("operator")
@@ -735,36 +723,24 @@ fn ability_override_saves_carry_explicit_lower_levels_down_and_back_on() {
         .unwrap()
         .ability_exposure
         .insert("fixture_operator".into(), Exposure::Loaded);
-    on.follow_upper(&off, "operator");
+    let kept = on.follow_upper(&off, "operator");
     on.check_order(&off).unwrap();
-    assert!(!on.levels["member"]
-        .ability_exposure
-        .contains_key("fixture_all"));
-    assert!(!on.levels["visitor"]
-        .ability_exposure
-        .contains_key("fixture_all"));
+    assert_eq!(
+        kept,
+        vec![
+            ("member".to_string(), "fixture_all".to_string()),
+            ("member".to_string(), "fixture_operator".to_string()),
+        ]
+    );
     assert_eq!(
         on.effective("member")
             .unwrap()
             .ability_availability("fixture_all"),
-        Exposure::Loaded
+        Exposure::Off
     );
-    assert_eq!(
-        on.effective("visitor")
-            .unwrap()
-            .ability_availability("fixture_all"),
-        Exposure::Loaded
-    );
-    // fixture_operator defaults off on Member, so following Operator back on saves Loaded explicitly.
     assert_eq!(
         on.levels["member"].ability_exposure["fixture_operator"],
-        Exposure::Loaded
-    );
-    assert_eq!(
-        on.effective("member")
-            .unwrap()
-            .ability_availability("fixture_operator"),
-        Exposure::Loaded
+        Exposure::Off
     );
     // Visitor had no explicit choice, so its manifest default (none = off) still applies.
     assert!(!on.levels["visitor"]

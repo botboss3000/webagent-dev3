@@ -1,6 +1,6 @@
 //! Run-sharing limits from the access policy's `run_limits` section: slots kept for
-//! administrators, the per-agent cap on active runs and daily usage limits per agent.
-//! Per-account limits are on the account levels (`Tier`). Limits are counts only (turns,
+//! administrators, paid-tier priority and command limits. Per-agent run and turn limits are
+//! on each agent's capability levels (`runs_at_once`, `daily_turns`); per-account limits are on the account levels (`Tier`). Limits are counts only (turns,
 //! processor seconds): the open app has no money limit (plus tier spec 8.1).
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -13,11 +13,12 @@ pub struct RunLimits {
     /// Loop run slots only administrators may take: ordinary runs start while fewer than
     /// `scheduler.max_active_runs - reserved_admin_runs` runs are going.
     pub reserved_admin_runs: u32,
-    /// Active runs (queued, running, waiting for approval) of non-administrators on one agent;
-    /// absent means half the loop's `scheduler.max_active_runs`, at least 2.
-    pub max_active_runs_per_agent: Option<u32>,
-    /// Model turns non-administrators may use on one agent per day (UTC); absent: no limit.
-    pub agent_daily_turns: Option<u32>,
+    /// Retired app-wide per-agent caps (now each agent's capability levels); the live file may
+    /// still hold them until it is next saved, so they are read and ignored.
+    #[serde(rename = "max_active_runs_per_agent", skip_serializing)]
+    pub retired_agent_runs: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "agent_daily_turns", skip_serializing)]
+    pub retired_agent_daily_turns: Option<serde::de::IgnoredAny>,
     /// Processor seconds all `shell` and `python` commands of one run may use together.
     pub command_cpu_seconds_per_run: Option<u32>,
     /// Processor seconds one account's commands may use per day (UTC).
@@ -40,8 +41,8 @@ impl Default for RunLimits {
     fn default() -> Self {
         Self {
             reserved_admin_runs: 1,
-            max_active_runs_per_agent: None,
-            agent_daily_turns: None,
+            retired_agent_runs: None,
+            retired_agent_daily_turns: None,
             command_cpu_seconds_per_run: Some(3_600),
             command_cpu_seconds_per_user_day: Some(14_400),
             concurrent_commands_per_run: Some(2),
@@ -72,18 +73,6 @@ impl RunLimits {
         if limits.free_max_wait_seconds > 86_400 {
             bail!("run_limits.free_max_wait_seconds must be 0..=86400");
         }
-        if limits
-            .max_active_runs_per_agent
-            .is_some_and(|cap| cap == 0 || cap > 1_000)
-        {
-            bail!("run_limits.max_active_runs_per_agent must be 1..=1000");
-        }
-        if limits
-            .agent_daily_turns
-            .is_some_and(|turns| turns == 0 || turns > 10_000_000)
-        {
-            bail!("run_limits.agent_daily_turns must be 1..=10000000");
-        }
         for (name, value, max) in [
             (
                 "command_cpu_seconds_per_run",
@@ -113,14 +102,12 @@ impl RunLimits {
         Ok(limits)
     }
 
-    /// The per-agent cap for a loop ceiling of `global` runs (0: no ceiling, so no default cap).
+    /// The built-in cap on one agent's non-administrator runs at once for a loop ceiling of
+    /// `global` runs: half of it, at least 2, so one agent never fills the server (0: no
+    /// ceiling, so no cap). Not a setting.
     #[must_use]
-    pub fn agent_cap(&self, global: usize) -> Option<usize> {
-        match self.max_active_runs_per_agent {
-            Some(cap) => usize::try_from(cap).ok(),
-            None if global == 0 => None,
-            None => Some((global / 2).max(2)),
-        }
+    pub fn agent_cap(global: usize) -> Option<usize> {
+        (global != 0).then(|| (global / 2).max(2))
     }
 
     /// Runs going at which ordinary runs stop starting: the ceiling less the reserved slots,
@@ -210,22 +197,24 @@ mod tests {
     fn defaults_bounds_and_derived_caps() {
         let limits = RunLimits::from_policy(&json!({})).unwrap();
         assert_eq!(limits, RunLimits::default());
-        assert_eq!(limits.agent_cap(10), Some(5));
-        assert_eq!(limits.agent_cap(3), Some(2));
-        assert_eq!(limits.agent_cap(0), None);
+        assert_eq!(RunLimits::agent_cap(10), Some(5));
+        assert_eq!(RunLimits::agent_cap(3), Some(2));
+        assert_eq!(RunLimits::agent_cap(0), None);
         assert_eq!(limits.ordinary_ceiling(10), Some(9));
         assert_eq!(limits.ordinary_ceiling(1), Some(1));
         assert_eq!(limits.ordinary_ceiling(0), None);
         let set = RunLimits::from_policy(&json!({"run_limits":{"reserved_admin_runs":2,
             "max_active_runs_per_agent":3,"agent_daily_turns":100}}))
         .unwrap();
-        assert_eq!(set.agent_cap(10), Some(3));
+        // The retired per-agent caps still parse from an unsaved live file but set nothing.
+        assert_eq!(
+            serde_json::to_value(set).unwrap().get("max_active_runs_per_agent"),
+            None
+        );
         assert_eq!(set.ordinary_ceiling(10), Some(8));
         for bad in [
             json!({"run_limits":[]}),
             json!({"run_limits":{"reserved_admin_runs":65}}),
-            json!({"run_limits":{"max_active_runs_per_agent":0}}),
-            json!({"run_limits":{"agent_daily_turns":0}}),
             json!({"run_limits":{"agent_daily_cost_usd":1}}),
             json!({"run_limits":{"unknown":1}}),
             json!({"run_limits":{"command_cpu_seconds_per_run":0}}),

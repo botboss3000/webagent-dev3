@@ -104,6 +104,35 @@ pub enum Admission {
     Approve,
 }
 
+/// The repeat guard turned off for the caller's level (Runtime): a held repeat runs anyway and
+/// the hold's text becomes a warning for its result; other decisions stand.
+#[must_use]
+pub fn warn_only(admission: Admission, guard_on: bool) -> (Admission, Option<Value>) {
+    match admission {
+        Admission::Held(held) if !guard_on => (Admission::Run, Some(held)),
+        other => (other, None),
+    }
+}
+
+/// Adds the repeat warning to a call's result so the agent learns it repeated the call.
+pub fn add_repeat_warning(result: &mut Value, warning: &Value) {
+    if warning.is_null() {
+        return;
+    }
+    let text = warning["output"]
+        .as_str()
+        .or_else(|| warning["error"].as_str())
+        .or_else(|| warning.as_str())
+        .unwrap_or("This call repeats an earlier identical call.");
+    let note = format!("Repeat guard (warn only): this call repeated an earlier identical call and ran anyway. {text}");
+    match result {
+        Value::Object(map) => {
+            map.insert("repeat_warning".into(), Value::String(note));
+        }
+        other => *other = json!({"result": other.take(), "repeat_warning": note}),
+    }
+}
+
 /// Arguments without the runtime's reserved fields, canonicalized for identity.
 #[must_use]
 pub fn strip(args: &Value) -> Value {
@@ -887,6 +916,22 @@ mod tests {
             admit(&mut run, "w4", &json!({"ratio":-0.0}), "c2", &high(), None),
             Admission::Run
         );
+    }
+
+    #[test]
+    fn a_turned_off_repeat_guard_runs_the_repeat_and_warns() {
+        let held = Admission::Held(json!({"output":"Held: same call"}));
+        let (admission, warning) = warn_only(held, false);
+        assert_eq!(admission, Admission::Run);
+        let mut result = json!({"status":"success"});
+        add_repeat_warning(&mut result, warning.as_ref().unwrap());
+        assert!(result["repeat_warning"].as_str().unwrap().contains("Held: same call"));
+        let mut text = json!("plain");
+        add_repeat_warning(&mut text, &json!("x"));
+        assert_eq!(text["result"], "plain");
+        let held = Admission::Held(json!({"output":"Held"}));
+        assert!(matches!(warn_only(held, true), (Admission::Held(_), None)));
+        assert!(matches!(warn_only(Admission::Approve, false), (Admission::Approve, None)));
     }
 
     #[test]

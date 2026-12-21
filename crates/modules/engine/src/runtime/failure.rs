@@ -162,7 +162,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         && resumes < u64::from(policy.auto_resume_attempts);
     if auto_resume {
         state.retries = 0;
-        // A fresh budget includes the per-call attempt limit (`workflow.max_attempts`), as for a
+        // A fresh budget includes the per-call attempt limit (the capability level's runtime attempts), as for a
         // backup switch; otherwise the resumed dispatch pauses at once at the attempt limit.
         run["attempt"] = json!(0);
         run["auto_resumes"] = json!(resumes + 1);
