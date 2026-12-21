@@ -417,11 +417,21 @@ mod tests {
         );
         std::fs::write(user.join("u1.db"), "database").unwrap();
         assert_eq!(marks.mark(&user, "u1.db").map(|m| m.0), Some(8));
-        // A file the folder does not care about forgets nothing else.
+        // A file the folder does not care about forgets nothing else. Measured in a folder whose
+        // files were written before it was watched, so no event of an earlier write can still be
+        // on its way: an event can trail its write (seen once under load in a build container
+        // whose /tmp is an overlay file system), and the cache rightly reads again after it.
+        let other = dir.join("u2");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("u2.db"), "db").unwrap();
+        std::fs::write(other.join("u2.db-wal"), "commit").unwrap();
+        let db2 = marks.mark(&other, "u2.db");
+        let wal2 = marks.mark(&other, "u2.db-wal");
+        assert!(db2.is_some() && wal2.is_some());
         let reads = marks.reads();
-        std::fs::write(user.join("u1.db-shm"), "x").unwrap();
-        marks.mark(&user, "u1.db");
-        marks.mark(&user, "u1.db-wal");
+        std::fs::write(other.join("u2.db-shm"), "x").unwrap();
+        assert_eq!(marks.mark(&other, "u2.db"), db2);
+        assert_eq!(marks.mark(&other, "u2.db-wal"), wal2);
         assert_eq!(marks.reads(), reads);
         // A checkpoint empties the log; a deleted log is absent.
         std::fs::write(user.join("u1.db-wal"), "").unwrap();
