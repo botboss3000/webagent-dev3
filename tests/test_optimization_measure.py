@@ -1,5 +1,7 @@
 import importlib.util
 import pathlib
+import json
+import subprocess
 import sys
 import unittest
 
@@ -11,9 +13,18 @@ SPEC.loader.exec_module(measure)
 
 class MeasurementTests(unittest.TestCase):
     def test_large_then_small_children_have_independent_rss(self):
-        large = measure.run([sys.executable, "-c",
-            "x=bytearray(96*1024*1024); x[::4096]=b'x'*len(x[::4096]); print(len(x))"], 10)
-        small = measure.run([sys.executable, "-c", "print('small')"], 10)
+        # Measured from a fresh, small process, as measure.py runs in production: a child's ru_maxrss starts at the
+        # peak RSS of the process that forked it (exec keeps the old high-water mark), so measuring from this test
+        # runner, grown to ~118 MB by the other test files in one check job, reported 118 MB for both (12-21).
+        def measured(command):
+            runner = ("import json,sys; sys.path.insert(0, %r); import measure; "
+                      "print(json.dumps(measure.run(json.loads(sys.argv[1]), 10)))" % str(PATH.parent))
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", runner, json.dumps(command)],
+                                  capture_output=True, text=True, timeout=30, check=True)
+            return json.loads(done.stdout)
+        large = measured([sys.executable, "-c",
+            "x=bytearray(96*1024*1024); x[::4096]=b'x'*len(x[::4096]); print(len(x))"])
+        small = measured([sys.executable, "-c", "print('small')"])
         self.assertEqual(large["exit_code"], 0)
         self.assertEqual(small["exit_code"], 0)
         self.assertGreater(large["peak_rss_bytes"], 80 * 1024 * 1024)
@@ -58,11 +69,14 @@ class MeasurementTests(unittest.TestCase):
         sys.path.insert(0, str(PATH.parent))
         try:
             import workload
-            source = (PATH.parents[3] / "src/runtime_tests.rs").read_text()
-            for name in workload.selected_tests("extended"):
-                self.assertRegex(source, r"fn " + re.escape(name) + r"\(")
+            # Each workload test is "<area>_tests::<name>" under runtime_tests; it must exist in that area's file, or
+            # the --exact run finds no test (12-21: two names were gone and eight had moved, so every run failed).
+            for path in workload.selected_tests("extended"):
+                area, name = path.split("::")
+                source = (PATH.parents[3] / "src/runtime_tests" / (area + ".rs")).read_text()
+                self.assertRegex(source, r"\bfn " + re.escape(name) + r"\(")
             self.assertTrue(set(workload.QUICK) < set(workload.STANDARD) < set(workload.EXTENDED))
-            self.assertIn("parallel_batch_overlaps_reads_denies_write_by_policy_and_preserves_result_order",
+            self.assertIn("approvals_tests::parallel_batch_overlaps_reads_denies_write_by_policy_and_preserves_result_order",
                           workload.STANDARD)
         finally:
             sys.path.pop(0)

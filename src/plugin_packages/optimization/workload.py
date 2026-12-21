@@ -8,21 +8,24 @@ import shutil
 import time
 from measure import run
 
+# Test paths under the binary's runtime_tests module (run with --exact). The runtime tests moved into one file per
+# owning area (runtime_tests/<area>_tests.rs), so each path names its file; two tests were replaced: the policy
+# version check went with policy_ceiling (fc32cb30, 11-15) and recovery now settles cut-off writes (0275a5e4, 11-05).
 QUICK = (
-    "message_receipts_are_idempotent_and_conflicting_reuse_is_rejected",
-    "publication_commits_one_terminal_message_and_private_receipt",
-    "lightweight_queue_keeps_history_durable_and_fifo_across_updates",
+    "publication_tests::message_receipts_are_idempotent_and_conflicting_reuse_is_rejected",
+    "publication_tests::publication_commits_one_terminal_message_and_private_receipt",
+    "runs_tests::lightweight_queue_keeps_history_durable_and_fifo_across_updates",
 )
 STANDARD = QUICK + (
-    "changed_policy_invalidates_pending_action_approval",
-    "recovery_holds_uncertain_writes_and_requeues_safe_reads",
-    "parallel_batch_overlaps_reads_denies_write_by_policy_and_preserves_result_order",
+    "approvals_tests::phase3_http_tier_tools_and_agent_disable_reject_stale_approval",
+    "runs_tests::recovery_settles_cut_off_writes_and_requeues_safe_reads",
+    "approvals_tests::parallel_batch_overlaps_reads_denies_write_by_policy_and_preserves_result_order",
 )
 EXTENDED = STANDARD + (
-    "ability_revocation_keeps_parallel_write_outcomes_uncertain",
-    "failed_context_summary_keeps_original_input_for_resume",
-    "provider_recovery_retries_stream_failure_and_publishes_one_final_reply",
-    "parallel_batch_rejects_duplicate_provider_call_ids_before_dispatch",
+    "approvals_tests::ability_revocation_keeps_parallel_write_outcomes_uncertain",
+    "context_tests::failed_context_summary_keeps_original_input_for_resume",
+    "models_tests::provider_recovery_retries_stream_failure_and_publishes_one_final_reply",
+    "approvals_tests::parallel_batch_rejects_duplicate_provider_call_ids_before_dispatch",
 )
 
 
@@ -169,9 +172,9 @@ def execute(action, coverage, priority, output, timeout_seconds):
         argv = [executable, "runtime_tests::" + test, "--exact", "--test-threads=1"]
         if action == "profile_cpu":
             argv = [tool, "--tool=callgrind", "--error-exitcode=97",
-                    "--callgrind-out-file=" + str(artifact / (test + ".callgrind"))] + argv
+                    "--callgrind-out-file=" + str(artifact / (test.rsplit("::", 1)[-1] + ".callgrind"))] + argv
         elif action == "profile_allocations":
-            argv = [tool, "-o", str(artifact / (test + ".heaptrack"))] + argv
+            argv = [tool, "-o", str(artifact / (test.rsplit("::", 1)[-1] + ".heaptrack"))] + argv
         result = run(argv, remaining(), cwd=str(source), env=env, output_limit=1024)
         result["test"] = test
         results.append(result)
