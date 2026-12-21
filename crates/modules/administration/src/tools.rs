@@ -90,7 +90,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     (
         "check",
         &["check", "expected_inputs_sha256", "test_filter", "feature_profile", "ui_tests",
-          "python_tests", "timeout_seconds", "source"],
+          "python_tests", "timeout_seconds", "source", "parts"],
     ),
     (
         "finish",
@@ -274,6 +274,11 @@ mod tests {
         assert!(drop_unknown_fields(&mut reopen).unwrap().contains("reason"));
         let mut status = serde_json::json!({"action":"status","anything":1});
         assert!(drop_unknown_fields(&mut status).is_none() && status["anything"] == 1);
+        // A combined check's parts reach the broker (build-service README "Combined checks").
+        let mut combined = serde_json::json!({"action":"check","check":"combined",
+            "expected_inputs_sha256":"a","parts":["compile:default","test:storage"]});
+        assert!(drop_unknown_fields(&mut combined).is_none());
+        assert_eq!(combined["parts"][1], "test:storage");
     }
 
     #[test]
