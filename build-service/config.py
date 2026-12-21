@@ -112,7 +112,10 @@ def scheduler_defaults():
  if path.is_symlink():raise PermissionError("Scheduler defaults symlink")
  return json.loads(path.read_text())
 # Keys still accepted so installed configs load, but nothing reads them (cleanup audit 12-20). failure_grace_seconds
-# in particular is not what keeps a failed release's claims: park_after_minutes (15 min) is.
+# in particular is not what keeps a failed release's claims: park_after_minutes (15 min) is. A broker install
+# leaves them out of the config it writes (lifecycle.install), so the next broker can stop accepting them.
+# worker_control stays a default and required path until the checkout's config.py no longer requires it (the
+# release login runs the checkout's buildctl): dropping it in the same release broke every operator call 12-20.
 IGNORED_KEYS=("gate_container","code_index_ledger_max_bytes")
 IGNORED_SCHEDULER_KEYS=("failure_grace_seconds","note_ttl_seconds","orphan_release_seconds","documentation_review_order",
     "post_deployment_indexing")

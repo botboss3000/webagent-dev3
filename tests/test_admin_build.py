@@ -2158,24 +2158,6 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "work remains open"):
             self.build()
 
-    def test_worker_restart_uses_fixed_local_control_and_refuses_busy_broker(self):
-        calls = []
-        def control(method, path, body=None):
-            calls.append((method, path, body))
-            return {"status": "restarting", "previous_pid": 10} if method == "POST" else {"pid": 11}
-        with patch.object(host, "worker_control", control), patch.object(host.time, "sleep"):
-            value = self.call("v3_build_worker_restart", {"request_id": "stable-restart"})
-        self.assertEqual(value["status"], "ok")
-        self.assertEqual(calls, [("POST", "/v1/restart", {"request_id": "stable-restart"}),
-                                 ("GET", "/v1/status", None)])
-        with self.assertRaises(ValueError):
-            self.call("v3_build_worker_restart", {"request_id": "../bad"})
-        self.broker.active = "another-job"
-        with self.assertRaisesRegex(ValueError, "busy"):
-            self.call("v3_build_worker_restart", {"request_id": "another-restart"})
-        self.broker.active = None
-        self.assertEqual(len(calls), 2)
-
     def test_low_disk_fails_before_build_or_container_replacement(self):
         self.runner.low_space = True
         result = self.wait(self.build())

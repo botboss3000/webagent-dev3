@@ -14,8 +14,8 @@ LOCAL_OPERATOR="codex-local"
 LOCAL_OPERATORS={"codex-local","t480"}
 HARNESSES={"claude-code","codex","opencode"}
 def operator_origin(user_id,summary):
-    """Display origin: t480[/harness] for the local operator (harness from the summary's origin=), v2 or v3."""
-    if user_id not in LOCAL_OPERATORS:return"v2"if user_id=="python-v2-admin"else"v3"
+    """Display origin: t480[/harness] for the local operator (harness from the summary's origin=), else v3."""
+    if user_id not in LOCAL_OPERATORS:return"v3"
     found=re.search(r"\borigin=([a-z-]{1,20})",str(summary or"")[:260])
     return"t480/"+found.group(1)if found and found.group(1)in HARNESSES else"t480"
 def never_started(job):

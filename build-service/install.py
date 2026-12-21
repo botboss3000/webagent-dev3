@@ -533,7 +533,7 @@ def snapshot_server(listener, context, stopping):
                 blob=None
 
 
-def _drop_and_exec(host_fd, listener_fd, bridge_fd):
+def _drop_and_exec(host_fd, listener_fd):
     account=pwd.getpwnam(CONFIG["service_account"])
     if account.pw_uid!=CONFIG["service_uid"] or account.pw_gid!=CONFIG["service_gid"]:raise PermissionError("Service identity changed")
     os.initgroups(account.pw_name,account.pw_gid)
@@ -545,10 +545,9 @@ def _drop_and_exec(host_fd, listener_fd, bridge_fd):
         raise OSError(ctypes.get_errno(), "broker no_new_privs failed")
     os.set_inheritable(host_fd, True)
     os.set_inheritable(listener_fd, True)
-    os.set_inheritable(bridge_fd, True)
     # fd pins the protected code inode even if a source author renames its
     # enclosing checkout directory. No root code is loaded after privilege drop.
-    os.execve("/usr/bin/python3", ["python3", "-I", "/proc/self/fd/" + str(host_fd), "--listener-fd", str(listener_fd), "--bridge-listener-fd", str(bridge_fd), "--snapshot-socket", str(RUNTIME/"snapshot.sock")],
+    os.execve("/usr/bin/python3", ["python3", "-I", "/proc/self/fd/" + str(host_fd), "--listener-fd", str(listener_fd), "--snapshot-socket", str(RUNTIME/"snapshot.sock")],
               {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": CONFIG["service_home"], "LANG": "C.UTF-8", "WEBAGENT_BUILD_CONFIG":os.environ["WEBAGENT_BUILD_CONFIG"], "WEBAGENT_BUILD_MODULE_ROOT":str(SERVICE)})
 
 
@@ -585,7 +584,6 @@ def _supervisor(service, ready):
     runtime = protected_directory(runtime_parent,RUNTIME.name,0o751,gid=CONFIG["service_gid"])
     os.fchown(runtime,0,CONFIG["service_gid"])  # Also repair an existing protected directory.
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    bridge_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     host_fd = None
     child = None
     snapshot_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -605,20 +603,8 @@ def _supervisor(service, ready):
         os.chown(sockname,CONFIG["app_uid"],CONFIG["service_gid"])
         os.chmod(sockname, 0o660)
         listener.listen(16)
-        # Dedicated V2 Python bridge: host worker authenticates HTTP callers,
-        # while this socket assigns its own broker identity, never Codex's.
-        bridge_name = "/proc/self/fd/" + str(runtime) + "/python.sock"
-        try:
-            old_bridge = os.stat("python.sock", dir_fd=runtime, follow_symlinks=False)
-            if not stat.S_ISSOCK(old_bridge.st_mode) or old_bridge.st_uid != CONFIG["service_uid"]:
-                raise PermissionError("unexpected Python bridge socket")
-            os.unlink("python.sock", dir_fd=runtime)
-        except FileNotFoundError:
-            pass
-        bridge_listener.bind(bridge_name)
-        os.chown(bridge_name,CONFIG["service_uid"],CONFIG["service_gid"])
-        os.chmod(bridge_name, 0o600)
-        bridge_listener.listen(16)
+        # The retired v2 Python bridge socket (removed 12-20): clear a leftover from older brokers.
+        remove_stale_socket(runtime,"python.sock",CONFIG["service_uid"])
         host_fd = os.open("host.py", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=service)
         info = os.fstat(host_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or PRIVILEGES.owner(info) != 0 or info.st_mode & 0o022:
@@ -650,7 +636,7 @@ def _supervisor(service, ready):
             os.setsid()
             os.dup2(error_fd, 2)
             os.close(error_fd)
-            _drop_and_exec(host_fd, listener.fileno(), bridge_listener.fileno())
+            _drop_and_exec(host_fd, listener.fileno())
         os.close(error_fd)
         threading.Thread(target=snapshot_server, args=(snapshot_listener, context, snapshot_stopping), daemon=True).start()
         threading.Thread(target=resource_namespace["serve"],args=(resource_listener,snapshot_stopping,CONFIG),daemon=True).start()
@@ -715,7 +701,6 @@ def _supervisor(service, ready):
         if ready is not None:
             os.close(ready)
         listener.close()
-        bridge_listener.close()
         if host_fd is not None:
             os.close(host_fd)
         os.close(runtime)

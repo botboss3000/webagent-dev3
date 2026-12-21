@@ -331,12 +331,14 @@ class InstallTests(unittest.TestCase):
              patch.dict(installer.os.environ,{"WEBAGENT_BUILD_CONFIG":"/etc/fixture.json"}), patch.object(installer.os,"getgroups",return_value=[1000]), patch.object(installer.os,"setgroups",record("supplementary")), patch.object(installer.os, "initgroups", record("groups")), patch.object(installer.os, "setgid", record("gid")), \
              patch.object(installer.os, "setuid", record("uid")), patch.object(installer.os, "set_inheritable", record("inheritable")), \
              patch.object(installer.os, "execve", record("exec")), patch.object(installer.ctypes, "CDLL", return_value=libc):
-            installer._drop_and_exec(42, 43, 44)
+            installer._drop_and_exec(42, 43)
         self.assertEqual(["groups","supplementary","gid","uid","no_new_privs"], [name for name,_ in calls[:5]])
         command = calls[-1][1]
         self.assertEqual("/usr/bin/python3", command[0])
         self.assertIn("/proc/self/fd/42", command[1])
         self.assertEqual({"PATH","HOME","LANG","WEBAGENT_BUILD_CONFIG","WEBAGENT_BUILD_MODULE_ROOT"},set(command[2]))
+        # The retired v2 Python bridge socket is no longer handed to the broker (12-20).
+        self.assertNotIn("--bridge-listener-fd", command[1])
 
 
 

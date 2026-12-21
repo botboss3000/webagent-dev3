@@ -93,7 +93,7 @@ class Retention:
             with contextlib.closing(sqlite3.connect(ownership.as_uri()+"?mode=ro",uri=True,timeout=.5))as db:
                 db.execute("PRAGMA query_only=ON")
                 completed={row[0]for row in db.execute("SELECT id FROM tasks WHERE state='complete'")}
-        recent=sorted((j for j in result.values()if j["status"]=="completed"and j.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","index_deploy","host_service_deploy"}),key=lambda j:j.get("finished_at",0),reverse=True)[:2]
+        recent=sorted((j for j in result.values()if j["status"]=="completed"and j.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","host_service_deploy"}),key=lambda j:j.get("finished_at",0),reverse=True)[:2]
         for j in result.values():
             j["_retention_task_complete"]=j.get("ownership_id")in completed
             j["_retention_recent_release"]=any(j["job_id"]==r["job_id"]for r in recent)

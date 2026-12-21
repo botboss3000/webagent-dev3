@@ -153,7 +153,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
-   A check's lease (its host authorization) has two windows. Queued, a local or bridge caller's
+   A check's lease (its host authorization) has two windows. Queued, a local caller's
    check stays valid for `QUEUED_CHECK_SECONDS` (4 h; no app session renews it), an app session's
    for as long as the session renews its lease. At start the broker still refuses it when it was
    revoked, its task changed ownership or its draft changed, then narrows the lease to the run
@@ -901,7 +901,7 @@ a new file), JSON must parse, written atomically; the app never writes the sourc
 
 Since stream D2 nothing in an app container writes the checkout through the file system: the
 administrator File Manager's checkout edits are the broker action `checkout_write` (app socket
-identity only; operator and bridge callers are refused the name, and the app must mark the
+identity only; operator callers are refused the name, and the app must mark the
 request as an administrator's). The Codebase Admin tool `checkout_edit` uses it too: the worker
 prepares the edited bytes and the app sends them here with the agent's user as author. Actions: `write {path, content, encoding utf-8|base64,
 expected_sha256}` (only over the bytes the page loaded, empty digest for a new file whose missing folders are created, at most
@@ -1359,7 +1359,8 @@ replaced `failure_grace_seconds` (still accepted in config, ignored; the broker 
 warning per accepted-but-unread key: `config.ignored_keys` lists `gate_container`,
 `code_index_ledger_max_bytes`, `scheduler.failure_grace_seconds`, `note_ttl_seconds`,
 `orphan_release_seconds`, `documentation_review_order` and `post_deployment_indexing`) and the old 5-minute hold
-grace. A release still parked at its deadline fails as "Parked release expired, not deployed"
+grace. A broker install leaves these keys out of the config it writes (`lifecycle.install`), so a
+later broker can stop accepting them. A release still parked at its deadline fails as "Parked release expired, not deployed"
 (`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
 broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds
 `PARK_EXTENSION_SECONDS` (5 min), up to `PARK_MAX_SECONDS` (60 min) after parking. A parked
@@ -1939,42 +1940,6 @@ within one job the binding also includes runtime images, and across releases a
 fully resolved fixture reuses its record whatever runtime images ship (see
 Cross-release UI fixture reuse). A selection manifest alone never reports tests passed.
 
-### Project queue and sealed review continuation
-
-Use the authenticated operator channel, `buildctl schedule --input request.json`.
-Project actions are not exposed as new native model tools. Create with action
-`index_project_create`, `project_id` and `request_id`; inspect using
-`index_project_status` and the project ID. Mutations after creation also require
-the current `expected_revision` from status. Attach each isolated task through
-`index_project_attach` with `task_id`. Submit `index_checkpoint` with that task ID
-and a settled relative file/component path in `component`. Paths, immutable
-snapshots, epochs, hashes and private output locations are selected by the host.
-A build alone is not a checkpoint. Add human comments and feature breadcrumbs
-while editing; checkpoint when that component settles.
-
-One event-driven worker processes ready checkpoints. An invalid component enters
-`needs_attention` while unrelated queued components proceed. Scans populate
-review work; they never certify documentation. Review affected units with the
-existing maintenance channel. Reuse is based on exact per-file parser recipes,
-source hashes and metadata dependencies; no process merges mutable SQLite files.
-Restart preserves evidence and requires fresh authorization for unfinished work.
-
-A sealed candidate with incomplete applicable reviews enters
-`awaiting_prepared_reviews` without activation. The operator can pass
-`prepared_job_id` to maintenance sync/claim/record/release to review that exact
-host-selected snapshot; normal task-scoped list/get exposes its records. The
-maintenance CLI accepts `--prepared-job-id`. Resume the same job with normal
-preflight/decide after reviews, rather than submitting a duplicate build. Reviews
-against raw descriptors can legitimately become stale after artifact sealing.
-
-`index_project_finalize` verifies completed member publication, acceptance,
-commits and the exact current paired source/index. Pending checkpoints must
-settle; integration-superseded private evidence is reported as verified by final
-publication only after exact freshness and applicable-review checks succeed.
-Zero gaps, stale files and unindexed supported files are mandatory. An unfinished
-project returns actionable remaining work. `index_project_reopen` creates a new
-project generation while retaining reusable evidence.
-
 ### Recovery and compensating rollback
 
 Operator `build_work` recovery actions require exact `task_id`, `job_id`, and a
@@ -2032,28 +1997,6 @@ without dropping claims, evidence or recovery state. Commit receipt-bound promot
 paths with fresh checkout/index checks, preserving unrelated staged work; do not
 push without separate authorization.
 
-### Bounded review-history maintenance
-
-If even a one-file sync cannot fit the ledger budget, inspect storage before
-changing limits or clearing records. Operator action `compact_index_history`
-accepts `task_id` and stable `request_id`. It requires an idle task-owned drain,
-no active reviews/checkpoints or queued releases, and held Code Index ownership.
-It retains a private consistent SQLite backup, losslessly compresses historical
-event snapshots and vacuums free pages without changing the configured storage
-limit. Current records, claims, every event and exact retry receipts are retained.
-The new reader accepts both legacy JSON and bounded compressed history. A failed
-or uncertain request can be retried with identical arguments; no history is pruned.
-Retain its backup with the installation rollback material. An older broker cannot
-read compressed event history; any broker rollback must use a compatible reader
-or reconcile the saved ledger backup and subsequent writes before restoration.
-
-Rollback previews express source modes using Git's owner-execute identity
-(100644/100755), not incidental group/other ACL bits from readable snapshots.
-Equivalent Git modes emit no chmod; checked patch application preserves the
-current permissions. Receipt hashes, same-file conflict checks and normal
-publication authority still apply.
-
-
 ### Bounded RAM packaging
 
 Protected scheduler settings `package_ram_bytes` and `package_tmpfs_bytes` are
@@ -2074,42 +2017,6 @@ release receipts, imported images and rollback material remain durable. Adopt
 through idle protected lifecycle installation/reconfiguration; changing a live
 container is unsupported. Compare the same frozen recipe and inputs before
 claiming a speedup; disk import/export and network transfers still remain.
-
-### Prepared-review ownership leases
-
-A sealed release waiting in needs_decision / awaiting_prepared_reviews retains
-broker-managed ownership while its exact review delegation is authorized.
-The durable record binds task, job, generation, epoch, prepared candidate and
-source/index hashes. Ordinary five-minute orphan detection no longer mistakes
-that authorized review wait for a lost worker. Review waits do not reserve
-compiler/browser capacity and never resume publication automatically.
-
-The authorization deadline remains authoritative. Revocation, changed policy
-fingerprints, ownership transfer and changed candidate bindings fence renewal.
-Status exposes review state, last authorized activity, deadline and an expiry
-warning without private candidate paths. An expired/orphaned owner requires
-explicit authorized recovery; source/index/review evidence is preserved and
-normal freshness checks still govern resumption of the same durable job.
-Unchanged manifest identity is cached for renewal; final publication retains
-the exact source/index checks. No source scan or compilation is triggered by
-the ownership heartbeat. Trusted lease controls also cover paused reviews.
-
-### Independent private review recording
-
-Task-scoped Code Index sync, claim, record, release and reads use their private
-source bindings without waiting for the deployment lock or global published
-projection reconciliation. Published snapshot reads capture one immutable active
-revision directly. Global live-ledger reads still reconcile the published
-projection; an unchanged pointer takes a fast path, and actual reconciliation
-rechecks the pointer after acquiring publication serialization.
-
-A concurrent activation replaces only published records, retaining private task
-records and retry receipts. A stale published projection may miss evidence reuse;
-inheritance still requires matching source/dependency hashes. Host authorization,
-claim/revision checks, private freshness and sealed-candidate integrity remain
-mandatory. Final publication still reconciles and verifies the exact source/index
-and completed applicable reviews. Scans stay outside ledger write transactions;
-no deployment lock is held by private review recording.
 
 ### Protected compiler limits and live growth
 
@@ -2200,28 +2107,6 @@ Checks retain isolated source capture, ownership, input-integrity validation,
 compiler ceilings and resource admission. They do not deploy, promote source or
 start documentation/index maintenance. They supplement applicable tests and
 optimized linked/live equivalence; release gates still apply.
-
-### Bounded review ledger capacity
-
-The root-owned installation field code_index_ledger_max_bytes bounds the shared
-review ledger on disk. It defaults to 768 MiB and accepts page-aligned values
-from 512 MiB to 1 GiB. Adoption requires broker maintenance/restart; it is not a
-live compiler-memory field or a model argument. This is a storage ceiling, not
-a RAM reservation or permission to remove history. Try supported lossless
-history compaction first and retain its backup and original retry receipts.
-Final publication still requires the exact source/index and applicable reviews.
-
-If a retained-runtime UI publication becomes uncertain after its pointer switch,
-the operator complete_activated_release recovery action binds task_id, job_id
-and request_id to that same latest owned release. It verifies current authority,
-ownership/generation, exact active source/index and applicable reviews, retained
-runtime identities, served bytes, and checked source promotion. It completes the
-existing receipt without reactivating assets, rebuilding images, or dropping
-claims. A changed pointer/runtime, expired authority, or checkout conflict fails
-closed; retry the original recovery request after resolving its exact blocker.
-UI-template-only plugin_deploy releases (UI files plus config/chat.json) use the
-same recovery with their normal consumer-adoption and engine-mode checks.
-Executable plugin changes are excluded from this UI recovery action.
 
 ### Edited-waiter acquisition reconciliation
 
@@ -2409,53 +2294,6 @@ A stopped root timer is not a broker action: the steward asks for it with Host A
 `unit_restart`, decided by the user's Host Admin approval window. The Builds dashboard (`v3_build_dashboard`) carries the Steward card as
 `steward`: `summary`, `open`, `recent_closed` (last 24 hours) and `repeats` per rule, each
 incident with its fix task fields.
-
-
-### Task-partitioned review storage
-
-The protected host uses a per-task mutable review database and a separate
-published projection. Immutable release indexes remain complete source/index
-pairs. A small coordinator routes global retry identities and accounts for the
-existing aggregate storage limit; it does not hold scans or review bodies.
-Independent task transactions can proceed concurrently. Publication snapshots
-take a bounded consistent read barrier without holding the host authority lock.
-
-Existing installations retain the legacy layout until an operator invokes
-build_work action partition_review_storage with task_id and request_id during an
-idle task-owned drain, holding module:broker. The migration verifies every record,
-history event and exact retry receipt, persists recovery intent and retains the
-original database. A directory fences the retired ledger.sqlite pathname so an
-older installation fails closed. Do not remove that fence or restore old broker
-bytes alone: reconcile storage and protected installation together.
-
-The original aggregate byte and record limits still apply across all stores.
-Private writers acquire coordinator allocation only at commit, atomically with
-their shard transaction. A request identity remains bound to its original task
-and input digest even if validation fails; changed inputs need a new request ID.
-No background migration, history deletion or automatic task-store retirement is
-performed. Explicit lossless history compaction still requires an idle drain.
-
-
-### Explicit approval to defer documentation assertions
-
-Required functional/safety checks and complete, fresh, exact source/index binding
-remain prepublication gates. An operator may record the user's approval of a
-sealed candidate awaiting documentation review with build_work action
-approve_deferred_documentation, task_id, job_id, expected_inputs_sha256,
-approval_note and request_id. This does not resume a job automatically.
-A source rebase, sealed descriptor change or ownership/source generation change
-invalidates the approval. A build or generic resume is never approval.
-
-This approval path applies only to the protected before_deployment policy.
-After normal publication, record Code Index/documentation assertions with
-code_index_maintenance deployed_job_id selecting that exact owned release.
-The host selects its immutable source; the index is never rewritten. Call
-finish_deferred_documentation with task_id, job_id and request_id after all
-applicable reviews, including removed/renamed units, are complete. The host
-projects fresh evidence in memory and persists an exact completion receipt.
-Any later review mutation invalidates that receipt. Task acceptance/completion
-and project finalization never wait for these reviews. Later builds reuse only
-source/dependency-matching assertions; they cannot inherit stale approval.
 
 
 ## Cargo module source reservations

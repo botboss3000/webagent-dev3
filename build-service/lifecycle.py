@@ -551,7 +551,7 @@ def trial(args):
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
 # The host helper's answer to the last request (Helper.auto_revert), readable by the broker: one request per running release.
 ROLLBACK_DONE="broker-rollback.done.json"
-RELEASE_OPERATIONS={"build_deploy","ui_deploy","plugin_deploy","host_service_deploy","index_deploy","deploy"}
+RELEASE_OPERATIONS={"build_deploy","ui_deploy","plugin_deploy","host_service_deploy","deploy"}
 # Phases that are not a release stage (admission, waiting, decisions on the source): never a sign of a broken broker.
 NOT_STAGES={"admission_failed","admitted","waiting","queued","checking_checkout","finished","cancelled","superseded"}
 def failure_signature(reason):
@@ -661,6 +661,18 @@ def install(args):
  install_root=Path("/var/lib/webagent")/args.instance/"build-service";value["install_root"]=str(install_root)
  if args.config and Path(args.config).exists():
   value={k:v for k,v in cfg.load(args.config).items() if k in value}
+  # Retired scheduler keys (config.IGNORED_SCHEDULER_KEYS) are left out of the config this install writes, like
+  # top-level keys the defaults no longer carry, so the next broker can stop accepting them.
+  raw=json.loads(Path(args.config).read_text())
+  dropped=sorted(k for k in raw if k not in value)
+  if isinstance(value.get("scheduler"),dict):
+   dropped+=["scheduler."+k for k in sorted(raw.get("scheduler") or {}) if k in getattr(cfg,"IGNORED_SCHEDULER_KEYS",())]
+   value["scheduler"]={k:x for k,x in value["scheduler"].items() if k not in getattr(cfg,"IGNORED_SCHEDULER_KEYS",())}
+  if dropped:
+   # Dated copy beside the live config before it is rewritten without them, and say which keys left.
+   backup=Path(args.config).with_name(Path(args.config).name+".before-drop-"+time.strftime("%Y%m%d-%H%M%S"))
+   backup.write_bytes(Path(args.config).read_bytes());backup.chmod(0o600)
+   print(json.dumps({"config_keys_dropped":dropped,"backup":str(backup)}),flush=True)
   checkout=Path(value["checkout_root"]);install_root=Path(value["install_root"])
  unit_name="webagent-build-"+value["instance"]+".service"
  steward_spool(value["state_root"],"install_requested",{"tree":args.install_tree})

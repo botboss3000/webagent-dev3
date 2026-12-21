@@ -674,8 +674,6 @@ class Executor:
         try:value=json.loads((Path(self.config["state_root"])/(job_id+".json")).read_text())
         except (OSError,ValueError):return{}
         return value if isinstance(value,dict)else{}
-    def job_operation(self,job_id):
-        return self.job_record(job_id).get("operation")
     @staticmethod
     def sidekick_rank(job):
         """Priority on the sidekick, lower first: 0 a release's test half, 1 a check, 2 the ahead-of-time merged check
@@ -2684,58 +2682,6 @@ class Executor:
         key=hashlib.sha256(json.dumps({k:v for k,v in value.items()if k not in {"job_id","artifacts","test_proof","test_log"}},sort_keys=True).encode()).hexdigest()
         cache=Path(self.config["state_root"])/"engine-artifacts";cache.mkdir(mode=0o700,exist_ok=True)
         temporary=cache/(key+".new-"+uuid.uuid4().hex);temporary.write_text(json.dumps(value));temporary.chmod(0o600);os.replace(temporary,cache/(key+".json"))
-
-    # Verified standalone Automation compilation, offline dependency provisioning and complete native tests; host publication and permission boundaries remain authoritative.
-    def provision_native_registry(self,cache):
-        """Provide a native ability's locked offline dependencies from attested compiler registry bytes.
-
-        No network or application state is supplied. A prior compiler child can
-        modify its scratch cache, so existing bytes must match a host-held engine
-        receipt before reuse; mismatches require explicit reconciliation.
-        """
-        state=Path(self.config['state_root']);cache=Path(cache)
-        if cache.parent!=state/'plugin-builds'or not re.fullmatch(r'[a-f0-9]{64}',cache.name)or cache.is_symlink():
-            raise ValueError('Owned plugin dependency scratch required')
-        cargo=cache/'cargo';target=cargo/'registry'
-        if cargo.is_symlink()or target.is_symlink()or(target.exists()and not target.is_dir()):
-            raise ValueError('Plugin dependency registry identity invalid')
-        candidates=[]
-        for path in sorted((state/'engine-artifacts').glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:64]:
-            if path.is_symlink()or not path.is_file()or path.stat().st_size>16*1024*1024:
-                raise ValueError('Compiler dependency receipt identity invalid')
-            value=json.loads(path.read_bytes())
-            if value.get('recipe')!=self.compiler_recipe():continue
-            jid=value.get('job_id','')
-            if not re.fullmatch(r'[a-f0-9-]{36}',jid):raise ValueError('Compiler dependency job identity invalid')
-            prefix='optimization-cargo/registry/'
-            hashes={name.removeprefix(prefix):sha for name,sha in value.get('artifacts',{}).items()if name.startswith(prefix)}
-            if not hashes:continue
-            if any(not name or name.startswith('/')or any(p in ('','.','..')for p in name.split('/'))
-                or not isinstance(sha,str)or not re.fullmatch(r'[a-f0-9]{64}',sha)for name,sha in hashes.items()):
-                raise ValueError('Compiler dependency inventory invalid')
-            candidates.append((jid,hashes))
-        def proof(jid,hashes,reused):
-            """Return bounded provenance plus an in-memory inventory for the post-compile check."""
-            digest=hashlib.sha256(json.dumps(hashes,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-            return {'job_id':jid,'sha256':digest,'hashes':hashes,'reused':reused}
-        if target.exists():
-            actual=self.artifact_hashes(target)
-            for jid,hashes in candidates:
-                if actual==hashes:return proof(jid,hashes,True)
-            raise ValueError('Plugin dependency scratch differs from verified compiler registry')
-        for jid,hashes in candidates:
-            artifacts=state/'execution'/jid/'output/artifacts';parent=artifacts/'optimization-cargo';source=parent/'registry'
-            if artifacts.is_symlink()or parent.is_symlink()or source.is_symlink():
-                raise ValueError('Compiler dependency source symlink')
-            if not source.is_dir():continue
-            if self.artifact_hashes(source)!=hashes:
-                raise ValueError('Verified compiler dependency registry changed')
-            cargo.mkdir(parents=True,exist_ok=True)
-            shutil.copytree(source,target)
-            if self.artifact_hashes(source)!=hashes or self.artifact_hashes(target)!=hashes:
-                raise ValueError('Plugin dependency provisioning changed inputs')
-            return proof(jid,hashes,False)
-        raise ValueError('Verified offline plugin dependencies unavailable; controlled provisioning required')
 
     @staticmethod
     def collect_runtime_artifacts(application,output,artifacts,legacy_automation,context_components=False,profile="release"):

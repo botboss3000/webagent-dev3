@@ -3103,6 +3103,12 @@ class IgnoredConfigKeyTests(unittest.TestCase):
   self.assertEqual(config.ignored_keys(value),["gate_container","scheduler.failure_grace_seconds","scheduler.note_ttl_seconds"])
   self.assertEqual(config.ignored_keys({"scheduler":{"park_after_minutes":15}}),[])
   self.assertIn("ignored_keys(CONFIG)",(Path(fixtures.host.__file__)).read_text())
+  # worker_control (its restart route went 12-20) stays a written default until the checkout no longer requires it.
+  self.assertIn("worker_control",config.defaults())
+  self.assertEqual(config.ignored_keys({"worker_control":"/x"}),[])
+  # A broker install writes the config without them (top-level: not in defaults; scheduler: this list).
+  lifecycle=Path(fixtures.host.__file__).with_name("lifecycle.py").read_text()
+  self.assertIn("IGNORED_SCHEDULER_KEYS",lifecycle);self.assertIn(".before-drop-",lifecycle);self.assertIn("config_keys_dropped",lifecycle)
 
 
 class BrokerReleaseRebaseTests(unittest.TestCase):

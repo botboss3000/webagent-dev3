@@ -197,8 +197,6 @@ SEO_BLOCK_MAX = 16 * 1024
 ADMIN_WORKSPACE = "00000000-0000-0000-0000-000000000000"
 STABLE_FEATURE = "stable-abilities"  # root Cargo feature that links ability crates into the binary  # server-rendered head block allowed in the /app shell  # passed frontend fixture records reused across releases
 SOCKET = Path(CONFIG["runtime_root"])/"build.sock"
-BRIDGE_SOCKET = Path(CONFIG["runtime_root"])/"python.sock"
-BRIDGE_WORKSPACE = "94c353d5-70bd-44b2-9af0-757c4a979fc9"
 CONTEXT = (
     "v3/Dockerfile", "v3/Cargo.toml", "v3/Cargo.lock", "v3/build.rs", "v3/.gitignore",
     "v3/src", "v3/crates", "v3/services/system-monitoring", "v3/ui", "v3/web", "v3/tools", "v3/plugins/engine", "v3/abilities", "v3/plugins/gates",
@@ -291,7 +289,7 @@ def native_package_migration(path,baseline):
             return False
     declaration=json.loads(raw[1])
     return declaration.get("readiness")in("ready","partial")or declaration.get("kind")in("virtual_core","service")or bool(declaration.get("required_module"))
-HOT_OPERATIONS={"ui_deploy","index_deploy","plugin_deploy"}
+HOT_OPERATIONS={"ui_deploy","plugin_deploy"}
 # Limit no-compile publication to UI assets and ability metadata paths.
 def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or path.startswith(TOOLS_SOURCE_PREFIX)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
@@ -424,7 +422,6 @@ UNCERTAIN_NOTE_SECONDS = 600
 AUTO_RESTORE_PHASES = {"stopping_loop", "stopping_api", "switching_ui", "promoting_settings", "renaming_api", "activating_api", "starting_api",
                        "renaming_loop", "activating_loop", "starting_loop", "checking_api"}
 LOCAL_WORKSPACE = "71440aad-a6ba-4ba8-adc8-1fcf66250be6"
-WORKER_CONTROL = Path(CONFIG["worker_control"])
 MAX_LOG = 1024 * 1024
 PUBLIC_LOG = 16 * 1024
 # A compact job view leads with its summary: the long lists (required tests, artifacts,
@@ -652,7 +649,7 @@ REJECTION_KINDS=(
 # A session's live app lease keeps its owned tasks from lapsing for at most this long after
 # the task's last recorded action (a user away for hours still frees the claims for takeover).
 SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
-# How long a check queued by a local or bridge caller stays valid while it waits: no app session
+# How long a check queued by a local caller stays valid while it waits: no app session
 # renews its lease. Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
 
@@ -1812,29 +1809,6 @@ def replacement_config(current, old_defaults, new_defaults):
             labels[key] = value
     result["Labels"] = labels
     return result
-
-
-class WorkerControlHTTP(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(str(WORKER_CONTROL))
-
-
-def worker_control(method, path, body=None):
-    conn = WorkerControlHTTP("localhost", timeout=5)
-    payload = None if body is None else canonical(body)
-    try:
-        conn.request(method, path, payload, {"Content-Type": "application/json"})
-        response = conn.getresponse()
-        raw = response.read(4096)
-        if response.status == 409:
-            raise ValueError("Build worker has an active job or is restarting")
-        if response.status not in (200, 202):
-            raise RuntimeError("Build worker control unavailable")
-        return json.loads(raw)
-    finally:
-        conn.close()
 
 
 class DockerHTTP(http.client.HTTPConnection):
@@ -4465,7 +4439,7 @@ def stage_ids(stages, cls):
 UI_VERIFY_ATTEMPTS = 6
 UI_VERIFY_RETRY_SECONDS = 5
 # Job operations that publish a release; any other running job (a check) never blocks reconciling one.
-RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy",
+RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "plugin_deploy",
                                 "host_service_deploy"))
 
 
@@ -5782,7 +5756,7 @@ class Broker:
     def checkout_write(self, args, trusted):
         """A File Manager change in the checkout (release.checkout_write), made by the broker as the
         checkout owner for the signed-in administrator the app names, and journaled (stream D2).
-        Only the app's own socket identity reaches this: operator and bridge callers are refused
+        Only the app's own socket identity reaches this: operator callers are refused
         this name before the broker sees it."""
         if trusted.get("administrator") is not True:
             raise PermissionError("An administrator's File Manager request is required")
@@ -6005,46 +5979,6 @@ class Broker:
             self.work[key]["job_id"] = job["job_id"]
         self._save_work()
         return job["job_id"]
-
-    def post_deployment_candidate(self, job):
-        """Return the sealed candidate, reconstructing a missing derived archive only from its retained execution source."""
-        folder = self.state / job["job_id"]
-        candidate = folder / "candidate.tar"
-        if candidate.is_symlink():
-            raise ValueError("Post-deployment candidate archive symlink")
-        if candidate.is_file():
-            blob = candidate.read_bytes()
-            if context_digest(blob)[0] != job["inputs_sha256"]:
-                raise ValueError("Post-deployment candidate archive changed")
-            return blob
-        source = self.state / "execution" / job["job_id"] / "source"
-        published = ASSET_ROOT / "releases" / job["job_id"]
-        if (source.is_symlink() or not source.is_dir() or published.is_symlink()
-                or not published.is_dir()):
-            raise ValueError("Post-deployment immutable source unavailable")
-        # The sealed candidate hash is the recovery authority. The execution
-        # snapshot may differ in non-candidate metadata and file modes from the
-        # published asset tree, so its broader source digest is not comparable.
-        release.verify_publication(published, job["job_id"], job["inputs_sha256"])
-        blob = release.snapshot(source, CONTEXT, context_digest)
-        if context_digest(blob)[0] != job["inputs_sha256"]:
-            raise ValueError("Retained execution candidate digest differs")
-        candidate.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        except FileExistsError:
-            blob = candidate.read_bytes()
-            if context_digest(blob)[0] != job["inputs_sha256"]:
-                raise ValueError("Concurrent post-deployment candidate recovery changed")
-            return blob
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(blob); stream.flush(); os.fsync(stream.fileno())
-        parent = os.open(candidate.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(parent)
-        finally:
-            os.close(parent)
-        return blob
 
     def _current_release_blob(self):
         completed = sorted((job for job in self.jobs.values()
@@ -6594,7 +6528,7 @@ class Broker:
         completed = [job.get("finished_at", 0) for job in self.jobs.values()
                      if job.get("isolated") and (job["status"] == "completed"
                      or job.get("operator_adopted_at"))
-                     and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "host_service_deploy", "plugin_deploy")
+                     and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "host_service_deploy", "plugin_deploy")
                      and job.get("effects_started")]
         latest = max(completed, default=0)
         return [job for job in self.jobs.values()
@@ -8272,7 +8206,7 @@ class Broker:
     def _incoming_lease(self, trusted):
         deadline, fingerprint = trusted.get("lease_until"), trusted.get("access_fingerprint")
         # App callers renew every few seconds with a 180 s lease, which outlives a short app restart; still bounded.
-        max_lease = 4 * 3600 if trusted.get("local_caller") is True or trusted.get("bridge_caller") is True else 200
+        max_lease = 4 * 3600 if trusted.get("local_caller") is True else 200
         now = getattr(_ARRIVAL, "at", None) or time.time()
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not now < deadline <= now + max_lease:
             raise ValueError("current bounded host authorization lease required")
@@ -8379,7 +8313,7 @@ class Broker:
             for role, name in zip(("api", "loop"), TARGETS):
                 if not self.runner.healthy(name, images[role]):
                     return False
-            if job["operation"] in ("ui_deploy","index_deploy","plugin_deploy","host_service_deploy") and job.get("hot_assets"):
+            if job["operation"] in ("ui_deploy","plugin_deploy","host_service_deploy") and job.get("hot_assets"):
                 return True
             rollback = job.get("rollback", {})
             if set(rollback) != {"api", "loop"}:
@@ -9190,7 +9124,7 @@ class Broker:
             # Hot UI switches keep the containers; accept only the exact active
             # asset snapshot with both original images healthy and bytes served.
             if job.get("hot_assets"):
-                if job["operation"] not in ("ui_deploy","index_deploy","plugin_deploy","host_service_deploy") or self.runner.current_asset_id() != job["job_id"]:
+                if job["operation"] not in ("ui_deploy","plugin_deploy","host_service_deploy") or self.runner.current_asset_id() != job["job_id"]:
                     return False
                 for role, name in zip(("api", "loop"), TARGETS):
                     if not self.runner.healthy(name, job["images"][role]):
@@ -10918,7 +10852,7 @@ class Broker:
                 # The local operator may run the locked download step (check=dependencies) itself, so its checks run it
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
-                "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True or trusted.get("bridge_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
+                "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
@@ -11760,7 +11694,7 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {"id", "name", "arguments", "workspace", "timeout_seconds", "trusted"}:
             raise ValueError("invalid broker request")
         trusted, workspace, args = request.get("trusted"), request.get("workspace"), request.get("arguments", {})
-        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "bridge_caller", "broker_scope", "session_name", "administrator", "revoke_reason"} or not isinstance(trusted.get("administrator", False), bool):
+        if not isinstance(trusted, dict) or not {"user_id", "session_id"} <= set(trusted) or set(trusted) - {"user_id", "session_id", "lease_until", "access_fingerprint", "local_caller", "broker_scope", "session_name", "administrator", "revoke_reason"} or not isinstance(trusted.get("administrator", False), bool):
             raise ValueError("trusted caller required")
         if not isinstance(trusted["user_id"], str) or not 1 <= len(trusted["user_id"]) <= 128 or "\0" in trusted["user_id"]:
             raise ValueError("invalid caller")
@@ -11772,7 +11706,7 @@ class Broker:
         if not isinstance(args, dict):
             raise ValueError("arguments must be an object")
         # Each chat call carries its current title: tasks begun before the chat had one pick it up here.
-        if session_name(trusted) and not (trusted.get("local_caller") or trusted.get("bridge_caller")):
+        if session_name(trusted) and not trusted.get("local_caller"):
             with self.lock:
                 if refresh_session_names(self.work, workspace, session_name(trusted)):
                     self._save_work()
@@ -11803,7 +11737,7 @@ class Broker:
                 if result.get("job_id"):
                     result["broker_job_id"]=result["job_id"]
                     job=self.jobs.get(result["job_id"],{})
-                    if job.get("status")=="completed"and job.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","host_service_deploy","index_deploy"}:result["broker_release_id"]=result["job_id"]
+                    if job.get("status")=="completed"and job.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","host_service_deploy"}:result["broker_release_id"]=result["job_id"]
                 context.update({k:result[k]for k in ("broker_job_id","broker_release_id")if k in result})
                 item=self.work.get(hashlib.sha256(canonical([trusted["user_id"],workspace,context["broker_id"]])).hexdigest(),{})
                 context.update(state=item.get("status",context["state"]),summary=item.get("summary",""))
@@ -12129,26 +12063,6 @@ class Broker:
                     self._save(job)
                     updated += 1
                 return {"updated": updated}
-            if name == "v3_build_worker_restart":
-                if set(args) != {"request_id"} or not isinstance(args["request_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", args["request_id"]):
-                    raise ValueError("stable restart request_id required")
-                self._incoming_lease(trusted)
-                if self.active is not None or self.active_ui is not None:
-                    raise ValueError("shared V3 build target busy")
-                response = worker_control("POST", "/v1/restart", {"request_id": args["request_id"]})
-                previous_pid = response.get("previous_pid")
-                if response.get("status") != "restarting" or not isinstance(previous_pid, int):
-                    raise RuntimeError("Build worker restart response invalid")
-                for _ in range(50):
-                    time.sleep(0.5)
-                    try:
-                        status = worker_control("GET", "/v1/status")
-                    except (OSError, ValueError, RuntimeError):
-                        continue
-                    if status.get("pid") and status["pid"] != previous_pid:
-                        return {"status": "ok", "service": "v3-build-worker.service",
-                                "active": True, "interrupted_job": None}
-                raise RuntimeError("Restart requested but fresh worker readiness was not confirmed; inspect host before retry")
             if name == "v3_source_read_batch":
                 if set(args) != {"task_id", "requests"} or not isinstance(args["requests"], list) or not 1 <= len(args["requests"]) <= 4:
                     raise ValueError("one to four task source reads required")
@@ -12861,8 +12775,8 @@ class Broker:
                     item = {"task_id": task_id, "user_id": trusted["user_id"],
                             "workspace": workspace, "summary": summary, "status": "open",
                             "created_at": time.time(), "mode": mode, "key": key, "applies": {},
-                            "provenance":{"origin":"operator"if trusted.get("local_caller")or trusted.get("bridge_caller")else"webagent",
-                                "session_id":None if trusted.get("local_caller")or trusted.get("bridge_caller")else workspace,
+                            "provenance":{"origin":"operator"if trusted.get("local_caller")else"webagent",
+                                "session_id":None if trusted.get("local_caller")else workspace,
                                 "session_name":session_name(trusted)}}
                     record_owner(item, "begin", trusted, item["provenance"]["session_id"])
                     if mode == "isolated":
@@ -12993,7 +12907,7 @@ class Broker:
                     item.pop("suspended_by", None)
                     # The taking chat now works on the task: record it on the task, so that chat's lookups by label
                     # find it and the creating chat is refused. The key, draft folder and ownership record stay.
-                    operator = bool(trusted.get("local_caller") or trusted.get("bridge_caller"))
+                    operator = bool(trusted.get("local_caller"))
                     record_owner(item, "takeover", trusted, None if operator else workspace, reason=reason)
                     item["user_id"] = trusted["user_id"]
                     item["workspace"] = workspace
@@ -13598,7 +13512,7 @@ class Broker:
             part_dir = self.state / part["job_id"]
             merged, paths = release.candidate(
                 (part_dir / "base.tar").read_bytes(),
-                (part_dir / "task.tar").read_bytes(), merged, context_digest, allow_empty=part.get("operation")=="index_deploy",
+                (part_dir / "task.tar").read_bytes(), merged, context_digest,
                 checkout=checkout)
             changed.update(paths)
         merged, indexed = self._docs_index_candidate(merged, sorted(changed))
@@ -13867,7 +13781,7 @@ class Broker:
                 return
             if job["operation"]=="plugin_deploy" and not self.runner.plugin_hot_swappable():
                 raise ValueError("General ability runtime contract unavailable; core migration required")
-            if job["operation"] in ("index_deploy","plugin_deploy") and not self.runner.ui_hot_swappable():
+            if job["operation"]=="plugin_deploy" and not self.runner.ui_hot_swappable():
                 raise ValueError("Index maintenance requires hot publication; container replacement is forbidden")
             if job["operation"] in HOT_OPERATIONS and self.runner.ui_hot_swappable():
                 self._run_ui_hot(job, blob)
@@ -13930,7 +13844,7 @@ class Broker:
                     job["plugin_artifacts"]=self._repeat_step(job,"preparing_plugins",
                         lambda:self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"])))
             ready, early = self._join_early(job, early), {}
-            if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+            if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
                     return
                 if self.ui_publication.enabled(job):
@@ -14099,9 +14013,9 @@ class Broker:
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
-            if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+            if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 self._docs_release_launch(job)
-            if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "index_deploy", "plugin_deploy"):
+            if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 try:
                     self.audit.mark_deployed(job["audit_id"], job["job_id"])
                     self._audit_advance(job["audit_id"])
@@ -14429,28 +14343,20 @@ COALESCED_READS = {"v3_build_status", "v3_build_progress", "v3_worker_job", "v3_
                    "build_work.status", "build_work.reservations", "v3_build_work.status"}
 
 
-async def serve(broker, listener, bridge_listener=None):
+async def serve(broker, listener):
     inflight = {}
-    async def client(reader, writer, bridge=False):
+    async def client(reader, writer):
         request = None
         try:
             sock = writer.get_extra_info("socket")
             _, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            if uid not in (CONFIG["service_uid"],CONFIG["app_uid"]) or (bridge and uid!=CONFIG["service_uid"]):
+            if uid not in (CONFIG["service_uid"],CONFIG["app_uid"]):
                 raise ValueError("broker caller identity denied")
             raw = await asyncio.wait_for(reader.readline(), 5)
             if len(raw) > 2 * 1024 * 1024 or not raw.endswith(b"\n"):
                 raise ValueError("bounded request required")
             request = json.loads(raw)
-            if bridge:
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task"):
-                    raise ValueError("bridge operation denied")
-                request["workspace"] = BRIDGE_WORKSPACE
-                request["trusted"] = {"user_id": "python-v2-admin", "session_id": BRIDGE_WORKSPACE,
-                    "lease_until": time.time() + 4 * 3600,
-                    "access_fingerprint": hashlib.sha256(b"python-v2-build-bridge").hexdigest(),
-                    "bridge_caller": True}
-            elif uid == CONFIG["service_uid"]:
+            if uid == CONFIG["service_uid"]:
                 # A restricted key's forced command names its identity; the service account alone can.
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
@@ -14462,15 +14368,15 @@ async def serve(broker, listener, bridge_listener=None):
                     "lease_until": time.time() + 4 * 3600,
                     "access_fingerprint": hashlib.sha256(b"local-codex-build").hexdigest(),
                     "local_caller": True}
-            elif request.get("trusted", {}).get("local_caller") is not None or request.get("trusted", {}).get("bridge_caller") is not None:
-                raise ValueError("local or bridge authority cannot be supplied by the app")
+            elif request.get("trusted", {}).get("local_caller") is not None:
+                raise ValueError("local authority cannot be supplied by the app")
             action = (request.get("arguments") or {}).get("action") if isinstance(request.get("arguments"), dict) else None
             label = request_key(request.get("name"), action)
             started, read, written = time.monotonic(), *_process_io()
             try:
                 # Operator tools retry after a timeout while the first read still runs; identical reads share it.
                 key = (canonical([request.get("name"), request.get("arguments")])
-                       if not bridge and uid == CONFIG["service_uid"] and label in COALESCED_READS else None)
+                       if uid == CONFIG["service_uid"] and label in COALESCED_READS else None)
                 work = inflight.get(key) if key else None
                 if work is None:
                     def arrived(request, at=time.time()):
@@ -14511,22 +14417,14 @@ async def serve(broker, listener, bridge_listener=None):
     options = {"cleanup_socket": False} if "cleanup_socket" in inspect.signature(asyncio.get_running_loop().create_unix_server).parameters else {}
     server = await asyncio.start_unix_server(
         client, sock=listener, limit=2 * 1024 * 1024 + 8192, **options)
-    if bridge_listener is None:
-        async with server:
-            await server.serve_forever()
-    else:
-        bridge_server = await asyncio.start_unix_server(
-            lambda reader, writer: client(reader, writer, True),
-            sock=bridge_listener, limit=2 * 1024 * 1024 + 8192, **options)
-        async with server, bridge_server:
-            await asyncio.gather(server.serve_forever(), bridge_server.serve_forever())
+    async with server:
+        await server.serve_forever()
 
 
 def main():
     """Validate structured operator input and call the existing authenticated broker transport."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--listener-fd", type=int, required=True)
-    parser.add_argument("--bridge-listener-fd", type=int)
     parser.add_argument("--snapshot-helper")
     parser.add_argument("--snapshot-socket")
     arguments = parser.parse_args()
@@ -14535,7 +14433,6 @@ def main():
     listener = socket.socket(fileno=arguments.listener_fd)
     if listener.family != socket.AF_UNIX:
         raise SystemExit("Unix listener required")
-    bridge_listener = socket.socket(fileno=arguments.bridge_listener_fd) if arguments.bridge_listener_fd is not None else None
     broker = Broker(runner=Runner(snapshot_helper=arguments.snapshot_helper, snapshot_socket=arguments.snapshot_socket))
     # Accepted but unread keys: a warning only, so an operator does not tune a setting that does nothing.
     for key in _config_module.ignored_keys(CONFIG):
@@ -14552,7 +14449,7 @@ def main():
         except Exception:
             print("Container capacity update deferred", flush=True)
     async def run():
-        task = asyncio.create_task(serve(broker, listener, bridge_listener))
+        task = asyncio.create_task(serve(broker, listener))
         async def notice_postprocess():
             while True:
                 try:
