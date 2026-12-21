@@ -14,7 +14,7 @@ use webagent_platform::fs::{MetadataExt, PermissionsExt};
 
 /// The published UI release's root (`V3_UI_ROOT`), as the root's `live_assets::published_root`
 /// reads it; the Automation ability's assets are pinned to that publication.
-fn published_root() -> Option<PathBuf> {
+pub fn published_root() -> Option<PathBuf> {
     let ui = PathBuf::from(std::env::var_os("V3_UI_ROOT")?);
     webagent_configuration::prompts::published_root_at(&ui).ok()
 }

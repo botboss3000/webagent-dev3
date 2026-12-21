@@ -4,30 +4,30 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     webagent_configuration::paths::checkout()
         .join("plugins")
         .join("optimization")
 }
-pub(crate) fn declaration() -> anyhow::Result<Option<(String, Value)>> {
+pub fn declaration() -> anyhow::Result<Option<(String, Value)>> {
     Ok(None)
 }
-pub(crate) fn generation() -> Option<String> {
+pub fn generation() -> Option<String> {
     None
 }
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     false
 }
-pub(crate) fn guidance() -> Option<String> {
+pub fn guidance() -> Option<String> {
     None
 }
-pub(crate) async fn init(_root: &Path, _role: &str) {}
-pub(crate) fn installed() -> bool {
+pub async fn init(_root: &Path, _role: &str) {}
+pub fn installed() -> bool {
     false
 }
-pub(crate) fn installed_generation() -> Option<String> {
+pub fn installed_generation() -> Option<String> {
     None
 }
-pub(crate) fn installed_guidance() -> Option<String> {
+pub fn installed_guidance() -> Option<String> {
     None
 }

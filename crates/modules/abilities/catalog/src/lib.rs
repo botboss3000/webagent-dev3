@@ -3,7 +3,11 @@
 //! application state. Today the tool policy: repeat risk, read-only tools and the Codebase
 //! Admin / workspace tool lists. The root re-exports these under `crate::tools`.
 
+pub mod ability_drift;
 pub mod administrator;
+#[cfg_attr(not(target_os = "linux"), path = "optimization_unsupported.rs")]
+pub mod optimization;
+pub mod optimization_settings;
 pub mod mcp;
 mod schemas;
 pub mod tool_lists;

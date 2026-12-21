@@ -8,7 +8,7 @@ compile_error!("Choose an engine mode: linked-context or live-context");
 use webagent_access as access;
 use webagent_usage as usage;
 mod abilities;
-mod ability_drift;
+use webagent_native_catalog::ability_drift;
 mod ability_plugins;
 #[path = "../crates/modules/access/host/policy.rs"]
 mod access_policy;
@@ -71,10 +71,9 @@ mod model_discovery;
 mod module_services;
 #[path = "../crates/modules/extensions/host/modules.rs"]
 mod modules;
-#[cfg_attr(not(target_os = "linux"), path = "optimization_unsupported.rs")]
 mod optimization;
 mod optimization_prompt;
-mod optimization_settings;
+use webagent_native_catalog::optimization_settings;
 #[path = "engine/tools/batch.rs"]
 mod parallel_batch;
 #[path = "../crates/modules/access/host/api.rs"]

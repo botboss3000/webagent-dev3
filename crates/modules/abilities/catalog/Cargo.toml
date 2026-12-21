@@ -14,7 +14,16 @@ administrator = ["dep:webagent-administration"]
 test-support = []
 
 [dependencies]
+anyhow = "1"
+futures-util = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+webagent-configuration = { path = "../../configuration" }
+webagent-host-core = { path = "../../../host-core" }
 webagent-actions = { path = "../../actions" }
 webagent-administration = { path = "../../administration", optional = true }
 webagent-browser = { path = "../../browser" }
@@ -26,6 +35,10 @@ webagent-native-tools = { path = "../native" }
 webagent-abilities = { path = ".." }
 webagent-engine = { path = "../../engine", default-features = false }
 webagent-extensions-registry = { path = "../../extensions/registry" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
 
 [lints]
 workspace = true

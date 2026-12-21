@@ -20,7 +20,7 @@ struct Cached {
 
 /// The current drift. A comparison that fails before any succeeded leaves the running
 /// release in charge.
-pub(crate) fn current() -> Arc<Drift> {
+pub fn current() -> Arc<Drift> {
     static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
     // A poisoned cache is cleared and rebuilt, never read.
     let mut cache = CACHE.lock().unwrap_or_else(|poisoned| {
@@ -35,7 +35,7 @@ pub(crate) fn current() -> Arc<Drift> {
     {
         return cached.drift.clone();
     }
-    let Some(published) = crate::live_assets::published_root().map(|root| root.join("abilities"))
+    let Some(published) = webagent_extensions_registry::published_root().map(|root| root.join("abilities"))
     else {
         return Arc::default();
     };

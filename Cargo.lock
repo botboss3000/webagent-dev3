@@ -3048,16 +3048,26 @@ dependencies = [
 name = "webagent-native-catalog"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "futures-util",
+ "hex",
+ "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
  "webagent-abilities",
  "webagent-actions",
  "webagent-administration",
  "webagent-browser",
  "webagent-cloudflare",
+ "webagent-configuration",
  "webagent-engine",
  "webagent-extensions",
  "webagent-extensions-registry",
  "webagent-git-hosts",
+ "webagent-host-core",
  "webagent-media",
  "webagent-native-tools",
 ]
