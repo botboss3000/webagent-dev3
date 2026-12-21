@@ -71,6 +71,25 @@ pub fn authority_name<'a>(name: &'a str, action: Option<&str>) -> &'a str {
     }
 }
 
+/// The authority one build_work request is admitted under: [`authority_name`], except a
+/// check that asks the broker to release when it passes (`then_release`, build-service
+/// README "Release when passed"), which is a deployment request made early: its own
+/// authority passes only where a finish would run without asking for approval.
+#[must_use]
+pub fn authority_for<'a>(name: &'a str, args: &serde_json::Value) -> &'a str {
+    if then_release(name, args) {
+        "build_work_then_release"
+    } else {
+        authority_name(name, args["action"].as_str())
+    }
+}
+
+/// Whether a build_work request is a check that releases on a pass.
+#[must_use]
+pub fn then_release(name: &str, args: &serde_json::Value) -> bool {
+    name == "build_work" && args["action"] == "check" && args["then_release"] == true
+}
+
 /// The arguments each build_work edit or release action takes besides `action`,
 /// `broker_id`, `task_id` and `request_id`; read actions are not listed and pass unchanged.
 const ACTION_FIELDS: &[(&str, &[&str])] = &[
@@ -90,7 +109,8 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     (
         "check",
         &["check", "expected_inputs_sha256", "test_filter", "feature_profile", "ui_tests",
-          "python_tests", "timeout_seconds", "source", "parts"],
+          "python_tests", "timeout_seconds", "source", "parts", "then_release", "requests",
+          "part"],
     ),
     (
         "finish",
@@ -259,6 +279,16 @@ mod tests {
             "build_work_finish"
         );
         assert_eq!(authority_name("build_work", Some("check")), "build_work");
+        // A check that releases on a pass is admitted under its own, finish-gated authority.
+        let authority = |args: serde_json::Value| authority_for("build_work", &args);
+        let early = serde_json::json!({"action":"check","then_release":true});
+        assert_eq!(authority(early), "build_work_then_release");
+        let plain = serde_json::json!({"action":"check"});
+        assert_eq!(authority(plain), "build_work");
+        let declined = serde_json::json!({"action":"check","then_release":false});
+        assert_eq!(authority(declined), "build_work");
+        let finish = serde_json::json!({"action":"finish"});
+        assert_eq!(authority(finish), "build_work_finish");
         assert!(renews("build_work", Some("check")) && renews("build_work", Some("finish")));
         assert!(!renews("build_work", Some("status")) && !renews("file_read", None));
     }
@@ -279,6 +309,12 @@ mod tests {
             "expected_inputs_sha256":"a","parts":["compile:default","test:storage"]});
         assert!(drop_unknown_fields(&mut combined).is_none());
         assert_eq!(combined["parts"][1], "test:storage");
+        // Release when passed: the flag and the finish citations a check carries reach the broker.
+        let mut release = serde_json::json!({"action":"check","check":"test",
+            "expected_inputs_sha256":"a","then_release":true,"requests":["u2"],"part":"R1"});
+        assert!(drop_unknown_fields(&mut release).is_none());
+        assert_eq!(release["then_release"], true);
+        assert_eq!(release["part"], "R1");
     }
 
     #[test]

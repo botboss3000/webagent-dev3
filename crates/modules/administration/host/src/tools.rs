@@ -8,7 +8,9 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_administration::arguments;
 use webagent_administration::find_ranking::Ranking;
-use webagent_administration::tools::{authority_name, bound_status, drop_unknown_fields, renews};
+use webagent_administration::tools::{
+    authority_for, bound_status, drop_unknown_fields, renews, then_release,
+};
 use webagent_host_core::digest;
 
 /// A hint belongs only on a refusal whose own text carries the phrase: a successful
@@ -184,6 +186,25 @@ async fn execute_body(
                     match broker_call(host, sid, run_id, name, &request, cancel).await {
                         Err(error) => board_direct(host, args).await.or(Err(error)),
                         reply => reply,
+                    }
+                }
+                // Release when passed (build-service README): a deployment request made early,
+                // so it passes only where a finish would run without asking for approval; it
+                // carries the same server-read intent a finish sends.
+                Some("check") if then_release(name, args) => {
+                    let allowed = host
+                        .fingerprint(sid, run_id, "build_work_then_release")
+                        .await
+                        .is_ok();
+                    if allowed {
+                        let intent = host.session_intent(sid).await?;
+                        if !intent.is_null() {
+                            request["intent"] = intent;
+                        }
+                        broker_call(host, sid, run_id, name, &request, cancel).await
+                    } else {
+                        Ok(json!({"status":"error","error_kind":"then_release_refused",
+                            "no_effect":true,"output":THEN_RELEASE_REFUSED}))
                     }
                 }
                 // The audit freezes the user's own words, read server side before admission.
@@ -376,6 +397,11 @@ async fn register_renewal(
     host.store().put(&renewal_key(sid), &record).await
 }
 
+/// Why a check with `then_release` was refused (the authority refusal itself is content-free).
+const THEN_RELEASE_REFUSED: &str = "then_release refused: the broker may release on a pass only \
+    where a finish would run without asking for approval (Auto mode, deployment allowed). Send \
+    the check without then_release, then finish when it passes.";
+
 /// A broker request admitted under the call's current authority.
 async fn broker_call(
     host: &dyn AdministrationHost,
@@ -386,7 +412,7 @@ async fn broker_call(
     cancel: CancellationToken,
 ) -> Result<Value> {
     let action = args["action"].as_str();
-    let authority = authority_name(name, action);
+    let authority = authority_for(name, args);
     let fingerprint = host.admit(sid, run_id, authority, args).await?;
     if renews(name, action) {
         register_renewal(host, sid, run_id, authority, &fingerprint).await?;

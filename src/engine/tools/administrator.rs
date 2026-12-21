@@ -176,7 +176,10 @@ pub(crate) async fn host_fingerprint(
     if performance && !crate::optimization::available() {
         return Err(refused(Code::AuthorityStopped));
     }
-    let work_finish = name == "build_work_finish";
+    // A check with then_release asks the broker to finish on a pass: a finish's gate, and
+    // only where that finish would not ask (build-service README "Release when passed").
+    let then_release = name == "build_work_then_release";
+    let work_finish = name == "build_work_finish" || then_release;
     let policy_name = if work_finish { "build_work" } else { name };
     let loaded = &run["loaded_abilities"];
     let work_permission =
@@ -205,6 +208,9 @@ pub(crate) async fn host_fingerprint(
             || (deploy_gate == access::Permission::Ask
                 && work_permission != access::Permission::Ask))
     {
+        return Err(refused(Code::DeploymentAuthorizationRejected));
+    }
+    if then_release && deploy_gate != access::Permission::Auto {
         return Err(refused(Code::DeploymentAuthorizationRejected));
     }
     // An Ask finish reaches this host only after explicit approval. Its queued job keeps

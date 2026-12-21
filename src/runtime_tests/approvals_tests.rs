@@ -2304,3 +2304,37 @@ async fn the_critical_tool_guard_lets_a_matched_call_run_and_records_the_request
     assert_eq!(action["request_link"], "guard");
     assert_eq!(action["requests"][0]["label"], "u1");
 }
+
+/// Release when passed (build-service README): outside Auto mode a finish asks first, so the
+/// early finish a check with `then_release` asks for is refused while build work stays allowed.
+#[tokio::test]
+async fn then_release_needs_a_finish_that_would_not_ask() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let revision = session_mode(&app, &sid).await.unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let _ = session_mode_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(SessionModeBody {
+            mode: "ask".into(),
+            expected_revision: Some(revision),
+            confirm_write: true,
+        }),
+    )
+    .await
+    .unwrap();
+    activate_codebase(&app, &sid).await;
+    set_tool_permission(&app, "build_work", access::Permission::Auto).await;
+    grant_host_admin(&app).await;
+    let id = queued(&app, &sid).await;
+    let mut run = app.run(&id).await.unwrap();
+    run["loaded_abilities"] = json!(["codebase_admin"]);
+    app.save(&mut run).await.unwrap();
+    tools::administrator::host_fingerprint(&app, &sid, &id, "build_work")
+        .await
+        .unwrap();
+    let early = tools::administrator::host_fingerprint(&app, &sid, &id, "build_work_then_release");
+    assert!(early.await.is_err());
+}

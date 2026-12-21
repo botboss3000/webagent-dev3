@@ -308,6 +308,49 @@ async fn refused_authority_never_reaches_the_broker() {
     assert!(host.sent().is_empty());
 }
 
+/// Release when passed (build-service README): a check with then_release is admitted under
+/// its own finish-gated authority, and its renewal record re-checks that authority, so a
+/// later change revokes the check and the broker releases nothing.
+#[tokio::test]
+async fn a_then_release_check_is_admitted_as_an_early_finish() {
+    let dir = root();
+    let host = Fake::new(dir.path()).await;
+    let args = json!({"action":"check","task_id":"task-0001","check":"test",
+        "expected_inputs_sha256":"a","then_release":true});
+    call(&host, "build_work", args).await.unwrap();
+    let renewal = host
+        .store
+        .get(&format!("administrator_host:{SID}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(renewal["tool_name"], "build_work_then_release");
+    let sent = host.sent();
+    let check = sent.last().unwrap();
+    assert_eq!(check.args["then_release"], true);
+    let trusted = check.trusted.as_ref().unwrap();
+    assert_eq!(
+        trusted["access_fingerprint"],
+        "authority:build_work_then_release"
+    );
+}
+
+/// Where a finish would ask for approval the request is refused with that reason, before
+/// any broker call.
+#[tokio::test]
+async fn a_then_release_check_is_refused_where_a_finish_would_ask() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.refuse = Some("Deployment authorization rejected");
+    let args = json!({"action":"check","task_id":"task-0001","check":"test",
+        "expected_inputs_sha256":"a","then_release":true});
+    let reply = call(&host, "build_work", args).await.unwrap();
+    assert_eq!(reply["error_kind"], "then_release_refused");
+    let output = reply["output"].as_str().unwrap();
+    assert!(output.contains("without asking for approval"));
+    assert!(host.sent().is_empty());
+}
+
 #[tokio::test]
 async fn live_files_use_the_worker_with_the_run_revision() {
     let dir = root();

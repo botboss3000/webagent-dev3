@@ -22,6 +22,7 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
         "build_release",
         &[
             "check",
+            "check_release_cancel",
             "finish",
             "reopen",
             "abandon",

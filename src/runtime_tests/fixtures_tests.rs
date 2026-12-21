@@ -1370,6 +1370,10 @@ pub(crate) async fn late_single_tool_case(name: &str, action: &str, mutation: &s
         tools::administrator::host_fingerprint(&app, &sid, &id, "build_work_finish")
             .await
             .unwrap();
+        // Release when passed: in Auto mode a finish would not ask, so the early finish passes.
+        tools::administrator::host_fingerprint(&app, &sid, &id, "build_work_then_release")
+            .await
+            .unwrap();
     }
     let socket = if name == "build_work" {
         &app.build_socket
