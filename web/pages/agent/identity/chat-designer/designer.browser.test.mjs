@@ -85,6 +85,8 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
   // The sample is the real chat: agent Markdown renders through the chat's own message parts.
   await page.waitForSelector('.cd-host .bubble-agent h2',{timeout:8000});
+  // No conflict yet: the banner is not on screen (its own [hidden] rule; this fixture has no page-compat.css).
+  assert.equal(await page.locator('.cd-banner').isVisible(),false,'the conflict banner is hidden without a conflict');
   assert.equal(await page.locator('.cd-host .bubble-agent table').count()>0,true,'Markdown tables render');
   assert.equal(await page.locator('.cd-host .bubble-agent pre code').count()>0,true,'Markdown code blocks render');
   // No Preview label, and no card, frame or corners around the sample.
@@ -243,6 +245,7 @@ try{
   await save();
   assert.equal(await page.locator('.cd-banner').isVisible(),true);
   await page.locator('.cd-banner button',{hasText:'Reload'}).click();await page.locator('.cd-banner[hidden]').waitFor({state:'attached'});
+  assert.equal(await page.locator('.cd-banner').isVisible(),false,'after Reload the banner is off screen again');
   await save();
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{common:null},composer:{common:null}},expected_revision:10},'Default clears the agent look; saving works again after reload');
   // The Profile page's whole-chat templates sit above the sample; one pick replaces the draft and

@@ -6,6 +6,8 @@
 .cd-status:empty { display: none; }
 .cd-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-md);
   border: var(--border-width) solid var(--accent-line); background: var(--accent-soft); color: var(--fg-1); font-size: 13px; }
+/* display:flex above would override the hidden attribute; the banner shows only on a save conflict. */
+.cd-banner[hidden] { display: none; }
 .cd-warnings { margin: 8px 0 0; padding-left: 18px; color: var(--fg-2); font-size: 12px; }
 
 .cd-theme button, .cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
