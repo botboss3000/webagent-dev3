@@ -42,6 +42,23 @@ class EvidenceTestTests(unittest.TestCase):
         # The release's suite script: lanes and the release's thread counts, not one thread.
         self.assertIn("--test-threads=8)",suite);self.assertIn("--test-threads=3",suite);self.assertNotIn("--test-threads=1",suite)
         self.assertEqual(job["suite_counts"]["passed"],3)
+    def test_the_local_path_creates_the_check_artifacts_folder(self):
+        """12-20 checks 29620903 and 6f44038e: with the sidekick declined, retain_test_manifest wrote into
+        output/artifacts/tests of a check whose output folder had no artifacts/ yet (ENOENT). The real
+        retain_test_manifest runs here on an empty check output folder."""
+        import json
+        worker,calls=self.worker()
+        del worker.retain_test_manifest  # the real one
+        output=Path(tempfile.mkdtemp())
+        (output/"test-artifacts.json").write_text("")  # a test compile that listed no executables
+        # Past the folder it refuses the empty metadata on purpose ("provenance missing"): no ENOENT any more.
+        job={"job_id":str(uuid.uuid4()),"operation":"check"}
+        with self.assertRaisesRegex(ValueError,"provenance missing"):worker.evidence_test(job,b"",Path("/app"),output,Path("/src"),"d")
+        self.assertTrue((output/"artifacts/tests").is_dir())
+        # The sidekick fallback finishing here does the same.
+        output=Path(tempfile.mkdtemp());(output/"test-artifacts.json").write_text("")
+        with self.assertRaisesRegex(ValueError,"provenance missing"):worker.check_rest_here({"job_id":"j"},b"",Path("/app"),output,{})
+        self.assertTrue((output/"artifacts/tests").is_dir())
     def test_a_broken_live_or_core_build_fails_the_check(self):
         for recipe in (executor.LIVE_CHECK_RECIPE,executor.CORE_CHECK_RECIPE):
             worker,_=self.worker(fail=[(recipe,RuntimeError("compile failed: "+recipe))])

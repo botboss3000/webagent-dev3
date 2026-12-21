@@ -1,4 +1,4 @@
-"""Checks on the sidekick (design-sidekick-checks.md, user approved 12-20): behind a live switch (off by default), a
+"""(12-20 re-install over HEAD) Checks on the sidekick (design-sidekick-checks.md, user approved 12-20): behind a live switch (off by default), a
 release's test half always first (a check holding the sidekick is pre-empted), checks wait for a check, never fail
 because of the sidekick, and a wait shows who holds it."""
 import importlib.util,json,tempfile,threading,types,unittest,uuid
@@ -63,6 +63,16 @@ class ClaimTests(Base):
         worker.sidekick_json=begin;state={}
         worker.sidekick_claim({"job_id":str(uuid.uuid4()),"operation":"build_deploy"},SETTINGS,state)
         self.assertTrue(state["held"]);self.assertNotIn(check,worker.preempted)
+    def test_no_wait_before_the_holders_suite_or_while_this_servers_slot_is_free(self):
+        """K4: the design's rule. A holder still compiling, or a free check slot here: test here at once."""
+        worker,folder=self.worker()
+        for active,rows in (([],{"x":{"component":"engine-check","job_id":"o","state":"running"}}),([{"phase":"test"}],{})):
+            holder=self.receipt(folder,"check",active_phases=active)
+            worker.resources=types.SimpleNamespace(rows=rows)
+            worker.sidekick_json=lambda settings,*words,**kw:{"decision":"busy","job_id":holder}
+            with patch.object(executor.time,"sleep",lambda _:self.fail("waited")):
+                self.assertIsNone(worker.sidekick_for_check({"job_id":str(uuid.uuid4()),"operation":"check"}))
+        self.assertEqual(executor.SIDEKICK_CHECK_WAIT_SECONDS,600)
     def test_priority_release_then_check_then_ahead_of_time_check(self):
         """Condition 4: a check pre-empts item A's ahead-of-time check; it never pre-empts another check or a release."""
         worker,folder=self.worker()
@@ -72,6 +82,13 @@ class ClaimTests(Base):
         self.assertEqual(self.calls,[("cancel",ahead)])
         rank=executor.Executor.sidekick_rank
         self.assertEqual([rank({"operation":"build_deploy"}),rank({"operation":"check"}),rank({"operation":"check","sidekick_priority":2}),rank({})],[0,1,2,-1])
+    def test_a_check_requeued_after_a_restart_frees_its_own_old_hold_when_it_tests_here(self):
+        """K6: the re-queued check re-enters with its own job id; taking this server's path (switch now off) it
+        sends `end` for its own id, which frees only a hold of that id."""
+        worker,_=self.worker(checks=False)
+        job={"job_id":str(uuid.uuid4()),"operation":"check","requeued_after_restart":True}
+        self.assertIsNone(worker.sidekick_for_check(job));self.assertEqual(self.calls,[("end",job["job_id"],"fallback")])
+        self.calls.clear();worker.sidekick_for_check({"job_id":str(uuid.uuid4()),"operation":"check"});self.assertEqual(self.calls,[])
     def test_the_per_task_switch_is_for_the_measurements(self):
         """Condition 5: the planning session switches it on; measurements run on named tasks only."""
         worker,_=self.worker(checks=False)
@@ -79,7 +96,9 @@ class ClaimTests(Base):
         self.assertTrue(worker.sidekick_checks_on({"task_id":"measure-1"}));self.assertFalse(worker.sidekick_checks_on({"task_id":"other"}))
     def test_a_check_waits_for_a_check_and_skips_a_release(self):
         worker,folder=self.worker()
-        holder=self.receipt(folder,"check");answers=[{"decision":"busy","job_id":holder},{"decision":"busy","job_id":holder},{"decision":"accepted"}]
+        # K4: it waits only for a check that has started its suite, while this server's check slot is busy.
+        worker.resources=types.SimpleNamespace(rows={"x":{"component":"engine-check","job_id":"other","state":"running"}})
+        holder=self.receipt(folder,"check",active_phases=[{"phase":"test"}]);answers=[{"decision":"busy","job_id":holder},{"decision":"busy","job_id":holder},{"decision":"accepted"}]
         worker.sidekick_json=lambda settings,*words,**kw:answers.pop(0)
         job={"job_id":str(uuid.uuid4()),"operation":"check"};seen=[]
         with patch.object(executor.time,"sleep",lambda _:seen.append(dict(job.get("resource_waiting")or{}))):
@@ -118,9 +137,37 @@ class RunTests(Base):
         self.assertIn("sidekick",log);self.assertEqual(self.phases,[("compile_test","r",True)])
         error=RuntimeError("ssh: connection lost");error.exit_code=255;self.remote_error=error
         self.assertIsNone(self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r"))
-        # A real compile error there fails the check, as here.
+        # K2: only the compiler's verdict fails the check there; anything else (a kill, a lost container) runs here.
+        self.remote_error=RuntimeError("container exited 137");self.remote_error.exit_code=137
+        self.assertIsNone(self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r"))
         self.remote_error=RuntimeError("error[E0425]: cannot find value");self.remote_error.exit_code=101
         with self.assertRaises(RuntimeError):self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r")
+    def test_a_killed_compiler_is_not_the_compilers_verdict(self):
+        """K2b: cargo prints "could not compile" for a killed rustc too; that runs here, never fails the check there."""
+        killed=RuntimeError("   Compiling webagent-v3 v0.1.0 (/build)\nerror: could not compile `webagent-v3` (bin \"webagent-v3\")\n\n"
+                            "Caused by:\n  process didn't exit successfully: `rustc --crate-name webagent_v3 ...` (signal: 9, SIGKILL: kill)\n")
+        verdict=RuntimeError("error: cannot find macro `foo` in this scope\n --> src/lib.rs:3:5\nerror: could not compile `x` (lib) due to 1 previous error\n")
+        code=RuntimeError("error[E0425]: cannot find value `y` in this scope\nerror: could not compile `x`\n")
+        bare=RuntimeError("error: could not compile `x`\n")
+        self.assertEqual([executor.Executor.compiler_failure(e)for e in (killed,verdict,code,bare,ValueError("error[E0425]"))],
+                         [False,True,True,False,False])
+        self.remote_error=killed;self.remote_error.exit_code=101
+        self.assertIsNone(self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r"))
+    def test_a_pre_emption_mark_never_outlives_its_check(self):
+        """K3: the mark goes when the check's sidekick part ends, whatever happened."""
+        job={"job_id":str(uuid.uuid4()),"operation":"check"}
+        self.worker_.preempted[job["job_id"]]="release-1"
+        self.worker_.sidekick_compile_check(job,Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r")
+        self.assertNotIn(job["job_id"],self.worker_.preempted)
+        self.worker_.sidekick_test_half=lambda *a:(_ for _ in ()).throw(RuntimeError("boom"))
+        job={"job_id":str(uuid.uuid4()),"operation":"check"};self.worker_.preempted[job["job_id"]]="r"
+        self.worker_.evidence_test(job,b"",Path("/a"),Path(tempfile.mkdtemp()),Path("/s"),"d")
+        self.assertNotIn(job["job_id"],self.worker_.preempted)
+    def test_the_compile_check_gets_the_checks_time_budget(self):
+        """K2: the sidekick phase gets the check's remaining time."""
+        seen=[];self.worker_.phase=lambda *a,**k:seen.append(k.get("timeout"))or"ok\n"
+        self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r",timeout=321)
+        self.assertEqual(seen,[321])
     def test_a_pre_empted_check_finishes_here_and_is_not_a_sidekick_failure(self):
         job={"job_id":str(uuid.uuid4()),"operation":"check"}
         def half(job_,blob,application,output,settings,state):

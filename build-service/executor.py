@@ -190,7 +190,7 @@ CORE_CHECK_RECIPE="engine:rust1.90:compile_test:core-v1"
 LIVE_CHECK_ARGV=["cargo","check","--locked","--offline",*FEATURE_PROFILES["live"]]
 LIVE_CHECK_RECIPE="engine:rust1.90:check:live-context-v1"
 # A check waits this long at most for another check to free the sidekick; then it runs on this server.
-SIDEKICK_CHECK_WAIT_SECONDS=900
+SIDEKICK_CHECK_WAIT_SECONDS=600
 # A release's cancel of a lower-priority job holding the sidekick must complete within this; then it tests here.
 SIDEKICK_PREEMPT_SECONDS=60
 def with_timings(argv,name):
@@ -683,6 +683,24 @@ class Executor:
         if not job:return -1
         if job.get("operation")!="check":return 0
         return 2 if job.get("sidekick_priority")==2 else 1
+    @staticmethod
+    def suite_started(record):
+        """Whether a job's suite phase is running (its receipt lists an active test phase)."""
+        return any(phase.get("phase")=="test"for phase in record.get("active_phases")or[])
+    def server_check_slot_free(self,job):
+        """Whether this server's check compile slot (the engine-check component) is free of other jobs."""
+        rows=getattr(self.resources,"rows",None)or{}
+        return not any(row.get("component")=="engine-check"and row.get("job_id")!=job["job_id"]
+                       and row.get("state")in {"admitted","running","parked"}for row in rows.values())
+    def free_own_hold(self,job):
+        """A check queued again after a broker restart may still hold the sidekick from its first run. Taking this
+        server's path, it frees that hold itself (`end` frees only a hold of its own job id; K6, 12-20)."""
+        if not job.get("requeued_after_restart"):return
+        settings=self.sidekick_settings()or{}
+        if not all(isinstance(settings.get(k),str)and settings[k]for k in ("host","user","key","known_hosts")):return
+        try:self.sidekick_call(settings,"end",job["job_id"],"fallback",timeout=60)
+        except PermissionError:raise
+        except Exception:pass  # the sidekick's own status repair frees it once this job has ended
     def sidekick_checks_on(self,job=None):
         """The live switch for checks on the sidekick, default off: on for every check (checks-on), or only for named
         tasks (checks-task TASK, for the measurements before it goes on)."""
@@ -690,11 +708,12 @@ class Executor:
         return state.get("checks")is True or(job is not None and job.get("task_id")in(state.get("checks_tasks")or[]))
     def sidekick_for_check(self,job):
         """The sidekick for a check when checks may use it and it is free of a release: a check holding it is waited
-        for ("waiting for the sidekick behind <job>", at most SIDEKICK_CHECK_WAIT_SECONDS); a release holding it, a
+        for ("waiting for the sidekick behind <job>", at most SIDEKICK_CHECK_WAIT_SECONDS) when that check has started
+        its suite and this server's check compile slot is busy; a release holding it, a
         switch that is off or anything failing sends the check to this server. Returns (settings, state) or None."""
-        if not self.sidekick_checks_on(job):return None
+        if not self.sidekick_checks_on(job):self.free_own_hold(job);return None
         settings=self.sidekick(job)
-        if not settings:return None
+        if not settings:self.free_own_hold(job);return None
         state={};deadline=time.monotonic()+SIDEKICK_CHECK_WAIT_SECONDS;since=time.time()
         try:
             while True:
@@ -702,7 +721,11 @@ class Executor:
                 except PermissionError:raise
                 except SidekickDeclined as error:
                     holder=re.search(r"[a-f0-9-]{36}",str(error))
-                    if not holder or self.sidekick_rank(self.job_record(holder[0]))!=1 or time.monotonic()>=deadline or job.get("revoked"):raise
+                    record=self.job_record(holder[0]) if holder else {}
+                    # K4 (the design's rule): wait only for a check that has started its suite (it ends within
+                    # minutes) and only while this server's check compile slot is busy; otherwise test here at once.
+                    if(not holder or self.sidekick_rank(record)!=1 or not Executor.suite_started(record)
+                       or self.server_check_slot_free(job)or time.monotonic()>=deadline or job.get("revoked")):raise
                     job["resource_waiting"]={"state":"waiting","resource":"sidekick","reason":"sidekick_busy","since":since,
                         "elapsed_seconds":round(time.time()-since),"owners":[{"job_id":holder[0],"phase":"check","state":"running"}]}
                     getattr(self.runner,"resource_progress",lambda _:None)(job)
@@ -1947,7 +1970,7 @@ class Executor:
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
         recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
-        remote=self.sidekick_compile_check(job,application,output,argv,recipe)if task=="check"else None
+        remote=self.sidekick_compile_check(job,application,output,argv,recipe,remaining)if task=="check"else None
         log+=remote if remote is not None else self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
             selected=test_filter(job.get("test_filter"))
@@ -1972,7 +1995,7 @@ class Executor:
         self.record_check_result(job,binding,key,log)
         return log
 
-    def sidekick_compile_check(self,job,application,output,argv,recipe):
+    def sidekick_compile_check(self,job,application,output,argv,recipe,timeout=3600):
         """A compile check (check=check, any feature profile) on the sidekick's warm target when checks may use it
         and it is free: same image by ID and source by digest; only the log comes back. Returns the log, or None
         when it should run here (switch off, sidekick busy with a release, pre-empted, or any failure that is not
@@ -1982,20 +2005,33 @@ class Executor:
         settings,state=claimed
         try:
             remote=self.sidekick_remote(job,application,output,settings)
-            log=self.phase(job,"compile_test","engine",application,output,argv,recipe,sidekick=remote)
+            log=self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout=timeout,sidekick=remote)
         except PermissionError:
-            if not self.preempted.pop(job["job_id"],None):
+            if not self.preempted.get(job["job_id"]):
                 self.sidekick_release(settings,job,"cancelled");raise
             self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state);return None
         except Exception as error:
-            if self.preempted.pop(job["job_id"],None):
+            if self.preempted.get(job["job_id"]):
                 self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state);return None
-            if Executor.sidekick_infrastructure(error)or not isinstance(error,RuntimeError):
+            # Only the compiler's own verdict fails the check there (K2); a kill for memory, a timeout or a lost
+            # container is the sidekick's, so the check runs here and this server decides.
+            if not Executor.compiler_failure(error):
                 self.sidekick_note(job,settings,error,state,"compile",failed_step="compile");self.sidekick_release(settings,job,"fallback");return None
             self.sidekick_release(settings,job,"failed");raise
+        finally:self.preempted.pop(job["job_id"],None)  # K3: never relabels a later failure
         self.sidekick_outcome(settings);self.sidekick_release(settings,job,"passed")
         job["sidekick"].update(decision="passed",seconds=round(time.time()-job["sidekick"]["started_at"],3))
         return "Compile check run on the broker sidekick "+settings["host"]+".\n"+log
+    @staticmethod
+    def compiler_failure(error):
+        """Whether a failed compile phase failed on the compiler's own verdict. Cargo prints "error: could not
+        compile" also when rustc was killed ("(signal: 9, SIGKILL: kill)", or 11, 6): that counts only with no
+        "(signal:" in the output and another error line besides it (K2b); an "error[E" code always counts."""
+        if not isinstance(error,RuntimeError):return False
+        text=getattr(error,"log",None)or str(error)
+        if "error[E"in text:return True
+        if "error: could not compile"not in text or"(signal:"in text:return False
+        return any(line.startswith("error")and not line.startswith("error: could not compile")for line in text.splitlines())
     def check_preempted(self,job,settings,error,state):
         """A release took the sidekick from this check: recorded as a decline (no sidekick failure counts)."""
         step="suite"if state.get("selection")else"compile"
@@ -2007,6 +2043,8 @@ class Executor:
         logs=state.pop("logs","")
         if state.get("manifest")is None:
             logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+            # A check's output folder starts empty (a release's test half creates artifacts/ before this).
+            (output/"artifacts").mkdir(exist_ok=True)
             state["manifest"]=self.retain_test_manifest(output,output/"artifacts")
         # Steps the sidekick passed count only once its staged executables and script were checked against the
         # manifest built here (state["selection"] is set only then; sidekick_test_half drops them otherwise).
@@ -2016,6 +2054,11 @@ class Executor:
         state["logs"]=logs
         return state.get("partial","")+self.phase(job,"test","test",application,output,self.suite_remainder(selection,done)if done else selection["argv"],"engine:rust1.90:test")
     def evidence_test(self,job,blob,application,output,source,before):
+        """evidence_test_run; a pre-emption mark for this job never outlives it (K3: a stale mark would relabel a later,
+        unrelated failure of the same job as a pre-emption)."""
+        try:return self.evidence_test_run(job,blob,application,output,source,before)
+        finally:self.preempted.pop(job["job_id"],None)
+    def evidence_test_run(self,job,blob,application,output,source,before):
         """A full check=test run the way a release tests: on the sidekick when it is free,
         the same test half (test compile there, the suite in lanes, the core-features and live compile checks
         beside it); otherwise here, the release's own test compile and lane suite with both compile checks beside
@@ -2051,6 +2094,8 @@ class Executor:
                     done_there(state.get("live"))or self.live_check(job,application,output)]
         else:
             logs+=self.phase(job,"compile_test","engine",application,output,DEV_COMPILE_TEST_ARGV,"engine:rust1.90:compile_test")
+            # A check's output folder starts empty (12-20: checks 29620903, 6f44038e failed here with ENOENT).
+            (output/"artifacts").mkdir(exist_ok=True)
             manifest=self.retain_test_manifest(output,output/"artifacts")
             selection=self.test_selection(job,blob,application,output,manifest,run_all=True)
             argv,steps=self.sidekick_suite_argv(selection,self.tuning("suite_side_threads",SUITE_SIDE_THREADS))

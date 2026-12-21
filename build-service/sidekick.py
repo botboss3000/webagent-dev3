@@ -158,7 +158,7 @@ def cmd_begin(args):
     job,=args
     if not JOB.fullmatch(job):fail("job id")
     cfg=settings();STATE.mkdir(parents=True,exist_ok=True)
-    with open(STATE/".lock","w")as guard:
+    with open(STATE/".lock","a")as guard:
         fcntl.flock(guard,fcntl.LOCK_EX)
         try:current=json.loads(LOCK.read_text())
         except (OSError,ValueError):current=None
@@ -171,6 +171,8 @@ def cmd_begin(args):
             if free_bytes()<cfg["min_free_bytes"]:
                 status(state="refusing",reason="disk below %dG free"%(cfg["min_free_bytes"]//2**30))
                 print(json.dumps({"decision":"refused","reason":"disk_below_floor","free_bytes":free_bytes()}));return
+        # A stale holder of another job: its transfers end before this job starts writing.
+        if current and current.get("job_id")!=job:end_inflight(str(current.get("job_id")))
         kill_containers()
         write_json(LOCK,{"job_id":job,"at":time.time()})
     # Per-job outputs never carry over; the warm compile cache (target/) does.
@@ -188,19 +190,77 @@ def cmd_end(args):
     job,result=args
     # Only the job holding the sidekick may free it or report its result.
     if held(job):
-        LOCK.unlink()
+        LOCK.unlink();shutil.rmtree(INFLIGHT/job,ignore_errors=True)
         status(state="idle",last_job=job,last_result=result if result in {"passed","failed","fallback","cancelled"}else"ended")
     print("{}")
 
 
+INFLIGHT=STATE/"inflight"
+
+
+def process_start(pid):
+    """A process's start time (clock ticks since boot), so a reused process id never matches a recorded one."""
+    try:return (Path("/proc")/str(pid)/"stat").read_text().rsplit(")",1)[1].split()[19]
+    except (OSError,IndexError):return None
+
+
 def require(job):
-    if not JOB.fullmatch(job)or not held(job):fail("job does not hold the sidekick")
+    """The job must hold the sidekick. Checked under the hold lock (shared), which also records this process as
+    in flight for the job, so a pre-emption (cancel) or a stale takeover (begin) ends it before the next holder
+    starts: a transfer still writing source or crates can never overlap the next job's (K1, 12-20)."""
+    if not JOB.fullmatch(job):fail("job does not hold the sidekick")
+    STATE.mkdir(parents=True,exist_ok=True)
+    with open(STATE/".lock","a")as guard:
+        fcntl.flock(guard,fcntl.LOCK_SH)
+        if not held(job):fail("job does not hold the sidekick")
+        folder=INFLIGHT/job;folder.mkdir(parents=True,exist_ok=True)
+        mark=folder/str(os.getpid());mark.write_text(process_start(os.getpid())or"")
+    import atexit
+    atexit.register(lambda:mark.unlink(missing_ok=True))
+
+
+def descendants(pid):
+    """Every process started under pid (children, grandchildren ...), from /proc."""
+    found=[];todo=[pid]
+    while todo:
+        parent=todo.pop()
+        for task in (Path("/proc")/str(parent)/"task").glob("*"):
+            try:children=[int(c)for c in (task/"children").read_text().split()]
+            except (OSError,ValueError):continue
+            for child in children:
+                if child not in found:found.append(child);todo.append(child)
+    return found
+
+
+def end_inflight(job,wait=10.0):
+    """Kill every process recorded in flight for a job that no longer holds the sidekick, with every process it
+    started (docker load, a phase's docker client: K10), and wait until they are gone (caller holds the hold lock
+    exclusively). Returns how many recorded processes it ended."""
+    folder=INFLIGHT/job;ended=[];victims=[]
+    if not JOB.fullmatch(job)or not folder.is_dir():return 0
+    for mark in folder.iterdir():
+        if not mark.name.isdigit():continue
+        pid=int(mark.name)
+        if pid!=os.getpid()and process_start(pid)==mark.read_text().strip()and mark.read_text().strip():
+            # Children first is not needed: SIGKILL stops each at once; collect the tree before the parent goes.
+            tree=descendants(pid)
+            for victim in[pid,*tree]:
+                try:os.kill(victim,9);victims.append(victim)
+                except ProcessLookupError:pass
+            ended.append(pid)
+        mark.unlink(missing_ok=True)
+    deadline=time.monotonic()+wait
+    while any(process_start(pid)is not None for pid in victims)and time.monotonic()<deadline:time.sleep(.05)
+    shutil.rmtree(folder,ignore_errors=True)
+    return len(ended)
 
 
 def cmd_sync_source(args):
     job,=args;require(job)
     status(state="running",job_id=job,stage="receiving source",started_at=json.loads(LOCK.read_text())["at"])
-    print(json.dumps(sync_source(sys.stdin.buffer,SOURCE/"v3")))
+    result=sync_source(sys.stdin.buffer,SOURCE/"v3")
+    if not held(job):fail("job no longer holds the sidekick")
+    print(json.dumps(result))
 
 
 def cmd_sync_installer_source(args):
@@ -226,6 +286,7 @@ def cmd_put_cargo(args):
             if not member.name.startswith("registry"):fail("cargo archive outside registry")
             archive.extract(member,temporary,filter="data")
     (temporary/"complete").write_text(key)
+    if not held(job):shutil.rmtree(temporary,ignore_errors=True);fail("job no longer holds the sidekick")
     shutil.rmtree(CARGO/key,ignore_errors=True);os.replace(temporary,CARGO/key)
     print(json.dumps({"stored":key}))
 
@@ -402,9 +463,17 @@ def cmd_stage_replay(args):
 
 
 def cmd_cancel(args):
-    job,=args
-    if JOB.fullmatch(job)and held(job):kill_containers();LOCK.unlink(missing_ok=True);status(state="idle",last_job=job,last_result="cancelled")
-    print("{}")
+    """Free a job's hold at once (pre-emption or the job's own stop): under the hold lock, end its in-flight
+    transfers and containers, then remove the hold; nothing of that job writes afterwards."""
+    job,=args;ended=0
+    if JOB.fullmatch(job):
+        STATE.mkdir(parents=True,exist_ok=True)
+        with open(STATE/".lock","a")as guard:
+            fcntl.flock(guard,fcntl.LOCK_EX)
+            if held(job):
+                ended=end_inflight(job);kill_containers();LOCK.unlink(missing_ok=True)
+                status(state="idle",last_job=job,last_result="cancelled")
+    print(json.dumps({"ended_transfers":ended}))
 
 
 def size(path):

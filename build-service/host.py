@@ -5093,7 +5093,8 @@ class Broker:
                     # Its containers are gone, so its fenced phase row is dead; left in place it blocked
                     # the requeued check's own admission (issue 325).
                     self.resources.release_dead(job["job_id"], "Check requeued after a broker restart; its containers were removed")
-                    job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again")
+                    # requeued_after_restart: it may still hold the sidekick from its first run (executor.free_own_hold).
+                    job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again", requeued_after_restart=True)
                     self._save(job)
                     continue
                 if (job["status"] == "running" and job.get("phase") == "batched_waiting"
