@@ -18,6 +18,7 @@ def bounded_json(path,limit=65536):
     return json.loads(raw)
 
 LIMIT=65536
+DEPLOYS={"deploy","build_deploy","ui_deploy","plugin_deploy","host_service_deploy"}
 TERMINAL={"completed","failed","stale","cancelled","interrupted","uncertain","needs_decision"}
 
 def atomic(path,value):
@@ -301,11 +302,23 @@ class Host:
     def manual(self,name,operation):
         """Authenticated host UI control never accepts names outside protected v3 configuration."""
         if name not in self.names or operation not in {"start","stop","restart"}:raise ValueError("Boot control denied")
-        with self.effect_lease():
-            if self.busy():raise ValueError("Release owns containers")
+        # Only the effects lease fences a manual action: the broker holds it from deploy admission through its
+        # health checks (host.py boot_effect_lease), so queued jobs, checks and builds before deploy never block
+        # Start/Stop/Restart. Automatic recovery keeps the wider busy() fence.
+        try:lease=self.effect_lease();lease.__enter__()
+        except BlockingIOError:raise ValueError("A release is deploying ("+self.deploying()+"); try again when it ends") from None
+        try:
             rt=self.state["services"][name];rt.update(desired=operation!="stop",uncertain=True,attempts=[],after=0)
             atomic(self.path,self.state);expected=self.docker.inspect(name)
             self.docker.action(name,operation,expected);rt["uncertain"]=False;atomic(self.path,self.state)
+        finally:lease.__exit__(None,None,None)
+    def deploying(self):
+        """Which release holds the lease, read only when a manual action is refused."""
+        for path in Path(self.cfg["state_root"]).glob("*.json"):
+            try:job=json.loads(path.read_bytes())
+            except (OSError,ValueError):continue
+            if job.get("status")=="running" and job.get("operation") in DEPLOYS:return "job "+str(job.get("job_id"))[:8]
+        return "job unknown"
 
 def serve(cfg):
     """Block on Docker events, protected catalog/control changes or authenticated local UI."""
@@ -346,8 +359,8 @@ def serve(cfg):
                             host.manual(request["name"],request["action"]);changed=True
                         elif request.get("operation")!="status":raise ValueError("Boot operation denied")
                         connection.sendall(json.dumps({"status":"success","output":host.snapshot()}).encode()+b"\n")
-                    except (OSError,ValueError,KeyError,PermissionError,RuntimeError):
-                        try:connection.sendall(b'{"status":"error"}\n')
+                    except (OSError,ValueError,KeyError,PermissionError,RuntimeError) as error:
+                        try:connection.sendall(json.dumps({"status":"error","error":str(error)[:300]}).encode()+b"\n")
                         except OSError:pass
                     finally:connection.close()
                 else:

@@ -76,6 +76,37 @@ class BootTests(unittest.TestCase):
         name=self.names[0];self.host.manual(name,"stop")
         restored=m.Host(self.cfg,self.host.home,self.docker,self.engine);restored.reconcile(100)
         self.assertFalse(restored.state["services"][name]["desired"]);self.assertEqual(self.docker.effects,[(name,"stop")])
+    def test_manual_actions_ignore_queued_jobs_and_checks(self):
+        jobs=Path(self.cfg["state_root"])
+        (jobs/"q.json").write_text(json.dumps({"job_id":"queued-release","status":"queued","operation":"build_deploy"}))
+        (jobs/"c.json").write_text(json.dumps({"job_id":"running-check","status":"running","operation":"check"}))
+        self.host.manual(self.names[0],"stop");self.assertEqual(self.docker.effects,[(self.names[0],"stop")])
+        (jobs/"q.json").write_text(json.dumps({"job_id":"queued-release","status":"queued","operation":"build_deploy"}))
+        self.docker.state[self.names[0]]["running"]=False;self.host.reconcile(100)
+        self.assertEqual(self.docker.effects,[(self.names[0],"stop")])  # automatic recovery keeps the wide fence
+    def test_manual_action_waits_for_a_deploy_holding_the_lease(self):
+        import fcntl,os
+        (Path(self.cfg["state_root"])/"d.json").write_text(json.dumps({"job_id":"deploying-job","status":"running","operation":"build_deploy"}))
+        fd=os.open(self.host.lock_path,os.O_RDONLY)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError,"deploying \\(job deployin\\)"):self.host.manual(self.names[0],"stop")
+        finally:os.close(fd)
+        self.assertEqual(self.docker.effects,[])
+    def test_a_deploy_starting_during_a_manual_action_waits(self):
+        import fcntl,os
+        seen=[]
+        def action(name,operation,expected):
+            fd=os.open(self.host.lock_path,os.O_RDONLY)
+            try:
+                try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);seen.append("deploy got the lease")
+                except BlockingIOError:seen.append("deploy waits")
+            finally:os.close(fd)
+        self.docker.action=action;self.host.manual(self.names[0],"restart")
+        self.assertEqual(seen,["deploy waits"])
+        fd=os.open(self.host.lock_path,os.O_RDONLY)
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        finally:os.close(fd)
     def test_generation_change_is_uncertain_and_never_retried(self):
         name=self.names[0];self.docker.state[name]["running"]=False
         def raced(name,operation,expected):raise RuntimeError("Changed generation")

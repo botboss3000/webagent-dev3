@@ -36,7 +36,10 @@ supervision remains outside this conversion. Desired/manual/uncertain state is s
 before effects. A changed container identity/start generation aborts the effect.
 Three recoveries per hour trigger a manual guard; sustained healthy recovery clears
 attempts after one 120-second deadline. Docker transport faults use a 30-second retry.
-Broker jobs conservatively fence autonomous effects until terminal. A protected
+Broker jobs conservatively fence autonomous effects until terminal. Manual
+Start/Stop/Restart is fenced only by the effects lease below, which the broker holds from
+deploy admission through its health checks, so queued jobs and checks never block it; a
+refusal names the deploying job. A protected
 effects.lock lease also serializes host recovery/manual actions with broker catalog
 switches and container deployment/rollback, closing the admission race. Host adapters
 are installed as reviewed immutable broker modules; their permissions and root run
