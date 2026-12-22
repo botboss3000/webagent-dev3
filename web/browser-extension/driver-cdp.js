@@ -1,0 +1,288 @@
+// Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
+// Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
+// from the user's own mouse and keyboard.
+import {COMMANDS} from './guard.js';
+
+// The overlay and its take-over signal live in a separate script world, out of the page's reach.
+const WORLD = 'webagent-overlay';
+const KEYS = {Enter: 13, Tab: 9, Escape: 27, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39,
+  ArrowDown: 40, PageUp: 33, PageDown: 34, Home: 36, End: 35, Backspace: 8};
+const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
+  'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'switch', 'slider', 'spinbutton',
+  'listbox', 'treeitem']);
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const failure = message => new Error(message);
+
+const attached = new Set();
+let overlaySource;
+
+async function cdp(tabId, method, params = {}) {
+  if (!COMMANDS.has(method)) throw failure(`DevTools command ${method} is not allowed`);
+  return chrome.debugger.sendCommand({tabId}, method, params);
+}
+
+async function detach(tabId) {
+  attached.delete(tabId);
+  await chrome.debugger.detach({tabId}).catch(() => {});
+}
+
+async function attach(tabId) {
+  if (attached.has(tabId)) return;
+  try {
+    await chrome.debugger.attach({tabId}, '1.3');
+  } catch (error) {
+    if (!String(error.message).includes('Already attached')) throw error;
+  }
+  attached.add(tabId);
+  overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
+  await cdp(tabId, 'Page.enable');
+  await cdp(tabId, 'Runtime.enable');
+  // Only the overlay's own world sees the take-over signal and the overlay controls, so page
+  // scripts can neither hand control back nor silence the user's take-over.
+  await cdp(tabId, 'Runtime.addBinding', {name: '__webagentUser', executionContextName: WORLD});
+  await cdp(tabId, 'Page.addScriptToEvaluateOnNewDocument', {source: overlaySource, worldName: WORLD});
+  await inWorld(tabId, overlaySource).catch(() => {});
+}
+
+// The overlay world of the tab's current document (created once per document, then reused).
+async function world(tabId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const {executionContextId} = await cdp(tabId, 'Page.createIsolatedWorld',
+    {frameId: frameTree.frame.id, worldName: WORLD});
+  return executionContextId;
+}
+
+// A document that is still loading may replace the world between the two calls: try again.
+async function inWorld(tabId, expression) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await cdp(tabId, 'Runtime.evaluate', {expression, contextId: await world(tabId), returnByValue: true});
+    } catch (error) {
+      if (attempt >= 3 || !/context/i.test(String(error.message))) throw error;
+      await sleep(150);
+    }
+  }
+}
+
+// The overlay script returns at once where it already runs, so a new world gets it here too.
+async function overlay(tabId, method, ...args) {
+  await inWorld(tabId, `${overlaySource}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
+}
+
+async function evaluate(tabId, expression) {
+  const {result} = await cdp(tabId, 'Runtime.evaluate', {expression, returnByValue: true});
+  return result.value;
+}
+
+async function settle(tabId) {
+  for (let i = 0; i < 60; i += 1) {
+    if (await evaluate(tabId, 'document.readyState').catch(() => '') === 'complete') return;
+    await sleep(250);
+  }
+}
+
+// The document a tab's refs came from: backend node ids start again on a new document, so a
+// ref from a page the tab has left could name a control on the new one.
+const readFrom = new Map();
+async function documentOf(tabId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  return frameTree.frame.loaderId;
+}
+async function sameDocument(tabId, ref) {
+  if (readFrom.get(tabId) !== await documentOf(tabId)) throw failure(`ref ${ref} is no longer on the page; read again`);
+}
+
+async function point(tabId, ref) {
+  await sameDocument(tabId, ref);
+  await cdp(tabId, 'DOM.getDocument', {depth: 0});
+  await cdp(tabId, 'DOM.scrollIntoViewIfNeeded', {backendNodeId: ref}).catch(() => {});
+  let model;
+  try {
+    ({model} = await cdp(tabId, 'DOM.getBoxModel', {backendNodeId: ref}));
+  } catch {
+    throw failure(`ref ${ref} is no longer on the page; read again`);
+  }
+  const q = model.border;
+  const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]];
+  const rect = {x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys)};
+  return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, rect};
+}
+
+// The web address of the frame a click at (x, y) would land in: the hit node's own frame, or the
+// frame a frame element (iframe, frame, object, embed) shows there. A child frame in another
+// process is not in this tab's frame tree; its element's address stands in, and a frame whose
+// address cannot be told is refused (cross-site frames run in another process).
+const attribute = (node, name) => {
+  const list = node.attributes || [];
+  for (let i = 0; i + 1 < list.length; i += 2) if (list[i] === name) return list[i + 1];
+  return null;
+};
+async function frameAt(tabId, ref, {x, y}) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const urls = new Map();
+  const walk = tree => { urls.set(tree.frame.id, tree.frame.url); (tree.childFrames || []).forEach(walk); };
+  walk(frameTree);
+  const top = frameTree.frame;
+  const unknown = 'The click would land in a frame whose address cannot be read; the agent does not click there';
+  const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(x), y: Math.round(y), includeUserAgentShadowDOM: true});
+  let url = top.url;
+  if (hit.frameId && hit.frameId !== top.id) {
+    url = urls.get(hit.frameId);
+    if (!url) throw failure(unknown);
+  }
+  const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId: hit.backendNodeId});
+  if (/^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL)$/.test(node.nodeName || '')) {
+    const source = attribute(node, 'src') ?? attribute(node, 'data');
+    let shown = node.frameId && urls.get(node.frameId);
+    if (!shown && source) { try { shown = new URL(source, url).href; } catch { /* refused below */ } }
+    if (!shown) throw failure(unknown);
+    url = shown;
+  }
+  return url;
+}
+
+async function click(tabId, ref, {x, y}) {
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+}
+
+async function focus(tabId, ref) {
+  await sameDocument(tabId, ref);
+  await cdp(tabId, 'DOM.focus', {backendNodeId: ref});
+}
+
+// A drop-down being typed into: typed text picks the first option it starts, as typing on a
+// focused drop-down does. Input.insertText would go to another control.
+const choosing = new Map();
+
+async function prepareType(tabId, ref, clear) {
+  choosing.delete(tabId);
+  await focus(tabId, ref);
+  // Resolved in the overlay's world, so page scripts cannot fake the password check.
+  const {object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: await world(tabId)});
+  const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
+    functionDeclaration: `function(clear){
+      if (clear && typeof this.select === 'function') this.select();
+      else if (clear && this.isContentEditable) { const r = document.createRange(); r.selectNodeContents(this);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      return this.tagName === 'SELECT' ? 'select' : this.type === 'password'; }`,
+    arguments: [{value: clear}]});
+  if (result.value === 'select') choosing.set(tabId, {objectId: object.objectId, typed: ''});
+  return result.value === true;
+}
+
+async function insertText(tabId, text) {
+  const select = choosing.get(tabId);
+  if (!select) { await cdp(tabId, 'Input.insertText', {text}); return; }
+  select.typed += text;
+  const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: select.objectId, returnByValue: true,
+    functionDeclaration: `function(typed){
+      const want = typed.replace(/\\s+/g, ' ').trim().toLowerCase();
+      const option = [...this.options].find(o => o.textContent.replace(/\\s+/g, ' ').trim().toLowerCase().startsWith(want));
+      if (!option) return false;
+      if (!option.selected) { this.value = option.value;
+        this.dispatchEvent(new Event('input', {bubbles: true})); this.dispatchEvent(new Event('change', {bubbles: true})); }
+      return true; }`,
+    arguments: [{value: select.typed}]});
+  if (result.value !== true) throw failure(`No option of this drop-down starts with "${select.typed}"`);
+}
+
+async function key(tabId, name) {
+  const code = KEYS[name];
+  const text = name === 'Enter' ? '\r' : name === 'Space' ? ' ' : undefined;
+  const base = {key: name === 'Space' ? ' ' : name, code: name === 'Space' ? 'Space' : name,
+    windowsVirtualKeyCode: code, nativeVirtualKeyCode: code};
+  await cdp(tabId, 'Input.dispatchKeyEvent', {type: text ? 'keyDown' : 'rawKeyDown', text, ...base});
+  await cdp(tabId, 'Input.dispatchKeyEvent', {type: 'keyUp', ...base});
+}
+
+async function scroll(tabId, dy) {
+  const {width, height} = await evaluate(tabId, '({width: innerWidth, height: innerHeight})');
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x: width / 2, y: height / 2, deltaX: 0, deltaY: dy});
+  await sleep(300);
+  return evaluate(tabId, 'scrollY');
+}
+
+async function navigate(tabId, url) {
+  await cdp(tabId, 'Page.navigate', {url});
+}
+
+// The page's accessibility tree as text lines; each control is `[ref] role "name"`, where ref
+// is its backend node id. A frame's own tree is read where the frame sits; a frame in another
+// process (a cross-site frame) shows only its host.
+async function read(tabId) {
+  await cdp(tabId, 'Accessibility.enable');
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const lines = [];
+  const names = new Map();
+  // The overlay is aria-hidden, yet Chrome can still list its text once the user has clicked
+  // in it; its subtree is left out by element.
+  let overlayNode = null;
+  try {
+    const {result} = await cdp(tabId, 'Runtime.evaluate', {expression: 'window.__webagentOverlay?.host', contextId: await world(tabId)});
+    if (result.objectId) overlayNode = (await cdp(tabId, 'DOM.describeNode', {objectId: result.objectId})).node.backendNodeId;
+  } catch { /* no overlay in this document yet */ }
+  const walkFrame = async (frameId, depth) => {
+    const {nodes} = await cdp(tabId, 'Accessibility.getFullAXTree', frameId ? {frameId} : {});
+    const byId = new Map(nodes.map(node => [node.nodeId, node]));
+    const walk = async (node, depth) => {
+      if (!node || depth > 200 || (overlayNode != null && node.backendDOMNodeId === overlayNode)) return;
+      const role = node.role?.value || '';
+      const name = (node.name?.value || '').replace(/\s+/g, ' ').trim();
+      if (!node.ignored) {
+        const value = node.value?.value;
+        const state = (node.properties || [])
+          .filter(p => ['checked', 'selected', 'expanded', 'disabled', 'focused'].includes(p.name) && p.value?.value)
+          .map(p => p.name + (p.value.value === true ? '' : '=' + p.value.value));
+        if (INTERACTIVE.has(role) && node.backendDOMNodeId) {
+          names.set(node.backendDOMNodeId, `${role} "${name}"`);
+          lines.push(`[${node.backendDOMNodeId}] ${role} "${name}"` + (value != null && value !== '' ? ` value="${value}"` : '')
+            + (state.length ? ` (${state.join(', ')})` : ''));
+        } else if (role === 'heading' && name) {
+          lines.push('# ' + name);
+        } else if ((role === 'StaticText' || role === 'image') && name) {
+          lines.push(role === 'image' ? `[image] ${name}` : name);
+        } else if (role === 'Iframe' && node.backendDOMNodeId && depth < 200) {
+          await frameNode(node.backendDOMNodeId, depth);
+          return;
+        }
+        // A heading without a computed name keeps its text in its children.
+        if (INTERACTIVE.has(role) || (role === 'heading' && name)) return;
+      }
+      for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
+    };
+    await walk(nodes[0], depth);
+  };
+  const frameNode = async (backendNodeId, depth) => {
+    const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId});
+    try {
+      if (!node.frameId) throw failure('no frame');
+      await walkFrame(node.frameId, depth + 1);
+    } catch {
+      const source = attribute(node, 'src');
+      let host = '';
+      try { host = new URL(source, frameTree.frame.url).host; } catch { /* no address */ }
+      if (host) lines.push(`[frame] ${host}`);
+    }
+  };
+  await walkFrame(null, 0);
+  readFrom.set(tabId, frameTree.frame.loaderId);
+  return {lines, names};
+}
+
+export const driver = {
+  name: 'Chrome',
+  init({userSignal}) {
+    chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
+    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); readFrom.delete(tabId); choosing.delete(tabId); });
+    chrome.debugger.onEvent.addListener((source, method, params) => {
+      if (method !== 'Runtime.bindingCalled' || params.name !== '__webagentUser') return;
+      userSignal(source.tabId, params.payload);
+    });
+  },
+  attached: tabId => attached.has(tabId),
+  attach, detach, overlay, settle, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
+};

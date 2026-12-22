@@ -77,7 +77,7 @@ export function frameRefusal(frameUrl, tabUrl, sites) {
 // one off the list. `pendingUrl` counts too: a page that is leaving is judged by where it goes.
 export function tabRefusal(action, tab, {sites, blocked, group, consent = null}) {
   if (group == null || tab.groupId !== group) {
-    return 'This tab is not in the WebAgent tab group, so the agent does not act on it; open a new tab';
+    return 'This tab is not one of the WebAgent tabs, so the agent does not act on it; open a new tab';
   }
   if (action === 'close') return null;
   const urls = [tab.url, tab.pendingUrl].filter(Boolean);

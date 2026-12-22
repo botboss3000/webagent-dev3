@@ -53,10 +53,10 @@ test('loopback, private, link-local, Tailscale hosts and IP literals are refused
 });
 
 test('the agent acts only on tabs in its own tab group', () => {
-  assert.match(tabRefusal('click', tab('https://example.com/', {groupId: 9}), rules), /tab group/);
-  assert.match(tabRefusal('close', tab('https://example.com/', {groupId: -1}), rules), /tab group/);
+  assert.match(tabRefusal('click', tab('https://example.com/', {groupId: 9}), rules), /not one of the WebAgent tabs/);
+  assert.match(tabRefusal('close', tab('https://example.com/', {groupId: -1}), rules), /not one of the WebAgent tabs/);
   // With no group recorded (state lost), nothing is the agent's.
-  assert.match(tabRefusal('read', tab('https://example.com/'), {...rules, group: null}), /tab group/);
+  assert.match(tabRefusal('read', tab('https://example.com/'), {...rules, group: null}), /not one of the WebAgent tabs/);
 });
 
 test('only a fixed set of DevTools commands is sent, none reading cookies, storage or other targets', () => {
@@ -67,9 +67,9 @@ test('only a fixed set of DevTools commands is sent, none reading cookies, stora
     assert.equal(COMMANDS.has(method), false, method);
   }
   assert.ok([...COMMANDS].every(m => /^(Page|Runtime|Accessibility|DOM|Input)\./.test(m)));
-  // Every command the service worker sends is on the list (and nothing calls the debugger
+  // Every command the Chrome driver sends is on the list (and nothing calls the debugger
   // directly except through cdp()).
-  const source = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
   const used = [...source.matchAll(/cdp\([^,]+, '([A-Za-z]+\.[A-Za-z]+)'/g)].map(m => m[1]);
   assert.ok(used.length > 15);
   for (const method of used) assert.ok(COMMANDS.has(method), method);
@@ -84,7 +84,7 @@ test('tabs the agent may not act on show only their host', () => {
 });
 
 test('the overlay runs in its own script world, out of the page scripts reach', () => {
-  const source = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
   assert.match(source, /'Runtime\.addBinding', \{name: '__webagentUser', executionContextName: WORLD\}/);
   assert.match(source, /'Page\.addScriptToEvaluateOnNewDocument', \{source: overlaySource, worldName: WORLD\}/);
   assert.doesNotMatch(source, /expression: `window\.__webagentOverlay/);
@@ -106,7 +106,7 @@ test('a member of a shared agent acts only on sites they agreed to', () => {
   // Closing stays possible, and navigating away is judged by its target in act().
   assert.equal(tabRefusal('close', tab('https://crm.test/x'), member), null);
   assert.equal(tabRefusal('navigate', tab('https://crm.test/x'), member), null);
-  const source = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   assert.match(source, /consentRefusal\(args\.url, rules\.sites, rules\.consent\)/);
   assert.match(source, /consent: call\.consent \?\? null/);
 });
@@ -122,16 +122,18 @@ test('a click into a frame from another site is refused, the page and its own fr
     'about:blank', 'about:srcdoc', 'data:text/html,hi', 'blob:https://www.site-a.test/1f0e']) {
     assert.equal(frameRefusal(same, page, sites), null, same);
   }
-  const source = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
-  assert.match(source, /frameRefusal\(await frameAt\(tab\.id, x, y\), here\.url, rules\.sites\)/);
-  // The check runs before the mouse is pressed.
-  assert.ok(source.indexOf('frameAt(tab.id, x, y)') < source.indexOf("type: 'mousePressed'"));
+  const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(source, /frameRefusal\(await driver\.frameAt\(tab\.id, args\.ref, target\), here\.url, rules\.sites\)/);
+  // The check runs before any input reaches the page, whichever driver clicks.
+  assert.ok(source.indexOf('driver.frameAt(') < source.indexOf('driver.click('));
 });
 
 test('the extension names its version and asks before linking to another account', () => {
-  const source = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
-  const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.3.0');
+  const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  for (const browser of ['chrome', 'firefox']) {
+    const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
+    assert.equal(manifest.version, '0.4.0', browser);
+  }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
   // Preview first; only a different account (or app) than the last asks; the same one stays silent.
@@ -139,7 +141,7 @@ test('the extension names its version and asks before linking to another account
   assert.match(source, /last\.user_id !== target\.user_id \|\| last\.origin !== origin/);
   assert.match(source, /await confirmLink\(/);
   // Only the extension's own confirmation page can answer.
-  assert.match(source, /sender\.url === chrome\.runtime\.getURL\('confirm\.html'\)/);
-  const install = readFileSync(new URL('./install.js', import.meta.url), 'utf8');
-  for (const file of ['confirm.html', 'confirm.js']) assert.ok(install.includes(`'${file}'`), file);
+  assert.match(source, /fromConfirm = page === chrome\.runtime\.getURL\('confirm\.html'\)/);
+  const builds = readFileSync(new URL('./builds.js', import.meta.url), 'utf8');
+  for (const file of ['confirm.html', 'confirm.js']) assert.ok(builds.includes(`'${file}'`), file);
 });

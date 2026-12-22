@@ -274,7 +274,7 @@ pub(crate) async fn next(
                 let (major, minor, patch) = minimum;
                 return Err(ApiError(
                     StatusCode::UPGRADE_REQUIRED,
-                    format!("This WebAgent browser extension is out of date; version {major}.{minor}.{patch} or newer is needed. Download it again from {} and reload it in chrome://extensions.", install_url()),
+                    format!("This WebAgent browser extension is out of date; version {major}.{minor}.{patch} or newer is needed. Download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).", install_url()),
                 ));
             }
             for mut call in app.store.list(&format!("{CALLS}{}:", device.user)).await? {
@@ -1615,13 +1615,13 @@ pub(crate) async fn execute(
         }
         if status == "not_linked" {
             output["install_url"] = json!(install_url());
-            output["next_step"] = json!("Give the user install_url: it explains installing the WebAgent browser extension in Chrome. Once installed it links to their account by itself while they are signed in here.");
+            output["next_step"] = json!("Give the user install_url: it explains installing the WebAgent browser extension in Chrome or Firefox (desktop or Android). Once installed it links to their account by itself while they are signed in here.");
         } else if status == "outdated" {
             output["install_url"] = json!(install_url());
-            output["next_step"] = json!("The user's extension is too old to take actions. Ask them to download it again from install_url and reload it in chrome://extensions.");
+            output["next_step"] = json!("The user's extension is too old to take actions. Ask them to download it again from install_url and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).");
         } else if status == "offline" {
             output["next_step"] =
-                json!("Ask the user to open Chrome with the WebAgent extension installed.");
+                json!("Ask the user to open the browser (Chrome or Firefox) where they installed the WebAgent extension.");
         }
         return Ok(json!({"status":"success","output":output}));
     }
@@ -1667,7 +1667,7 @@ pub(crate) async fn execute(
     if app.store.get(&key).await?.is_none() {
         if outdated {
             return Ok(
-                json!({"status":"failed","output":format!("The user's browser extension is out of date and refuses actions; ask them to download it again from {} and reload it in chrome://extensions", install_url())}),
+                json!({"status":"failed","output":format!("The user's browser extension is out of date and refuses actions; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again)", install_url())}),
             );
         }
         if !online {

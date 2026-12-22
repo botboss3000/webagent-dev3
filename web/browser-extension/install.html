@@ -13,6 +13,8 @@
   .card{background:var(--card);border-radius:14px;padding:16px 18px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
   ol{padding-left:22px;margin:8px 0}
   li{margin:6px 0}
+  summary{font-weight:600;cursor:pointer;padding:4px 0;-webkit-tap-highlight-color:transparent}
+  details[open] summary{margin-bottom:8px}
   code{font:13px ui-monospace,monospace;background:rgba(127,127,127,.15);padding:1px 5px;border-radius:5px;word-break:break-all}
   p.muted{color:var(--muted)}
   button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 18px;background:var(--accent);color:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -24,18 +26,43 @@
 <body>
 <main>
   <h1>WebAgent Browser Extension</h1>
-  <p>This Chrome extension lets your WebAgent agent work in its own browser window on the sites your organization allows. You see its pointer and typing, and you can take over at any moment by clicking or typing yourself.</p>
-  <div class="card">
+  <p>This extension lets your WebAgent agent work in its own browser tabs on the sites your organization allows. You see its pointer and typing, and you can take over at any moment by clicking or typing yourself. It is available for Chrome (and Edge or Brave) on desktop, and for Firefox on desktop and Android.</p>
+  <details id="chrome" class="card">
+    <summary>Chrome, Edge or Brave (desktop)</summary>
     <ol>
-      <li><button id="download" type="button">Download the extension</button> <span id="status" class="muted"></span></li>
+      <li><button data-browser="chrome" type="button">Download for Chrome</button> <span class="status muted"></span></li>
       <li>Unzip <code>webagent-browser-extension.zip</code> into a folder you will keep.</li>
       <li>In Chrome, open <code>chrome://extensions</code> and turn on <strong>Developer mode</strong> (top right).</li>
       <li>Click <strong>Load unpacked</strong> and choose the unzipped folder.</li>
       <li>Go back to your WebAgent chat and click anywhere on the page. The extension links to your signed-in account by itself.</li>
     </ol>
-  </div>
-  <p><strong>Updating:</strong> when WebAgent says your extension is out of date, download it again, unzip it over the same folder, and click the reload arrow on the extension in <code>chrome://extensions</code>.</p>
-  <p class="muted">Desktop Chrome, Edge or Brave. It needs permission to control its own tabs (Chrome shows “WebAgent Browser Extension started debugging this browser” while the agent works). To stop it, unlink from the extension’s toolbar button, revoke the browser under Manage account → Linked browsers, or remove the extension. If it would link to a different account than the last one, it asks you first.</p>
+    <p><strong>Updating:</strong> when WebAgent says your extension is out of date, download it again, unzip it over the same folder, and click the reload arrow on the extension in <code>chrome://extensions</code>.</p>
+    <p class="muted">It needs permission to control its own tabs (Chrome shows “WebAgent Browser Extension started debugging this browser” while the agent works).</p>
+  </details>
+  <details id="firefox" class="card">
+    <summary>Firefox (desktop and Android)</summary>
+    <p><button data-browser="firefox" type="button">Download for Firefox</button> <span class="status muted"></span></p>
+    <p class="muted">The download is <code>webagent-browser-extension-firefox.xpi</code>. Release versions of Firefox only install extensions signed by Mozilla; until this one is, install it one of these ways.</p>
+    <p><strong>Desktop, any Firefox (until Firefox restarts):</strong></p>
+    <ol>
+      <li>Open <code>about:debugging#/runtime/this-firefox</code>.</li>
+      <li>Click <strong>Load Temporary Add-on…</strong> and choose the downloaded <code>.xpi</code> file.</li>
+    </ol>
+    <p><strong>Desktop, to keep it (Firefox Developer Edition, Nightly or ESR):</strong></p>
+    <ol>
+      <li>Open <code>about:config</code> and set <code>xpinstall.signatures.required</code> to <code>false</code>.</li>
+      <li>Open <code>about:addons</code>, click the gear button and choose <strong>Install Add-on From File…</strong>, then the <code>.xpi</code> file.</li>
+    </ol>
+    <p><strong>Android (Firefox Nightly):</strong></p>
+    <ol>
+      <li>Open <code>about:config</code> and set <code>xpinstall.signatures.required</code> to <code>false</code>.</li>
+      <li>In <strong>Settings → About Firefox Nightly</strong>, tap the Firefox logo five times to turn on the debug menu.</li>
+      <li>Back in <strong>Settings</strong>, tap <strong>Install extension from file</strong> and choose the <code>.xpi</code> file.</li>
+    </ol>
+    <p>Then allow the extension on all websites when Firefox asks (or open the extension’s menu and tap <strong>Allow on websites</strong>), go back to your WebAgent chat and tap anywhere on the page. The extension links to your signed-in account by itself. On Android the agent works in its own tabs; on desktop in its own window.</p>
+    <p><strong>Updating:</strong> download it again and install it the same way; a temporary add-on is replaced with <strong>Reload</strong> in <code>about:debugging</code>.</p>
+  </details>
+  <p class="muted">To stop it, unlink from the extension’s toolbar button, revoke the browser under Manage account → Linked browsers, or remove the extension. If it would link to a different account than the last one, it asks you first.</p>
 </main>
 <script type="module" src="install.js"></script>
 </body>

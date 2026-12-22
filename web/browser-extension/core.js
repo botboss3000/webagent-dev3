@@ -1,0 +1,506 @@
+// WebAgent Browser Extension background, shared by every browser build. Each build's entry
+// file (background.chrome.js, background.firefox.js) passes its page driver to start(); the
+// driver is the only browser-specific part: how the agent's tab is read and acted on.
+//
+// Linking: the content script on WebAgent's pages passes a one-time code; it is traded for
+// this device's secret. Linking to another account than the last one asks the user first.
+// The extension sends its version with every request; the server refuses outdated ones. Work:
+// long-poll the server for the linked account's actions, run each one with the driver in the
+// agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
+// never acts on a site outside the agent's list, and never on this app's own address or a
+// private one (guard.js, checked at every action and again before each input).
+import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, siteAllowed, tabRefusal} from './guard.js';
+
+const API = '/api/v3/browser';
+const VERSION = chrome.runtime.getManifest().version;
+const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION};
+// How long a declined link to another account is not asked about again.
+const DECLINE_MS = 10 * 60 * 1000;
+const READ_LIMIT = 12000;
+// Where the agent's tabs live: a "WebAgent" tab group where the browser has tab groups
+// (Chrome, desktop Firefox 139+), otherwise the list of tabs it opened (Firefox for Android).
+const GROUPS = typeof chrome.tabs.group === 'function' && !!chrome.tabGroups;
+const OWN = 'webagent';
+const OS = {android: 'Android', cros: 'ChromeOS', linux: 'Linux', mac: 'macOS', win: 'Windows'};
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const local = {
+  get: async key => (await chrome.storage.local.get(key))[key],
+  set: (key, value) => chrome.storage.local.set({[key]: value}),
+};
+const session = {
+  get: async key => (await chrome.storage.session.get(key))[key],
+  set: (key, value) => chrome.storage.session.set({[key]: value}),
+};
+const failure = (message, started = false) => Object.assign(new Error(message), {started});
+
+let driver;
+
+export function start(pageDriver) {
+  driver = pageDriver;
+  driver.init({showsOverlay, userSignal});
+  chrome.runtime.onMessage.addListener(onMessage);
+  chrome.alarms.create('poll', {periodInMinutes: 0.5});
+  chrome.alarms.onAlarm.addListener(() => poll());
+  chrome.runtime.onStartup.addListener(() => poll());
+  chrome.runtime.onInstalled.addListener(() => poll());
+  poll();
+}
+
+// ---- Linking ----------------------------------------------------------------------------
+
+async function api(link, path, body) {
+  return fetch(link.origin + API + path, {
+    method: 'POST',
+    headers: {...HEADERS, authorization: 'Bearer ' + link.secret},
+    body: JSON.stringify(body || {}),
+  });
+}
+
+async function deviceName() {
+  const os = await chrome.runtime.getPlatformInfo().then(info => OS[info.os], () => null);
+  return `${driver.name} on ${os || 'this device'}`;
+}
+
+async function linkWith(code, origin) {
+  // Look at the code first: which account would this browser be linked to?
+  const look = await fetch(origin + API + '/link', {method: 'POST', headers: HEADERS,
+    body: JSON.stringify({code, preview: true})});
+  if (!look.ok) throw new Error('Link failed: ' + look.status);
+  const target = await look.json();
+  const previous = await local.get('link');
+  // The account linked last stays remembered after an unlink, so a later link to another
+  // account is still noticed. Installs from before 0.3.0 only kept `link`.
+  const last = await local.get('last_account') || (previous && {user_id: previous.user_id, origin: previous.origin});
+  if (last && (last.user_id !== target.user_id || last.origin !== origin)) {
+    const key = origin + ' ' + target.user_id;
+    const declined = await session.get('declined') || {};
+    if (declined[key] > Date.now()) return {linked: false};
+    const yes = await confirmLink({account: target.username || target.user_id, host: hostOf(origin),
+      previous: last.username || 'another account', previous_host: hostOf(last.origin)});
+    if (!yes) {
+      await session.set('declined', {...declined, [key]: Date.now() + DECLINE_MS});
+      return {linked: false};
+    }
+  }
+  if (previous) await api(previous, '/unlink').catch(() => {});
+  const response = await fetch(origin + API + '/link', {
+    method: 'POST', headers: HEADERS, body: JSON.stringify({code, name: await deviceName()}),
+  });
+  if (!response.ok) throw new Error('Link failed: ' + response.status);
+  const linked = await response.json();
+  await local.set('link', {origin, secret: linked.secret, user_id: linked.user_id, username: target.username,
+    device_id: linked.device_id});
+  await local.set('last_account', {user_id: linked.user_id, username: target.username, origin});
+  poll();
+  return {linked: true};
+}
+
+// Ask in a small extension window (a tab where the browser has no windows, as on Android)
+// whether to link to `details.account`. Closing it, or no answer before the link code runs
+// out, means no.
+let asking = null;
+function confirmLink(details) {
+  if (asking) return Promise.resolve(false);
+  const id = crypto.randomUUID();
+  const windows = typeof chrome.windows?.create === 'function';
+  return new Promise(resolve => {
+    let shownId = null;
+    // Keep the background running while the user decides.
+    const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+    const closed = removed => { if (removed === shownId) done(false); };
+    const removedEvent = windows ? chrome.windows.onRemoved : chrome.tabs.onRemoved;
+    const timer = setTimeout(() => done(false), 100000);
+    function done(answer) {
+      if (asking?.id !== id) return;
+      asking = null;
+      clearTimeout(timer);
+      clearInterval(keepAlive);
+      removedEvent.removeListener(closed);
+      session.set('confirm', null);
+      if (shownId != null) (windows ? chrome.windows : chrome.tabs).remove(shownId).catch(() => {});
+      resolve(answer);
+    }
+    asking = {id, done};
+    removedEvent.addListener(closed);
+    const url = chrome.runtime.getURL('confirm.html');
+    session.set('confirm', {id, ...details})
+      .then(() => windows
+        ? chrome.windows.create({url, type: 'popup', width: 440, height: 300, focused: true})
+        : chrome.tabs.create({url, active: true}))
+      .then(shown => { shownId = shown.id; }, () => done(false));
+  });
+}
+
+async function unlink() {
+  const link = await local.get('link');
+  if (link) await api(link, '/unlink').catch(() => {});
+  await chrome.storage.local.remove('link');
+}
+
+// The sender's origin: Chrome names it, Firefox only gives the address.
+const originOf = sender => {
+  try { return sender.origin || new URL(sender.url).origin; } catch { return null; }
+};
+// WebAgent's own pages: where the link content script runs. A pattern without a port covers
+// every port of its host, as the browsers match it.
+function allowedOrigin(origin) {
+  let url;
+  try { url = new URL(origin); } catch { return false; }
+  return chrome.runtime.getManifest().content_scripts.some(script => script.matches.some(match => {
+    const [, scheme, host] = match.match(/^([a-z]+):\/\/([^/]+)\//) || [];
+    return scheme + ':' === url.protocol && (host === url.host || host === url.hostname);
+  }));
+}
+
+function onMessage(message, sender, respond) {
+  (async () => {
+    if (sender.id !== chrome.runtime.id) return null;
+    // Extension pages are told apart by address: Firefox for Android shows the popup in a tab.
+    const page = String(sender.url || '').split('#')[0];
+    const fromPage = !!sender.tab && !page.startsWith(chrome.runtime.getURL(''));
+    const fromPopup = page === chrome.runtime.getURL('popup.html');
+    const fromConfirm = page === chrome.runtime.getURL('confirm.html');
+    if (message.type === 'link-state') {
+      const link = await local.get('link');
+      return {user_id: link?.user_id || null, username: link?.username || null, origin: link?.origin || null,
+        online: polling, paused: await session.get('paused') || false, outdated: await local.get('outdated') || null};
+    }
+    const origin = originOf(sender);
+    if (message.type === 'link' && fromPage && allowedOrigin(origin) && origin === message.origin) {
+      return linkWith(message.code, message.origin);
+    }
+    if (message.type === 'overlay-user' && fromPage) {
+      // The overlay's take-over signal from a content-script driver.
+      await userSignal(sender.tab.id, message.payload);
+      return null;
+    }
+    if (message.type === 'confirm-state' && fromConfirm) return session.get('confirm');
+    if (message.type === 'confirm-answer' && fromConfirm && asking?.id === message.id) {
+      asking.done(message.link === true);
+      return {answered: true};
+    }
+    if (message.type === 'unlink' && fromPopup) { await unlink(); return {unlinked: true}; }
+    if (message.type === 'hand-back' && fromPopup) { await setPaused(false); return {paused: false}; }
+    return null;
+  })().then(respond, error => respond({error: String(error.message || error)}));
+  return true;
+}
+
+// ---- Polling ----------------------------------------------------------------------------
+
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  // An idle background is stopped after 30 s; an extension call every 20 s keeps it running
+  // while it waits on the server, and the alarm restarts it if it was stopped anyway.
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    for (;;) {
+      const link = await local.get('link');
+      if (!link) return;
+      let call = null;
+      try {
+        const response = await api(link, '/next');
+        if (response.status === 401) { await chrome.storage.local.remove('link'); return; }
+        if (response.status === 426) {
+          // Too old for this server: say so in the popup and ask again now and then.
+          const {error} = await response.json().catch(() => ({}));
+          await local.set('outdated', error || 'This extension is out of date; download it again from WebAgent.');
+          await sleep(60000);
+          continue;
+        }
+        if (!response.ok) throw new Error('poll ' + response.status);
+        if (await local.get('outdated')) await chrome.storage.local.remove('outdated');
+        ({call} = await response.json());
+      } catch {
+        await sleep(5000);
+        continue;
+      }
+      if (call) await run(link, call);
+    }
+  } finally {
+    clearInterval(keepAlive);
+    polling = false;
+  }
+}
+
+async function run(link, call) {
+  const ack = await api(link, '/ack', {id: call.id});
+  if (!ack.ok) return;
+  let body;
+  try {
+    // The app's own hosts: those the server names, plus the one this browser is linked to.
+    const blocked = [...new Set([...(call.blocked_hosts || []), hostOf(link.origin)].filter(Boolean))];
+    body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null})};
+  } catch (error) {
+    body = {id: call.id, error: String(error.message || error), started: error.started === true};
+  }
+  await api(link, '/result', body).catch(() => {});
+}
+
+// ---- The agent's tabs -------------------------------------------------------------------
+
+// A tab as the guard sees it: without tab groups, the agent's own tabs count as its group.
+async function ownTab(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (GROUPS) return tab;
+  return {...tab, groupId: (await session.get('tabs') || []).includes(tab.id) ? OWN : -1};
+}
+
+async function isAgentTab(tabId) {
+  return (await agentTabs()).some(tab => tab.id === tabId);
+}
+
+// Whether a page that just loaded in `tabId` gets the overlay before the agent's next action
+// (drivers without a new-document hook): only an agent tab on a web page that is not this
+// app's own host or a private one.
+async function showsOverlay(tabId) {
+  const link = await local.get('link');
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !/^https?:/.test(tab.url || '') || !await isAgentTab(tabId)) return false;
+  return forbiddenHost(hostOf(tab.url), [hostOf(link?.origin)].filter(Boolean)) === null;
+}
+
+// The agent's tabs: those it opened that are still in its tab group. A tab the user drags out
+// of the group is theirs from then on.
+async function agentTabs() {
+  const ids = await session.get('tabs') || [];
+  const group = await session.get('group');
+  const tabs = [];
+  for (const id of ids) {
+    try {
+      const tab = await ownTab(id);
+      if (group != null && tab.groupId === group) tabs.push(tab);
+    } catch { /* closed by the user */ }
+  }
+  await session.set('tabs', tabs.map(tab => tab.id));
+  return tabs;
+}
+
+async function currentTab(wanted) {
+  const tabs = await agentTabs();
+  const id = wanted ?? await session.get('current');
+  const tab = tabs.find(t => t.id === id) || (wanted == null ? tabs.at(-1) : null);
+  if (!tab) throw failure(wanted == null ? 'No agent tab is open; use open first' : `Tab ${wanted} is not an agent tab; call tabs`);
+  await session.set('current', tab.id);
+  return tab;
+}
+
+async function context(rules) {
+  return {...rules, group: await session.get('group')};
+}
+
+// The tab as it is now, refused when it has left the site list or reached a forbidden host
+// since the last check. On a forbidden host the driver lets go of the tab.
+async function guard(tabId, action, rules) {
+  let tab;
+  try { tab = await ownTab(tabId); } catch { throw failure('The agent tab was closed'); }
+  const refusal = tabRefusal(action, tab, await context(rules));
+  if (refusal) {
+    if (refusal.includes('never acts there')) await driver.detach(tabId);
+    throw failure(refusal);
+  }
+  return tab;
+}
+
+async function openTab(url) {
+  const tabs = await agentTabs();
+  let tab;
+  if (tabs.length || typeof chrome.windows?.create !== 'function') {
+    tab = await chrome.tabs.create({...(tabs[0] && chrome.windows ? {windowId: tabs[0].windowId} : {}), url, active: true});
+  } else {
+    // The first agent tab gets its own window beside the user's, so they can watch it work.
+    const beside = await chrome.windows.getLastFocused().catch(() => null);
+    const placement = beside?.width >= 1200 && beside.state === 'normal'
+      ? {left: beside.left + Math.round(beside.width / 2), top: beside.top,
+        width: Math.round(beside.width / 2), height: beside.height}
+      : {};
+    // Browsers refuse bounds that are mostly off-screen (a second monitor, a narrow screen);
+    // the window still opens at the browser's own position then.
+    const window = await chrome.windows.create({url, focused: true, ...placement})
+      .catch(() => chrome.windows.create({url, focused: true}));
+    tab = window.tabs[0];
+  }
+  if (GROUPS) {
+    const groupId = await chrome.tabs.group({tabIds: [tab.id], ...(tabs[0]?.groupId > -1
+      ? {groupId: tabs[0].groupId} : {createProperties: {windowId: tab.windowId}})});
+    await chrome.tabGroups.update(groupId, {title: 'WebAgent', color: 'purple'});
+    await session.set('group', groupId);
+  } else {
+    await session.set('group', OWN);
+  }
+  await session.set('tabs', [...tabs.map(t => t.id), tab.id]);
+  await session.set('current', tab.id);
+  return tab;
+}
+
+// The overlay's signal from an agent tab: the user took over, or handed control back.
+async function userSignal(tabId, payload) {
+  if (!['took-over', 'resume'].includes(payload) || !await isAgentTab(tabId)) return;
+  await setPaused(payload === 'took-over');
+}
+
+async function setPaused(paused) {
+  await session.set('paused', paused);
+  for (const tab of await agentTabs()) {
+    if (driver.attached(tab.id)) await driver.overlay(tab.id, 'user', paused).catch(() => {});
+  }
+}
+
+// The tab after an action; one that has left the list shows only its host.
+async function page(tabId, rules) {
+  return describeTab(await ownTab(tabId), await context(rules));
+}
+
+async function pointAt(tabId, ref, caption) {
+  const target = await driver.point(tabId, ref);
+  await driver.overlay(tabId, 'box', target.rect);
+  await driver.overlay(tabId, 'caption', caption);
+  await driver.overlay(tabId, 'move', target.x, target.y);
+  await sleep(400);
+  return target;
+}
+
+async function key(tabId, name) {
+  await driver.overlay(tabId, 'expect', 600);
+  await driver.key(tabId, name);
+}
+
+// ---- Reading ----------------------------------------------------------------------------
+
+const labels = new Map();
+
+async function read(tabId, offset = 0) {
+  const {lines, names} = await driver.read(tabId);
+  labels.set(tabId, names);
+  const text = lines.join('\n');
+  const part = text.slice(offset, offset + READ_LIMIT);
+  const next = offset + READ_LIMIT < text.length ? offset + READ_LIMIT : null;
+  const tab = await chrome.tabs.get(tabId);
+  return {tab: tabId, url: tab.url, title: tab.title, text: part, next_offset: next};
+}
+
+// ---- Actions ----------------------------------------------------------------------------
+
+async function act(args, rules) {
+  if (await session.get('paused')) {
+    throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
+  }
+  const {action} = args;
+  if (action === 'tabs') {
+    const current = await session.get('current');
+    const ctx = await context(rules);
+    return {tabs: (await agentTabs()).map(t => ({...describeTab(t, ctx), current: t.id === current}))};
+  }
+  if ((action === 'open' || action === 'navigate') && !siteAllowed(args.url, rules.sites, rules.blocked)) {
+    throw failure(`${args.url} is not on this agent's site list, or is an address the agent never opens`);
+  }
+  const unagreed = (action === 'open' || action === 'navigate') && consentRefusal(args.url, rules.sites, rules.consent);
+  if (unagreed) throw failure(unagreed);
+  if (action === 'open') {
+    const tab = await openTab(args.url);
+    await driver.attach(tab.id);
+    await driver.settle(tab.id);
+    // A redirect to a forbidden host lets go of the tab and says so.
+    await guard(tab.id, 'navigate', rules);
+    return page(tab.id, rules);
+  }
+  // Checked at every action against where the tab is now; navigate's target was checked
+  // above, so it may also lead off a page that left the list.
+  const tab = await guard((await currentTab(args.tab)).id, action, rules);
+  if (action === 'close') {
+    await driver.detach(tab.id);
+    await chrome.tabs.remove(tab.id);
+    return {closed: tab.id};
+  }
+  // Before each input: the page may have moved since the check above.
+  const still = () => guard(tab.id, action, rules);
+  const overlay = (...call) => driver.overlay(tab.id, ...call);
+  await driver.attach(tab.id);
+  await overlay('user', false);
+  if (action === 'navigate') {
+    await overlay('caption', 'Opening ' + args.url);
+    await still();
+    await driver.navigate(tab.id, args.url);
+    await driver.settle(tab.id);
+    return page(tab.id, rules);
+  }
+  if (action === 'read') {
+    await overlay('caption', 'Reading the page');
+    const before = await still();
+    const text = await read(tab.id, args.offset || 0);
+    // A page that moved during the read is not returned: it may be somewhere else now.
+    const after = await still();
+    if (after.url !== before.url) throw failure('The page changed while it was read; read again');
+    return text;
+  }
+  // A ref names a control of the agent's latest read of this tab, and nothing else: an older
+  // read's ref may name another element now (Chrome reuses node ids across pages).
+  if (args.ref != null && !labels.get(tab.id)?.has(args.ref)) {
+    throw failure(`ref ${args.ref} is not on the page as last read; read again`);
+  }
+  const label = labels.get(tab.id)?.get(args.ref) || 'the page';
+  if (action === 'click') {
+    const target = await pointAt(tab.id, args.ref, 'Clicking ' + label);
+    await overlay('expect', 800);
+    const here = await still();
+    // Checked before any input reaches the page (D6).
+    const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites);
+    if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
+    try {
+      await driver.click(tab.id, args.ref, target);
+    } catch (error) {
+      throw failure(String(error.message || error), true);
+    }
+    await overlay('ripple', target.x, target.y).catch(() => {});
+    await sleep(300);
+    await driver.settle(tab.id);
+    return {...await page(tab.id, rules), clicked: label};
+  }
+  if (action === 'type') {
+    await pointAt(tab.id, args.ref, 'Typing into ' + label);
+    // The driver focuses the control, selects what is there to replace it, and says whether
+    // it is a password field (checked out of the page scripts' reach).
+    const secret = await driver.prepareType(tab.id, args.ref, args.clear !== false);
+    let typed = '';
+    try {
+      // A few characters at a time, so the user can follow the typing.
+      for (const chunk of args.text.match(/[\s\S]{1,4}/g) || []) {
+        await overlay('expect', 400);
+        await still();
+        await driver.insertText(tab.id, chunk);
+        typed += chunk;
+        await overlay('caption', `Typing into ${label}: ` + (secret ? '•'.repeat(typed.length) : typed).slice(-60));
+        await sleep(25);
+      }
+      if (args.submit) { await still(); await key(tab.id, 'Enter'); }
+    } catch (error) {
+      throw failure(String(error.message || error), true);
+    }
+    await overlay('box', null);
+    await driver.settle(tab.id);
+    return {...await page(tab.id, rules), typed_into: label, submitted: args.submit === true};
+  }
+  if (action === 'press') {
+    if (args.ref != null) {
+      await pointAt(tab.id, args.ref, `Pressing ${args.key} on ${label}`);
+      await driver.focus(tab.id, args.ref);
+    } else {
+      await overlay('caption', 'Pressing ' + args.key);
+    }
+    await still();
+    try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), true); }
+    await driver.settle(tab.id);
+    return {...await page(tab.id, rules), pressed: args.key};
+  }
+  if (action === 'scroll') {
+    await overlay('caption', 'Scrolling');
+    await overlay('expect', 600);
+    await still();
+    const scrollY = await driver.scroll(tab.id, args.dy || 600);
+    return {...await page(tab.id, rules), scroll_y: scrollY};
+  }
+  throw failure('Unknown action ' + action);
+}

@@ -1,4 +1,4 @@
-//! Browsers the agent drives: the user's own Chrome through the WebAgent extension
+//! Browsers the agent drives: the user's own Chrome or Firefox through the WebAgent extension
 //! (Browser Extension), and a private server browser (Browser Control).
 //!
 //! The extension links to one WebAgent account and long-polls for queued actions; the

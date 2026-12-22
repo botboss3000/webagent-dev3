@@ -1,4 +1,4 @@
-// Injected into each agent tab through the debugger (never into the user's other tabs), in its
+// Injected into each agent tab by the page driver (never into the user's other tabs), in its
 // own script world: page scripts cannot see `__webagentOverlay` or the `__webagentUser` signal.
 // Shows the agent's pointer, click ripples and typing, and hands control to the user as
 // soon as they click or type themselves. Its host is aria-hidden so page reads skip it,
@@ -45,7 +45,12 @@
     notify('took-over');
   };
   for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, takeOver, true);
-  handBack.addEventListener('click', () => { setUser(false); notify('resume'); });
+  // The button gives up focus at once: a focused control inside the aria-hidden overlay would
+  // put the overlay into page reads.
+  handBack.addEventListener('click', event => {
+    handBack.blur();
+    if (event.isTrusted) { setUser(false); notify('resume'); }
+  });
   // Injected before the page's own scripts on each navigation, possibly before <html> exists.
   const attach = () => { if (!host.isConnected) document.documentElement.append(host); };
   const start = () => { attach(); new MutationObserver(attach).observe(document.documentElement, {childList: true}); };
@@ -66,5 +71,7 @@
     caption(message) { if (!userControl) text.textContent = message; },
     user(on) { setUser(on); },
     get userControl() { return userControl; },
+    // The overlay's own element, so a page read can leave it out.
+    get host() { return host; },
   };
 })();

@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebAgent Browser Extension</title>
 <style>
-  body{margin:0;width:300px;font:13px/1.45 system-ui,sans-serif;background:#1f1d2b;color:#f2f1f7}
+  body{margin:0;width:300px;max-width:100%;font:13px/1.45 system-ui,sans-serif;background:#1f1d2b;color:#f2f1f7}
   main{padding:14px 16px;display:grid;gap:10px}
   h1{font-size:15px;margin:0}
   p{margin:0;color:#c9c6d9}
@@ -14,6 +15,7 @@
   button:active{transform:scale(.97)}
   #outdated{color:#ffb4a8}
   [hidden]{display:none!important}
+  @media (pointer:coarse){body{width:auto}}
 </style>
 </head>
 <body>
@@ -21,8 +23,9 @@
   <h1>WebAgent Browser Extension</h1>
   <p id="status">Checking…</p>
   <p id="outdated" role="alert" hidden></p>
-  <p>The agent works only in its own purple “WebAgent” tab group, on the sites your organization allows. Click or type in its window to take over at any time.</p>
+  <p>The agent works only in its own “WebAgent” tabs, on the sites your organization allows. Click or type in them to take over at any time.</p>
   <div class="row">
+    <button id="sites" type="button" hidden>Allow on websites</button>
     <button id="hand-back" type="button" hidden>Hand back to agent</button>
     <button id="unlink" type="button" hidden>Unlink this browser</button>
   </div>
