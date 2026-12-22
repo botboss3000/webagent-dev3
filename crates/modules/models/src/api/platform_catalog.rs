@@ -133,12 +133,7 @@ fn draft_limits(roster: Option<&Roster>) -> Value {
     {
         let provider = entry.transport.provider_id();
         let model = &entry.upstream_model;
-        let window = ModelWindow {
-            name: entry.display_name.clone(),
-            context_tokens: providers::context(provider, model),
-            max_output_tokens: providers::max_output(provider, model),
-            catalog: None,
-        };
+        let window = ModelWindow::of(provider, model, &entry.display_name);
         let limits = compaction::limits(
             None,
             &window.clone().with_catalog(Some(&entry.compaction)),
@@ -148,6 +143,7 @@ fn draft_limits(roster: Option<&Roster>) -> Value {
         models.insert(
             entry.id.clone(),
             json!({"context_tokens":window.context_tokens,
+                "full_context_tokens":window.full_context_tokens,"context_source":window.context_source,
                 "max_output_tokens":window.max_output_tokens,"limits":limits,
                 "provider_cache_timeout_minutes":providers::cache_timeout_minutes(provider, model)}),
         );

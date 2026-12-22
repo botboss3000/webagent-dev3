@@ -90,6 +90,31 @@ try{
   await page.getByRole('button',{name:'Models',exact:true}).click();
   assert.deepEqual(await shown(),[1,0],'and back');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no sideways scroll');
+  // Max ceiling: automatic until edited, up to the model's full limit, blank returns to automatic.
+  await page.evaluate(async()=>{
+   const {createRowCompaction}=await import('/web/pages/agent/model/compaction.js');
+   for(const catalog of [false,true]){
+    const host=document.createElement('div');host.id=catalog?'ceiling-catalog':'ceiling-agent';document.body.append(host);
+    const row={entry_id:'b1',compaction:null};window[host.id]=row;
+    const model={context_tokens:900000,full_context_tokens:1000000,context_source:'reported',limits:{ceiling_tokens:900000,output_tokens:64000,trigger_tokens:540000}};
+    createRowCompaction({view:()=>({models:{b1:model},draft:{compaction:catalog?{}:{ceiling_tokens:400000}}})},{catalog}).mount(host,row,async()=>{});
+   }
+  });
+  for(const id of ['ceiling-agent','ceiling-catalog']){
+   const line=page.locator('#'+id+' .ct-line',{hasText:'Max ceiling:'});
+   const set=async value=>{await line.locator('.ct-v').click();await line.locator('.ct-field').fill(value);await line.locator('.ct-field').press('Enter');await line.locator('.ct-v').waitFor();};
+   assert.match(await line.textContent(),/900,000 \(automatic, 10% below 1,000,000\)/);
+   assert.equal((await line.textContent()).includes('agent ceiling 400,000 applies'),id==='ceiling-agent','a lower agent ceiling is named');
+   await set('950,000');
+   assert.match(await line.textContent(),/950,000 \(set here\)/);
+   assert.deepEqual(await page.evaluate(id=>window[id].compaction,id),{ceiling_tokens:950000});
+   await set('1000001');
+   assert.match(await line.locator('.ct-error').textContent(),/32,768 to 1,000,000/,'never past the full limit');
+   assert.deepEqual(await page.evaluate(id=>window[id].compaction,id),{ceiling_tokens:950000});
+   await set('');
+   assert.equal(await page.evaluate(id=>window[id].compaction,id),null,'blank is automatic again');
+  }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'the ceiling line fits');
   // An agent with no model yet: the server names no ceiling and the slider still draws.
   await page.evaluate(async()=>{
    const {mountCompactionCard}=await import('/web/pages/agent/model/compaction-slider.js');
@@ -102,4 +127,4 @@ try{
   await context.close();
  }
 }finally{await browser?.close();server.close();}
-console.log('agent model save: no model-published toast, slider edits and the providers view, desktop and phone pass');
+console.log('agent model save: no model-published toast, slider edits, max ceiling and the providers view, desktop and phone pass');

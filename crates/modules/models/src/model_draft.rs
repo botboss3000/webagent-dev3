@@ -27,8 +27,8 @@ fn draft_key(agent: &str) -> String {
 /// The live compaction policy file, read for its output allowance.
 const LIVE_COMPACTION: &str = "config/context/context-compaction.json";
 
-/// The roster's text models as the publish checks see them: display name, context window and
-/// output maximum from the live provider files, with the published Model Catalog's limits for
+/// The roster's text models as the publish checks see them: display name, context limit and
+/// output maximum from the live model facts, with the published Model Catalog's limits for
 /// an adopted catalog model (`published`, see [`catalog_source`]). `catalog` must hold the
 /// roster's entries (offered models included); a model without text capability is left out.
 pub fn windows(
@@ -51,13 +51,9 @@ pub fn windows(
         let provider = connection.transport.provider_id();
         windows.insert(
             id.clone(),
-            ModelWindow {
-                name: entry.display_name.clone(),
-                context_tokens: crate::providers::context(provider, &entry.upstream_model),
-                max_output_tokens: crate::providers::max_output(provider, &entry.upstream_model),
-                catalog: None,
-            }
-            .with_catalog(catalog_source(catalog, id, published).map(|source| &source.compaction)),
+            ModelWindow::of(provider, &entry.upstream_model, &entry.display_name).with_catalog(
+                catalog_source(catalog, id, published).map(|source| &source.compaction),
+            ),
         );
     }
     windows

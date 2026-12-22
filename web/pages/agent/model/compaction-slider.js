@@ -14,7 +14,7 @@
 // API: mountCompactionCard(host, draft, {canManage}) → {refresh, tint, flush, select}.
 //
 // The rules are the server's (`webagent_models::compaction::limits` and `Config::tail` /
-// `merge_threshold`): a model's ceiling is the agent's held at its own limit, its output the
+// `merge_threshold`): a model's ceiling is its row's, else its automatic limit, held at the agent's, its output the
 // agent's held at its maximum, its trigger a share of its ceiling stopped at its fold point,
 // and the tail and merge threshold shares of its ceiling with a token floor and no cap. This
 // card repeats them only to draw the bar and its notices; the draft view's limits are the
@@ -90,7 +90,9 @@ export function mountCompactionCard(host, draft, {canManage}) {
    *  point once the agent sets its own ceiling or output. */
   function limits(id) {
     const m = info(id), row = rows()[id] || {};
-    const window = m.context_tokens;
+    // A row's own ceiling replaces the automatic limit, up to the model's full one.
+    const own = row.ceiling_tokens;
+    const window = own == null ? m.context_tokens : Math.min(own, m.full_context_tokens || Infinity);
     const ceiling = Math.min(ceilingAll(), window || Infinity);
     const output = Math.max(1024, Math.min(outputAll(), m.max_output_tokens ?? Infinity, m.catalog?.output_tokens ?? Infinity, ceiling - 16384));
     const input = ceiling - output, S = shares();
@@ -98,7 +100,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
     // The trigger share stops at the model's fold point (its limit minus the output reservation
     // and the 2% margin), so a smaller model starts its summary there instead.
     const triggerShare = Math.floor(ceiling * agent('trigger_percent') / 100);
-    const agentLimits = local.ceiling_tokens != null || local.output_tokens != null;
+    const agentLimits = own != null || local.ceiling_tokens != null || local.output_tokens != null;
     const catalogTrigger = m.catalog?.trigger_tokens;
     const inherited = catalogTrigger == null ? Math.min(triggerShare, fold) : agentLimits ? Math.min(catalogTrigger, fold) : catalogTrigger;
     const trigger = row.trigger_tokens ?? inherited;

@@ -57,21 +57,17 @@ impl Entry {
         if self.compaction.is_blank() {
             return None;
         }
-        let context = crate::providers::context(provider, model);
-        if let (Some(ceiling), Some(context)) = (self.compaction.ceiling_tokens, context) {
-            if ceiling > context {
+        let window = ModelWindow::of(provider, model, name);
+        if let (Some(ceiling), Some(full)) =
+            (self.compaction.ceiling_tokens, window.full_context_tokens)
+        {
+            if ceiling > full {
                 return Some(format!(
-                    "{name}'s ceiling must stay within the model's own limit ({context} tokens)"
+                    "{name}'s ceiling must stay within the model's own limit ({full} tokens)"
                 ));
             }
         }
-        let window = ModelWindow {
-            name: name.clone(),
-            context_tokens: context,
-            max_output_tokens: crate::providers::max_output(provider, model),
-            catalog: None,
-        }
-        .with_catalog(Some(&self.compaction));
+        let window = window.with_catalog(Some(&self.compaction));
         let limits = crate::compaction::limits(
             None,
             &window,

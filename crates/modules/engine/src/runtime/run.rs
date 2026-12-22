@@ -4143,18 +4143,11 @@ impl<
                     .get(&agent_id)
                     .and_then(|roster| roster.compaction.get(&entry_id).cloned())
                     .unwrap_or_default();
-                let window = webagent_models::compaction::ModelWindow {
-                    name: selection.model.clone(),
-                    context_tokens: webagent_models::providers::context(
-                        selection.provider,
-                        &selection.model,
-                    ),
-                    max_output_tokens: webagent_models::providers::max_output(
-                        selection.provider,
-                        &selection.model,
-                    ),
-                    catalog: None,
-                }
+                let window = webagent_models::compaction::ModelWindow::of(
+                    selection.provider,
+                    &selection.model,
+                    &selection.model,
+                )
                 // An adopted catalog model: the Model Catalog's limits as the plan pinned them
                 // from the published catalog.
                 .with_catalog(
@@ -4167,7 +4160,7 @@ impl<
                     .as_ref(),
                 );
                 // The agent-wide ceiling, output reservation and trigger share apply to every
-                // model; a row's own trigger stands.
+                // model; a row's own trigger and lower ceiling stand.
                 let agent_wide = thresholds
                     .as_ref()
                     .ok()

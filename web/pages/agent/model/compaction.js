@@ -7,6 +7,9 @@ import {createConfigText} from '../../../components/config-text/config-text.js';
 
 const MAX_TOKENS = 1000000;
 const MAX_CEILING = 10000000;
+const MIN_CEILING = 32768;
+// Where a model's limit comes from (the server's `context_source`).
+const SOURCES = {reported: ' (reported by the provider)', public: ' (models.dev)', file: ' (app file)', catalog: ' (catalog)'};
 const MAX_CACHE_MINUTES = 1440;
 const tokens = (n) => Number(n).toLocaleString();
 
@@ -21,7 +24,8 @@ export const COMPACTION_TITLES = {trigger_percent: 'Summary trigger', ceiling_to
 
 /** Per-row limits as config text: an underlined value is editable; a blank one is the
  * default the server computes for this model. On an agent, a Model Catalog model's blanks
- * show the catalog's values, and its ceiling is the most the agent may set. `catalog`: the
+ * show the catalog's values, and its ceiling is the most the agent may set. The max ceiling is
+ * automatic until someone sets one, and may go up to the model's full limit. `catalog`: the
  * Model Catalog page itself, whose limits every agent that adds the model starts from. */
 export function createRowCompaction(draft, {catalog = false} = {}) {
   const open = new Set();
@@ -65,25 +69,40 @@ export function createRowCompaction(draft, {catalog = false} = {}) {
           if (n !== undefined && (!Number.isSafeInteger(n) || n < 1 || n > max)) throw Error('Enter a whole number from 1 to ' + tokens(max) + ', or leave it blank for the default.');
           return store(key, n);
         }}});
-    stats.add({label: 'Model limit', tip: 'The context window the provider publishes for this model: request and reply together.'
-      + (catalog ? '' : ' For a Model Catalog model, the catalog\u2019s ceiling when it sets a lower one.'),
-      value: () => (model()?.context_tokens ? tokens(model().context_tokens) : 'Unknown')});
-    // On an agent the ceiling and output reservation are set once in the Compaction card; a
-    // row only shows what they come to on this model. The Model Catalog page still sets each
-    // model's own limits.
+    const full = () => model()?.full_context_tokens;
+    stats.add({label: 'Model limit', tip: 'The most this model can hold, request and reply together, and where that number comes from.'
+      + (catalog ? '' : ' For a Model Catalog model, the ceiling set there.'),
+      value: () => (full() ? tokens(full()) + (SOURCES[model().context_source] || '') : 'Unknown')});
+    const automatic = () => {
+      const n = model()?.context_tokens;
+      if (n == null) return 'Unknown';
+      if (model().context_source === 'catalog') return tokens(n) + ' (catalog)';
+      if (!full()) return tokens(n) + ' (automatic, assumed)';
+      const below = Math.round((1 - n / full()) * 100);
+      return tokens(n) + (below > 0 ? ' (automatic, ' + below + '% below ' + tokens(full()) + ')' : ' (automatic)');
+    };
+    const agentCeiling = () => (catalog ? null : draft.view()?.draft?.compaction?.ceiling_tokens);
+    stats.add({label: 'Max ceiling', tip: 'The most one call may hold on this model, request and reply together. Blank is automatic and follows the model\u2019s limit; '
+      + (catalog ? 'a number here becomes the limit on every agent, which an agent may only lower.' : 'the Compaction card\u2019s token ceiling still applies when it is lower.'),
+      value: () => {
+        const own = current('ceiling_tokens'), most = own == null ? model()?.context_tokens : Math.min(own, full() || Infinity);
+        const text = own == null ? automatic() : tokens(own) + ' (set here' + (most < own ? ', held at ' + tokens(most) : '') + ')';
+        return text + (agentCeiling() != null && agentCeiling() < most ? ' \u00b7 agent ceiling ' + tokens(agentCeiling()) + ' applies' : '');
+      },
+      edit: {kind: 'number', current: () => current('ceiling_tokens'), placeholder: automatic,
+        onSave: (n) => {
+          const most = full() || MAX_CEILING;
+          if (n !== undefined && (!Number.isSafeInteger(n) || n < MIN_CEILING || n > most)) throw Error('Enter a whole number from ' + tokens(MIN_CEILING) + ' to ' + tokens(most) + ', or leave it blank for automatic.');
+          return store('ceiling_tokens', n);
+        }}});
+    // On an agent the output reservation is set once in the Compaction card; a row only shows
+    // what it comes to on this model.
     if (catalog) {
       numberLine('output_tokens', 'Output reservation',
         'Room kept for the reply inside the ceiling; each call asks the provider for at most this much. '
         + (model()?.max_output_tokens ? 'The model allows up to ' + tokens(model().max_output_tokens) + '.' : ''),
         MAX_TOKENS, () => limits()?.output_tokens ?? draft.view()?.defaults?.output_tokens ?? 64000);
-      numberLine('ceiling_tokens', 'Token ceiling',
-        'The most one call may hold on any agent, request and reply together. It becomes this model\u2019s limit on every agent, which an agent may only lower.',
-        MAX_CEILING, () => limits()?.ceiling_tokens ?? model()?.context_tokens ?? null, '', () => false);
     } else {
-      const agentCeiling = () => draft.view()?.draft?.compaction?.ceiling_tokens;
-      stats.add({label: 'Ceiling', tip: 'The agent\u2019s ceiling from the Compaction card, held at this model\u2019s limit when that is lower.',
-        value: () => { const c = limits()?.ceiling_tokens; if (c == null) return 'Unknown';
-          return tokens(c) + (agentCeiling() != null && c < agentCeiling() ? ' (reduced to the model limit)' : ''); }});
       stats.add({label: 'Output reservation', tip: 'The agent\u2019s output reservation from the Compaction card, held at this model\u2019s maximum output when that is lower.',
         value: () => { const o = limits()?.output_tokens; return o == null ? 'Unknown' : tokens(o) + (model()?.max_output_tokens && o === model().max_output_tokens ? ' (model maximum)' : ''); }});
     }

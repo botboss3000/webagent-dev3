@@ -118,6 +118,29 @@ fn less_margin(tokens: u64, margin: u64) -> u64 {
     (tokens / 100) * (100 - margin) + (tokens % 100) * (100 - margin) / 100
 }
 
+/// The first context limit a source gives, before any margin, and that source's name.
+fn full_context(
+    row: Option<&Model>,
+    reported: Option<&Model>,
+    public: Option<&Model>,
+) -> Option<(u64, &'static str)> {
+    [(reported, "reported"), (public, "public"), (row, "file")]
+        .into_iter()
+        .find_map(|(model, source)| Some((model?.context?, source)))
+}
+
+/// `tokens` less the bridge margin when `provider` is a bridge.
+fn usable(provider: ProviderId, tokens: u64) -> u64 {
+    if provider.is_bridge() {
+        let margin = crate::settings::Settings::live()
+            .harness_bridge
+            .context_margin_percent;
+        less_margin(tokens, margin)
+    } else {
+        tokens
+    }
+}
+
 /// One model's facts from every source: what the provider or bridge `reported`, then the
 /// `public` catalog, then the provider file's `row`; names and measured values come from the
 /// file first. None when no source knows the model.
@@ -164,16 +187,8 @@ fn merged(
             .map(|model| model.input.clone())
             .find(|input| !input.is_empty())
             .unwrap_or_default(),
-        context: first(|model| model.context).map(|tokens| {
-            if provider.provider.is_bridge() {
-                let margin = crate::settings::Settings::live()
-                    .harness_bridge
-                    .context_margin_percent;
-                less_margin(tokens, margin)
-            } else {
-                tokens
-            }
-        }),
+        context: full_context(row, reported, public)
+            .map(|(tokens, _)| usable(provider.provider, tokens)),
         max_output: first(|model| model.max_output),
         efforts,
         default_effort,
@@ -432,14 +447,45 @@ pub fn cache_timeout_minutes(provider: ProviderId, model: &str) -> u64 {
         .unwrap_or(DEFAULT_CACHE_TIMEOUT_MINUTES)
 }
 
-/// The context window (input plus output) for a model, less the bridge margin on a bridge;
-/// `UNKNOWN_CONTEXT` when no source gives one, `None` for a provider without a file.
+/// A model's automatic context limit and where it comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContextLimit {
+    /// The limit used unless someone sets a ceiling: `full` less the bridge margin.
+    pub tokens: usize,
+    /// The limit before the margin; `None` when no source gives one.
+    pub full: Option<usize>,
+    /// `reported` (provider or bridge), `public` (models.dev), `file` or `unknown`.
+    pub source: &'static str,
+}
+
+/// The context limit (input plus output) for a model; `UNKNOWN_CONTEXT` when no source gives
+/// one, `None` for a provider without a file.
+pub fn context_limit(provider: ProviderId, model: &str) -> Option<ContextLimit> {
+    let file = file(provider).ok().flatten()?;
+    let facts = crate::facts::reported(provider);
+    let find = |rows: &[Model]| rows.iter().find(|row| row.id == model).cloned();
+    let found = full_context(
+        find(&file.models).as_ref(),
+        find(&facts).as_ref(),
+        crate::facts::public(provider, model).as_ref(),
+    );
+    Some(match found {
+        Some((full, source)) => ContextLimit {
+            tokens: usize::try_from(usable(provider, full)).ok()?,
+            full: Some(usize::try_from(full).ok()?),
+            source,
+        },
+        None => ContextLimit {
+            tokens: UNKNOWN_CONTEXT as usize,
+            full: None,
+            source: "unknown",
+        },
+    })
+}
+
+/// The automatic context limit alone (see [`context_limit`]).
 pub fn context(provider: ProviderId, model: &str) -> Option<usize> {
-    file(provider).ok().flatten()?;
-    listed(provider, model)
-        .and_then(|row| row.context)
-        .or(Some(UNKNOWN_CONTEXT))
-        .and_then(|n| usize::try_from(n).ok())
+    context_limit(provider, model).map(|limit| limit.tokens)
 }
 
 fn listed(provider: ProviderId, model: &str) -> Option<Model> {

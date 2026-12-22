@@ -1150,7 +1150,7 @@ mod tests {
             name: "Text".into(),
             context_tokens: Some(200_000),
             max_output_tokens: Some(16_000),
-            catalog: None,
+            ..Default::default()
         };
         let row = ModelCompaction::default();
         let wide = webagent_models::compaction::AgentCompaction::default();

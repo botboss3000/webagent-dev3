@@ -67,11 +67,9 @@ impl ModelCompaction {
         is_default(self)
     }
 
-    /// The row as an agent keeps it: its ceiling and output come from the agent-wide settings
-    /// since the slider card (2026-12), so a row's own are dropped. The Model Catalog's rows
-    /// keep theirs: they are the model's limits.
+    /// The row as an agent keeps it: its output comes from the agent-wide settings, so a row's
+    /// own is dropped. The Model Catalog's rows keep theirs: they are the model's limits.
     pub fn agent_row(mut self) -> Self {
-        self.ceiling_tokens = None;
         self.output_tokens = None;
         self
     }
@@ -302,8 +300,13 @@ pub struct EntryDetails {
 pub struct ModelWindow {
     /// Display name, used in problem messages.
     pub name: String,
-    /// The provider file's context window (input plus output); `None` when unlisted.
+    /// The automatic context limit (input plus output), less the bridge margin; `None` for a
+    /// provider without a file.
     pub context_tokens: Option<usize>,
+    /// The limit before the margin, the most a ceiling may be; `None` when no source gives one.
+    pub full_context_tokens: Option<usize>,
+    /// Where the limit comes from (`providers::ContextLimit::source`), or `catalog`.
+    pub context_source: Option<&'static str>,
     /// The provider file's output maximum, if it publishes one.
     pub max_output_tokens: Option<usize>,
     /// The Model Catalog's limits for an adopted catalog model (see [`ModelWindow::with_catalog`]).
@@ -312,23 +315,38 @@ pub struct ModelWindow {
 }
 
 impl ModelWindow {
+    /// The live limits of a provider's `model`, shown as `name`.
+    pub fn of(provider: crate::provider::ProviderId, model: &str, name: &str) -> Self {
+        let limit = crate::providers::context_limit(provider, model);
+        Self {
+            name: name.to_owned(),
+            context_tokens: limit.map(|limit| limit.tokens),
+            full_context_tokens: limit.and_then(|limit| limit.full),
+            context_source: limit.map(|limit| limit.source),
+            max_output_tokens: crate::providers::max_output(provider, model),
+            catalog: None,
+        }
+    }
+
     /// Apply the Model Catalog's limits for an adopted catalog model (owner decision
-    /// 2026-12-12): the catalog's ceiling becomes the model's own limit, so an agent row may
-    /// only lower it, and its other values fill the blanks of the agent's row ([`Self::row`]).
+    /// 2026-12-12): the catalog's ceiling, held at the model's full limit, becomes the model's
+    /// own limit, so an agent row may only lower it, and its other values fill the blanks of the agent's row ([`Self::row`]).
     pub fn with_catalog(mut self, catalog: Option<&ModelCompaction>) -> Self {
         let Some(catalog) = catalog.filter(|catalog| !catalog.is_blank()) else {
             return self;
         };
         if let Some(ceiling) = catalog.ceiling_tokens {
-            self.context_tokens = Some(self.context_tokens.map_or(ceiling, |own| own.min(ceiling)));
+            let held = ceiling.min(self.full_context_tokens.unwrap_or(usize::MAX));
+            self.context_tokens = Some(held);
+            self.full_context_tokens = Some(held);
+            self.context_source = Some("catalog");
         }
         self.catalog = Some(catalog.clone());
         self
     }
 
     /// An agent's row with the Model Catalog's values in its blanks. An agent row sets no
-    /// ceiling or output of its own (the agent-wide settings do), so those are dropped; the
-    /// catalog's ceiling is already the model's limit and its output caps the reservation
+    /// output of its own (the agent-wide settings do), so that is dropped; the catalog's ceiling is already the model's limit and its output caps the reservation
     /// ([`limits`]). Who summarizes stays the agent's own choice.
     pub fn row(&self, row: Option<&ModelCompaction>) -> ModelCompaction {
         let mut row = row.cloned().unwrap_or_default().agent_row();
@@ -366,13 +384,13 @@ pub struct Limits {
     pub fold_tokens: usize,
 }
 
-/// A model's effective limits under the agent-wide `settings`. The ceiling is the agent's,
-/// held at the model's own limit (its context window, or the Model Catalog's ceiling), and the
-/// model's limit when the agent sets none; the output reservation is the agent's, else
+/// A model's effective limits under the agent-wide `settings`. The model's ceiling is its
+/// row's, held at the model's full limit, else its automatic limit (or the Model Catalog's
+/// ceiling); the agent's ceiling caps it when lower. The output reservation is the agent's, else
 /// `app_output_tokens`, capped by the model's published maximum, the Model Catalog's output and
 /// the ceiling less 16,384 tokens. The fold point is [`FOLD_PERCENT`] of the ceiling less the
 /// output. A row's own trigger stands; the Model Catalog's fills a blank one, held at the fold
-/// point once the agent sets a ceiling or output it was not chosen for; else it is the agent's
+/// point once the agent or the row sets a ceiling or output it was not chosen for; else it is the agent's
 /// `trigger_percent` (else [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling, stopped at the fold
 /// point. `None` when neither the agent nor the model gives a ceiling.
 pub fn limits(
@@ -382,7 +400,13 @@ pub fn limits(
     settings: &AgentCompaction,
 ) -> Option<Limits> {
     let own_trigger = row.and_then(|row| row.trigger_tokens);
-    let ceiling = match (settings.ceiling_tokens, window.context_tokens) {
+    let own_ceiling = row
+        .and_then(|row| row.ceiling_tokens)
+        .map(|ceiling| ceiling.min(window.full_context_tokens.unwrap_or(usize::MAX)));
+    let ceiling = match (
+        settings.ceiling_tokens,
+        own_ceiling.or(window.context_tokens),
+    ) {
         (Some(agent), Some(model)) => agent.min(model),
         (agent, model) => agent.or(model)?,
     };
@@ -398,7 +422,9 @@ pub fn limits(
     let input = ceiling.saturating_sub(output);
     let fold = input / 100 * FOLD_PERCENT;
     let share = ceiling / 100 * settings.trigger_percent.unwrap_or(DEFAULT_TRIGGER_PERCENT);
-    let agent_limits = settings.ceiling_tokens.is_some() || settings.output_tokens.is_some();
+    let agent_limits = own_ceiling.is_some()
+        || settings.ceiling_tokens.is_some()
+        || settings.output_tokens.is_some();
     let catalog_trigger = catalog
         .and_then(|catalog| catalog.trigger_tokens)
         .map(|trigger| {
@@ -429,7 +455,7 @@ pub fn tail_tokens(limits: &Limits, settings: &AgentCompaction, defaults: &AppDe
 
 /// Raise a row's trigger to at least `tokens`, held at the fold point (the fix a context error
 /// proposes when the fixed context outgrew the trigger); `current` is the model's effective
-/// limits before. A trigger the fold point cannot hold needs a higher agent-wide ceiling.
+/// limits before. A trigger the fold point cannot hold needs a higher ceiling.
 pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens: usize) {
     let trigger = current.map_or(tokens, |limits| {
         limits.trigger_tokens.max(tokens).min(limits.fold_tokens)
@@ -647,7 +673,7 @@ mod tests {
             (row.trigger_tokens, row.ceiling_tokens),
             (Some(70_000), None)
         );
-        // The ceiling is agent-wide: a row's trigger can rise only to its fold point.
+        // A row's trigger can rise only to its fold point; its ceiling stays.
         raise_trigger(&mut row, Some(&current), 99_000);
         assert_eq!(
             (row.trigger_tokens, row.ceiling_tokens),
@@ -667,8 +693,8 @@ mod tests {
         ModelWindow {
             name: name.into(),
             context_tokens: context,
-            max_output_tokens: None,
-            catalog: None,
+            full_context_tokens: context,
+            ..Default::default()
         }
     }
 
@@ -828,17 +854,20 @@ mod tests {
                 .output_tokens,
             3_616
         );
-        // A row's own ceiling and output are dropped: the agent's apply.
+        // A row's own ceiling applies, under the agent's; its output does not.
         let row = ModelCompaction {
             ceiling_tokens: Some(150_000),
             output_tokens: Some(32_000),
             ..Default::default()
         };
-        let ignored = super::limits(Some(&row), &big, Some(64_000), &wide()).unwrap();
-        assert_eq!(
-            (ignored.ceiling_tokens, ignored.output_tokens),
-            (1_000_000, 64_000)
-        );
+        let own = super::limits(Some(&row), &big, Some(64_000), &wide()).unwrap();
+        assert_eq!((own.ceiling_tokens, own.output_tokens), (150_000, 64_000));
+        let lower = AgentCompaction {
+            ceiling_tokens: Some(120_000),
+            ..wide()
+        };
+        let capped = super::limits(Some(&row), &big, Some(64_000), &lower).unwrap();
+        assert_eq!(capped.ceiling_tokens, 120_000);
         // An unknown window needs the agent's ceiling.
         let unknown = window("Unknown", None);
         assert!(super::limits(None, &unknown, None, &wide()).is_none());
@@ -848,6 +877,41 @@ mod tests {
                 .ceiling_tokens,
             400_000
         );
+    }
+
+    #[test]
+    fn a_rows_ceiling_may_pass_the_margin_but_not_the_full_limit() {
+        let bridge = ModelWindow {
+            context_tokens: Some(900_000),
+            ..window("Bridge", Some(1_000_000))
+        };
+        let ceiling = |window: &ModelWindow, tokens| {
+            let row = ModelCompaction {
+                ceiling_tokens: tokens,
+                ..Default::default()
+            };
+            super::limits(Some(&row), window, None, &wide())
+                .unwrap()
+                .ceiling_tokens
+        };
+        assert_eq!(ceiling(&bridge, None), 900_000);
+        assert_eq!(ceiling(&bridge, Some(950_000)), 950_000);
+        assert_eq!(ceiling(&bridge, Some(1_200_000)), 1_000_000);
+        // No source gives a limit: the row's number stands over the assumed one.
+        let assumed = ModelWindow {
+            full_context_tokens: None,
+            ..window("Assumed", Some(200_000))
+        };
+        assert_eq!(ceiling(&assumed, Some(500_000)), 500_000);
+        // The catalog may pass the margin too, and an agent row only lowers what it sets.
+        let catalog = ModelCompaction {
+            ceiling_tokens: Some(950_000),
+            ..Default::default()
+        };
+        let adopted = bridge.with_catalog(Some(&catalog));
+        assert_eq!(ceiling(&adopted, None), 950_000);
+        assert_eq!(ceiling(&adopted, Some(1_000_000)), 950_000);
+        assert_eq!(ceiling(&adopted, Some(300_000)), 300_000);
     }
 
     #[test]
@@ -983,8 +1047,13 @@ mod tests {
             [(ProblemKind::RowLimits, small())]
         );
         assert!(row(Some(50_000), None).is_empty());
-        // A row's own ceiling is dropped, not checked.
+        // A row's ceiling past the model's limit is held there; one too low for the trigger is
+        // refused.
         assert!(row(Some(50_000), Some(210_000)).is_empty());
+        assert_eq!(
+            row(Some(50_000), Some(110_000)),
+            [(ProblemKind::RowLimits, small())]
+        );
         // A blank trigger past the fold point is held there, not refused.
         draft.roster.compaction.clear();
         draft.compaction.trigger_percent = Some(95);

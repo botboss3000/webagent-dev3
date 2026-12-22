@@ -41,24 +41,28 @@ Events that reshape the request:
 The agent sets one **token ceiling** and one **output reservation** for all its models, in
 the Model page's Compaction card (`AgentCompaction` `ceiling_tokens` and `output_tokens`):
 the most one call may hold, request and reply together, and the room kept for the reply.
-Each model's own limit is its context window, or its Model Catalog ceiling. The window comes
+Each model's own limit is the **Max ceiling** on its row (`ModelCompaction.ceiling_tokens`)
+when someone set one, else its automatic limit or its Model Catalog ceiling. The lowest of
+the agent's ceiling and the model's own limit applies. The automatic limit comes
 from the first source that has it (`providers::context`): what the provider or bridge
 reported, the public models.dev catalog, the provider file
 (`config/models/providers/*.json` `context`), else 200,000 (`UNKNOWN_CONTEXT`). A bridge model
 gets 10% less than the limit found (`harness_bridge.context_margin_percent` in
-`models-runtime.json`). See
+`models-runtime.json`). A Max ceiling may pass that margin but is held at the full limit
+found (`ModelWindow.full_context_tokens`); with no source, any number stands. A blank one
+follows the automatic limit as it changes. See
 [model-assignment.md](model-assignment.md#model-facts-limits-effort-levels-and-image-input). A model
 whose own limit is below the agent's ceiling uses its own limit, and the card lists it as a
 notice; this is not a publish problem. A model with no known window and no agent ceiling
 has no limits: the Model pages show none for it and its runs use the app's default summary
-trigger with no fold point or output cap. Rows have no ceiling or output of their own;
-stored row values are dropped when a draft loads. Nothing in a call, prompt plus allowed
+trigger with no fold point or output cap. An agent's rows have no output of their own; a
+stored one is dropped. Nothing in a call, prompt plus allowed
 reply, passes the ceiling.
 `limits` in `crates/modules/models/src/compaction.rs` derives, in tokens:
 
 | Value | Rule |
 | --- | --- |
-| `ceiling_tokens` | The agent's ceiling, capped by the model's own limit; blank, the model's own limit. Neither: no limits, and Publish asks for a ceiling. |
+| `ceiling_tokens` | The agent's ceiling, capped by the model's own limit (the row's ceiling, else automatic); blank, the model's own limit. Neither: no limits, and Publish asks for a ceiling. |
 | `output_tokens` (output reservation) | The agent's value, else the app file's `output_tokens`, else 64,000; capped by the catalog output, the model's published `max_output` and the ceiling less 16,384 (never below 1,024). |
 | `input_tokens` | Ceiling less the output reservation: the largest request. |
 | `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
@@ -79,15 +83,15 @@ on the Model page and in `Limits` it means the model's total limit.
 **Model Catalog limits.** A catalog entry may set `compaction` (ceiling, output
 reservation, trigger, cache timeout) and `effort` for every agent that adds the model
 (`platform_catalog::Entry`, edited per row on the admin Model Catalog page). The catalog's
-ceiling becomes that model's own limit on each agent: `ModelWindow::with_catalog` caps the
-window with it, so an agent's higher ceiling is held at it. Its trigger and cache timeout
-fill the blanks of the agent's row (`ModelWindow::row`); once the agent sets its own ceiling
+ceiling, held at the model's full limit, becomes that model's own limit on each agent
+(`ModelWindow::with_catalog`), so an agent's higher ceiling is held at it. Its trigger and cache timeout
+fill the blanks of the agent's row (`ModelWindow::row`); once the agent or its row sets a ceiling
 or output reservation, a catalog trigger past the fold point is held there. Who summarizes
 stays each agent's choice: a catalog entry always
 leaves `summarizer` at its default. Agents read the published catalog live
 (`model_draft::catalog_source`, matched on the adopted entry's catalog id), and a run reads
 the values the plan pinned at admission. A draft save refuses a catalog ceiling above the
-provider window, a trigger above its fold point, or an effort the model does not offer
+model's full limit, a trigger above its fold point, or an effort the model does not offer
 (`Entry::limits_problem`).
 
 **Output allowance per call.** The provider counts requested output against the same
@@ -134,7 +138,7 @@ sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4 (`max_summary_tokens`, up
 and `summary_reserve_tokens`). Setting a maximum without a reserve raises the reserve to
 cover it. Drafts with retired keys (`tail_tokens`, `merge_tokens`, `max_source_tokens`,
 `tool_result_preview_tokens`, `fold_tasks_retained` and old `*_bytes` keys) load and drop
-them, and an agent row's `ceiling_tokens` and `output_tokens` are cleared
+them, and an agent row's `output_tokens` is cleared
 (`ModelCompaction::agent_row`); the Model Catalog's rows keep theirs. The app-wide `config/context/context-compaction.json` and its admin
 descriptors still use bytes for the summary sizes, and keep `max_source_bytes` and
 `tool_result_preview_bytes` as app-only bounds.

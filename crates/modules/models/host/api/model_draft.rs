@@ -194,6 +194,7 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         models.insert(
             id.clone(),
             json!({"name":window.name,"context_tokens":window.context_tokens,
+                "full_context_tokens":window.full_context_tokens,"context_source":window.context_source,
                 "max_output_tokens":window.max_output_tokens,"limits":limits,
                 "provider_cache_timeout_minutes":provider_cache,"catalog":window.catalog,
                 "catalog_effort":catalog_effort}),
@@ -218,7 +219,7 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
             json!({"connection_id":connection,"entry_ids":entry_ids})
         })
         .collect();
-    let mut shown = draft;
+    let mut shown = draft.clone();
     shown.pending_keys.clear();
     Ok(Json(json!({
         "agent_id": agent,
@@ -235,7 +236,9 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         // The sizes the policy keeps in bytes show as tokens, like the draft's. A blank
         // ceiling is each model's own limit; the card draws its bar to the largest of them.
         "defaults": {"trigger_percent":compaction::DEFAULT_TRIGGER_PERCENT,
-            "ceiling_tokens":windows.values().filter_map(|window| window.context_tokens).max(),
+            "ceiling_tokens":windows.iter().filter_map(|(id, window)| {
+                compaction::limits(draft.roster.compaction.get(id), window, None, &Default::default())
+            }).map(|limits| limits.ceiling_tokens).max(),
             "output_tokens":config.output_tokens.unwrap_or(compaction::DEFAULT_OUTPUT_TOKENS),
             "tail_percent":config.tail_percent,"tail_floor_tokens":config.tail_floor_tokens,
             "summary_tokens":config.summary_tokens,
@@ -276,7 +279,7 @@ pub(super) async fn save(
     draft.roster.owner_id = live.draft.roster.owner_id.clone();
     draft.roster.revision = live.revision();
     draft.roster.prune_references();
-    // A row's own ceiling and output are agent-wide settings now: drop any a client sends.
+    // A row's own output is an agent-wide setting: drop any a client sends.
     for row in draft.roster.compaction.values_mut() {
         *row = std::mem::take(row).agent_row();
     }

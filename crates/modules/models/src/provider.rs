@@ -158,7 +158,9 @@ impl ProviderSelection {
     /// Compaction budget with an explicit output reserve in tokens: the room a prompt may
     /// use once the provider counts the requested output against the same context window.
     pub fn input_budget_bytes_with(&self, output_reserve_tokens: usize) -> Result<Option<usize>> {
-        crate::providers::context(self.provider, &self.model)
+        // The full limit: a model's ceiling may be set above the bridge margin.
+        crate::providers::context_limit(self.provider, &self.model)
+            .map(|limit| limit.full.unwrap_or(limit.tokens))
             .map(|context| {
                 context
                     .saturating_sub(output_reserve_tokens)
