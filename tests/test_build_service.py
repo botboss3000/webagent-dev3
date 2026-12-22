@@ -1866,6 +1866,28 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.trusted.pop("local_caller");self.trusted["lease_until"]=time.time()+30
             app=self.broker.jobs[self.call("build_work",{**args,"request_id":"app-check-request"})["job_id"]]
             self.assertLessEqual(app["lease_until"],time.time()+30+120)
+    def test_a_set_aside_check_stays_queued_across_a_restart(self):
+        # 12-21: check de3684e9 had started, was preempted by releases and queued again; an install's restart
+        # ended it as interrupted. It is queued again like a running check; a cancel request still ends it,
+        # and a release that started and was queued again is unchanged (interrupted).
+        import copy,uuid
+        item,args=self.request()
+        with patch.object(self.broker,"_start_next"):
+            job=self.broker.jobs[self.call("build_work",args)["job_id"]]
+        started={"status":"queued","phase":"queued_check","started_at":time.time()-60,"preemptions":[{"at":time.time()-30}],"phase_history":[{"phase":"compile_test","at":time.time()-50}]}
+        cancelled=copy.deepcopy(job);cancelled.update(started,job_id=str(uuid.uuid4()),cancel_request=True)
+        release=copy.deepcopy(job);release.update(started,job_id=str(uuid.uuid4()),operation="build_deploy",phase="queued")
+        release.pop("isolated",None);job.update(started)
+        for row in (job,cancelled,release):self.broker.jobs[row["job_id"]]=row;self.broker._save(row)
+        def run(argv,**kw):
+            return fixtures.host.subprocess.CompletedProcess(argv,0,stdout="",stderr="")
+        self.broker.shutdown()
+        with patch.object(fixtures.host.subprocess,"run",run),patch.object(fixtures.host.Broker,"_start_next"):
+            self.broker=fixtures.host.Broker(self.root/"jobs",self.runner)
+        jobs=self.broker.jobs
+        self.assertEqual((jobs[job["job_id"]]["status"],jobs[job["job_id"]]["reason"]),("queued","broker restarted; check queued again"))
+        self.assertEqual(jobs[cancelled["job_id"]]["status"],"cancelled")
+        self.assertEqual(jobs[release["job_id"]]["status"],"interrupted")
     def test_a_check_a_broker_stop_interrupts_is_queued_again_after_the_restart(self):
         # 12-20: a broker install's restart cancelled checks 778724ee, 174a9868 and 699d794e: the stop's
         # PermissionError overwrote the running state request_shutdown leaves for the restart to requeue.

@@ -5308,8 +5308,10 @@ class Broker:
                 if job["status"] == "queued" and not job.get("cancel_request") and scheduler_module.never_started(job):
                     continue
                 # A check has no live effect: once its old containers are gone it is queued again and
-                # _start_next rebuilds it from the draft, so a broker install never waits for one.
-                if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
+                # _start_next rebuilds it from the draft, so a broker install never waits for one. That includes
+                # a check that started and was set aside for a release (queued again with `preemptions`;
+                # 12-21: de3684e9 was ended as interrupted by an install's restart).
+                if (job["status"] in ("running", "queued") and job.get("operation") == "check" and not job.get("effects_started")
                         and not job.get("cancel_request") and self._remove_job_containers(job["job_id"])
                         and self._clear_check_scratch(job["job_id"])):
                     # Its containers are gone, so its fenced phase row is dead; left in place it blocked
