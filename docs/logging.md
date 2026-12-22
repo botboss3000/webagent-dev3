@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines and step hold counters, standard-error output
+summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines, a model step's read-only windows and step hold counters, standard-error output
 ---
 
 # Logging
@@ -220,6 +220,34 @@ gate is the same as before; only the order in which waiters are granted changed.
 `gate_sites` counts a step's wait from the moment it asked, time in the steps' line included, so
 its figures stay comparable with releases before this one.
 
+### Read-only windows in a model step
+
+Released with broker task run-step-hold. A model step does not hold the gate through its whole
+preparation. It takes the gate at the top and keeps it for everything that writes the run or
+decides on it: reading the run, the generation and status check, steering, the model choice,
+live access and the model grant, shutoff, the step's access inputs, the workflow policy, the
+early saves, context loading, and the run limits with the daily usage check. Between those it
+lets the gate go for read-only windows (`release_window` in `runtime/run.rs`):
+
+- the source fence and the asset key (before the run limits);
+- tool schemas and gating, capability guidance and the skill guidance read with its retries;
+- the provider profile, guidance, gate controls, and the compaction, cache-warmth and tool-output
+  settings;
+- a vision model's images;
+- the provider request, from the lineage read on; the gate is then not taken back until the
+  dispatch block.
+
+Nothing is written in a window. Before the next write the step takes the gate back (`regain`)
+and reads the run's counter: when anything wrote the run meanwhile, the step writes nothing and
+starts again from the top, reading everything afresh. After two such restarts in a row the step
+keeps the gate through its whole preparation. A pause found inside a window takes the gate back
+first in the same way. Access inputs read in a window are never trusted by themselves: the
+dispatch block re-reads access, grants, visibility, loaded state, mode, chat choice, workflow
+policy and the source fence under the gate and rebuilds or restarts on any change, as it always
+did; tool calls are decided again when they run. The other process's writers (API, releases)
+never took this gate, so the windows make those reads no less fresh. Nothing is kept from one
+step to the next. The ability catalog is loaded once per step, just before the gate is taken.
+
 ### Step hold counters
 
 The `steps` snapshot in the loop counters row (shown by the Capacity answer under
@@ -231,7 +259,10 @@ them: `run_read`, `checks`, `policy` (both phases), then for model steps `prepar
 `provider_request`. A hold that ends early (a compaction wait, or a tool step, which hands the
 gate on to the tool's own admission) stops counting there, so the parts sum to at most the
 `gate_sites` hold of that call site; the rest is the tool steps' admission and the early ends.
-Counters only: plain atomics, read by no decision.
+The parts count only time under the gate; time a part spent in a read-only window is under
+`hold.free.<part>`, and the wait to take the gate back is in neither. The `steps` snapshot also
+counts `step_restarts` (a window found its run written) and `steps_held_through` (a step kept
+the gate after two restarts). Counters only: plain atomics, read by no decision.
 
 ## Standard error, outside the level settings
 

@@ -32,9 +32,14 @@ pub enum Event {
     /// RUN-SAVE A4: a step held its own copy but read the run again (the counter had moved or
     /// could not be read).
     RunReread,
+    /// A step took the gate back after a read-only window and found its run written meanwhile,
+    /// so it started again from the top (run.rs, `regain`).
+    StepRestart,
+    /// After two restarts in a row a step kept the gate through its whole preparation.
+    HeldThrough,
 }
 
-const EVENTS: usize = 9;
+const EVENTS: usize = 11;
 const NAMES: [&str; EVENTS] = [
     "preparations",
     "dispatches",
@@ -45,6 +50,8 @@ const NAMES: [&str; EVENTS] = [
     "claims_refused",
     "runs_reused",
     "runs_reread",
+    "step_restarts",
+    "steps_held_through",
 ];
 
 /// A set of counters; the process has one ([`note`], [`snapshot`]).
@@ -149,10 +156,13 @@ const PART_NAMES: [&str; PARTS] = [
 ];
 
 /// Microseconds spent in each [`Part`] and how often each was closed, plus the holds timed.
+/// `free_*` count the time a part spent in a read-only window, with the gate let go.
 pub struct HoldCounters {
     holds: AtomicU64,
     count: [AtomicU64; PARTS],
     micros: [AtomicU64; PARTS],
+    free_count: [AtomicU64; PARTS],
+    free_micros: [AtomicU64; PARTS],
 }
 
 impl HoldCounters {
@@ -161,13 +171,21 @@ impl HoldCounters {
             holds: AtomicU64::new(0),
             count: [const { AtomicU64::new(0) }; PARTS],
             micros: [const { AtomicU64::new(0) }; PARTS],
+            free_count: [const { AtomicU64::new(0) }; PARTS],
+            free_micros: [const { AtomicU64::new(0) }; PARTS],
         }
     }
-    fn add(&self, part: Part, micros: u64) {
-        self.count[part as usize].fetch_add(1, Ordering::Relaxed);
-        self.micros[part as usize].fetch_add(micros, Ordering::Relaxed);
+    fn add(&self, part: Part, micros: u64, held: bool) {
+        let (count, sum) = if held {
+            (&self.count, &self.micros)
+        } else {
+            (&self.free_count, &self.free_micros)
+        };
+        count[part as usize].fetch_add(1, Ordering::Relaxed);
+        sum[part as usize].fetch_add(micros, Ordering::Relaxed);
     }
-    /// `{"holds": n, "<part>": {"count": n, "us": n}, ...}`.
+    /// `{"holds": n, "<part>": {"count": n, "us": n}, ..., "free": {"<part>": {...}, ...}}`:
+    /// the parts at the top count only time under the gate.
     pub fn snapshot(&self) -> Value {
         let mut out = serde_json::Map::new();
         out.insert(
@@ -181,6 +199,15 @@ impl HoldCounters {
                     "us": self.micros[index].load(Ordering::Relaxed)}),
             );
         }
+        let mut free = serde_json::Map::new();
+        for (index, name) in PART_NAMES.iter().enumerate() {
+            free.insert(
+                (*name).to_owned(),
+                json!({"count": self.free_count[index].load(Ordering::Relaxed),
+                    "us": self.free_micros[index].load(Ordering::Relaxed)}),
+            );
+        }
+        out.insert("free".to_owned(), Value::Object(free));
         Value::Object(out)
     }
 }
@@ -196,11 +223,14 @@ static HOLD: HoldCounters = HoldCounters::new();
 /// Times one step's gate hold part by part (counters only; it decides nothing). Started right
 /// after the gate is taken; [`Hold::mark`] closes a part; [`Hold::stop`] is called where the
 /// hold ends early (the gate dropped or handed on), after which marks count nothing. Time after
-/// the last mark is not counted, so the parts sum to at most the hold.
+/// the last mark is not counted, so the parts sum to at most the hold. Between
+/// [`Hold::release`] and [`Hold::regained`] marks count as `free` (gate let go); the wait to
+/// take the gate back is counted by neither.
 pub struct Hold {
     counters: &'static HoldCounters,
     last: Instant,
     stopped: bool,
+    held: bool,
 }
 
 impl Hold {
@@ -214,6 +244,7 @@ impl Hold {
             counters,
             last: Instant::now(),
             stopped: false,
+            held: true,
         }
     }
     /// The time since the previous mark (or the start) was spent in `part`.
@@ -223,8 +254,23 @@ impl Hold {
         }
         let now = Instant::now();
         let micros = u64::try_from(now.duration_since(self.last).as_micros()).unwrap_or(u64::MAX);
-        self.counters.add(part, micros);
+        self.counters.add(part, micros, self.held);
         self.last = now;
+    }
+    /// The gate is let go for a read-only window: `part` closes its held time, and later marks
+    /// count as free until [`Self::regained`].
+    pub fn release(&mut self, part: Part) {
+        self.mark(part);
+        self.held = false;
+    }
+    /// The gate is about to be taken back: `part` closes its free time. Called before the wait.
+    pub fn regaining(&mut self, part: Part) {
+        self.mark(part);
+    }
+    /// The gate is held again: the wait since [`Self::regaining`] is not counted.
+    pub fn regained(&mut self) {
+        self.last = Instant::now();
+        self.held = true;
     }
     /// The hold ends here without closing a part; later marks count nothing.
     pub fn stop(&mut self) {
@@ -246,6 +292,8 @@ mod tests {
         Event::ClaimRefused,
         Event::RunReused,
         Event::RunReread,
+        Event::StepRestart,
+        Event::HeldThrough,
     ];
 
     /// Each event moves its own counter exactly once and no other (own instance, so tests
@@ -286,6 +334,28 @@ mod tests {
         assert_eq!(snapshot["checks"]["count"], 2);
         assert_eq!(snapshot["provider_request"]["count"], 0);
         assert_eq!(snapshot["provider_request"]["us"], 0);
-        assert_eq!(snapshot.as_object().expect("an object").len(), PARTS + 1);
+        assert_eq!(snapshot.as_object().expect("an object").len(), PARTS + 2);
+        assert_eq!(snapshot["free"]["checks"]["count"], 0);
+    }
+
+    /// Marks between release and regained count as free, not held; the wait is not counted.
+    #[test]
+    fn gate_step_hold_free_window_counts_apart_from_the_hold() {
+        static COUNTERS: HoldCounters = HoldCounters::new();
+        let mut hold = Hold::start_in(&COUNTERS);
+        hold.release(Part::Preparation);
+        hold.mark(Part::Preparation);
+        hold.regaining(Part::Tools);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        hold.regained();
+        hold.mark(Part::Tools);
+        let snapshot = COUNTERS.snapshot();
+        assert_eq!(snapshot["preparation"]["count"], 1);
+        assert_eq!(snapshot["free"]["preparation"]["count"], 1);
+        assert_eq!(snapshot["free"]["tools"]["count"], 1);
+        assert_eq!(snapshot["tools"]["count"], 1);
+        // The 5 ms wait to take the gate back is in neither the held nor the free part.
+        assert!(snapshot["tools"]["us"].as_u64().unwrap() < 5_000);
+        assert!(snapshot["free"]["tools"]["us"].as_u64().unwrap() < 5_000);
     }
 }

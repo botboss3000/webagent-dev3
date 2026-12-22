@@ -1902,6 +1902,58 @@ impl<
         )
         .await
     }
+    /// GATE-HOLD: let the gate go for a read-only window of a model step's preparation, after
+    /// `part` closes its held time. Returns the run's counter, which [`Self::regain`] compares;
+    /// `None` keeps the gate: a step held through after restarts, no gate held, or a counter
+    /// that cannot be read. Nothing in a window may write; access inputs read in it are
+    /// re-checked under the gate at dispatch, as they always were.
+    async fn release_window<'g>(
+        &self,
+        id: &str,
+        guard: &mut Option<webagent_gate::Exclusive<'g>>,
+        hold: &mut super::step_counters::Hold,
+        part: super::step_counters::Part,
+        held_through: bool,
+    ) -> Option<i64> {
+        if held_through || guard.is_none() {
+            return None;
+        }
+        let counter = self.store.run_counter(id).await?;
+        hold.release(part);
+        *guard = None;
+        #[cfg(any(test, feature = "test-support"))]
+        super::window_probe::opened(id, part).await;
+        Some(counter)
+    }
+    /// GATE-HOLD: take the gate back after a read-only window (`part` closes its free time).
+    /// `true`: no window was open, or the run's counter is the one the window started from, so
+    /// nobody wrote the run meanwhile and the step goes on under the gate. `false`: the run was
+    /// written; the gate is let go again and the step must start over from the top, reading
+    /// everything afresh (`StepRestart`).
+    async fn regain<'g>(
+        &self,
+        gate: &'g webagent_gate::Gate,
+        id: &str,
+        window: &mut Option<i64>,
+        guard: &mut Option<webagent_gate::Exclusive<'g>>,
+        hold: &mut super::step_counters::Hold,
+        part: super::step_counters::Part,
+    ) -> bool {
+        let Some(counter) = window.take() else {
+            return true;
+        };
+        hold.regaining(part);
+        let taken = gate.lock_step().await;
+        hold.regained();
+        if self.store.run_counter(id).await == Some(counter) {
+            *guard = Some(taken);
+            return true;
+        }
+        drop(taken);
+        hold.stop();
+        super::step_counters::note(super::step_counters::Event::StepRestart);
+        false
+    }
     /// Invalid host input pauses for review; unavailable pure services retain accepted work.
     /// The stage and error are logged for operators and kept as the run's visible error.
     /// Context preparation precedes every model dispatch and tool effect, so the
@@ -3187,9 +3239,44 @@ impl<
         // RUN-SAVE A4: the copy a tool step saved last, reused by the next read only while the
         // run's counter, read afresh there, still equals that save's.
         let mut held_run: Option<super::HeldRun> = None;
+        // GATE-HOLD: the gate is let go for read-only windows of a model step's preparation
+        // (`release_window`, `regain`). Restarts in a row: from the second the step keeps it.
+        let gate = Arc::clone(&app.handles.gate);
+        let mut restarts = 0u32;
         loop {
-            let _guard = app.handles.gate.lock_step().await;
+            // Reload validated declarations and bodies each step, before the gate (a file
+            // read the gate never covered). A rejected source pauses accepted work; it cannot
+            // reuse an earlier catalog grant. The dispatch fence re-checks bundle validity.
+            let catalog = app.asset_catalog();
+            let mut guard = Some(gate.lock_step().await);
             let mut hold = super::step_counters::Hold::start();
+            let held_through = restarts >= 2;
+            if restarts == 2 {
+                super::step_counters::note(super::step_counters::Event::HeldThrough);
+                restarts += 1;
+            }
+            // The run counter the open read-only window started from (`None`: gate held); set
+            // by every `release_window` before a `regain` reads it.
+            let mut open_window: Option<i64>;
+            // Take the gate back after a window; a run written meanwhile starts the step again.
+            macro_rules! regain_or_restart {
+                ($app:expr, $part:ident) => {
+                    if !$app
+                        .regain(
+                            &gate,
+                            &id,
+                            &mut open_window,
+                            &mut guard,
+                            &mut hold,
+                            super::step_counters::Part::$part,
+                        )
+                        .await
+                    {
+                        restarts += 1;
+                        continue;
+                    }
+                };
+            }
             let mut run = app.run_reusing(&id, held_run.take()).await?;
             hold.mark(super::step_counters::Part::RunRead);
             if run["generation"] != generation || status(&run) != "running" {
@@ -3209,7 +3296,7 @@ impl<
             {
                 return Ok(());
             }
-            match app.asset_catalog() {
+            match catalog {
                 Ok(catalog) => app.abilities = Arc::new(catalog),
                 Err(error) => {
                     Self::pause_context_preparation(
@@ -3317,23 +3404,8 @@ impl<
                 app.save(&mut run).await?;
                 return Ok(());
             };
+            // The catalog loaded for this step above (`app.abilities`) goes with the clone.
             let mut app = app.clone();
-            // Reload validated declarations and bodies each loop, including local linked builds.
-            // A rejected source pauses accepted work; it cannot reuse an earlier catalog grant.
-            app.abilities = match app.asset_catalog() {
-                Ok(catalog) => Arc::new(catalog),
-                Err(error) => {
-                    Self::pause_context_preparation(
-                        &app,
-                        &mut run,
-                        &cancel,
-                        "ability_catalog",
-                        &error,
-                    )
-                    .await?;
-                    return Ok(());
-                }
-            };
             app.store = match app.store.for_agent(&agent_id).await {
                 Ok(store) => store,
                 Err(_) => {
@@ -3478,9 +3550,20 @@ impl<
                         .await?;
                     return Ok(());
                 }
+                // Read-only window: the fence and the asset key read; nothing is written.
+                open_window = app
+                    .release_window(
+                        &id,
+                        &mut guard,
+                        &mut hold,
+                        super::step_counters::Part::Preparation,
+                        held_through,
+                    )
+                    .await;
                 let prepared_source_fence = match app.source_fence() {
                     Ok(value) => value,
                     Err(_) => {
+                        regain_or_restart!(app, Preparation);
                         if Self::rebuild_context(&app, &mut run).await? {
                             continue;
                         }
@@ -3501,6 +3584,8 @@ impl<
                     call_context.as_ref(),
                 )
                 .await?;
+                // The run limits and the daily usage check are decided under the gate.
+                regain_or_restart!(app, Preparation);
                 // The requester's capability level sets the run limits (unset: no limit).
                 let runtime = &access.capability_level.runtime;
                 let attempts = run["attempt"].as_u64().expect("run counters are numbers");
@@ -3599,6 +3684,18 @@ impl<
                 run["improvement_settings"] = improvement_settings(&visibility);
                 run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
+                // Read-only window: schemas, gating and guidance are built from reads, and the
+                // skill guidance read retries (sleeps) without the gate. The dispatch fence
+                // re-checks all access inputs under the gate.
+                open_window = app
+                    .release_window(
+                        &id,
+                        &mut guard,
+                        &mut hold,
+                        super::step_counters::Part::Tools,
+                        held_through,
+                    )
+                    .await;
                 // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
                 // MCP names) for this step's selection, gates, description and guidance, so they
                 // agree; the next step reads it again. Execution-time tool decisions read their own.
@@ -3739,6 +3836,7 @@ impl<
                 match guidance_read {
                     Ok(blocks) => guidance_blocks.extend(blocks),
                     Err(error) => {
+                        regain_or_restart!(app, SkillRead);
                         Self::pause_context_preparation(
                             &app,
                             &mut run,
@@ -3750,6 +3848,7 @@ impl<
                         return Ok(());
                     }
                 }
+                regain_or_restart!(app, SkillRead);
                 hold.mark(super::step_counters::Part::SkillRead);
                 // ABILITY-PAGE SKILLS: the instructions keep each prompt-mode skill's text as
                 // frozen at the session's first call or last major reorder, so the cache holds;
@@ -3779,6 +3878,17 @@ impl<
                     }
                     app.save(&mut run).await?;
                 }
+                // Read-only window: provider profile, guidance, gate controls and the
+                // compaction, cache and retention settings are read; a pause takes the gate back.
+                open_window = app
+                    .release_window(
+                        &id,
+                        &mut guard,
+                        &mut hold,
+                        super::step_counters::Part::Guidance,
+                        held_through,
+                    )
+                    .await;
                 // A loaded skill's text is its load_skill result; it joins the skills only
                 // once compaction has taken that result out of the history.
                 let in_history = skills_in_history(&run["input"]);
@@ -3798,6 +3908,7 @@ impl<
                 {
                     Ok(webagent_provider_contracts::ResultV1::Profile { profile, .. }) => profile,
                     Ok(_) => {
+                        regain_or_restart!(app, Guidance);
                         Self::pause_context_preparation(
                             &app,
                             &mut run,
@@ -3809,6 +3920,7 @@ impl<
                         return Ok(());
                     }
                     Err(error) => {
+                        regain_or_restart!(app, Guidance);
                         Self::pause_context_preparation(
                             &app,
                             &mut run,
@@ -3975,6 +4087,7 @@ impl<
                 let defaults = match context_compaction::Config::read(&app.compaction_config_path) {
                     Ok(config) => config,
                     Err(error) => {
+                        regain_or_restart!(app, Settings);
                         run["status"] = json!("paused");
                         run["error"] = json!(format!("Invalid context-compaction.json: {error}"));
                         app.save(&mut run).await?;
@@ -4060,6 +4173,7 @@ impl<
                     // A model whose window or row no longer holds the agent's tail and summary
                     // pauses with a clear message (D18).
                     Err(_) => {
+                        regain_or_restart!(app, Settings);
                         run["status"] = json!("paused");
                         run["error"] = json!(format!(
                             "Compaction settings do not fit {}: the verbatim tail plus the summary \
@@ -4136,6 +4250,7 @@ impl<
                     match crate::tool_output::effective(app.store.records(), &agent_id).await {
                         Ok(policy) => policy,
                         Err(_) => {
+                            regain_or_restart!(app, Settings);
                             run["status"] = json!("paused");
                             run["error"] = json!("Invalid tool output policy; review Identity");
                             app.save(&mut run).await?;
@@ -4148,6 +4263,7 @@ impl<
                 ) {
                     Ok(prompts) => prompts,
                     Err(_) => {
+                        regain_or_restart!(app, Settings);
                         run["status"] = json!("paused");
                         run["error"] =
                             json!("Invalid tool output prompts; review app prompts configuration");
@@ -4155,6 +4271,7 @@ impl<
                         return Ok(());
                     }
                 };
+                regain_or_restart!(app, Settings);
                 run["tool_context_policy"] = serde_json::to_value(&retention_policy)?;
                 if app
                     .restore_retained(&sid, &agent_id, &mut run, &retention_policy)
@@ -4651,7 +4768,7 @@ impl<
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
-                        drop(_guard);
+                        drop(guard.take());
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
                             _ = finished.wait_for(|done| *done) => {}
@@ -4798,7 +4915,7 @@ impl<
                         );
                         app.save(&mut run).await?;
                         hold.stop();
-                        drop(_guard);
+                        drop(guard.take());
                         let outcome =
                             Self::block_fold(&app, &fold, &models, &running, &cancel).await;
                         let _guard = app.handles.gate.lock_step().await;
@@ -5000,7 +5117,7 @@ impl<
                         }
                     };
                     hold.stop();
-                    drop(_guard);
+                    drop(guard.take());
                     let tokens = match app.tokens_for(&selection, &compaction_run).await {
                         Ok(value) => value,
                         Err(error) => {
@@ -5407,6 +5524,16 @@ impl<
                 // Image-capable candidates see sent images directly; others keep the durable text.
                 let mut projected_input = projected_input;
                 if candidate["vision"] == true {
+                    // Read-only window: the images are read from disk without the gate.
+                    open_window = app
+                        .release_window(
+                            &id,
+                            &mut guard,
+                            &mut hold,
+                            super::step_counters::Part::Record,
+                            held_through,
+                        )
+                        .await;
                     let mut records = std::collections::HashMap::new();
                     for id in super::images::wanted(&projected_input)
                         .into_iter()
@@ -5454,6 +5581,7 @@ impl<
                         &shots,
                         bridge,
                     );
+                    regain_or_restart!(app, Record);
                 }
                 if let Some((plan, message, reason, focus)) = background_plan {
                     // A whole-session summary (Compact now with a note) is the running model's
@@ -5504,7 +5632,7 @@ impl<
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
-                        drop(_guard);
+                        drop(guard.take());
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
                             _ = finished.wait_for(|done| *done) => {}
@@ -5527,7 +5655,7 @@ impl<
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
-                        drop(_guard);
+                        drop(guard.take());
                         tokio::select! {
                             _ = cancel.cancelled() => return Ok(()),
                             _ = finished.wait_for(|done| *done) => {}
@@ -5552,7 +5680,7 @@ impl<
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
-                        drop(_guard);
+                        drop(guard.take());
                         loop {
                             let waiting = tokio::select! {
                                 _ = cancel.cancelled() => return Ok(()),
@@ -5677,6 +5805,17 @@ impl<
                 // A fork shares its original's subscription cache key; a bridge learns of an
                 // Undo (history revision), of the chat a fork came from, and of the latest
                 // fold (its compaction segment), so it tells a fold from other rewrites.
+                // From here to dispatch nothing is written: the gate goes now, not after the
+                // provider request is prepared; the dispatch block re-checks under the gate.
+                open_window = app
+                    .release_window(
+                        &id,
+                        &mut guard,
+                        &mut hold,
+                        super::step_counters::Part::Record,
+                        held_through,
+                    )
+                    .await;
                 let lineage = if selection.provider.is_bridge()
                     || selection.provider
                         == webagent_models::provider::ProviderId::OpenaiSubscription
@@ -5734,6 +5873,7 @@ impl<
                 {
                     Ok(value) => value,
                     Err(error) => {
+                        regain_or_restart!(app, ProviderRequest);
                         Self::pause_context_preparation(
                             &app,
                             &mut run,
@@ -5746,7 +5886,8 @@ impl<
                     }
                 };
                 hold.mark(super::step_counters::Part::ProviderRequest);
-                drop(_guard);
+                restarts = 0;
+                drop(guard.take());
                 let tokens = match app.tokens_for(&selection, &run).await {
                     Ok(v) => v,
                     Err(error) => {
@@ -6445,7 +6586,7 @@ impl<
                 match Self::execute_tool_step(
                     &app,
                     run,
-                    _guard,
+                    guard.take().expect("a tool step opens no read-only window"),
                     &workflow_policy,
                     &access,
                     &sid,

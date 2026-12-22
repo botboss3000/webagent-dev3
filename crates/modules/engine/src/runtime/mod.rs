@@ -47,6 +47,8 @@ pub mod shadow_sampling;
 pub mod skill_sync;
 pub mod step_counters;
 pub mod watchdog;
+#[cfg(any(test, feature = "test-support"))]
+pub mod window_probe;
 
 /// RUN-SAVE A4: a step's own copy of its run, held from the moment its save committed, with
 /// the run counter that save's transaction read right after the write. Only

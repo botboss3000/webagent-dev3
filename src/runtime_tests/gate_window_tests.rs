@@ -1,0 +1,358 @@
+//! GATE-HOLD: a model step lets the gate go for read-only windows of its preparation and takes
+//! it back before any write. These tests act inside each window (`window_probe`) and check that
+//! nothing read in a window decides access unchecked, and that a run written meanwhile restarts
+//! the step instead of being saved over.
+use super::*;
+use axum::{routing::post, Router};
+use tokio::sync::Mutex;
+use webagent_access_host_storage::CapabilityStore;
+use webagent_engine::runtime::step_counters::{count, Event, Part};
+use webagent_engine::runtime::window_probe;
+
+/// A provider stub that records every request body and answers with one final reply.
+async fn recording_provider(
+    app: &mut App,
+) -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let mock = Router::new()
+        .route(
+            "/responses",
+            post(
+                |AxumState(requests): AxumState<Arc<Mutex<Vec<Value>>>>,
+                 Json(body): Json<Value>| async move {
+                    requests.lock().await.push(body);
+                    let event = json!({"type":"response.completed","response":{"status":"completed",
+                    "output":[{"type":"message","role":"assistant",
+                        "content":[{"type":"output_text","text":"Done."}]}]}});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {event}\n\n"),
+                    )
+                },
+            ),
+        )
+        .with_state(captured);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    (requests, server)
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Run one step of a fresh run to its end; `act` runs at each window the step opens (with the
+/// window's part and how many windows opened before it), before the step goes on.
+async fn run_with<F, Fut>(app: &App, generation: &str, mut act: F) -> (String, Vec<Part>)
+where
+    F: FnMut(Part, usize, String) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let sid = conversation(app).await;
+    let id = queued(app, &sid).await;
+    running(app, &id, generation).await;
+    let mut probe = window_probe::watch(&id);
+    let step = tokio::spawn(execute_fixture_journey(
+        app.clone(),
+        id.clone(),
+        generation.to_owned(),
+        CancellationToken::new(),
+    ));
+    let mut parts = Vec::new();
+    let mut step = std::pin::pin!(step);
+    loop {
+        tokio::select! {
+            opened = probe.recv() => {
+                let Some((part, ack)) = opened else { break };
+                act(part, parts.len(), id.clone()).await;
+                parts.push(part);
+                let _ = ack.send(());
+            }
+            done = &mut step => {
+                done.unwrap();
+                break;
+            }
+        }
+    }
+    (id, parts)
+}
+
+/// Test 1: a tool switched off while the step has let the gate go is never offered: the
+/// dispatch fence re-reads access under the gate and rebuilds, in every window.
+#[tokio::test]
+async fn a_tool_switched_off_in_any_window_is_never_offered() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    // Which tools a plain step offers; the revoked one is the first of them.
+    let (_, parts) = run_with(&app, "window-baseline", |_, _, _| async {}).await;
+    for part in [Part::Preparation, Part::Tools, Part::Guidance, Part::Record] {
+        assert!(
+            parts.contains(&part),
+            "no {part:?} window opened: {parts:?}"
+        );
+    }
+    let offered = tool_names(&requests.lock().await[0]);
+    let tool = offered.first().expect("a plain step offers tools").clone();
+    for (index, part) in [Part::Preparation, Part::Tools, Part::Guidance, Part::Record]
+        .into_iter()
+        .enumerate()
+    {
+        set_tool_permission(&app, &tool, access::Permission::Auto).await;
+        requests.lock().await.clear();
+        let rebuilds = count(Event::FenceRebuild);
+        let revoked = std::sync::atomic::AtomicBool::new(false);
+        let (id, _) = run_with(&app, &format!("window-revoke-{index}"), |opened, _, _| {
+            let app = app.clone();
+            let tool = tool.clone();
+            let first = opened == part && !revoked.swap(true, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                if first {
+                    set_tool_permission(&app, &tool, access::Permission::Off).await;
+                }
+            }
+        })
+        .await;
+        assert!(
+            revoked.load(std::sync::atomic::Ordering::SeqCst),
+            "{part:?}"
+        );
+        let sent = requests.lock().await.clone();
+        assert!(!sent.is_empty(), "{part:?}: no model call");
+        for body in &sent {
+            assert!(
+                !tool_names(body).contains(&tool),
+                "{part:?}: {tool} offered after it was switched off"
+            );
+        }
+        assert_eq!(
+            app.run(&id).await.unwrap()["status"],
+            "completed",
+            "{part:?}"
+        );
+        assert!(
+            count(Event::FenceRebuild) > rebuilds,
+            "{part:?}: no rebuild"
+        );
+    }
+    set_tool_permission(&app, &tool, access::Permission::Auto).await;
+    server.abort();
+}
+
+/// Test 2: an ability's exposure changed in a window (catalog-side access input) is caught at
+/// dispatch: the call is rebuilt from fresh reads and offers what the change allows.
+#[tokio::test]
+async fn an_ability_change_in_a_window_rebuilds_from_fresh_reads() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let rebuilds = count(Event::FenceRebuild);
+    let changed = std::sync::atomic::AtomicBool::new(false);
+    let (id, _) = run_with(&app, "window-ability", |part, _, _| {
+        let app = app.clone();
+        let first = part == Part::Tools && !changed.swap(true, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            if first {
+                let levels = app.store.capability_levels("shared_default").await.unwrap();
+                let mut level = levels.levels["operator"].clone();
+                // Whatever the fixture has, move it: off when shown, loaded when off.
+                let next = match level.ability_exposure.get("utilities") {
+                    Some(access::capabilities::Exposure::Off) => {
+                        access::capabilities::Exposure::Loaded
+                    }
+                    _ => access::capabilities::Exposure::Off,
+                };
+                level.ability_exposure.insert("utilities".into(), next);
+                app.store
+                    .save_capability_level("shared_default", level, levels.revision)
+                    .await
+                    .unwrap();
+            }
+        }
+    })
+    .await;
+    assert!(changed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    assert!(count(Event::FenceRebuild) > rebuilds);
+    assert!(!requests.lock().await.is_empty());
+    server.abort();
+}
+
+/// Test 3: a session mode changed in a window is not sent stale: the step starts over and the
+/// call carries the new mode revision.
+#[tokio::test]
+async fn a_mode_change_in_a_window_is_dispatched_with_the_new_mode() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let changed = std::sync::atomic::AtomicBool::new(false);
+    let sid_cell = std::sync::Mutex::new(None::<String>);
+    let (id, _) = run_with(&app, "window-mode", |part, _, id| {
+        let app = app.clone();
+        let first =
+            part == Part::Guidance && !changed.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let cell = &sid_cell;
+        async move {
+            if first {
+                let sid = app.run(&id).await.unwrap()["session_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let revision = session_mode(&app, &sid).await.unwrap()["revision"]
+                    .as_u64()
+                    .unwrap_or(0);
+                let _ = session_mode_set(
+                    State(app.clone()),
+                    Path(sid.clone()),
+                    Json(SessionModeBody {
+                        mode: "plan".into(),
+                        expected_revision: Some(revision),
+                        confirm_write: true,
+                    }),
+                )
+                .await
+                .unwrap();
+                *cell.lock().unwrap() = Some(sid);
+            }
+        }
+    })
+    .await;
+    let sid = sid_cell.lock().unwrap().clone().expect("the mode changed");
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "completed");
+    let live = session_mode(&app, &sid).await.unwrap();
+    assert_eq!(run["dispatch_mode"]["revision"], live["revision"]);
+    assert!(!requests.lock().await.is_empty());
+    server.abort();
+}
+
+/// Test 4: the run written while the gate is let go: the step writes nothing over it and starts
+/// again (`StepRestart`); after two restarts in a row it keeps the gate (`HeldThrough`).
+#[tokio::test]
+async fn a_run_written_in_a_window_restarts_the_step_then_holds_through() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let restarts = count(Event::StepRestart);
+    // One write, in the first window: one restart, then a normal step.
+    let (id, _) = run_with(&app, "window-write-once", |_, index, id| {
+        let app = app.clone();
+        async move {
+            if index == 0 {
+                let mut run = app.run(&id).await.unwrap();
+                run["window_test_marker"] = json!(1);
+                app.save(&mut run).await.unwrap();
+            }
+        }
+    })
+    .await;
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "completed");
+    assert_eq!(run["window_test_marker"], 1, "the outside write was kept");
+    assert!(count(Event::StepRestart) > restarts);
+    assert_eq!(requests.lock().await.len(), 1);
+    // A write in every window: the third pass keeps the gate and opens no window.
+    requests.lock().await.clear();
+    let held = count(Event::HeldThrough);
+    let (id, parts) = run_with(&app, "window-write-always", |_, index, id| {
+        let app = app.clone();
+        async move {
+            let mut run = app.run(&id).await.unwrap();
+            run["window_test_marker"] = json!(index);
+            app.save(&mut run).await.unwrap();
+        }
+    })
+    .await;
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    assert!(count(Event::HeldThrough) > held);
+    assert_eq!(
+        parts.len(),
+        2,
+        "two restarted passes, then no window: {parts:?}"
+    );
+    assert_eq!(requests.lock().await.len(), 1);
+    server.abort();
+}
+
+/// Test 5: a message sent while the gate is let go is not lost and raises no fence error.
+#[tokio::test]
+async fn a_message_sent_in_a_window_is_kept_without_a_fence_error() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let (id, _) = run_with(&app, "window-steer", |part, index, id| {
+        let app = app.clone();
+        async move {
+            if part == Part::Tools && index < 2 {
+                let sid = app.run(&id).await.unwrap()["session_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let _ = send(
+                    State(app.clone()),
+                    Path(sid),
+                    Json(json!({"client_message_id":uuid(),"text":"window steering text"})),
+                )
+                .await;
+            }
+        }
+    })
+    .await;
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "completed", "{}", run["error"]);
+    assert!(run["error"].is_null(), "{}", run["error"]);
+    let sid = run["session_id"].as_str().unwrap().to_owned();
+    let in_call = requests
+        .lock()
+        .await
+        .iter()
+        .any(|body| body["input"].to_string().contains("window steering text"));
+    let session = app.store.get(&format!("session:{sid}")).await.unwrap();
+    let queued = session.is_some_and(|s| s.to_string().contains("window steering text"));
+    let context = app.store.context(&sid).await.unwrap();
+    let in_history = context
+        .iter()
+        .any(|row| row.to_string().contains("window steering text"));
+    assert!(in_call || queued || in_history, "the message was lost");
+    server.abort();
+}
+
+/// Condition 1: run limits are decided under the gate on the run as it stands then. The run
+/// reaches its last model attempt while the gate is let go (before the limits): the step
+/// restarts, reads it under the gate and pauses at the limit without a model call.
+#[tokio::test]
+async fn a_limit_reached_in_a_window_is_decided_under_the_gate() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let (id, _) = run_with(&app, "window-limit", |part, index, id| {
+        let app = app.clone();
+        async move {
+            if part == Part::Preparation && index == 0 {
+                let mut run = app.run(&id).await.unwrap();
+                run["attempt"] = json!(1_000_000);
+                app.save(&mut run).await.unwrap();
+            }
+        }
+    })
+    .await;
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "paused", "{run}");
+    assert!(
+        run["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("calls for this step"),
+        "{}",
+        run["error"]
+    );
+    assert!(
+        requests.lock().await.is_empty(),
+        "no model call past the limit"
+    );
+    server.abort();
+}
