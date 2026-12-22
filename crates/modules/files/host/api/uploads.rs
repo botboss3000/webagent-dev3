@@ -466,7 +466,7 @@ pub(crate) async fn upload_content(
     let mut response = bytes.into_response();
     response.headers_mut().insert(
         "content-type",
-        HeaderValue::from_str(media).map_err(|_| bad("Invalid media type"))?,
+        HeaderValue::from_str(files::served_media(media)).map_err(|_| bad("Invalid media type"))?,
     );
     response.headers_mut().insert(
         "content-disposition",

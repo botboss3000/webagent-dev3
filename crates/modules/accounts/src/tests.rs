@@ -164,6 +164,17 @@ async fn expiry_logout_and_explicit_revoke() {
         .await
         .unwrap()
         .is_none());
+    // A record that names no owner is nobody's: revoking it as the administrator fails closed.
+    sqlx::query("INSERT INTO docs(key,value) VALUES('auth:ownerless',?)")
+        .bind(
+            f.codec
+                .seal(&json!({"id":"ownerless-id","expires":1000,"generation":"g"}))
+                .unwrap(),
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert!(!r.revoke_session("admin", "ownerless-id").await.unwrap());
     let s = r.fixture_session(&id, 100, "browser").await.unwrap();
     r.logout(&s.token).await.unwrap();
     assert!(r

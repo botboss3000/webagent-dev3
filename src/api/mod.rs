@@ -730,7 +730,8 @@ pub(super) fn router(app: App) -> Router {
         .layer(tower_http::timeout::RequestBodyTimeoutLayer::new(std::time::Duration::from_secs(30)))
         .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
         .layer(middleware::from_fn(diagnostics::http_errors))
-        .layer(middleware::from_fn(|request:Request,next:Next|async move{
+        // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
+        .layer(middleware::from_fn({let secure=app.secure;move|request:Request,next:Next|async move{
             let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js");
             // Static UI code is the same for every account: let the browser keep it and
             // revalidate each use (a body-less 304 when unchanged), so a page load stops
@@ -753,8 +754,22 @@ pub(super) fn router(app: App) -> Router {
             response.headers_mut().insert("x-content-type-options",HeaderValue::from_static("nosniff"));
             response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));
             if !response.headers().contains_key("content-security-policy") {response.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));}
+            // Browsers keep HTTPS for this host for a year; they ignore the header on plain
+            // HTTP and on IP addresses, so a direct-address check is unaffected.
+            add_hsts(response.headers_mut(),secure);
             response
-        })).with_state(app)
+        }})).with_state(app)
+}
+
+/// Adds `Strict-Transport-Security` on secure deployments only, so a plain-HTTP deployment
+/// (`V3_SECURE_COOKIE=false`) never tells a browser to insist on HTTPS.
+fn add_hsts(headers: &mut axum::http::HeaderMap, secure: bool) {
+    if secure {
+        headers.insert(
+            "strict-transport-security",
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
 }
 
 /// Whether a UI file URL carries the release stamp (a non-empty `v=` query parameter).
@@ -810,6 +825,15 @@ mod cache_policy_tests {
         assert_eq!(cache_policy(true, false, false, ok), "private, no-cache");
         assert_eq!(cache_policy(false, false, true, ok), "private, no-cache");
         assert_eq!(cache_policy(false, false, false, ok), "no-store");
+    }
+
+    #[test]
+    fn hsts_is_sent_only_on_secure_deployments() {
+        let mut headers = axum::http::HeaderMap::new();
+        add_hsts(&mut headers, false);
+        assert!(headers.get("strict-transport-security").is_none());
+        add_hsts(&mut headers, true);
+        assert_eq!(headers["strict-transport-security"], "max-age=31536000");
     }
 }
 

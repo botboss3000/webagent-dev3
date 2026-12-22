@@ -219,6 +219,29 @@ pub fn inline_media(media: &str) -> bool {
         || media.starts_with("video/")
 }
 
+/// The content type the content route sends for stored `media`. Text types outside a short
+/// inert list (HTML, scripts, styles, XML and any other text) go out as plain UTF-8 text, so
+/// with `nosniff` a stored file can never load as a script, style sheet or page from this
+/// origin, whatever type the uploader claimed. Other types keep their stored type.
+pub fn served_media(media: &str) -> &str {
+    const INERT_TEXT: [&str; 4] = [
+        "text/plain",
+        "text/csv",
+        "text/tab-separated-values",
+        "text/markdown",
+    ];
+    // Tool-saved files may carry parameters or odd case; judge the bare type.
+    let base = normalize_media(media);
+    let active_text = (base.starts_with("text/") && !INERT_TEXT.contains(&base.as_str()))
+        || base == "application/xml"
+        || (base.ends_with("+xml") && !base.starts_with("image/"));
+    if active_text {
+        "text/plain; charset=utf-8"
+    } else {
+        media
+    }
+}
+
 pub const CONTENT_SECURITY_POLICY: &str = "sandbox; default-src 'none'";
 
 /// Sent-attachment view for the owning session; unsent drafts and unknown schemas are not found.

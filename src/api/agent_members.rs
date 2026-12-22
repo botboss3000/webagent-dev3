@@ -1,6 +1,6 @@
 //! Agent Operator roster endpoints; app role never grants tenant authority.
-use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use axum::Extension;
 use serde_json::Map;
@@ -646,6 +646,12 @@ async fn request_access(
         if requests.len() >= ACCESS_REQUESTS_MAX {
             return Err(conflict(
                 "Too many pending access requests; try again later",
+            ));
+        }
+        if let Some(wait) = crate::request_limits::access_request(&app, user).await {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("Too many access requests. Try again in {wait} seconds."),
             ));
         }
         requests.insert(user.to_owned(), json!(unix_now()));

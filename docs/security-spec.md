@@ -368,5 +368,18 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   sign-ins refused by `embed::administrators_refused`; the Auto risk stays accepted). ANON-6's
   browser-login gap closed with that route's retirement. BUILD-8 scans `web/vendor`. ABUSE-3
   stays Partial: the notifications stream still takes no `stream_slot`.
+- 2026-12-21: GitHub PR 7 ported (broker task `security-pr7-app`). An element card's request counts
+  as clicked only when focus moved into its frame in the last 5 seconds (one click, one
+  request; `artifact-element.js` `clickGate`), and turning a UI preview on or off also needs the
+  user's press of Confirm in a strip the app draws below the frame. Uploaded content goes out with
+  `served_media` (`files/src/uploads.rs`): HTML, script, style and XML text is sent as plain
+  text (UI-3). The CSRF token is compared in constant time (AUTH-3). Passkeys belong to the host
+  of the configured public origin (`V3_PUBLIC_ORIGIN`), falling back to the request host only
+  when none is set. Revoking a sign-in record that names no owner no longer matches the
+  administrator. Both egress tables refuse NAT64 (`64:ff9b::/96`) addresses. Secure deployments
+  (`V3_SECURE_COOKIE` not `false`) send `Strict-Transport-Security: max-age=31536000`. One
+  account may file at most 20 new agent access requests per hour
+  (`request_limits.rs` `access_request`).
+
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.
