@@ -3624,7 +3624,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         tags = re.findall(rb"<\s*(/?)([A-Za-z!][A-Za-z0-9-]*)", block[:script])
         return all(slash == b"" and name.lower() in (b"meta", b"link") for slash, name in tags) and block.count(b"<script") == 1
 
-    def commit_live(self, patterns, settle=10, now=None, released=None):
+    def commit_live(self, patterns, settle=10, now=None, released=None, held=frozenset()):
         """Commit settled in-place live-file edits as one commit; never stage or commit other paths.
 
         `released(path)` returns the published release's bytes (None when absent); a file that
@@ -3640,7 +3640,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             raw = self.command([*git, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *specs],
                                timeout=30, private_raw=True)
             rows = [(record[:2], record[3:]) for record in raw.split("\0") if len(record) > 3]
-            rows = [(state, path) for state, path in rows if release.is_live("v3/" + path, patterns)]
+            # A file an unfinished or uncommitted release holds is that release's to commit (12-22: this committed
+            # docs/capacity.md, doubled by a promotion, as a live edit before memory-wipe-on's close, hiding it).
+            rows = [(state, path) for state, path in rows if release.is_live("v3/" + path, patterns) and path not in held]
             if released is not None:
                 def current(path):
                     target = Path(root) / path
@@ -6094,7 +6096,17 @@ class Broker:
         def released(path):
             target = published / path
             return target.read_bytes() if target.is_file() and not target.is_symlink() else None
-        return self.runner.commit_live(patterns, released=released)
+        return self.runner.commit_live(patterns, released=released, held=self._uncommitted_release_paths())
+
+    def _uncommitted_release_paths(self):
+        """Checkout paths (without v3/) of releases that are running or done but not yet committed, for open tasks."""
+        held = set()
+        for job in list(self.jobs.values()):
+            item = self.work.get(job.get("ownership_id")) or {}
+            if job.get("isolated") and item.get("status") == "open" and not release_commit(job) \
+                    and job.get("status") in ("running", "completed", "uncertain", "needs_decision"):
+                held.update(p.removeprefix("v3/") for p in job.get("changed_paths", ()) if p.startswith("v3/"))
+        return frozenset(held)
 
     def live_file_write(self, args):
         """Replace or delete (`delete: true`) one listed live file for the app, only if it still
@@ -11184,6 +11196,30 @@ class Broker:
         finally:
             self.__dict__.pop("_defer_remerge_for", None)
 
+    def _shared_change_explained(self, job, archive, actual):
+        """Whether a released file the checkout no longer matches differs only by committed work: the checkout must
+        equal the committed HEAD copy merged with this release's own change (its built-on base -> candidate), and
+        hold that change once (merging it again changes nothing). Anything else stays refused (12-22: memory-wipe-on
+        could not close after another release committed a paragraph in a shared doc)."""
+        folder = self.state / job["job_id"]
+        base_file = folder / "publication-base.tar"
+        if not base_file.is_file():
+            base_file = folder / "base.tar"
+        if actual is None or not base_file.is_file():
+            return False
+        base = self.scheduler_entries(base_file.read_bytes()).get(archive)
+        mine = self.scheduler_entries((folder / "candidate.tar").read_bytes()).get(archive)
+        path = archive.removeprefix("v3/")
+        shown = subprocess.run(["git", "-C", str(self.runner.source), "show", "HEAD:" + path], capture_output=True, timeout=30,
+                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": CONFIG["service_home"], "LANG": "C.UTF-8"})
+        if shown.returncode:
+            return False  # not committed: nothing explains the difference
+        head = shown.stdout
+        if base is None or mine is None:
+            return False
+        merged = release.merge3(base[1], head, mine[1])
+        return merged == actual and release.merge3(base[1], actual, mine[1]) == actual
+
     def _rebuild_closeout(self, job):
         """Commit a completed release's released checkout paths, then release its claims with that commit.
 
@@ -11220,7 +11256,7 @@ class Broker:
                 path = Path(self.runner.source) / archive.removeprefix("v3/")
                 expected = files.get(archive)
                 actual = None if path.is_symlink() or not path.exists() else path.read_bytes()
-                if actual != (None if expected is None else expected[1]):
+                if actual != (None if expected is None else expected[1]) and not self._shared_change_explained(job, archive, actual):
                     raise ValueError("Checkout differs from the released files; release left uncommitted")
             commit = self.runner.commit_release(paths, message)
             # The broker renews the owner's own identity briefly to close its task; no new authority.

@@ -2055,7 +2055,9 @@ class RuntimeReadabilityTests(unittest.TestCase):
             return fixtures.host.Runner.preflight_runtime_mounts(self.runner,self.job,self.previous,publication_id)
     def test_checks_both_application_images_and_worker_with_source_only_mounts(self):
         proof=self.run_preflight()
-        self.assertEqual(len(self.calls),4);self.assertEqual(proof["status"],"passed")
+        # Four runtime checks, then (since 2cb434b3, by design) the boot launcher hash probe for a release's own image.
+        self.assertEqual(len(self.calls),5);self.assertEqual(proof["status"],"passed")
+        self.assertIn("sha256sum",self.calls[4]);self.assertEqual(self.calls[4][self.calls[4].index("--user")+1],"65534:65534")
         self.assertEqual([(c["role"],c["identity"])for c in proof["checks"]],[("api","application"),("api","worker_catalog"),("api","worker"),("loop","application")])
         for argv in self.calls:
             self.assertEqual(argv[argv.index("--network")+1],"none");self.assertIn("--read-only",argv)

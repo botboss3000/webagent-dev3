@@ -934,21 +934,20 @@ def merge3(base, ours, theirs):
         return theirs
     if base is None or ours is None or theirs is None:
         return None
-    import difflib
-    lines = base.splitlines(keepends=True)
-    def hunks(other):
-        other = other.splitlines(keepends=True)
-        return [(i1, i2, b"".join(other[j1:j2])) for tag, i1, i2, j1, j2 in
-                difflib.SequenceMatcher(None, lines, other, autojunk=False).get_opcodes() if tag != "equal"]
-    first = hunks(ours)
-    merged, pos, last_start = [], 0, None
-    for i1, i2, text in sorted(first + [h for h in hunks(theirs) if h not in first]):
-        if i1 < pos or (i1 == pos and last_start == pos):
+    # A real three-way merge (git merge-file): a change made on both sides (12-22: a paragraph another release had
+    # already promoted, when the release's base predated it) merges once. The former difflib hunk merge matched only
+    # identical hunks and inserted that paragraph twice in docs/capacity.md. Any conflict or error returns None.
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for name, body in (("ours", ours), ("base", base), ("theirs", theirs)):
+            path = Path(folder) / name
+            path.write_bytes(body)
+            paths.append(str(path))
+        try:
+            done = subprocess.run(["git", "merge-file", "-p", "-q", *paths], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
             return None
-        merged.append(b"".join(lines[pos:i1]) + text)
-        pos, last_start = i2, i1
-    merged.append(b"".join(lines[pos:]))
-    return b"".join(merged)
+    return done.stdout if done.returncode == 0 else None
 
 
 def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None,

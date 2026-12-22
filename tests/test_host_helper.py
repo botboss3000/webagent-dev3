@@ -419,6 +419,16 @@ class SupervisorTests(unittest.TestCase):
         profile = {**helper_module.DEFAULTS, "state": str(root / "host"), "app_uid": APP, "health_seconds": 120,
                    "operator_account": operator_name(), "build_config": str(self.config), "unit_dir": str(root / "units")}
         self.helper = helper_module.Helper(profile, clock=lambda: 1000.0, runner=self.fake)
+        # The install waits (wait_for_gap, wait_for_running_jobs) look twice 5 s apart with time.sleep; their loops run
+        # on the injected clock, so only the real pause is skipped here (12-22: 19 tests x 10 s of each broker gate).
+        import time as real_time
+        from unittest import mock
+        fast = type("FastTime", (), {name: staticmethod(getattr(real_time, name)) for name in dir(real_time)
+                                     if not name.startswith("_") and callable(getattr(real_time, name))})
+        fast.sleep = staticmethod(lambda seconds: None)
+        patcher = mock.patch.object(helper_module, "time", fast)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -1218,7 +1228,9 @@ class BootLauncherTests(unittest.TestCase):
         self.old_writes_late = False
         self.now = 1000.0
         self.calls = []
-        profile = {**helper_module.DEFAULTS, "state": str(root / "state"), "build_config": str(config), "boot_health_seconds": 3}
+        # The build sandbox has no "ar" account (the DEFAULTS operator); the running user always resolves (12-22).
+        profile = {**helper_module.DEFAULTS, "state": str(root / "state"), "build_config": str(config), "boot_health_seconds": 3,
+                   "operator_account": operator_name()}
         self.helper = helper_module.Helper(profile, clock=lambda: self.now, runner=self.fake)
         self.helper.sleep = self.tick
 
