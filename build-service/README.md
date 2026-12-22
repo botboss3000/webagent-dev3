@@ -2784,7 +2784,7 @@ disk_image_max_age_seconds (default 86400, one day; 0 turns it off), up to
 disk_cleanup_batch a pass, with the same checks. It also runs during builds: a build
 reuses only its own images, those of the failed release it retries, or those of a
 container, and all of these stay. A build that needs the cleanup lock waits for it
-up to two minutes (`retention_request`).
+up to two minutes (`resource_request`).
 
 Rollback retention runs on every guard pass, whatever the disk usage. Each
 deploy leaves stopped `-pre-build-`/`-failed-build-` containers and a

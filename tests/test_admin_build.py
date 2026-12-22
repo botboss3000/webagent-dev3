@@ -2866,18 +2866,18 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("completed", recovered["status"])
         self.assertIn("recovered", recovered["reason"])
 
-    def test_retention_request_waits_only_for_the_cleanup_lock(self):
-        busy = RuntimeError("Protected resource operation retention_pin failed: TimeoutError: Cleanup busy")
-        runner = SimpleNamespace(resource_request=Mock(side_effect=[busy, busy, {"retained": True}]))
+    def test_resource_request_waits_only_for_the_cleanup_lock(self):
+        busy = RuntimeError("Protected resource operation identity failed: TimeoutError: Cleanup busy")
+        runner = SimpleNamespace(resource_call=Mock(side_effect=[busy, busy, {"state": "created"}]))
         with patch.object(host.time, "sleep"):
-            self.assertEqual({"retained": True}, host.Runner.retention_request(runner, {}))
-            runner.resource_request = Mock(side_effect=RuntimeError("Image identity changed"))
+            self.assertEqual({"state": "created"}, host.Runner.resource_request(runner, {"operation": "identity"}))
+            runner.resource_call = Mock(side_effect=RuntimeError("Image identity changed"))
             with self.assertRaisesRegex(RuntimeError, "identity"):
-                host.Runner.retention_request(runner, {})
-            self.assertEqual(1, runner.resource_request.call_count)
-            runner.resource_request = Mock(side_effect=busy)
+                host.Runner.resource_request(runner, {})
+            self.assertEqual(1, runner.resource_call.call_count)
+            runner.resource_call = Mock(side_effect=busy)
             with self.assertRaisesRegex(RuntimeError, "Cleanup busy"):
-                host.Runner.retention_request(runner, {}, wait=0)
+                host.Runner.resource_request(runner, {}, wait=0)
 
     def test_leftover_install_reminders_do_not_stop_the_start(self):
         self.broker.shutdown()

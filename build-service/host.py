@@ -2410,12 +2410,12 @@ class Runner:
     def retain_image(self,image,job_id=None):
         """Pin exact dependencies before create/run and register outputs before later phases."""
         if getattr(self,"retention_enabled",False):
-            return self.retention_request({"operation":"retention_pin","image":image,"job_id":job_id})
-    def retention_request(self,args,wait=120):
+            return self.resource_request({"operation":"retention_pin","image":image,"job_id":job_id})
+    def resource_request(self,args,wait=120):
         """Wait while the Docker cleaner holds its lock (one image removal can take a minute) instead of failing the job."""
         deadline=time.monotonic()+wait
         while True:
-            try:return self.resource_request(args)
+            try:return self.resource_call(args)
             except RuntimeError as error:
                 if "Cleanup busy" not in str(error)or time.monotonic()>=deadline:raise
                 time.sleep(.5)
@@ -2542,7 +2542,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def cleanup_status(self):
         """Expose aggregate cleanup telemetry without other tasks' artifact identities."""
         if not getattr(self,"retention_enabled",False):return None
-        result=self.resource_request({"operation":"retention_status"});last=result.get("last_cleanup",{})
+        result=self.resource_request({"operation":"retention_status"},wait=0);last=result.get("last_cleanup",{})
         return {"free_bytes":result.get("free_bytes"),"usage_percent":last.get("usage_percent"),"removed_count":len(last.get("removed",[])),"protected_count":last.get("protected_count",len(last.get("protected",[]))),"target_reached":last.get("target_reached"),"deferred":last.get("deferred")}
     def disk_admission(self,name,job,phase,profile):
         """Reserve disk before a phase; caller-owned waits remain cancellable and visible."""
@@ -2562,7 +2562,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         self.disk_finish(name,total)
     def disk_finish(self,name,measured_bytes=0):
         """Release exact phase demand; output footprints conservatively calibrate the same recipe."""
-        if getattr(self,"retention_enabled",False):return self.retention_request({"operation":"disk_finish","container":name,"measured_bytes":measured_bytes})
+        if getattr(self,"retention_enabled",False):return self.resource_request({"operation":"disk_finish","container":name,"measured_bytes":measured_bytes})
     def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False):
         # Explicit arguments only; the model never supplies argv. Environment
         # has no application tokens, cookies or provider credentials.
@@ -2719,7 +2719,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             if result.get("workspace")!=workspace:raise PermissionError("Workspace helper scope changed")
             return result
 
-    def resource_request(self,args):
+    def resource_call(self,args):
         """Only the protected service peer can control an exact registered build container."""
         args=dict(args)
         if args.get("operation") not in {"stats","initialize","identity","memory_policy","retention_pin","disk_admit","disk_finish","retention_status"}:
@@ -2727,7 +2727,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 row=self.resources.rows.get(args.get("container"))
                 if not row or not row.get("container_id"):raise PermissionError("Registered compiler identity required")
                 args["expected_id"]=row["container_id"]
-        connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);connection.settimeout(15 if args.get("operation")in {"retention_pin","disk_admit","disk_finish","retention_status"}else 6)
+        connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);connection.settimeout(15 if args.get("operation")in {"identity","retention_pin","disk_admit","disk_finish","retention_status"}else 6)
         try:
             connection.connect(str(Path(CONFIG["runtime_root"])/"resource.sock"));connection.sendall(canonical(args)+b"\n")
             raw=bytearray()
