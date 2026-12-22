@@ -2226,6 +2226,21 @@ def checked_digests(item, current, kind=None):
               and (kinds is None or kind in kinds) else None)
     return {current} | ({origin} if origin else set())
 
+# Failed-check reasons that prove nothing was compiled or tested (the receipt keeps no per-step record of that, so
+# only these named stops are skipped; any other failed check on the same inputs refuses an older pass).
+CHECK_STOPPED_BEFORE_WORK = ("Cleanup busy", "Resource admission timed out", "Offline dependency cache miss",
+                             "The test filter matched no Rust test")
+
+def check_stopped_before_work(job):
+    return str(job.get("reason") or "").startswith(CHECK_STOPPED_BEFORE_WORK)
+
+def merge_parts_note(parts):
+    """Why a combined check cannot admit its release to a merged build (it needs a compile part that builds test code
+    and compile:core), or None."""
+    if not parts:return None
+    missing=[p for p in ("compile:default","compile:core")if p not in parts and not(p=="compile:default"and"compile:live"in parts)]
+    return("This check cannot admit the release to a merged build: add --part "+" --part ".join(missing)+"."if missing else None)
+
 def ui_test_advice(jobs, task_id, digest, changed):
     """Advice for a finish that changes web/ files with no full passing ui_test check on its digest."""
     if not any(path.startswith(WEB_SOURCE_PREFIX) for path in changed):return None
@@ -10549,10 +10564,11 @@ class Broker:
                     self._merge_requeue(self.jobs[key], identity + tag, nxt, alone or len(half) == 1)
             self._merge_count(route, failed=1, extra_builds=len(rest) if alone else sum(1 for half in (first, second) if half))
         else:
-            # Packaging, candidate checks or input drift rarely belong to one change: retry the same members.
+            # Packaging, candidate checks or input drift: each member retries alone (12-22), so one bad change
+            # cannot fail the same group again.
             for member in rest:
-                self._merge_requeue(member, identity + ":retry", nxt, alone)
-            self._merge_count(route, failed=1, extra_builds=len(rest) if alone else 1)
+                self._merge_requeue(member, None, nxt, True)
+            self._merge_count(route, failed=1, extra_builds=len(rest))
 
     def _merge_settle(self, group):
         """Give each member still waiting in a finished merged build its own outcome; returns the members to close
@@ -13505,7 +13521,8 @@ class Broker:
         if request_id:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
                     **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
-                    **({"note":"Edit nothing in this task until the check ends: an edit makes its result stale."}if task_id is not None else{})}
+                    **({"note":"Edit nothing in this task until the check ends: an edit makes its result stale."}if task_id is not None else{}),
+                    **({"merge_note":merge_parts_note(parts)}if merge_parts_note(parts)else{})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
@@ -15737,14 +15754,12 @@ class Broker:
                     # evidence is used, otherwise the release still queues and the reason is recorded.
                     strict = args.get("if_checked") is True
                     soft = "if_checked" not in args and not trusted.get("local_caller")
-                    try:
-                        check_job = self.jobs.get(item.get("last_check_job_id") or "")
-                        def refused(detail, next_step):
-                            raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
-                        if not check_job:
-                            refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
+                    def refused(detail, next_step):
+                        raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
+                    def qualify(check_job):
+                        """Raise ValueError when check_job is not valid release evidence for these inputs."""
                         if check_job.get("status") != "completed":
-                            refused("the latest check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
+                            refused("check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
                                     "Wait for it or fix it, then run the check again for these inputs.")
                         if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
                             refused("check evidence not used: inputs changed after check " + str(check_job.get("job_id"))[:8] + " ("
@@ -15755,7 +15770,7 @@ class Broker:
                         task_kind = check_job.get("check_task")
                         if task_kind == "test":
                             if (check_job.get("rust_tests") or {}).get("status") != "passed":
-                                refused("the latest check=test did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
+                                refused("check=test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
                         elif task_kind == "check":
                             # The lighter merge route (README "Merged releases"): a passed default or live compile check
                             # on these exact inputs; a merged build still runs the whole suite.
@@ -15785,9 +15800,58 @@ class Broker:
                             if ui.get("partial") or ui.get("probe"):
                                 refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
                             if ui.get("status") not in {"passed", "passed_with_waivers"}:
-                                refused("the latest check=ui_test did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
+                                refused("check=ui_test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
                         else:
                             refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
+                    # The strongest valid check on these inputs (12-22: a small check after a full one no longer throws the
+                    # full one away). Rank: check=test, full ui_test, then compile checks; newest first within a rank. With
+                    # none valid, the latest check's own refusal is the reason, as before.
+                    rank = {"test": 0, "ui_test": 1, "combined": 2, "check": 3}
+                    latest = self.jobs.get(item.get("last_check_job_id") or "")
+                    own = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("ownership_id") == item.get("key")
+                           and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))]
+                    if latest is not None and latest not in own:
+                        own.append(latest)
+                    own.sort(key=lambda j: (rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
+                    # A passed page-test check proves the pages, not Rust: with Rust files changed it is skipped here, so a
+                    # valid compile or test check can still qualify (review 12-22).
+                    _, planned = release.candidate((folder / "baseline.tar").read_bytes(), task_blob,
+                                                   (folder / "baseline.tar").read_bytes(), context_digest, allow_empty=True)
+                    rust_changed = any(scheduler_module.rust_path(p) for p in planned)
+                    def red(j):
+                        """A test or page result that failed on exactly these inputs."""
+                        ui = j.get("ui_test_result") or {}
+                        return (j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
+                                and ((j.get("status") == "failed" and not check_stopped_before_work(j))
+                                     or (j.get("rust_tests") or {}).get("status") == "failed"
+                                     or (j.get("check_task") == "ui_test" and ui.get("status") == "failed")
+                                     or any(r.get("status") == "failed" for r in j.get("check_parts_result") or [])))
+                    try:
+                        if not latest and not own:
+                            refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
+                        # A known red result on these exact inputs is never outweighed by an older pass (review 12-22).
+                        failed_here = sorted((j for j in own if red(j)), key=lambda j: -(j.get("created_at") or 0))
+                        if failed_here:
+                            refused("check " + str(failed_here[0].get("job_id"))[:8] + " (" + str(failed_here[0].get("check_task"))
+                                    + ") failed on these inputs.", "Fix the failures and run the check again, then finish --if-checked.")
+                        check_job, first_error = None, None
+                        for candidate_job in own:
+                            if rust_changed and candidate_job.get("check_task") == "ui_test":
+                                if candidate_job is latest or first_error is None and latest is None:
+                                    first_error = ValueError("finish --if-checked refused: a passed ui_test check does not cover the "
+                                                             "Rust files this release changes. Next: run check=test (or a compile check) on these inputs.")
+                                continue
+                            try:
+                                qualify(candidate_job)
+                            except ValueError as why:
+                                if candidate_job is latest or first_error is None and latest is None:
+                                    first_error = why
+                                continue
+                            check_job = candidate_job
+                            break
+                        if check_job is None:
+                            raise first_error or ValueError("finish --if-checked refused: no check on these inputs qualifies.")
+                        task_kind = check_job.get("check_task")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
                                           "route": "compile" if task_kind in ("check", "combined") else "test",
                                           **({"tests_compiled": True} if task_kind in ("check", "combined") else {}),

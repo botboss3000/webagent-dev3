@@ -97,6 +97,11 @@ def merge_light_size(scheduler):
 MERGE_SHARED_PATHS=frozenset({"v3/Cargo.lock","v3/Cargo.toml"})
 def merge_shared_paths(scheduler):
     return MERGE_SHARED_PATHS if isinstance(scheduler,dict)and scheduler.get("merge_shared_build_files")is True else frozenset()
+def rust_path(path):
+    """A release path that feeds the Rust build: crate or root source, Cargo files, build.rs."""
+    p=path[3:]if path.startswith("v3/")else path
+    return p.endswith(".rs")or p.split("/")[-1]in("Cargo.toml","Cargo.lock","build.rs")or p.startswith(("src/","crates/"))
+
 def merge_route(job):
     """Which check admitted a release to merged builds: "test" (a full check=test or ui_test) or "compile" (the lighter
     route: a passed compile check on the exact inputs)."""

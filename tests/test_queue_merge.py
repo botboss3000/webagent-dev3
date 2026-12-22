@@ -294,6 +294,17 @@ class QueueMergeTests(unittest.TestCase):
         self.assertTrue(all(j["merge"].get("alone") for j in jobs[:2]))
         self.assertFalse(scheduler.merge_eligible(jobs[0]))
 
+    def test_a_failure_that_is_not_compile_or_test_retries_each_member_alone(self):
+        """12-22: a packaging or candidate failure used to retry the same group, so one bad change failed it again."""
+        jobs, group, blob = self.formed(("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/b/src/lib.rs", "b1"))
+        with self.broker.lock:
+            group.update(status="failed", failure_kind="packaging")
+            for job in jobs:
+                job["status"] = "running"
+            self.broker._merge_failed(group, RuntimeError("image packaging failed"))
+        self.assertEqual(["queued", "queued"], [j["status"] for j in jobs])
+        self.assertTrue(all(j["merge"].get("alone") for j in jobs))
+        self.assertFalse(any(scheduler.merge_eligible(j) for j in jobs))
     def test_member_cancel_stops_the_group_before_effects_and_the_rest_rebuild(self):
         jobs, group, blob = self.formed(("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/c/src/lib.rs", "c1"))
         a, c = jobs

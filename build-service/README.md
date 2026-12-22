@@ -3117,8 +3117,8 @@ only when exactly one member qualifies (`merge_attribute`). The pinned member fa
 reason, failing tests and only its own share of the output (`merge_excerpt`); the others return
 to `queued, rebuilding_after_merge` with a shared cohort and build together next, silently. Not
 pinned: the members split into halves in queue order (bisect); the older half builds first and
-the other on top of it. Other failures (packaging, checks, input drift) retry the same members
-once more. After `MERGE_MAX_ROUNDS` (3) merged attempts the remaining members build alone. A
+the other on top of it. Other failures (packaging, checks, input drift) send each member back to
+build alone (12-22: a same-group retry let one bad change fail the group again). After `MERGE_MAX_ROUNDS` (3) merged attempts the remaining members build alone. A
 resubmitted fix joins the queue like any release. Failure after effects began: every member
 shares the release outcome; an uncertain group holds the queue once and members refuse their
 own reconcile (reconcile the group; members follow it).
@@ -3128,6 +3128,17 @@ after effects it is refused. Broker restart: a group that had not started effect
 `interrupted` and its members return to the queue from their own stored drafts; one that had
 is reconciled like any release. Rebuilds seed from the latest completed build as before
 (warm-target reuse is separate work).
+
+Evidence choice (12-22): finish takes the strongest valid check of the task on its current inputs, not only
+the latest: `check=test`, then a full `ui_test`, then compile checks, newest first within each; with none valid the
+latest check's own refusal is the reason. A failed result on the same inputs always refuses an older pass: a failed
+test, ui_test or part row, or a check job whose status is failed, unless its reason names a stop before any work
+(`CHECK_STOPPED_BEFORE_WORK`: Cleanup busy, resource admission timeout, offline dependency cache miss, a test filter
+that matched nothing). That exemption is for the whole job's reason only; a failed part row always refuses. A passed `ui_test` is no merge evidence when the release changes Rust
+files (`.rs`, `src/`, `crates/`, Cargo files, `build.rs`); the release still runs every test, alone. A combined check
+request without `compile:core` or a compile part that builds test code gets a `merge_note` in its reply. Check
+results are still discarded when the base moves (a provably safe carry-over for Rust needs dependency analysis; not
+done).
 
 Lighter route (user decision 12-20): `finish --if-checked` (and build_work `finish` with `if_checked`) also
 accepts a passed default or live compile check (`check=check`) on the exact inputs; its `check_evidence.route` is

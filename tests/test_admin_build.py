@@ -314,6 +314,105 @@ class BuildTests(unittest.TestCase):
         receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task",
             "expected_inputs_sha256":digest, "if_checked":True})
         self.assertEqual(self.broker.jobs[receipt["job_id"]]["check_evidence"]["job_id"], "check-ok")
+    def test_finish_uses_the_strongest_valid_check_not_only_the_last(self):
+        """12-22: a small check after a full one threw the full one's result away."""
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        base = {"operation":"check", "task_id":"plan-task", "status":"completed", "inputs_sha256":digest, "ownership_id":item["key"]}
+        self.broker.jobs["full"] = {**base, "job_id":"full", "check_task":"test", "created_at":time.time()-20, "rust_tests":{"status":"passed"}}
+        self.broker.jobs["small"] = {**base, "job_id":"small", "check_task":"python_test", "created_at":time.time()-5}
+        self.broker.jobs["other-inputs"] = {**base, "job_id":"other-inputs", "check_task":"test", "inputs_sha256":"0"*64,
+                                            "created_at":time.time()-1, "rust_tests":{"status":"passed"}}
+        item["last_check_job_id"] = "small"
+        receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest, "if_checked":True})
+        self.assertEqual(self.broker.jobs[receipt["job_id"]]["check_evidence"]["job_id"], "full")
+    def test_finish_still_refuses_with_the_latest_checks_reason_when_none_qualifies(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        self.broker.jobs["failed-test"] = {"job_id":"failed-test", "operation":"check", "task_id":"plan-task", "check_task":"test",
+            "status":"completed", "created_at":time.time(), "inputs_sha256":digest, "ownership_id":item["key"], "rust_tests":{"status":"failed"}}
+        item["last_check_job_id"] = "failed-test"
+        with self.assertRaisesRegex(ValueError, "failed-t \\(test\\) failed on these inputs"):
+            self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest, "if_checked":True})
+    def test_a_passed_ui_test_is_no_merge_evidence_when_rust_files_change(self):
+        self.runner.blob = context(extra={"v3/README.md":"released", "v3/src/lib.rs":"fn a() {}"})
+        task = self.call("v3_build_work", {"action":"begin", "task_id":"plan-task", "summary":"plan", "mode":"isolated"})
+        Path(task["workspace_path"], "src/lib.rs").write_text("fn b() {}")
+        digest = self.call("v3_build_work", {"action":"status", "task_id":"plan-task"})["own"][0]["workspace_inputs_sha256"]
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        self.broker.jobs["pages"] = {"job_id":"pages", "operation":"check", "task_id":"plan-task", "check_task":"ui_test", "status":"completed",
+            "created_at":time.time(), "inputs_sha256":digest, "ownership_id":item["key"], "ui_test_result":{"status":"passed"}}
+        item["last_check_job_id"] = "pages"
+        receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest})
+        job = self.broker.jobs[receipt["job_id"]]
+        self.assertNotIn("check_evidence", job)
+        self.assertIn("does not cover the Rust files", job["evidence_choice"]["reason"])
+    def test_an_older_pass_never_outweighs_a_newer_failure_on_the_same_inputs(self):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        base = {"operation":"check", "task_id":"plan-task", "status":"completed", "inputs_sha256":digest, "ownership_id":item["key"]}
+        self.broker.jobs["pages-ok"] = {**base, "job_id":"pages-ok", "check_task":"ui_test", "created_at":time.time()-20,
+                                        "ui_test_result":{"status":"passed"}}
+        self.broker.jobs["tests-red"] = {**base, "job_id":"tests-red", "check_task":"test", "created_at":time.time()-5,
+                                         "rust_tests":{"status":"failed"}}
+        item["last_check_job_id"] = "tests-red"
+        with self.assertRaisesRegex(ValueError, "tests-re .*failed on these inputs"):
+            self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest, "if_checked":True})
+    def test_with_rust_changed_a_compile_check_wins_over_a_skipped_ui_test(self):
+        self.runner.blob = context(extra={"v3/README.md":"released", "v3/src/lib.rs":"fn a() {}"})
+        task = self.call("v3_build_work", {"action":"begin", "task_id":"plan-task", "summary":"plan", "mode":"isolated"})
+        Path(task["workspace_path"], "src/lib.rs").write_text("fn b() {}")
+        digest = self.call("v3_build_work", {"action":"status", "task_id":"plan-task"})["own"][0]["workspace_inputs_sha256"]
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        base = {"operation":"check", "task_id":"plan-task", "status":"completed", "inputs_sha256":digest, "ownership_id":item["key"]}
+        self.broker.jobs["pages"] = {**base, "job_id":"pages", "check_task":"ui_test", "created_at":time.time(), "ui_test_result":{"status":"passed"}}
+        self.broker.jobs["compiled"] = {**base, "job_id":"compiled", "check_task":"check", "created_at":time.time()-30,
+                                        "feature_profile":"default", "tests_compiled":True}
+        item["last_check_job_id"] = "pages"
+        receipt = self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest, "if_checked":True})
+        self.assertEqual(self.broker.jobs[receipt["job_id"]]["check_evidence"]["job_id"], "compiled")
+    def failed_after_pass(self, reason):
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+        base = {"operation":"check", "task_id":"plan-task", "inputs_sha256":digest, "ownership_id":item["key"]}
+        self.broker.jobs["full-ok"] = {**base, "job_id":"full-ok", "check_task":"test", "status":"completed",
+                                       "created_at":time.time()-20, "rust_tests":{"status":"passed"}}
+        self.broker.jobs["later"] = {**base, "job_id":"later", "check_task":"combined", "status":"failed", "reason":reason,
+                                     "created_at":time.time()-5}
+        item["last_check_job_id"] = "later"
+        return lambda: self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest, "if_checked":True})
+    def test_a_newer_failed_check_job_refuses_an_older_pass(self):
+        finish = self.failed_after_pass("error[E0308]: mismatched types in compile:core")
+        with self.assertRaisesRegex(ValueError, "later .*failed on these inputs"):
+            finish()
+    def test_a_combined_check_shaped_like_7e14908f_refuses_an_older_pass(self):
+        """account-locks-r1's 7e14908f: both compiles passed, three filtered test parts failed, status failed."""
+        finish = self.failed_after_pass("compile:core: passed in 212.5 s\nPart test:gate: passed in 26 s")
+        later = self.broker.jobs["later"]
+        later["check_parts_result"] = [{"part":"compile:default","status":"passed","tests_compiled":True},
+            {"part":"compile:core","status":"passed"},{"part":"test:gate","status":"passed"},
+            {"part":"test:actions_ledger","status":"failed"},{"part":"test:runtime","status":"failed"},{"part":"test:chat","status":"failed"}]
+        with self.assertRaisesRegex(ValueError, "later .*failed on these inputs"):
+            finish()
+        later["status"] = "completed"  # by its parts alone, too
+        with self.assertRaisesRegex(ValueError, "later .*failed on these inputs"):
+            finish()
+    def test_a_newer_check_that_stopped_before_any_work_is_skipped(self):
+        finish = self.failed_after_pass("Cleanup busy: the check workspace is still being removed")
+        self.assertEqual(self.broker.jobs[finish()["job_id"]]["check_evidence"]["job_id"], "full-ok")
+    def test_a_failed_check_with_an_unclear_reason_counts_as_failed(self):
+        finish = self.failed_after_pass("")
+        with self.assertRaisesRegex(ValueError, "failed on these inputs"):
+            finish()
+    def test_merge_parts_note_names_the_missing_parts(self):
+        self.assertIn("compile:core", host.merge_parts_note(["compile:default", "test:x"]))
+        self.assertIn("compile:default", host.merge_parts_note(["compile:core"]))
+        self.assertIsNone(host.merge_parts_note(["compile:live", "compile:core"]))
+        self.assertIsNone(host.merge_parts_note(None))
     def test_preflight_reports_the_release_plan_finish_uses(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
         digest = self.plan_fixture()
