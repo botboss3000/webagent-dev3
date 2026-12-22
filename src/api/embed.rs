@@ -1330,7 +1330,7 @@ async fn bound_run_session(
     }
     for store in stores {
         let runs = if approval {
-            store.active_runs().await?
+            store.runs_with_status(&["waiting_approval"]).await?
         } else {
             store.get(&key("run", id)).await?.into_iter().collect()
         };

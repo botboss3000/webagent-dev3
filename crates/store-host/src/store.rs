@@ -64,9 +64,17 @@ pub trait StoreExt: Sized {
     /// Session `sid`'s nonterminal run views in admission order, read through the session
     /// index: other conversations' runs are not decrypted and cannot crowd this one out.
     async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>>;
-    /// [`Self::active_runs`]'s length and whether `sid` has any unfinished run, without
-    /// decrypting.
-    async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)>;
+    /// The account's unfinished run views in the given index statuses, admission order, no
+    /// window (`waiting_approval` includes parked runs).
+    async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>>;
+    /// Whether run `id` exists and is unfinished, from the plain index.
+    async fn run_unfinished(&self, id: &str) -> Result<bool>;
+    /// How many of the account's runs are live (queued, running or waiting on approval, a
+    /// gate or an external job), from the run index (only parked runs' views are decrypted).
+    async fn live_run_count(&self) -> Result<usize>;
+    /// The account's live run count and whether `sid` has any unfinished run, from the run
+    /// index (only parked runs' views are decrypted).
+    async fn admission_counts(&self, sid: &str) -> Result<(usize, bool)>;
     /// List bounded recent session runs or application-wide failures using redacted stored views.
     async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>>;
     /// The session's newest run view (redacted stored view), or `None`.
@@ -642,10 +650,19 @@ impl StoreExt for Store {
     async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
         self.engine_repository().active_runs_for(sid).await
     }
-    /// [`Self::active_runs`]'s length and whether `sid` has any unfinished run, without
-    /// decrypting.
-    async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
-        self.engine_repository().active_runs_window(sid).await
+    async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>> {
+        self.engine_repository().runs_with_status(statuses).await
+    }
+    async fn run_unfinished(&self, id: &str) -> Result<bool> {
+        self.engine_repository().run_unfinished(id).await
+    }
+    async fn live_run_count(&self) -> Result<usize> {
+        self.engine_repository().live_run_count().await
+    }
+    /// The account's live run count and whether `sid` has any unfinished run, from the run
+    /// index (only parked runs' views are decrypted).
+    async fn admission_counts(&self, sid: &str) -> Result<(usize, bool)> {
+        self.engine_repository().admission_counts(sid).await
     }
     /// List bounded recent session runs or application-wide failures using redacted stored views.
     async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {

@@ -27,6 +27,31 @@ fn index_status(run: &Value) -> &str {
         status
     }
 }
+/// Run statuses that still move without the user. `paused`, `stopped` and `recovery` wait
+/// for a restore or the user. `waiting_gate` is listed for the gate checks that name it.
+/// (`parked` is not a status: the index files a parked run under it whatever its status
+/// other than queued, running or finished, see `index_status`.)
+pub const LIVE_STATUSES: [&str; 5] = [
+    "queued",
+    "running",
+    "waiting_approval",
+    "waiting_gate",
+    "waiting_external",
+];
+/// What the admin and user status views list besides recent runs: live runs and runs
+/// waiting for a recovery decision.
+pub const STATUS_VIEW_RUNS: [&str; 6] = [
+    "queued",
+    "running",
+    "waiting_approval",
+    "waiting_gate",
+    "waiting_external",
+    "recovery",
+];
+/// Unfinished index statuses that wait for the user or a restore (not live).
+pub const WAITING_STATUSES: [&str; 3] = ["paused", "stopped", "recovery"];
+/// Finished statuses; such a run never changes again.
+pub const FINISHED_STATUSES: [&str; 3] = ["completed", "cancelled", "failed"];
 /// Notification shown when an external effect may have happened before the run ended.
 /// A loop member row younger than this (seconds) is live; the heartbeat writes every 2 s.
 pub const MEMBER_FRESH_SECONDS: i64 = 10;
@@ -467,6 +492,78 @@ impl<
         }
     }
 
+    /// The account's unfinished run views whose status is one of `statuses`, oldest admission
+    /// first, with no window: runs in other statuses (old stopped or paused runs) cannot push
+    /// these out. A parked run is indexed `parked` whatever its status other than queued,
+    /// running or finished (`index_status`), so `parked` rows are read too whenever such a
+    /// status is asked for, and every view is kept only when its own status is in `statuses`.
+    /// Statuses are bound parameters; only the `?` count is formatted.
+    pub async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>> {
+        let mut wanted: Vec<&str> = statuses.to_vec();
+        if wanted.iter().any(|s| {
+            !matches!(
+                *s,
+                "queued" | "running" | "completed" | "cancelled" | "failed"
+            )
+        }) {
+            wanted.push("parked");
+        }
+        if statuses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; wanted.len()].join(",");
+        let sql = format!(
+            "SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id \
+             WHERE r.status IN ({marks}) ORDER BY COALESCE(r.enqueue_seq,r.rowid)"
+        );
+        let mut query = sqlx::query(&sql);
+        for status in &wanted {
+            query = query.bind(*status);
+        }
+        let rows = query.fetch_all(self.pool).await?;
+        let mut views = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let view = self.records.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            if statuses.contains(&view["status"].as_str().unwrap_or("failed")) {
+                views.push(view);
+            }
+        }
+        Ok(views)
+    }
+
+    /// Whether run `id` exists and is unfinished, from the plain index (no decrypt).
+    pub async fn run_unfinished(&self, id: &str) -> Result<bool> {
+        let unfinished: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM run_index WHERE id=? AND status NOT IN ('completed','cancelled','failed'))")
+            .bind(id)
+            .fetch_one(self.pool)
+            .await?;
+        Ok(unfinished != 0)
+    }
+
+    /// How many of the account's runs are live ([`LIVE_STATUSES`]): a plain count of the
+    /// index rows in those statuses, plus the `parked` rows whose view status is live (only
+    /// those few views are decrypted).
+    pub async fn live_run_count(&self) -> Result<usize> {
+        let marks = vec!["?"; LIVE_STATUSES.len()].join(",");
+        let sql = format!("SELECT COUNT(*) FROM run_index WHERE status IN ({marks})");
+        let mut query = sqlx::query_scalar::<_, i64>(&sql);
+        for status in LIVE_STATUSES {
+            query = query.bind(status);
+        }
+        let plain = usize::try_from(query.fetch_one(self.pool).await?)?;
+        let rows = sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status='parked'")
+            .fetch_all(self.pool)
+            .await?;
+        let mut parked = 0;
+        for row in &rows {
+            let view = self.records.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            if LIVE_STATUSES.contains(&view["status"].as_str().unwrap_or("failed")) {
+                parked += 1;
+            }
+        }
+        Ok(plain + parked)
+    }
+
     /// The account's unfinished run views, oldest admission first, at most 200. Callers
     /// that only care about one conversation use [`Self::active_runs_for`], which neither
     /// decrypts other conversations' runs nor misses one past this window.
@@ -525,17 +622,18 @@ impl<
         .await?)
     }
 
-    /// What message admission needs, counted without decrypting: how many rows
-    /// [`Self::active_runs`] returns (at most 200), and whether `sid` has an unfinished run
-    /// at all (as [`Self::active_runs_for`] would find it, even past that window). The index
-    /// and the view are written together, with the same session and the same
+    /// What message admission needs, counted from the index (decrypting only parked runs'
+    /// views): how many of the account's runs are live ([`LIVE_STATUSES`]; old stopped, paused or recovery runs do not count),
+    /// and whether `sid` has an unfinished run at all (as [`Self::active_runs_for`] would find
+    /// it). The index and the view are written together, with the same session and the same
     /// finished-or-not status.
-    pub async fn active_runs_window(&self, sid: &str) -> Result<(usize, bool)> {
-        let (count, session): (i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status NOT IN ('completed','cancelled','failed') ORDER BY COALESCE(r.enqueue_seq,r.rowid) LIMIT 200)),EXISTS(SELECT 1 FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? AND r.status NOT IN ('completed','cancelled','failed'))")
+    pub async fn admission_counts(&self, sid: &str) -> Result<(usize, bool)> {
+        let count = self.live_run_count().await?;
+        let session: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? AND r.status NOT IN ('completed','cancelled','failed'))")
             .bind(sid)
             .fetch_one(self.pool)
             .await?;
-        Ok((usize::try_from(count)?, session != 0))
+        Ok((count, session != 0))
     }
 
     // doc: message-policy#after-stop

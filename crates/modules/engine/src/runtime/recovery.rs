@@ -1020,7 +1020,14 @@ impl<
                     continue;
                 }
             };
-            let runs = user_app.store.active_runs().await?;
+            // Exactly the statuses `recovery_needed` and the loop below act on, with no
+            // window: old stopped or paused runs cannot hide a run that needs taking back.
+            let recoverable: &[&str] = if startup {
+                &["paused", "running", "waiting_external"]
+            } else {
+                &["running", "waiting_external"]
+            };
+            let runs = user_app.store.runs_with_status(recoverable).await?;
             let tasks = user_app.store.background_scan(None).await?;
             let mine: std::collections::HashSet<String> = if startup {
                 std::collections::HashSet::new()
@@ -1031,7 +1038,10 @@ impl<
             // Build polls are broker socket calls (up to 3 s each): made here, before the lock,
             // and used under it only for a run that is still waiting on the same job.
             let mut polls = std::collections::HashMap::new();
-            for view in runs.iter().filter(|view| status(view) == "waiting_external") {
+            for view in runs
+                .iter()
+                .filter(|view| status(view) == "waiting_external")
+            {
                 let Some(id) = view["id"].as_str() else {
                     continue;
                 };
@@ -1041,15 +1051,17 @@ impl<
                 let Some(key) = poll_key(&run) else {
                     continue;
                 };
-                let poll =
-                    tokio::time::timeout(Duration::from_secs(3), Self::build_result(&user_app, &run))
-                        .await
-                        .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
+                let poll = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    Self::build_result(&user_app, &run),
+                )
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
                 polls.insert(id.to_owned(), (key, poll));
             }
             // Built here, run only under the lock inside `account_turn` (futures are lazy).
             let work = async {
-                for view in user_app.store.active_runs().await? {
+                for view in user_app.store.runs_with_status(recoverable).await? {
                     let Some(id) = view["id"].as_str() else {
                         continue;
                     };
@@ -2620,7 +2632,10 @@ mod tests {
             polls
         };
         let before = waiting(Some("j1"), "t1");
-        assert_eq!(prefetched_poll(&mut prefetch(&before), "r1", &before), Some("poll"));
+        assert_eq!(
+            prefetched_poll(&mut prefetch(&before), "r1", &before),
+            Some("poll")
+        );
         // Another job, another task, no longer waiting, or another run: dropped.
         for after in [
             waiting(Some("j2"), "t1"),
@@ -2628,7 +2643,11 @@ mod tests {
             waiting(None, "t1"),
             json!({"status":"queued","pending":before["pending"].clone()}),
         ] {
-            assert_eq!(prefetched_poll(&mut prefetch(&before), "r1", &after), None, "{after}");
+            assert_eq!(
+                prefetched_poll(&mut prefetch(&before), "r1", &after),
+                None,
+                "{after}"
+            );
         }
         assert_eq!(prefetched_poll(&mut prefetch(&before), "r2", &before), None);
         // A claim wait is never prefetched: it is polled under the lock.

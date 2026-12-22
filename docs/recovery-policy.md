@@ -266,7 +266,10 @@ between steps ("Paused for app update; resumes automatically"). Runs still going
 cancelled and recovered at startup as below.
 
 **Startup.** Before the loop reports ready it restores the global shutoff state (a missing record
-counts as shutoff on), then recovers every unfinished run:
+counts as shutoff on), then recovers every unfinished run. It reads the account's runs by
+status (paused at startup, running and waiting on an external job) with no window, so old
+stopped runs never hide one that needs taking back (`recovery.rs`, broker task
+`run-lookup-active-window`):
 
 | Run was | After restart |
 | --- | --- |

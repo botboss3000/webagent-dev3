@@ -697,9 +697,162 @@ async fn a_sessions_live_run_is_found_past_two_hundred_older_unfinished_runs() {
         .collect();
     assert_eq!(other.len(), 68);
     assert_eq!(other[..2], ["old1", "old4"]);
-    // Admission still counts the window, and now sees the conversation as busy.
-    assert_eq!(r.active_runs_window("s").await.unwrap(), (200, true));
-    assert_eq!(r.active_runs_window("nobody").await.unwrap(), (200, false));
+    // Admission counts live runs only, and sees the conversation as busy.
+    assert_eq!(r.admission_counts("s").await.unwrap(), (1, true));
+    assert_eq!(r.admission_counts("nobody").await.unwrap(), (1, false));
+}
+
+/// 205 stopped and 3 paused runs, then a running, a waiting and a parked run.
+async fn stale_then_live(f: &Fixture) {
+    let r = f.repo();
+    let mut tx = f.pool.begin().await.unwrap();
+    for i in 0..205 {
+        let run = json!({"id":format!("old{i}"),"session_id":format!("other{}", i % 3),"status":"stopped","updated_at":i});
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    for i in 0..3 {
+        let run = json!({"id":format!("paused{i}"),"session_id":"p","status":"paused","updated_at":250 + i});
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    for run in [
+        json!({"id":"live","session_id":"s","status":"running","updated_at":300}),
+        json!({"id":"wait","session_id":"w","status":"waiting_approval","pending":{"id":"ap1"},"updated_at":301}),
+        json!({"id":"park","session_id":"k","status":"waiting_approval","parked":true,"pending":{"id":"ap2"},"updated_at":302}),
+        json!({"id":"done","session_id":"s","status":"completed","updated_at":303}),
+        // A parked run keeps its mark after a decision, so the index files these under
+        // `parked` whatever their status.
+        json!({"id":"pk-ext","session_id":"k2","status":"waiting_external","parked":true,"updated_at":304}),
+        json!({"id":"pk-paused","session_id":"k3","status":"paused","parked":true,"updated_at":305}),
+        json!({"id":"pk-stopped","session_id":"k4","status":"stopped","parked":true,"updated_at":306}),
+        json!({"id":"pk-recovery","session_id":"k5","status":"recovery","parked":true,"updated_at":307}),
+    ] {
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// The status read has no window: 208 stale runs ahead do not hide a live one.
+#[tokio::test]
+async fn status_read_finds_live_runs_past_two_hundred_stale_runs() {
+    let f = Fixture::new().await;
+    stale_then_live(&f).await;
+    let r = f.repo();
+    assert!(r
+        .active_runs()
+        .await
+        .unwrap()
+        .iter()
+        .all(|run| run["id"] != "wait"));
+    let ids = |runs: Vec<Value>| {
+        runs.iter()
+            .map(|run| run["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(r.runs_with_status(&["waiting_approval"]).await.unwrap()),
+        ["wait", "park"]
+    );
+    assert_eq!(
+        ids(r.runs_with_status(&["running"]).await.unwrap()),
+        ["live"]
+    );
+    assert!(r.runs_with_status(&[]).await.unwrap().is_empty());
+    // Parked runs are found by their real status, and only by it.
+    assert_eq!(
+        ids(r.runs_with_status(&["waiting_external"]).await.unwrap()),
+        ["pk-ext"]
+    );
+    assert_eq!(
+        ids(r.runs_with_status(&["paused"]).await.unwrap()),
+        ["paused0", "paused1", "paused2", "pk-paused"]
+    );
+    assert_eq!(
+        ids(r.runs_with_status(&["recovery"]).await.unwrap()),
+        ["pk-recovery"]
+    );
+    assert!(ids(r.runs_with_status(&["stopped"]).await.unwrap()).contains(&"pk-stopped".to_owned()));
+}
+
+/// The admission ceiling counts live runs only; a stopped run still marks its
+/// conversation as having unfinished work.
+#[tokio::test]
+async fn admission_counts_only_live_runs() {
+    let f = Fixture::new().await;
+    stale_then_live(&f).await;
+    let r = f.repo();
+    // running, waiting, parked waiting and parked waiting_external; not the parked paused,
+    // stopped or recovery runs.
+    assert_eq!(r.live_run_count().await.unwrap(), 4);
+    assert_eq!(r.admission_counts("other0").await.unwrap(), (4, true));
+    assert_eq!(r.admission_counts("nobody").await.unwrap(), (4, false));
+}
+
+#[tokio::test]
+async fn run_unfinished_reads_the_index() {
+    let f = Fixture::new().await;
+    stale_then_live(&f).await;
+    let r = f.repo();
+    assert!(r.run_unfinished("old0").await.unwrap());
+    assert!(r.run_unfinished("park").await.unwrap());
+    assert!(!r.run_unfinished("done").await.unwrap());
+    assert!(!r.run_unfinished("unknown").await.unwrap());
+}
+
+/// Every status the code writes on a run is classified as live, waiting for the user or
+/// finished. A new status missing from these lists would be hidden from approvals, the
+/// shutoff and recovery again, so this fails until it is placed in one of them.
+#[test]
+fn every_written_run_status_is_classified() {
+    use crate::repository::{FINISHED_STATUSES, LIVE_STATUSES, WAITING_STATUSES};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut found = std::collections::BTreeSet::new();
+    let mut stack: Vec<std::path::PathBuf> = [
+        "crates/modules/engine/src",
+        "crates/modules/chat",
+        "crates/app-runs/src",
+        "src",
+    ]
+    .iter()
+    .map(|dir| root.join(dir))
+    .collect();
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for var in [
+            "run", "current", "claimed", "manual", "stopped", "first", "next", "finished",
+            "expired",
+        ] {
+            let needle = format!("{var}[\"status\"] = json!(\"");
+            for (at, _) in text.match_indices(&needle) {
+                let rest = &text[at + needle.len()..];
+                found.insert(rest[..rest.find('"').unwrap()].to_owned());
+            }
+        }
+    }
+    assert!(
+        found.contains("running") && found.contains("waiting_external"),
+        "{found:?}"
+    );
+    let known: Vec<&str> = LIVE_STATUSES
+        .iter()
+        .chain(&WAITING_STATUSES)
+        .chain(&FINISHED_STATUSES)
+        .copied()
+        .collect();
+    let unclassified: Vec<_> = found
+        .iter()
+        .filter(|s| !known.contains(&s.as_str()))
+        .collect();
+    assert!(
+        unclassified.is_empty(),
+        "unclassified run statuses: {unclassified:?}"
+    );
 }
 
 #[tokio::test]

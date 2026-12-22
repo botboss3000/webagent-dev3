@@ -550,7 +550,12 @@ pub(crate) async fn control(State(app): State<App>, Json(body): Json<Value>) -> 
             let Some(user_app) = user_app(&app, &user).await else {
                 continue;
             };
-            for view in user_app.store.active_runs().await? {
+            // No window: old stopped or paused runs cannot hide a live one from the shutoff.
+            for view in user_app
+                .store
+                .runs_with_status(&["queued", "running", "waiting_external"])
+                .await?
+            {
                 if matches!(status(&view), "queued" | "running" | "waiting_external") {
                     let Some(id) = view["id"].as_str() else {
                         continue;

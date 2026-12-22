@@ -2338,3 +2338,117 @@ async fn then_release_needs_a_finish_that_would_not_ask() {
     let early = tools::administrator::host_fingerprint(&app, &sid, &id, "build_work_then_release");
     assert!(early.await.is_err());
 }
+
+/// Saves `count` stopped runs in five other conversations, so they sit ahead of any later
+/// run in admission order and fill the old 200-run window. Returns one of those
+/// conversations for other test runs (a run must belong to an existing conversation).
+async fn stale_stopped_runs(app: &App, count: usize) -> String {
+    let mut chats = Vec::new();
+    for _ in 0..5 {
+        chats.push(conversation(app).await);
+    }
+    for i in 0..count {
+        let mut run = json!({"id":format!("stale{i}"),"session_id":chats[i % 5],
+            "agent_id":"shared_default","status":"stopped","error":"Stopped by the user"});
+        app.save_override(&mut run).await.unwrap();
+    }
+    chats.swap_remove(0)
+}
+
+/// An approval is found by its id however many old stopped runs come before its run; an
+/// unknown id is still "Approval not found". Before the status read the 205 stale runs
+/// pushed the waiting run out of the window and its approval answered 404.
+#[tokio::test]
+async fn approval_is_found_past_two_hundred_stale_runs() {
+    let (_root, app) = fixture().await;
+    stale_stopped_runs(&app, 205).await;
+    let sid = conversation(&app).await;
+    let mut run = json!({"id":"live-wait","session_id":sid,"agent_id":"shared_default",
+        "status":"waiting_approval","pending":{"id":"ap-live","name":"get_time","call_id":"c1"}});
+    app.save_override(&mut run).await.unwrap();
+    fn not_found<T>(result: &Result<T, ApiError>) -> bool {
+        matches!(result, Err(ApiError(StatusCode::NOT_FOUND, message)) if message == "Approval not found")
+    }
+    let found = approval(
+        State(app.clone()),
+        Path("ap-live".into()),
+        Json(json!({"client_request_id":"r1","decision":"deny"})),
+    )
+    .await;
+    assert!(
+        !not_found(&found),
+        "the waiting run's approval must be found"
+    );
+    let unknown = approval(
+        State(app.clone()),
+        Path("ap-unknown".into()),
+        Json(json!({"client_request_id":"r2","decision":"deny"})),
+    )
+    .await;
+    assert!(not_found(&unknown));
+}
+
+/// The global shutoff stops a running run however many old stopped runs come before it.
+#[tokio::test]
+async fn shutoff_stops_a_live_run_past_two_hundred_stale_runs() {
+    let (_root, app) = fixture().await;
+    let other = stale_stopped_runs(&app, 205).await;
+    let sid = conversation(&app).await;
+    let mut run =
+        json!({"id":"live-run","session_id":sid,"agent_id":"shared_default","status":"running"});
+    app.save_override(&mut run).await.unwrap();
+    // A parked run whose approval was decided keeps its mark and is indexed `parked`.
+    let mut parked = json!({"id":"parked-ext","session_id":"other-chat","agent_id":"shared_default",
+        "status":"waiting_external","parked":true});
+    parked["session_id"] = json!(other);
+    app.save_override(&mut parked).await.unwrap();
+    crate::api::control(
+        State(app.clone()),
+        Json(json!({"client_request_id":"off","shutoff":true})),
+    )
+    .await
+    .unwrap();
+    let stopped = app.run("live-run").await.unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    assert_eq!(stopped["error"], "Stopped by global shutoff");
+    assert_eq!(app.run("parked-ext").await.unwrap()["status"], "stopped");
+}
+
+/// The orphan check keeps a parked run's placeholder open however many old stopped runs
+/// come before the run, and closes it once the run has ended. Before, the 205 stale runs
+/// pushed the parked run out of the window and its placeholder was cancelled.
+#[tokio::test]
+async fn orphan_check_keeps_a_placeholder_whose_run_sits_past_stale_runs() {
+    let (_root, app) = fixture().await;
+    stale_stopped_runs(&app, 205).await;
+    let sid = conversation(&app).await;
+    let mut run = json!({"id":"parked-run","session_id":sid,"agent_id":"shared_default",
+        "status":"waiting_approval","parked":true,"pending":{"id":"ap-parked","name":"get_time","call_id":"c1"}});
+    app.save_override(&mut run).await.unwrap();
+    let task = json!({"id":"placeholder","user_id":app.store.current_user_id(),"session_id":sid,
+        "agent_id":"shared_default","run_id":"parked-run","status":"running","detached":true,
+        "parked_approval":true});
+    assert!(app.store.background_cas(&task, None).await.unwrap());
+    let tasks = app.store.background_scan(None).await.unwrap();
+    app.engine().close_orphaned_placeholders(&tasks).await;
+    let kept = app
+        .store
+        .background_get("placeholder")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept["status"], "running");
+    // Once the run has ended the placeholder is closed.
+    let mut ended = app.run("parked-run").await.unwrap();
+    ended["status"] = json!("cancelled");
+    app.save_override(&mut ended).await.unwrap();
+    let tasks = app.store.background_scan(None).await.unwrap();
+    app.engine().close_orphaned_placeholders(&tasks).await;
+    let closed = app
+        .store
+        .background_get("placeholder")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(closed["status"], "cancelled");
+}

@@ -1,6 +1,6 @@
 //! Administrator-only metrics routes; the parent router owns authentication and authorization.
-use crate::store::session::ChatSessionStoreExt;
 use super::*;
+use crate::store::session::ChatSessionStoreExt;
 use axum::extract::Query;
 use serde::Deserialize;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -47,7 +47,11 @@ impl DashboardHost for Dashboard {
         })
     }
     fn active_runs(&self) -> Pending<'_, anyhow::Result<Vec<Value>>> {
-        Box::pin(self.0.store.active_runs())
+        Box::pin(
+            self.0
+                .store
+                .runs_with_status(&webagent_engine::repository::LIVE_STATUSES),
+        )
     }
     /// The broker reads private checkout metadata; the app never gains source filesystem permissions.
     fn git_status(&self) -> Pending<'_, Value> {

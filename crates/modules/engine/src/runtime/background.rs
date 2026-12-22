@@ -89,16 +89,15 @@ fn owned_elsewhere(task: &Value) -> bool {
     task["detached"] == true
         && (task["external_pending"].is_object() || task["parked_approval"] == true)
 }
-/// An open parked-approval placeholder whose run is no longer active. Only
-/// `finish_parked` (after a decision) closes placeholders, so a run cancelled, stopped
-/// or failed while parked left them running for good.
-fn orphaned_placeholder(task: &Value, active_runs: &std::collections::HashSet<&str>) -> bool {
+/// An open parked-approval placeholder whose run is no longer unfinished (`unfinished`: the
+/// plain run index's answer for the task's run). Only `finish_parked` (after a decision)
+/// closes placeholders, so a run cancelled or failed while parked left them running for good.
+fn orphaned_placeholder(task: &Value, unfinished: bool) -> bool {
     task["detached"] == true
         && task["parked_approval"] == true
         && !finished(task)
-        && task["run_id"]
-            .as_str()
-            .is_some_and(|run| !active_runs.contains(run))
+        && task["run_id"].is_string()
+        && !unfinished
 }
 
 impl<
@@ -704,6 +703,34 @@ impl<
                 .await
         }
     }
+    /// Closes this account's open parked-approval placeholders whose run has ended. Each
+    /// placeholder's own run is looked up in the plain index (no window, so old runs cannot
+    /// hide it); a failed read skips that task and never cancels it.
+    pub async fn close_orphaned_placeholders(&self, tasks: &[Value]) {
+        let user = self;
+        for task in tasks
+            .iter()
+            .filter(|t| t["parked_approval"] == true && !finished(t))
+        {
+            let Some(run_id) = task["run_id"].as_str() else {
+                continue;
+            };
+            let Ok(unfinished) = crate::send_future(user.store.run_unfinished(run_id)).await else {
+                continue;
+            };
+            if orphaned_placeholder(task, unfinished) {
+                let revision = task["revision"].as_u64().unwrap_or(0);
+                let mut closed = task.clone();
+                closed["status"] = json!("cancelled");
+                closed["result"] = json!({"status":"cancelled","output":"The run ended before this call was decided."});
+                closed["completed_at"] = json!(now());
+                closed["completed_at_ms"] = json!(timestamp_ms());
+                // A decision racing this close wins the revision check.
+                let _ =
+                    crate::send_future(user.store.background_cas(&closed, Some(revision))).await;
+            }
+        }
+    }
     pub fn background_service_with_hints(
         self,
         mut hints: tokio::sync::watch::Receiver<u64>,
@@ -781,36 +808,7 @@ impl<
                                         )
                                     })
                                     .collect::<Vec<_>>();
-                                // Active runs are read only while a placeholder is open.
-                                if tasks
-                                    .iter()
-                                    .any(|t| t["parked_approval"] == true && !finished(t))
-                                {
-                                    if let Ok(runs) =
-                                        crate::send_future(user.store.active_runs()).await
-                                    {
-                                        let active = runs
-                                            .iter()
-                                            .filter_map(|run| run["id"].as_str())
-                                            .collect::<std::collections::HashSet<_>>();
-                                        for task in tasks
-                                            .iter()
-                                            .filter(|t| orphaned_placeholder(t, &active))
-                                        {
-                                            let revision = task["revision"].as_u64().unwrap_or(0);
-                                            let mut closed = task.clone();
-                                            closed["status"] = json!("cancelled");
-                                            closed["result"] = json!({"status":"cancelled","output":"The run ended before this call was decided."});
-                                            closed["completed_at"] = json!(now());
-                                            closed["completed_at_ms"] = json!(timestamp_ms());
-                                            // A decision racing this close wins the revision check.
-                                            let _ = crate::send_future(
-                                                user.store.background_cas(&closed, Some(revision)),
-                                            )
-                                            .await;
-                                        }
-                                    }
-                                }
+                                crate::send_future(user.close_orphaned_placeholders(&tasks)).await;
                                 let mut held = std::collections::HashSet::new();
                                 for (task, id) in tasks.iter().zip(&identities) {
                                     if owned_elsewhere(task) {
@@ -1207,16 +1205,18 @@ mod stop_tests {
 
     #[test]
     fn placeholders_of_ended_runs_are_orphaned() {
-        let active = std::collections::HashSet::from(["live"]);
         let task = |run: &str, status: &str| json!({"detached":true,"parked_approval":true,"run_id":run,"status":status});
-        assert!(orphaned_placeholder(&task("gone", "running"), &active));
-        assert!(!orphaned_placeholder(&task("live", "running"), &active));
-        assert!(!orphaned_placeholder(&task("gone", "completed"), &active));
-        assert!(!orphaned_placeholder(&task("gone", "cancelled"), &active));
+        assert!(orphaned_placeholder(&task("gone", "running"), false));
+        assert!(!orphaned_placeholder(&task("live", "running"), true));
+        assert!(!orphaned_placeholder(&task("gone", "completed"), false));
+        assert!(!orphaned_placeholder(&task("gone", "cancelled"), false));
+        let mut no_run = task("x", "running");
+        no_run["run_id"] = Value::Null;
+        assert!(!orphaned_placeholder(&no_run, false));
         let mut external = task("gone", "running");
         external["parked_approval"] = json!(false);
         external["external_pending"] = json!({});
-        assert!(!orphaned_placeholder(&external, &active));
+        assert!(!orphaned_placeholder(&external, false));
     }
 }
 

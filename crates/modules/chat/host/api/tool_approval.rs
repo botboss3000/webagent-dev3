@@ -1,6 +1,5 @@
 //! The tool approval decision: Approve or Deny on a waiting call's card, optionally saving
 //! the approval for later matching calls ("Remember this approval").
-use webagent_app_models::ModelsAppExt;
 use super::{
     access::saved_approvals, anyhow, bad, conflict, digest, json, key, public_run, required,
     session_ability_state, session_agent_abilities, session_mode, status, Api, ApiError, App, Json,
@@ -8,6 +7,7 @@ use super::{
 };
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
+use webagent_app_models::ModelsAppExt;
 
 pub(crate) async fn approval(
     State(app): State<App>,
@@ -32,7 +32,7 @@ pub(crate) async fn approval(
     }
     let view = app
         .store
-        .active_runs()
+        .runs_with_status(&["waiting_approval"])
         .await?
         .into_iter()
         .find(|r| r["pending"]["id"] == id)

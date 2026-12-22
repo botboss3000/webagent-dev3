@@ -124,7 +124,18 @@ async fn account_counts(app: &App, user: &str) -> anyhow::Result<Option<Counts>>
             counts.tasks += 1;
         }
     }
-    for run in user.store.active_runs().await? {
+    // Exactly the statuses counted or inspected below, with no window.
+    for run in user
+        .store
+        .runs_with_status(&[
+            "queued",
+            "running",
+            "waiting_approval",
+            "waiting_external",
+            "paused",
+        ])
+        .await?
+    {
         if matches!(
             run["status"].as_str(),
             Some("queued" | "running" | "waiting_approval" | "waiting_external")

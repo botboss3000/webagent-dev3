@@ -682,3 +682,34 @@ async fn a_message_admitted_during_a_snapshot_is_in_it_or_the_next_poll() {
         since = after["last_seq"].as_i64().unwrap();
     }
 }
+
+/// The run-queue ceiling counts live runs only: stopped runs in other chats do not lock the
+/// account out of a new chat (before, they filled the count and the message was refused
+/// "Run queue is full"), while the same number of queued runs still does.
+#[tokio::test]
+async fn run_queue_ceiling_counts_live_runs_only() {
+    let (_root, app) = fixture().await;
+    app.runtime.write().await.scheduler.max_unresolved_runs = 2;
+    for i in 0..3 {
+        let mut run = json!({"id":format!("stopped{i}"),"session_id":session(&app).await,
+            "agent_id":"shared_default","status":"stopped"});
+        app.save_override(&mut run).await.unwrap();
+    }
+    let sid = session(&app).await;
+    chat::send_message(app.clone(), sid, message("Hello"))
+        .await
+        .expect("stopped runs do not count toward the run queue");
+    let other = session(&app).await;
+    let mut run = json!({"id":"queued-other","session_id":other,
+        "agent_id":"shared_default","status":"queued"});
+    app.save_override(&mut run).await.unwrap();
+    let sid = session(&app).await;
+    let refused = chat::send_message(app.clone(), sid, message("Hello"))
+        .await
+        .expect_err("two live runs reach the ceiling of 2");
+    assert!(
+        ["Run queue is full", "Account run limit reached"].contains(&refused.1.as_str()),
+        "{}",
+        refused.1
+    );
+}

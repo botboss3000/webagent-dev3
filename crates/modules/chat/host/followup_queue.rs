@@ -319,10 +319,13 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         app.store.followup_hold(&s, ACCESS_HOLD).await?;
         return Ok(());
     }
-    if active.len() >= app.runtime.read().await.scheduler.max_unresolved_runs
+    // Both ceilings are account-wide, so they count the account's live runs, not this
+    // conversation's.
+    let live = app.store.live_run_count().await?;
+    if live >= app.runtime.read().await.scheduler.max_unresolved_runs
         || access
             .account_run_limit()
-            .is_some_and(|limit| active.len() >= limit as usize)
+            .is_some_and(|limit| live >= limit as usize)
     {
         return Ok(());
     }
@@ -362,6 +365,25 @@ mod lifecycle_tests {
         }
         assert!(!idle_ledger(&json!({"session_id":"s","entries":[{}]})));
     }
+    /// The queue's run ceilings are account-wide: a live run in another conversation counts,
+    /// so with a ceiling of 1 the queued message does not start a run.
+    #[tokio::test]
+    async fn queue_ceiling_counts_live_runs_in_other_conversations() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.runtime.write().await.scheduler.max_unresolved_runs = 1;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let e = json!({"id":"message_q","message_id":"user:message_q","session_id":sid,"agent_id":"shared_default","revision":0,"choice":"steer","status":"pending","review_status":"acceptable","content":"pending","context_content":"pending","attachments":[]});
+        app.store
+            .followup_submit(&sid, e, vec![], "submit", "digest", &json!({}))
+            .await
+            .unwrap();
+        let other_sid = crate::runtime_tests::conversation(&app).await;
+        let mut other = json!({"id":"other-live","session_id":other_sid,"agent_id":"shared_default","status":"running"});
+        app.save_override(&mut other).await.unwrap();
+        scheduler_tick(&app).await.unwrap();
+        assert!(app.store.active_runs_for(&sid).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn inactive_ledgers_cannot_block_other_sessions_or_create_orphan_runs() {
         let (_root, app) = crate::runtime_tests::fixture().await;

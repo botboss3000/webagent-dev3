@@ -12,7 +12,12 @@ pub(crate) async fn overview(State(app): State<App>) -> Api {
         .await
         .is_ok_and(|r| r["can_manage"] == true);
     let login=app.login.read().await.clone().filter(|_|operator).filter(|v|v["connection_id"].is_null()).map(|v|json!({"verification_url":v["verification_url"],"user_code":v["user_code"],"status":v["status"]}));
-    let mut runs = app.store.active_runs().await?;
+    // Live runs and runs needing a recovery decision; old stopped or paused runs stay in
+    // their conversations only.
+    let mut runs = app
+        .store
+        .runs_with_status(&webagent_engine::repository::STATUS_VIEW_RUNS)
+        .await?;
     runs.extend(app.store.recent_runs(None).await?);
     let runs = runs.iter().map(public_run).collect::<Vec<_>>();
     Ok(Json(

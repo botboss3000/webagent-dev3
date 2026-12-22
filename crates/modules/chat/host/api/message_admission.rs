@@ -1,8 +1,6 @@
 //! Message admission: the chat send endpoint and the shared preparation that turns a
 //! request into a durable user message and its run. Panel answers, follow-ups, direct
 //! messages and extension sends all admit through `prepare_message`/`send_message`.
-use crate::EngineAppExt;
-use webagent_app_models::ModelsAppExt;
 use super::chat::{command, current_workflow_policy};
 use super::{
     assembled_agent_instructions, attachments, bad, conflict, digest, json, key, memory,
@@ -14,8 +12,10 @@ use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::storage_limits::StorageLimitsStoreExt;
 use crate::store::StoreRootExt;
+use crate::EngineAppExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_app_models::ModelsAppExt;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
 /// compaction-only run (`/compact` on an idle chat).
@@ -701,9 +701,9 @@ async fn prepare_message_inner_body(
             result: json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata}),
         });
     }
-    // Counted in SQL: the same window of unfinished runs and pending reviews the limit
-    // always used, without decrypting each record.
-    let (active, active_in_session) = app.store.active_runs_window(&id).await?;
+    // Counted from the run index (only parked runs' views are decrypted): the account's live runs (old stopped, paused or
+    // recovery runs do not count) and pending reviews.
+    let (active, active_in_session) = app.store.admission_counts(&id).await?;
     let reviews = app.store.count("manager_pending:").await?;
     let session_busy = active_in_session
         || app

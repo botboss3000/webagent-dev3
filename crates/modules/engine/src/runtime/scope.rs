@@ -57,6 +57,12 @@ impl<
     pub async fn active_runs(&self) -> Result<Vec<Value>> {
         self.repository().active_runs().await
     }
+    pub async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>> {
+        self.repository().runs_with_status(statuses).await
+    }
+    pub async fn run_unfinished(&self, id: &str) -> Result<bool> {
+        self.repository().run_unfinished(id).await
+    }
     pub async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
         self.repository().active_runs_for(sid).await
     }

@@ -940,7 +940,11 @@ async fn approval(
         Err(error) => return crate::ApiError::from(error).into_response(),
     }
     for candidate in candidates {
-        let Ok(runs) = candidate.store.active_runs().await else {
+        let Ok(runs) = candidate
+            .store
+            .runs_with_status(&["waiting_approval"])
+            .await
+        else {
             continue;
         };
         for run in runs {
@@ -1012,7 +1016,12 @@ async fn user_status(
     Extension(app): Extension<App>,
     identity: Option<Extension<Value>>,
 ) -> crate::Api {
-    let mut runs = app.store.active_runs().await?;
+    // Live runs and runs needing a recovery decision; old stopped or paused runs stay in
+    // their conversations only.
+    let mut runs = app
+        .store
+        .runs_with_status(&webagent_engine::repository::STATUS_VIEW_RUNS)
+        .await?;
     runs.extend(app.store.recent_runs(None).await?);
     if let Some(agent) = identity.as_ref().and_then(|v| v.0["_embed_agent"].as_str()) {
         runs.retain(|r| r["agent_id"].as_str().unwrap_or("shared_default") == agent);

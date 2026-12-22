@@ -50,9 +50,16 @@ pub async fn stop_session_resources(
     keep_builds: bool,
 ) -> Result<(), ApiError> {
     if uuid::Uuid::parse_str(sid).is_err() {
-        return Err(invalid("Invalid session identifier: a session ID is a UUID"));
+        return Err(invalid(
+            "Invalid session identifier: a session ID is a UUID",
+        ));
     }
-    if app.store.get(&webagent_host_core::key("session", sid)).await?.is_none() {
+    if app
+        .store
+        .get(&webagent_host_core::key("session", sid))
+        .await?
+        .is_none()
+    {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
     let host = app.store.get(&format!("administrator_host:{sid}")).await?;
@@ -201,7 +208,8 @@ pub async fn stop_runs(
     cause: &str,
 ) -> Result<(), ApiError> {
     let approvals_only = statuses == ["waiting_approval"];
-    for view in caller.store.active_runs().await? {
+    // No window: old stopped or paused runs cannot hide a live run from an access change.
+    for view in caller.store.runs_with_status(statuses).await? {
         let id = view["id"].as_str().unwrap_or("");
         let mut run = caller.run(id).await?;
         let agent_id = run["agent_id"].as_str().unwrap_or("shared_default");
@@ -220,7 +228,9 @@ pub async fn stop_runs(
                 && !webagent_native_catalog::is_read(run["pending"]["name"].as_str().unwrap_or(""))
                 && run["pending"]["external_job"]["kind"] != "v3_build")
             || (webagent_engine::runtime::batch::executing_write::<NativeActions>(&run)
-                && webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(&mut run))
+                && webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(
+                    &mut run,
+                ))
         {
             run["status"] = json!("recovery");
             run["uncertain"] = json!(true);
@@ -295,11 +305,7 @@ pub async fn stop_runs_now(
     Ok(())
 }
 
-pub async fn stop_agent_runs(
-    app: &App,
-    agent_id: &str,
-    cause: &str,
-) -> Result<(), ApiError> {
+pub async fn stop_agent_runs(app: &App, agent_id: &str, cause: &str) -> Result<(), ApiError> {
     let mut closure_error = None;
     for user_id in app.store.all_user_ids().await? {
         if let Err(error) = stop_runs_now(app, &user_id, Some(agent_id), cause, true).await {

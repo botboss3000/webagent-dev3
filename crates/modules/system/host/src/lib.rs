@@ -28,7 +28,8 @@ pub trait DashboardHost: Sync {
     fn session_page(&self, offset: usize) -> Pending<'_, Result<(Vec<Value>, Option<usize>)>>;
     /// Whether the caller's live membership still admits them to `agent`.
     fn admitted<'a>(&'a self, agent: &'a str) -> Pending<'a, bool>;
-    /// The current agent's unresolved runs.
+    /// The current agent's live runs (queued, running or waiting on approval, a gate or an
+    /// external job); old stopped or paused runs are not included.
     fn active_runs(&self) -> Pending<'_, Result<Vec<Value>>>;
     /// The broker's source Git summary, or an unavailable marker.
     fn git_status(&self) -> Pending<'_, Value>;
@@ -147,11 +148,7 @@ fn devices() -> Value {
     json!({"available":readable,"scope":"server process sysfs namespace","devices":devices,"limit_per_kind":128})
 }
 
-async fn collect(
-    host: &dyn DashboardHost,
-    span: i64,
-    window: &str,
-) -> Result<Value, ApiError> {
+async fn collect(host: &dyn DashboardHost, span: i64, window: &str) -> Result<Value, ApiError> {
     let store = host.store();
     let sampled = tokio::task::spawn_blocking(webagent_system::snapshot)
         .await
