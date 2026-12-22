@@ -306,14 +306,6 @@ count the whole account, from the run index, decrypting only parked runs' record
 row does not show their status (`Repository::live_run_count`, broker task
 `run-lookup-active-window`).
 
-**Run queue ceiling.** `scheduler.max_unresolved_runs` (default 200) caps an account's *live*
-runs: queued, running, or waiting for an approval, a gate or an external job. Stopped, paused
-and recovery runs wait for the user and do not count, so old abandoned runs cannot lock an
-account out of new chats ("Run queue is full"). Message admission and the follow-up queue both
-count the whole account, from the run index, decrypting only parked runs' records, whose index
-row does not show their status (`Repository::live_run_count`, broker task
-`run-lookup-active-window`).
-
 **Definitions.** A *run in progress* is an agent run queued, running or waiting for a tool. An
 *active user* is someone who sends messages and reads replies in a given period. The server's
 limit is how many runs it can keep in progress at once without people's waits growing, so active
