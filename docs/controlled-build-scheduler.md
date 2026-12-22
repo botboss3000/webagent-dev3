@@ -43,6 +43,10 @@ Manual queue order (user request 2026-12-20): `buildctl queue move|bump JOB fron
 
 Compile ahead (`scheduler.sidekick.compile_ahead`: `off` by default, `observe` or `on`; read at broker start, so a change needs an idle broker restart): while a build holds the slot and its own test half has left the sidekick, the release (or merged set) that would start next is compiled there, optimised, on top of the running build's candidate, with the exact deployed recipe and image. The binaries are stored under a key bound to the exact source, recipe, compile environment and dependencies. With `on` that release adopts them at its compile step only when its own captured source gives the same key, and every proof after the compile runs unchanged on them; with `observe` it compiles here as before and the two results are compared and recorded, so nothing built on the sidekick is deployed. Otherwise, including when the running build fails, it compiles on the server as before. On the sidekick a release's test half pre-empts compile ahead, which pre-empts checks and the merged precheck. Details: `build-service/README.md` "Compile ahead (off by default)".
 
+Reusing a kept build: the broker checks every kept file against its recorded hash and copies the build in a separate
+process, so other broker work does not slow it down. A changed file fails the release. If that process fails or is
+killed, nothing is reused and the release compiles and tests itself.
+
 Early release work (trial; `scheduler.early_release_work`, `off` by default, `on` or `stacked`, read live). `on`: when a check sent with
 `then_release` starts, the broker also runs that release's own compile-and-test step as a separate job, the optimized
 compile on the server and the full suite on the sidekick. The release then finds the finished record through its usual

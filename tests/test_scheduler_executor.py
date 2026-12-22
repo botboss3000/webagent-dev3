@@ -458,6 +458,37 @@ class CacheTests(unittest.TestCase):
         """Validate every packaged artifact rather than just the main executable."""
         (self.artifacts/"optimization-cargo/registry/cache").write_bytes(b"tampered")
         with self.assertRaisesRegex(ValueError,"Cached compiler output changed"):self.worker.cached_engine(self.blob,self.output())
+    def test_kept_output_is_checked_and_copied_outside_this_process(self):
+        """The hashes and the copy never run in the broker's own process, where other threads slow every file down."""
+        output=self.output();here=AssertionError("ran in the broker process")
+        with unittest.mock.patch.object(module.Executor,"artifact_hashes",side_effect=here),unittest.mock.patch.object(module.Executor,"test_manifest",side_effect=here), \
+             unittest.mock.patch.object(module.shutil,"copytree",side_effect=here):cached=self.worker.cached_engine(self.blob,output)
+        self.assertEqual(cached[0],output/"artifacts")
+        self.assertEqual(self.worker.artifact_hashes(cached[0]),self.worker.artifact_hashes(self.artifacts))
+    def test_added_removed_or_linked_kept_files_are_refused(self):
+        extra=self.artifacts/"extra";extra.write_bytes(b"added")
+        with self.assertRaisesRegex(ValueError,"Cached compiler output changed"):self.worker.cached_engine(self.blob,self.output())
+        extra.unlink();extra.symlink_to(self.artifacts/"webagent-v3")
+        with self.assertRaisesRegex(ValueError,"Artifact symlink"):self.worker.cached_engine(self.blob,self.output())
+        extra.unlink();(self.artifacts/"webagent-v3").unlink()
+        with self.assertRaisesRegex(ValueError,"Cached compiler output changed"):self.worker.cached_engine(self.blob,self.output())
+    def test_an_outdated_test_manifest_is_not_reused_and_not_an_error(self):
+        (self.artifacts/"test-manifest.json").write_text('{"schema_version":0}')
+        self.worker.retain_engine(self.job,self.blob,{"/build/src/main.rs","/build/config/embedded.json"},self.worker.artifact_hashes(self.artifacts))
+        output=self.output();self.assertIsNone(self.worker.cached_engine(self.blob,output));self.assertFalse((output/"artifacts").exists())
+    def test_a_failed_killed_or_stuck_helper_means_no_reuse(self):
+        """Each helper leaves a partial copy first: it must be gone, and the release compiles itself (None)."""
+        partial="import json,os,signal,sys,time;os.mkdir(json.load(sys.stdin)['destination']);"
+        copied="print(json.dumps({'result':'copied'}));sys.stdout.flush();"
+        for name,program in {"failed":partial+"sys.exit(3)","killed":partial+"os.kill(os.getpid(),signal.SIGKILL)",
+                "answered then killed":partial+copied+"os.kill(os.getpid(),signal.SIGKILL)","no answer":partial,"nonsense":partial+"print('[1]')",
+                "copied nothing":copied.replace("print","import json,sys;print",1),"stuck":partial+"time.sleep(60)"}.items():
+            with self.subTest(name):
+                output=self.output()
+                with unittest.mock.patch.object(self.worker,"kept_output_argv",return_value=[module.sys.executable,"-I","-c",program]), \
+                     unittest.mock.patch.object(self.worker,"KEPT_OUTPUT_SECONDS",2 if name=="stuck"else 60),unittest.mock.patch.object(module.sys,"stderr"):
+                    self.assertIsNone(self.worker.cached_engine(self.blob,output))
+                self.assertFalse((output/"artifacts").exists())
 
 if __name__=="__main__":unittest.main()
 

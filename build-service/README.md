@@ -1406,6 +1406,11 @@ retry). Unselectable receipts are deleted before their artifacts, and
 ends and are always removed. Symlinks are refused, the work holds the seeding lock
 (also taken by `cached_engine`), and errors never fail the build.
 
+A release that reuses kept output checks and copies it in a separate process (`take_kept_output`, 12-21): every file
+against its recorded hash, then the test manifest, then the copy. As a broker thread this took about 41 s beside other
+broker work, alone about 4 s. A changed, added, missing or linked file fails the release as before. When the process
+fails, is killed or takes over 600 s, its partial copy is deleted and the release compiles and tests itself.
+
 ## Engine component reuse keys
 
 Each engine component's artifact is keyed by its crate closure plus digests of

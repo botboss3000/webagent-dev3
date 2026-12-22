@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import contextlib,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,tarfile,threading,time,types,uuid,tomllib
+import contextlib,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 # core: the release compile_test core-features check (no administrator, no local worker), so a check catches
 # unguarded optional-crate uses before the release does (#264).
@@ -2866,14 +2866,39 @@ class Executor:
             source=Path(self.config["state_root"])/"execution"/value["job_id"]/"output/artifacts"
             # Removed (not altered) output is simply unavailable; any other difference still fails closed.
             if not source.exists()and not source.is_symlink():continue
-            if self.artifact_hashes(source)!=value["artifacts"]:raise ValueError("Cached compiler output changed")
             # Output retained under an older inventory rule (e.g. before a service joined
             # SERVICE_SOURCES) cannot replay its tests: compile fresh instead of failing.
-            try:self.test_manifest(source)
-            except ValueError:continue
-            destination=output/"artifacts";shutil.copytree(source,destination)
+            destination=output/"artifacts";taken=self.take_kept_output(source,destination,value["artifacts"])
+            if taken=="unusable":continue
+            if taken!="copied":return None
             return destination,value
         return None
+    KEPT_OUTPUT_SECONDS=600
+    def kept_output_argv(self):return [sys.executable,"-I","-B",str(Path(__file__).resolve()),"take-kept-output"]
+    def take_kept_output(self,source,destination,expected):
+        """check_and_copy_kept_output in its own process: "copied", "unusable" (its test manifest is not valid today)
+        or "failed". In a broker thread the 14,000 small files waited for every other thread's turn (12-21 f9e5d11a:
+        41 s, 4 s alone). A mismatch raises as before. A helper that fails, is killed or runs out of time proved
+        nothing: its partial copy is deleted and the release compiles itself."""
+        try:
+            done=subprocess.run(self.kept_output_argv(),input=json.dumps({"source":str(source),"destination":str(destination),"artifacts":expected}),
+                capture_output=True,text=True,timeout=self.KEPT_OUTPUT_SECONDS)
+            answer=json.loads(done.stdout)if done.returncode==0 else{}
+            if not isinstance(answer,dict):answer={}
+            reason="exit "+str(done.returncode)+": "+done.stderr.strip()[-300:]
+        except (OSError,ValueError,subprocess.SubprocessError)as error:answer={};reason=type(error).__name__
+        if isinstance(answer.get("refused"),str):raise ValueError(answer["refused"])
+        if answer.get("result")=="copied"and destination.is_dir():return "copied"
+        if answer.get("result")=="unusable":return "unusable"
+        print("kept build output not reused, the helper process failed: "+reason,file=sys.stderr,flush=True)
+        if destination.exists():shutil.rmtree(destination)
+        return "failed"
+    def check_and_copy_kept_output(self,source,destination,expected):
+        """Every kept file must still have its recorded bytes and the test manifest must be valid; then copy."""
+        if self.artifact_hashes(source)!=expected:raise ValueError("Cached compiler output changed")
+        try:self.test_manifest(source)
+        except ValueError:return "unusable"
+        shutil.copytree(source,destination);return "copied"
     @staticmethod
     def replay_argv(binary,*args):
         """Run a retained test binary the way `cargo test` does: proc-macro crates' tests link
@@ -5145,3 +5170,12 @@ def shadow_switch(state_root,action,task=None,reason=""):
     temporary=path.with_name(".%s.%d.%s.new"%(path.name,os.getpid(),uuid.uuid4().hex[:8]))
     temporary.write_text(json.dumps(value,sort_keys=True));os.replace(temporary,path)
     return {"switch":value}
+
+def main(argv):
+    """The helper process of Executor.take_kept_output: request on stdin, one JSON answer on stdout."""
+    if argv!=["take-kept-output"]:raise SystemExit("usage: executor.py take-kept-output")
+    request=json.load(sys.stdin)
+    try:answer={"result":Executor(None,None,{}).check_and_copy_kept_output(Path(request["source"]),Path(request["destination"]),request["artifacts"])}
+    except ValueError as error:answer={"refused":str(error)}
+    print(json.dumps(answer))
+if __name__=="__main__":main(sys.argv[1:])

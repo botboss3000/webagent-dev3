@@ -54,6 +54,8 @@ class EvidenceTests(unittest.TestCase):
         self.worker.sidekick_program = lambda: self.program
         for name in ("validate_compiler_recipe", "test_manifest", "restore_test_support", "attest_release_base"):
             setattr(self.worker, name, Mock(return_value=False))
+        # These kept outputs have no test manifest, so the check and copy run here with it mocked, not in the helper process.
+        self.worker.take_kept_output = self.worker.check_and_copy_kept_output
         self.worker.focused_tests = Mock(return_value="")
         self.worker.sidekick = Mock(return_value=None)
         self.worker.dependencies = Mock(side_effect=Compiled)
