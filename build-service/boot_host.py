@@ -190,7 +190,7 @@ class Host:
         self.names=tuple(cfg[k] for k in ("api_container","loop_container"))
         self.docker=docker or Docker(self.names);self.engine=engine or Engine(cfg,home)
         self.path=home/"state.json"
-        self.lock_path=home/"effects.lock"
+        self.lock_path=home/"effects.lock";self.receipt_cache={}
         fd=os.open(self.lock_path,os.O_RDONLY|os.O_CREAT|os.O_NOFOLLOW,0o644)
         os.close(fd)
         self.state=bounded_json(self.path) if self.path.exists() else {"version":1,"services":{},"pending":True}
@@ -226,12 +226,31 @@ class Host:
     def loaded(self):
         """A job is running (a compile or release loads the server): health checks may be slow.
         An unreadable receipt counts as running, so it lengthens the grace instead of blocking."""
-        for path in Path(self.cfg["state_root"]).glob("*.json"):
-            if path.name=="maintenance.json":continue
-            try:job=json.loads(path.read_bytes())
-            except (OSError,ValueError):return True
-            if job.get("job_id") and job.get("status")=="running":return True
-        return False
+        return any(job is None or job[0] and job[1]=="running" for job in self.receipts())
+    def receipts(self):
+        """(job_id, status, operation) of every job receipt, newest first; None for an unreadable one.
+
+        This thread also answers the broker's 2 s status read. Parsing every receipt on each container event (6,900
+        files, 1.9 GB, 5 s on 12-22) timed that read out and ended a healthy release uncertain, so a receipt is
+        parsed again only when its file changed, and a running job, written last, is found first."""
+        found=[]
+        with os.scandir(self.cfg["state_root"]) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json") or entry.name=="maintenance.json":continue
+                try:s=entry.stat()
+                except OSError:continue  # removed meanwhile
+                found.append((s.st_mtime_ns,s.st_size,s.st_ino,entry.name))
+        found.sort(reverse=True);names={item[3] for item in found}
+        for name in [n for n in self.receipt_cache if n not in names]:del self.receipt_cache[name]
+        for mtime,size,inode,name in found:
+            kept=self.receipt_cache.get(name)
+            if kept is None or kept[0]!=(mtime,size,inode):
+                try:
+                    job=json.loads((Path(self.cfg["state_root"])/name).read_bytes())
+                    kept=((mtime,size,inode),(job.get("job_id"),job.get("status"),job.get("operation")))
+                    self.receipt_cache[name]=kept
+                except (OSError,ValueError):kept=(None,None)  # never kept: read again next time
+            yield kept[1]
     def recovery(self):
         """Why automatic recovery would or would not act now, for Host Admin."""
         def one(rt,o,wall):
@@ -264,7 +283,7 @@ class Host:
         try:available=self.engine.adopt()
         except (OSError,ValueError,KeyError):self.engine.retire();self.deadline=now+30000
         self.paused=not available
-        grace=180000 if self.loaded() else 45000
+        grace=None  # read only for an unhealthy service: a healthy event must answer status callers at once
         projection=[]
         for name in self.names:
             rt=self.state["services"][name]
@@ -281,6 +300,7 @@ class Host:
             if unhealthy:
                 if rt["unhealthy_since"] is None:rt["unhealthy_since"]=wall
             else:rt["unhealthy_since"]=None
+            if unhealthy and grace is None:grace=180000 if self.loaded() else 45000
             # Wall-clock deadlines survive host restarts; projection uses monotonic time.
             due=max(rt["after"],(rt["unhealthy_since"] or 0)+grace if unhealthy else 0)
             recent=[t for t in rt["attempts"] if wall-t<3600000]
@@ -335,10 +355,8 @@ class Host:
         finally:lease.__exit__(None,None,None)
     def deploying(self):
         """Which release holds the lease, read only when a manual action is refused."""
-        for path in Path(self.cfg["state_root"]).glob("*.json"):
-            try:job=json.loads(path.read_bytes())
-            except (OSError,ValueError):continue
-            if job.get("status")=="running" and job.get("operation") in DEPLOYS:return "job "+str(job.get("job_id"))[:8]
+        for job in self.receipts():
+            if job and job[1]=="running" and job[2] in DEPLOYS:return "job "+str(job[0])[:8]
         return "job unknown"
 
 def serve(cfg):

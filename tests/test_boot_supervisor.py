@@ -131,6 +131,24 @@ class BootTests(unittest.TestCase):
                 with patch.object(m.time,"time",return_value=1000.0):self.host.reconcile(100)
                 self.assertEqual(self.docker.effects,[])
                 self.assertEqual(self.engine.requests[-1]["services"][0]["safe_after_ms"],100+grace)
+    def test_healthy_event_reads_no_job_receipts(self):
+        # 12-22: every container event parsed 1.9 GB of receipts while the broker's status read waited 2 s.
+        from unittest.mock import patch
+        (Path(self.cfg["state_root"])/"r.json").write_text(json.dumps({"job_id":"r","status":"running","operation":"check"}))
+        with patch.object(self.host,"loaded",side_effect=AssertionError("receipts read for a healthy service")):self.host.reconcile(100)
+    def test_receipts_are_parsed_again_only_when_changed_and_newest_first(self):
+        import os
+        from unittest.mock import patch
+        jobs=Path(self.cfg["state_root"])
+        for i in range(5):
+            path=jobs/f"{i}.json";path.write_text(json.dumps({"job_id":f"old{i}","status":"completed","operation":"check"}));os.utime(path,(i+1,i+1))
+        self.assertFalse(self.host.loaded());real=json.loads;parsed=[]
+        def counted(raw,*a,**k):value=real(raw,*a,**k);parsed.append(value["job_id"]);return value
+        with patch.object(m.json,"loads",side_effect=counted):
+            self.assertFalse(self.host.loaded());self.assertEqual(parsed,[])
+            (jobs/"0.json").write_text(json.dumps({"job_id":"deploy987654","status":"running","operation":"build_deploy"}))
+            self.assertTrue(self.host.loaded());self.assertEqual(self.host.deploying(),"job deploy98");self.assertEqual(parsed,["deploy987654"])
+        (jobs/"0.json").unlink();self.assertFalse(self.host.loaded());self.assertNotIn("0.json",self.host.receipt_cache)
     def test_held_lease_shows_waiting_with_the_job(self):
         import fcntl,os
         (Path(self.cfg["state_root"])/"d.json").write_text(json.dumps({"job_id":"deploy123456","status":"running","operation":"build_deploy"}))

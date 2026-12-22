@@ -187,6 +187,60 @@ class UncertainCheckTests(unittest.TestCase):
         self.assertEqual(decision["decision"], "hold")
         self.assertIn("no not-installed path", decision["why"])
 
+    def build_stopped_in_ui_check(self):
+        """A Rust release whose containers and assets were switched when its UI check phase failed (12-22 f80ab483)."""
+        rollback = {"api": "old-api", "loop": "old-loop"}
+        for name in rollback.values():
+            self.runner.containers[name] = {"Image": "sha256:old", "State": {"Status": "exited"}}
+        self.held.update(operation="build_deploy", phase="checking_ui", hot_assets=False, rollback=rollback)
+        (self.broker.state / HELD / "rollback-images.tar").write_bytes(b"images")
+        self.serve(HELD)
+
+    def test_build_stopped_in_its_ui_check_is_compared_and_adopted_when_served(self):
+        self.build_stopped_in_ui_check()
+        with self.preview(), patch.object(self.broker, "_current_release_blob", return_value=self.base):
+            decided = self.broker.uncertain_decision(HELD)
+        self.assertEqual(decided["decision"], "adopt", decided["why"])
+        self.assertTrue(decided["evidence"]["serves_this_build"])
+        self.assertIn(("verify_ui", ("v3/web/page.js",)), self.runner.calls)
+        with self.preview(), patch.object(self.broker, "_current_release_blob", return_value=self.base), \
+                patch.object(self.broker, "_reconcile_build_ui_check", return_value={"status": "completed"}) as adopt:
+            self.settle(ON)
+        adopt.assert_called_once()
+        self.assertTrue(self.held["uncertain_auto"][-1]["acted"]["ok"])
+
+    def test_build_stopped_in_its_ui_check_holds_when_any_proof_is_missing(self):
+        def fails(name):
+            return lambda: patch.object(self.runner, name, side_effect=ValueError("not proven"))
+        cases = {
+            "files served differently": fails("verify_ui"),
+            "engines on another release": fails("engine_execution_modes"),
+            "another snapshot active": lambda: patch.object(self.runner, "asset_id", PREV),
+            "app unhealthy": lambda: patch.object(self.runner, "healthy", return_value=False),
+            "rollback container running": lambda: patch.dict(
+                self.runner.containers, {"old-api": {"Image": "sha256:old", "State": {"Status": "running"}}}),
+            "shared build": lambda: patch.dict(self.held, {"batch_members": ["x"]}),
+            "effects not recorded": lambda: patch.dict(self.held, {"effects_started": False}),
+        }
+        self.build_stopped_in_ui_check()
+        for name, broken in cases.items():
+            with self.subTest(name), broken(), self.preview(), \
+                    patch.object(self.broker, "_current_release_blob", return_value=self.base):
+                self.assertFalse(self.broker._runtime_release_matches(self.held))
+                self.assertNotEqual(self.broker.uncertain_decision(HELD)["decision"], "adopt")
+
+    def test_phase_without_a_comparison_is_not_reported_as_a_difference(self):
+        self.held.update(operation="build_deploy", phase="packaging", hot_assets=False)
+        decided = self.broker.uncertain_decision(HELD)
+        self.assertEqual(decided["decision"], "hold")
+        self.assertIn("was not compared", decided["why"])
+        self.assertIn("packaging", decided["evidence"]["not_compared"])
+
+    def test_adopt_refused_by_a_drain_names_the_drain_and_when_to_repeat(self):
+        self.broker.maintenance_file.parent.mkdir(parents=True, exist_ok=True)
+        self.broker.maintenance_file.write_text('{"drained": true, "task_id": "installing-task"}')
+        self.assertRegex(self.broker._drained_refusal(), "drained.*installing-task.*repeat the call")
+
     def test_host_only_release_needs_a_broker_that_predates_it(self):
         self.held.update(operation="host_service_deploy")
         self.serve(PREV)

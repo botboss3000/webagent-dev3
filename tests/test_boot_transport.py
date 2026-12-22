@@ -23,6 +23,17 @@ class TransportTests(unittest.TestCase):
     value["required"]=False
     peer.makefile.return_value.readline.return_value=json.dumps({"status":"success","output":value}).encode()+bytes([10])
     self.assertEqual(h.Runner().boot_adoption(),value)
+ def test_a_slow_boot_answer_is_read_again_but_a_wrong_one_fails_at_once(self):
+  runner=h.Runner();receipts=json.dumps({r:{"mode":"live","revision":"job"}for r in("api","loop")});boot={"required":True,"component_paused":False,"mode":"live","revision":"job"}
+  with patch.object(runner,"command",return_value=receipts),patch.object(h.time,"sleep"):
+   with patch.object(runner,"boot_adoption",side_effect=[TimeoutError("timed out"),ConnectionRefusedError(),boot])as read:
+    self.assertEqual(runner.engine_execution_modes("job",boot_wait=30)["boot"],"live");self.assertEqual(read.call_count,3)
+   with patch.object(runner,"boot_adoption",side_effect=ValueError("Boot adoption unavailable"))as read:
+    with self.assertRaises(ValueError):runner.engine_execution_modes("job",boot_wait=30)
+    self.assertEqual(read.call_count,1)
+   with patch.object(runner,"boot_adoption",side_effect=TimeoutError("timed out"))as read:
+    with self.assertRaises(TimeoutError):runner.engine_execution_modes("job")
+    self.assertEqual(read.call_count,1)
  def test_host_source_lane_is_fixed_and_installation_bound(self):
   source=(ROOT/"build-service/host.py").read_text()
   self.assertIn('"v3/build-service/boot_host.py"',source)

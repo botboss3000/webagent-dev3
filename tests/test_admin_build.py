@@ -46,7 +46,7 @@ class FakeRunner:
         return True
     def compiler_runtime(self,*args,**kwargs):
         return {"image":"sha256:"+"7"*64}
-    def engine_execution_modes(self,expected_revision=None):
+    def engine_execution_modes(self,expected_revision=None,boot_wait=0):
         """Legacy publication fixtures model live execution in both consumers."""
         return {"api":"live","loop":"live"}
     def engine_hot_swappable(self):

@@ -167,7 +167,7 @@ class ConcurrentUIEntryTests(unittest.TestCase):
         result=self.recovery("ui-activated-recover",job,"complete_activated_release")
         self.assertEqual(result["status"],"completed")
         self.runner.verify_plugin_adoption.assert_called_once_with(job)
-        self.runner.engine_execution_modes.assert_called_once_with(job)
+        self.runner.engine_execution_modes.assert_called_once_with(job,boot_wait=30)
 
     def test_activated_completion_rejects_executable_plugin_inputs(self):
         job=self.failed_post_switch_activation();row=self.broker.jobs[job];row["operation"]="plugin_deploy"

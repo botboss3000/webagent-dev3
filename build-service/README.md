@@ -2320,7 +2320,8 @@ reconcile actions already run and decides from what they prove:
   equals `inputs_sha256`; for a hot release its asset snapshot is the active one, both app
   containers are healthy on the recorded images and the changed files are served as
   recorded; for a build release the new images run healthy with the rollback containers
-  stopped), and its checkout promotion would complete (`Runner.promotion_preview`, the
+  stopped, and one that stopped in `checking_ui` also needs its own asset snapshot active, the
+  changed files served and both engines on this release), and its checkout promotion would complete (`Runner.promotion_preview`, the
   promotion's own checks without writing, on the inputs adopt would use).
 - **not_installed** — the release before it is served and healthy: the active asset snapshot
   is exactly this job's `asset_previous` and that job's record exists, both containers are
@@ -2332,7 +2333,13 @@ reconcile actions already run and decides from what they prove:
   restored automatically by `_auto_restore`).
 - **hold** — anything else: neither matches, both match, the app is unhealthy, the
   predecessor's record is missing, a probe raises, the promotion would conflict, a newer
-  uncertain release exists, or it ended inside a merged build. Nothing is guessed.
+  uncertain release exists, or it ended inside a merged build. Nothing is guessed. A release that
+  stopped in a phase with no comparison says so (`evidence.not_compared`), apart from one compared
+  and found different.
+
+While maintenance is drained, adopt and not-installed are refused with the draining task's name:
+the restart would cut the promotion short. An install waits only for running jobs, never for an
+uncertain release, and always resumes, so repeat the call when the drain ends.
 
 Why it only records today: `docs/switched-off-build-features.md`, "Automatic settling of uncertain releases".
 

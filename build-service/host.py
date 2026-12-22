@@ -423,6 +423,8 @@ LOOP_DRAIN_STOP_SECONDS = 240
 # The app's /runtime folder: the parent of the broker's runtime_root, beside the checkout.
 RESTART_CAUSE = Path(CONFIG["runtime_root"]).parent / "control" / "restart-cause.json"
 # Replacement phases before any new consumer has passed its health check.
+# How long the release's own boot host read is repeated when the socket does not answer.
+BOOT_READ_SECONDS = 30
 ADOPTABLE_PHASES = ("promoting_checkout", "checking_api", "checking_loop")
 # Automatic uncertain-check records kept on one job receipt (oldest dropped first).
 UNCERTAIN_RECORDS = 20
@@ -3614,15 +3616,25 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             raise ValueError("Required boot service unavailable")
         return value
 
-    def engine_execution_modes(self,expected_revision=None):
-        """Read actual compiled execution modes from both protected engine adoption receipts."""
+    def engine_execution_modes(self,expected_revision=None,boot_wait=0):
+        """Read actual compiled execution modes from both protected engine adoption receipts.
+
+        boot_wait: seconds a release repeats an unanswered boot host read; status reads hold the broker lock and pass 0."""
         program=("import json,pathlib; root=pathlib.Path('/state/publication'); "
             "print(json.dumps({r:json.loads((root/('engine-'+r+'.json')).read_text()) for r in ['api','loop']}))")
         value=json.loads(self.command(["docker","exec","--user",str(CONFIG["app_uid"]),TARGETS[0],"python3","-I","-B","-c",program],timeout=10,private_raw=True))
         if any(value.get(role,{}).get("mode")not in {"live","linked"}or(expected_revision is not None and value[role].get("revision")!=expected_revision)for role in ("api","loop")):
             raise ValueError("Actual engine execution mode or adoption unavailable")
         modes={role:value[role]["mode"]for role in ("api","loop")}
-        boot=self.boot_adoption()
+        # The boot host answers on the thread that reacts to container events, which this release just caused: one slow
+        # answer is no evidence about the release (12-22 f80ab483 ended uncertain on a single 2 s read). A wrong
+        # answer still fails at once.
+        deadline=time.monotonic()+boot_wait
+        while True:
+            try:boot=self.boot_adoption();break
+            except OSError:
+                if time.monotonic()>=deadline:raise
+                time.sleep(1)
         if boot is not None:
             if expected_revision is not None and boot["revision"]!=expected_revision:raise ValueError("Boot adoption stale")
             modes["boot"]=boot["mode"]
@@ -7605,6 +7617,14 @@ class Broker:
     def _maintenance_allowed(self,trusted,args):
         state=self._maintenance()
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
+    def _drained_refusal(self):
+        """Reconciling a release waits for a drain too: the install about to restart this broker counts running jobs
+        only and would cut a promotion short. It never waits for the uncertain release, so the drain always ends."""
+        task=self._maintenance().get("task_id")
+        return ("Build service drained; new work disabled"+(" by "+str(task) if task else "")+": a broker install or revert "
+                "is finishing. It does not wait for this call or for an uncertain release, so repeat the call when "
+                "`buildctl.py maintenance status` shows drained false")
+
     # Rebuilds a queued check's in-memory call after a broker restart, or cancels it with a reason when it cannot run.
     def _restore_queued_check(self, job):
         """Rebuild a queued check that is not in check_runs: after a broker restart, or after a release
@@ -10851,7 +10871,7 @@ class Broker:
         self.runner.verify_ui(job.get("changed_paths",()))
         self._promote_live_abilities(job,candidate)
         job["consumer_adoption"]=self.runner.verify_plugin_adoption(job["job_id"])
-        job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"])
+        job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
         # This explicit operator request authorizes only the remaining checked
         # source promotion. Ordinary expired leases still cannot be renewed.
         job["lease_until"]=min(deadline,time.time()+180)
@@ -11405,7 +11425,7 @@ class Broker:
                 raise ValueError("Rollback container not retained stopped")
         self.runner.verify_ui(job.get("changed_paths",()))
         if hasattr(self.runner,"engine_execution_modes"):
-            job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"])
+            job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
         job["lease_until"]=min(deadline,time.time()+180)
         job["operator_reconciliation_authorized_at"]=time.time()
         self._save(job)
@@ -11727,9 +11747,9 @@ class Broker:
             # A health-check phase is recorded only after both replacements started.
             # A hot UI release interrupted while its served files were checked is adoptable too:
             # the asset-snapshot, health and served-bytes checks below still decide.
-            adoptable = (job.get("phase") in ADOPTABLE_PHASES
-                         or job.get("hot_assets") and job.get("phase") == "checking_ui")
-            if (not job.get("isolated") or job["status"] != "uncertain" or not adoptable
+            # A build release interrupted there is compared with the proof its own adopt asks for
+            # (_reconcile_build_ui_check).
+            if (not job.get("isolated") or job["status"] != "uncertain" or not self._comparable_phase(job)
                     or job.get("phase") == "promoting_checkout" and not job.get("effects_started")):
                 return False
             candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
@@ -11752,11 +11772,24 @@ class Broker:
                 if (not self.runner.healthy(name, job["images"][role]) or
                         self.runner.inspect(job["rollback"][role])["State"]["Status"] != "exited"):
                     return False
+            if job.get("phase") == "checking_ui":
+                if (not job.get("effects_started") or job.get("batch_members") or "asset_previous" not in job
+                        or self.runner.current_asset_id() != job["job_id"]):
+                    return False
+                self.runner.verify_ui(job.get("changed_paths", ()))
+                self.runner.engine_execution_modes(job["job_id"])
+                return True
             if "asset_previous" in job and not self._assets_built_on(job):
                 return False
             return True
         except Exception:
             return False
+
+    @staticmethod
+    def _comparable_phase(job):
+        """Whether a release that stopped in this phase can be compared with what is running at all."""
+        return (job.get("phase") in ADOPTABLE_PHASES or job.get("phase") == "checking_ui"
+                and bool(job.get("hot_assets") or job.get("operation") == "build_deploy"))
 
     def _assets_built_on(self, job):
         # The active asset release is this job's own, or a completed release published
@@ -11853,6 +11886,9 @@ class Broker:
         # The adopt check: candidate digest, asset snapshot or images, health and served files.
         this = bool(self._runtime_release_matches(job))
         evidence["serves_this_build"] = this
+        if not self._comparable_phase(job):
+            # Said apart from "compared and different" (12-22: a served build read as not served).
+            evidence["not_compared"] = "it stopped at phase %s, which has no comparison" % job.get("phase")
         previous, previous_why = self._uncertain_serves_previous(job, evidence)
         evidence["serves_previous"] = previous
         if this and previous:
@@ -11868,6 +11904,8 @@ class Broker:
                              "checkout promotion is clean" % ("asset snapshot" if job.get("hot_assets") else "images"))
         if previous:
             return "not_installed", previous_why
+        if evidence.get("not_compared"):
+            return "hold", "this build was not compared with what is running (%s); %s" % (evidence["not_compared"], previous_why)
         return "hold", "neither this build nor the release before it is provably served: " + previous_why
 
     def _uncertain_serves_previous(self, job, evidence):
@@ -11921,13 +11959,13 @@ class Broker:
         folder = self.state / job["job_id"]
         changed = job.get("changed_paths", ())
         if job.get("operation") == "build_deploy":
-            if job.get("phase") == "checking_ui" and not job.get("hot_assets"):
-                return "a build release stopped in its UI check continues only through the operator's adopt"
             if job.get("batch_members"):
                 return "a shared build is reconciled by the local operator"
             if job.get("revoked"):
                 return "a revoked release needs the local operator's lease"
-        if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
+        if job.get("operation") == "build_deploy" and job.get("phase") == "checking_ui" and not job.get("hot_assets"):
+            before, base = self._current_release_blob(), None  # as _reconcile_build_ui_check promotes it
+        elif (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
                 and (folder / "admitted_base.tar").is_file()):
             before, base = (folder / "admitted_base.tar").read_bytes(), None
         else:
@@ -14578,7 +14616,7 @@ class Broker:
             read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.
             task_work=name in {"build_work","v3_build_work","v3_cargo_task","v3_source_prepare","v3_source_apply","v3_source_apply_prepared","file_edit","file_write"}and args.get("action")not in {"reconcile_release","reload_resource_policy","reload_memory_policy"}
-            if name not in read_names and args.get("action") not in read_actions and not task_work and not self._maintenance_allowed(trusted,args):raise PermissionError("Build service drained; new work disabled")
+            if name not in read_names and args.get("action") not in read_actions and not task_work and not self._maintenance_allowed(trusted,args):raise PermissionError(self._drained_refusal())
             if name == "performance_work":
                 return self.performance.handle(trusted, workspace, args)
             if name == "v3_build_scheduler":
@@ -16518,7 +16556,7 @@ class Broker:
             self._promote_live_abilities(job,blob,self._task_base(job))
             if hasattr(self.runner,"verify_plugin_adoption"):
                 job["consumer_adoption"]=self.runner.verify_plugin_adoption(job["job_id"])
-                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"])
+                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
             for role,name in zip(("api","loop"),TARGETS):
                 if self.runner.inspect(name).get("Id")!=previous[role].get("Id"):
                     raise RuntimeError("Unrelated container replaced during plugin publication")
@@ -16905,7 +16943,7 @@ class Broker:
                     with host_phase(job,"checking_ui"):
                         self.runner.verify_ui(job.get("changed_paths", ()))
             if hasattr(self.runner,"engine_execution_modes"):
-                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"])
+                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
             if job.get("isolated"):
                 self._phase(job, "promoting_checkout")
                 with host_phase(job,"promoting_checkout"):
