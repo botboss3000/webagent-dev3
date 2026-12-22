@@ -39,6 +39,8 @@ Codex uses the same broker through server-side `buildctl.py`: `begin` defaults t
 
 ## Early release work (trial, off by default)
 
+Why it is off: `docs/switched-off-build-features.md`.
+
 `scheduler.early_release_work` (`off`, `on`: beside a then_release check, or `stacked`: for the release queued
 behind a running one; `stacked` also pauses `merge_precheck` and `compile_ahead`) and `scheduler.early_release_wait_seconds` (default 300) are read live
 from the installed settings file. Look at `early_release` on the check and on the release (`buildctl job JOB`): it

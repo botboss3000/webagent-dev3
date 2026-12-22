@@ -1081,6 +1081,7 @@ Preflight reports `authorship`: the tracked checkout paths that differ from `HEA
 task's own and have no journal entry newer than their last commit. `scheduler.authorship_gate`
 chooses what happens: `"report"` (default) only lists them, `"enforce"` refuses the release
 naming the paths, `"off"` skips the check. Plan: report for a week, then enforce.
+What the reports showed: `docs/switched-off-build-features.md`, "Refusing unrecorded checkout edits".
 
 ## Rebuild current checkout and stable releases
 
@@ -1523,6 +1524,8 @@ use lanes; a re-run's remaining steps and replays of retained tests run in one l
 
 ## Test-skip shadow mode
 
+Why it is off and what was measured: `docs/switched-off-build-features.md`, "Test-skip recording".
+
 Record only (user decision 12-20): nothing is skipped by it, the full suite runs as before, and the existing
 skip (the test-pass ledger, keyed by every non-Rust workspace file) is unchanged. It collects the evidence
 for a narrower key before anyone trusts one.
@@ -1666,6 +1669,8 @@ command: `restrict,from="<server>",command="/usr/bin/python3 -I
 cache cap, old crate stores and images), and the NUC's console dashboard.
 
 ## Compile ahead (off by default)
+
+What was measured so far: `docs/switched-off-build-features.md`, "Compile ahead".
 
 `scheduler.sidekick.compile_ahead` is `"off"` (default), `"observe"` or `"on"`
 (read at broker start by both the watcher and the adoption step, so they always agree;
@@ -2288,6 +2293,8 @@ reconcile actions already run and decides from what they prove:
   predecessor's record is missing, a probe raises, the promotion would conflict, a newer
   uncertain release exists, or it ended inside a merged build. Nothing is guessed.
 
+Why it only records today: `docs/switched-off-build-features.md`, "Automatic settling of uncertain releases".
+
 `scheduler.uncertain_auto_resolve` (read live from the installed settings at each check,
 like the merge settings) is one of:
 
@@ -2410,6 +2417,8 @@ also compares the owning task and job records with the state that made the folde
 since the listing keeps it), and each run first removes `.NAME.pruning-ID` folders a stopped run left renamed.
 
 ## Broker record retention
+
+Why it is off and what was measured: `docs/switched-off-build-features.md`, "Trimming old broker records".
 
 `scheduler.retention_days` (default `0`, off; otherwise 7–365) trims old records of finished tasks:
 ownership receipts and events in `coordination/ownership.sqlite` and request records in
@@ -3116,6 +3125,8 @@ changed paths, so each closeout commits its own share (the second finds the byte
 that Cargo would write differently fails the `--locked` compile without naming a crate: `_merge_failed` treats it as
 an unattributed compile failure and splits the group.
 
+What the ahead-of-time check achieved so far: `docs/switched-off-build-features.md`.
+
 Ahead-of-time check (`scheduler.merge_precheck`, default `false`, read live; only while merging is on):
 while a Rust build holds the slot, a broker thread (`_precheck_watch`, every 30 s) takes the set that would start
 next (the same selection as a merged build, on current live source, also a release that would build alone) and
@@ -3163,6 +3174,8 @@ It is a release request made early, so:
   change revokes the check and nothing is released.
 
 ### Early release work (trial, off by default)
+
+Why it is off and what was measured: `docs/switched-off-build-features.md`, "Early release work beside a check".
 
 **Safety rule.** Nothing goes live unless the full Rust suite passed, and the binaries were compiled, on exactly the
 inputs being released: same source digest, dependencies, compiler recipe, feature set and sidekick program. Any
@@ -3228,6 +3241,8 @@ set gets one run. The record, the evidence checks, the bounded wait and the `ear
 Design: `work/broker-monitoring/design-early-release-stage2.md`.
 
 ### Merge wait
+
+Why it is off and what was measured: `docs/switched-off-build-features.md`, "Merge wait".
 
 `scheduler.merge_wait_seconds` (default 0 = off, at most 900, read live). In `_start_next`, a merge-eligible
 release A about to start on a free slot waits only when merging is on, no release runs, no other release is
