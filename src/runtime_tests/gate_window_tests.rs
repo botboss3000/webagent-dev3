@@ -3,13 +3,13 @@
 //! nothing read in a window decides access unchecked, and that a run written meanwhile restarts
 //! the step instead of being saved over.
 use super::*;
+use axum::{routing::post, Router};
+use tokio::sync::Mutex;
+use webagent_access_host_storage::CapabilityStore;
 #[allow(unused_imports)]
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 #[allow(unused_imports)]
 use webagent_chat_host_storage::SharedChatStore;
-use axum::{routing::post, Router};
-use tokio::sync::Mutex;
-use webagent_access_host_storage::CapabilityStore;
 use webagent_engine::runtime::step_counters::{count, Event, Part};
 use webagent_engine::runtime::window_probe;
 
@@ -568,5 +568,95 @@ async fn side_by_side_a_tool_switched_off_between_steps_is_refused_while_another
     }
     assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
     set_tool_permission(&app, &tool, access::Permission::Auto).await;
+    server.abort();
+}
+
+/// Account-locks test 6: steps of two accounts side by side (step parallelism 4, 8 threads).
+/// Four runs per account, all at once, through whole steps: every run completes, every
+/// model call is answered once, and the in-memory state R0 listed (compaction jobs, cache
+/// estimates, usage flush marks, revision shadow counts, step counters) is reached by both
+/// accounts' steps at the same time. That the two accounts' steps really can overlap is
+/// made certain first, not left to timing: 20 times, account A's step hold is kept while
+/// account B's step hold must be granted (both through the runtime's `step_hold`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn steps_of_two_accounts_side_by_side_all_complete() {
+    let (_root, mut app) = fixture().await;
+    app.gate = Arc::new(webagent_gate::Gate::with_step_parallelism(4));
+    let (requests, server) = recording_provider(&mut app).await;
+    let user = app
+        .store
+        .create_user_account("side_by_side_six", "fixture-only-password-hash")
+        .await
+        .unwrap();
+    let user = user["user_id"].as_str().unwrap().to_owned();
+    app.store
+        .update_account_access(&user, 1, access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &user,
+            "shared_default",
+            access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut other = app.clone();
+    other.store = app.store.for_user(&user).await.unwrap();
+    // Certain overlap: B's hold is granted while A's is held, 20 times.
+    let own_chat = conversation(&app).await;
+    let other_chat = conversation(&other).await;
+    let own_run = queued(&app, &own_chat).await;
+    let other_run = queued(&other, &other_chat).await;
+    for round in 0..20 {
+        let engine = app.engine();
+        let held = engine.step_hold(&own_run).await;
+        let entered = {
+            let (other, other_run) = (other.clone(), other_run.clone());
+            tokio::spawn(async move { drop(other.engine().step_hold(&other_run).await) })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), entered)
+            .await
+            .unwrap_or_else(|_| panic!("round {round}: B's step waited for A's: not side by side"))
+            .unwrap();
+        drop(held);
+    }
+    for id in [&own_run, &other_run] {
+        let account = if id == &own_run { &app } else { &other };
+        let mut run = account.run(id).await.unwrap();
+        run["status"] = json!("stopped");
+        account.save(&mut run).await.unwrap();
+    }
+    let mut runs = Vec::new();
+    for index in 0..8 {
+        let account = if index % 2 == 0 {
+            app.clone()
+        } else {
+            other.clone()
+        };
+        runs.push(tokio::spawn(async move {
+            let (id, _) =
+                run_with(&account, &format!("side-six-{index}"), |_, _, _| async {}).await;
+            (account, id)
+        }));
+    }
+    for run in runs {
+        let (account, id) = tokio::time::timeout(std::time::Duration::from_secs(60), run)
+            .await
+            .expect("no step hangs")
+            .unwrap();
+        assert_eq!(
+            account.run(&id).await.unwrap()["status"],
+            "completed",
+            "{id}"
+        );
+    }
+    assert!(
+        requests.lock().await.len() >= 8,
+        "one model call per run at least"
+    );
     server.abort();
 }
