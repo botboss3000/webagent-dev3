@@ -22,3 +22,9 @@ test('low risk without hint text (non-manager view) still renders', () => {
 test('reads have no panel', () => {
   assert.equal(advancedPolicyItem(null), null);
 });
+
+test('an unguarded write is not shown as high risk', () => {
+  const text = advancedPolicyItem({ repeat_risk: 'none' }).lines.join('\n');
+  assert.match(text, /not guarded/);
+  assert.doesNotMatch(text, /High risk/);
+});
