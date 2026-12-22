@@ -947,6 +947,53 @@ class FailedTestReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory()as folder:
             worker._phase_workload({"job_id":str(uuid.uuid4())},"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
         self.assertEqual(timeouts,[5])
+    def create_retry_run(self,create_errors,exec_error=None):
+        """Runs the real _phase_workload with a fake docker: each `docker create` raises the next listed error
+        (None = works); returns (calls, job, raised error)."""
+        import types,uuid
+        from unittest.mock import MagicMock
+        worker=module.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
+        calls=[];errors=list(create_errors)
+        def command(argv,timeout=None,**kwargs):
+            calls.append((argv[1],timeout))
+            if argv[1]=="create"and errors:
+                error=errors.pop(0)
+                if error:raise error
+            if argv[1]=="exec"and exec_error:raise exec_error
+            return ""
+        worker.runner=MagicMock(command=MagicMock(side_effect=command),job_context=types.SimpleNamespace(),
+            compiler_runtime=MagicMock(return_value={"image":"img"}),
+            resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
+        worker.resources=MagicMock()
+        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
+        worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
+        worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock()
+        job={"job_id":str(uuid.uuid4())};raised=None
+        with tempfile.TemporaryDirectory()as folder:
+            try:worker._phase_workload(job,"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
+            except BaseException as error:raised=error
+        self.assertEqual(worker.resources.enter.call_count,1)  # one reservation, kept across tries
+        return calls,job,raised
+    def test_container_create_timeout_is_retried_once_then_runs(self):
+        calls,job,raised=self.create_retry_run([TimeoutError("fixed build task timeout after 30s; stage checking_source")])
+        self.assertIsNone(raised)
+        self.assertEqual(calls[:4],[("create",30),("rm",60),("create",90),("start",30)])
+        self.assertEqual([r["attempt"]for r in job["container_create_retries"]],[1])
+        self.assertEqual([c for c in calls if c[0]=="exec"],[("exec",5)])
+    def test_container_create_that_never_answers_names_the_real_step(self):
+        calls,job,raised=self.create_retry_run([TimeoutError("t")]*3)
+        self.assertIsInstance(raised,RuntimeError);self.assertIn("starting the build container",str(raised))
+        self.assertEqual([c for c in calls if c[0]=="create"],[("create",30),("create",90),("create",90)])
+        self.assertFalse(any(c[0]in("start","exec")for c in calls));self.assertEqual(len(job["container_create_retries"]),3)
+    def test_stop_request_during_container_create_is_not_retried(self):
+        calls,job,raised=self.create_retry_run([PermissionError("host job stop requested")])
+        self.assertIsInstance(raised,PermissionError);self.assertEqual([c[0]for c in calls],["create"])
+        self.assertNotIn("container_create_retries",job)
+    def test_started_program_is_never_retried(self):
+        calls,job,raised=self.create_retry_run([None],exec_error=TimeoutError("fixed build task timeout"))
+        self.assertIsInstance(raised,TimeoutError);self.assertEqual([c[0]for c in calls].count("create"),1)
+        self.assertNotIn("container_create_retries",job)
     def test_a_phase_records_where_its_seconds_go_outside_the_container(self):
         # RELEASE CRITICAL PATH items 5-7 (12-20): 25-100 s per server step went outside the container, unexplained.
         import time,types,uuid

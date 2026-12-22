@@ -686,6 +686,23 @@ class Executor:
         with self.job_lock():
             for entry in reversed(job.get("execution_history")or[]):
                 if token and entry.get("verification_id")==token:entry["marks"]=dict(marks);break
+    CREATE_LIMITS=(30,90,90)
+    def create_phase_container(self,job,name,create,mark):
+        """`docker create` for a phase container, retried when it timed out or failed (12-21, check bf95b62f: no
+        answer within 30 s while a release exported images). Nothing has run yet: the container is created with
+        `sleep infinity` and never started, so before another try the half-made name is removed and the same name
+        (and with it the same resource reservation) is reused. A stop request (PermissionError) is never retried.
+        Each retry is kept in the receipt's `container_create_retries`; the final error names the real step."""
+        for attempt,limit in enumerate(self.CREATE_LIMITS,1):
+            try:return self.runner.command(create,timeout=limit,private_raw=True)
+            except (TimeoutError,RuntimeError)as error:
+                record={"container":name,"attempt":attempt,"limit_seconds":limit,"error":type(error).__name__,"at":round(time.time(),3)}
+                with self.job_lock():job.setdefault("container_create_retries",[]).append(record)
+                mark("create_failed_"+str(attempt))
+                try:self.runner.command(["docker","rm","-f",name],timeout=60)
+                except (TimeoutError,RuntimeError):pass
+                if attempt==len(self.CREATE_LIMITS):
+                    raise RuntimeError("starting the build container failed after %d tries (last: %s)"%(attempt,str(error).split(";")[0][:200]))from error
     def _phase_workload(self,job,phase,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
         """Launch one identified container and preserve counters before removing a terminal container."""
         # Where a phase's seconds go outside its container (RELEASE CRITICAL PATH items 5-7, 12-20: 25-100 s per
@@ -720,7 +737,7 @@ class Executor:
             "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),*self.oom_args(job),image,"sleep","infinity"]
         if cap is not None:create[create.index(image):create.index(image)]=["--memory",str(cap),"--memory-swap",str(cap)]
         try:
-            self.runner.command(create,timeout=30,private_raw=True);mark("created")
+            self.create_phase_container(job,name,create,mark);mark("created")
             # Only the protected helper binds exact name, labels and cgroup parent;
             # Docker's merged diagnostic stream is not a machine identity channel.
             created=self.runner.resource_request({"operation":"identity","container":name})

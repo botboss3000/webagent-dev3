@@ -128,6 +128,11 @@ the live checkout or containers by hand. All commands below run **on the server*
    `dependencies` (local operator only; also `buildctl check --check dependencies`) runs
    the locked download step for the task's manifests and lock, the step a release adding a
    crate needs first (12-20: Root split 2 had to send it as a hand-built request).
+   A check or build phase whose `docker create` times out or fails (before anything ran in it) is
+   retried twice on the same container name and resource reservation, after removing the half-made
+   container, with a 90 s limit instead of 30 s; each try is kept in the receipt's
+   `container_create_retries`, and the final error reads "starting the build container failed". A stop
+   request and anything after the container started are never retried (12-21, check bf95b62f).
    `python_test` (API, `build_work` and `buildctl check --check python_test --python-test FILE`, with `python_tests`: 1-16 of `tests/test_x.py`
    or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
    the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. A

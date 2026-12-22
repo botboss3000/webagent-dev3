@@ -4015,8 +4015,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
 
     def create(self, name, image, previous, release_root=None, as_name=None):
         """Create the replacement for target `name`, optionally under the stopped staging name `as_name`."""
-        if release_root is not None and name in TARGETS and self.worker_external_ready():
-            # Stream D5: the folders the per-socket mounts need, as the launcher made them.
+        if release_root is not None and name == TARGETS[0] and self.worker_external_ready():
+            # Stream D5: the folders the per-socket mounts need, as the launcher made them. Only on the API
+            # image: the loop image has no python3, so that one-shot failed at every release (12-21).
             self.prepare_app_runtime(image)
         config = self.container_config(name, image, previous, release_root)
         conn = DockerHTTP("localhost", timeout=30)
