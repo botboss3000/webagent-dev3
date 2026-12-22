@@ -344,7 +344,7 @@ class SchedulerBrokerTests(unittest.TestCase):
             "inputs_sha256":self.broker.scheduler_digest(blob),"operation":"plugin_deploy","rust_tests":{"status":"not_required"}}
         self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
         return job,commit
-    def closeout(self,label,healthy=True,promoted="rebuilt\n",closer="_rebuild_closeout",**extra):
+    def closeout(self,label,healthy=True,promoted="rebuilt\n",closer="_rebuild_closeout",fails=False,**extra):
         """Close a completed fixture release through the broker's own commit-and-release path."""
         item=self.begin(label);self.write(item,"README.md","rebuilt\n")
         tree=Path(item["workspace_path"]).parent;blob=self.broker.scheduler_task_snapshot(tree)
@@ -366,15 +366,96 @@ class SchedulerBrokerTests(unittest.TestCase):
             with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):return fixtures.host.Runner.commit_release(runner,paths,message)
         self.runner.commit_release=commit
         with patch.object(self.broker,"_start_next"):getattr(self.broker,closer)(job)
-        if not healthy or promoted!="rebuilt\n":
+        if fails or not healthy or promoted!="rebuilt\n":
             self.assertEqual(job["rebuild_closeout"]["status"],"failed",job["rebuild_closeout"])
-            self.assertEqual(git("log","-1","--format=%s"),"before rebuild")
+            if not fails:self.assertEqual(git("log","-1","--format=%s"),"before rebuild")  # fails: refused after its commit
             return job["rebuild_closeout"]["reason"]
         self.assertEqual(job["rebuild_closeout"]["status"],"complete",job["rebuild_closeout"])
         self.assertEqual(git("show","HEAD:README.md"),"rebuilt");self.assertIn(job_id,git("log","-1","--format=%s"))
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
         self.assertEqual(self.broker._view(job)["rebuild_closeout"]["status"],"complete")
         return git("log","-1","--format=%B")
+    def test_a_shared_file_another_commit_changed_closes_and_frees_the_claims(self):
+        """12-22 memory-wipe-on: its doc row was committed by the live committer and a later release added a row to the
+        same doc. The close-out accepted it, committed, then the claim release refused "Promoted source changed after
+        release" and stranded the claims. Both steps now use one rule; the whole close (commit and claims) runs here."""
+        import io,tarfile
+        original="top\nrow A old\nmiddle\nbottom\n";mine="top\nrow A new\nmiddle\nbottom\n"
+        later="top\nrow A new\nmiddle\nrow B from a later release\nbottom\n"
+        item=self.begin("shared-closeout-task");self.write(item,"README.md",mine)
+        tree=Path(item["workspace_path"]).parent;blob=self.broker.scheduler_task_snapshot(tree)
+        def with_readme(body):
+            out=io.BytesIO()
+            with tarfile.open(fileobj=io.BytesIO(blob))as source,tarfile.open(fileobj=out,mode="w")as target:
+                for member in source.getmembers():
+                    data=body.encode()if member.name=="v3/README.md"else source.extractfile(member).read()
+                    member.size=len(data);target.addfile(member,io.BytesIO(data))
+            return out.getvalue()
+        live=self.root/"live";live.mkdir()
+        def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout.decode().strip()
+        git("init","-q");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
+        (live/"README.md").write_text(original);(live/"other.txt").write_text("x\n");git("add","-A");git("commit","-qm","base")
+        # The release's own change, committed by the live committer, then a later release's row on top.
+        (live/"README.md").write_text(later);git("add","README.md");git("commit","-qm","Live config edit and later release")
+        self.runner.release_healthy=lambda:True;self.runner.source=live;self.runner.blob=blob
+        job_id=str(uuid.uuid4());folder=self.broker.state/job_id;folder.mkdir()
+        (folder/"candidate.tar").write_bytes(blob);(folder/"task.tar").write_bytes(blob)
+        (folder/"publication-base.tar").write_bytes(with_readme(original))
+        job={"job_id":job_id,"task_id":item["task_id"],"user_id":item["user_id"],"workspace":item["workspace"],"status":"completed",
+             "synchronization":{"status":"synchronized"},"changed_paths":["v3/README.md"],"inputs_sha256":self.broker.scheduler_digest(blob),
+             "operation":"plugin_deploy","rust_tests":{"status":"not_required"},"release_mode":"dev","access_fingerprint":"f"*64}
+        self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
+        runner=type("R",(),{"command":lambda self,argv,timeout=0,**k:subprocess.run(argv,stdout=subprocess.PIPE,check=True).stdout.decode()})()
+        def commit(paths,message):
+            with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):return fixtures.host.Runner.commit_release(runner,paths,message)
+        self.runner.commit_release=commit
+        with patch.dict(fixtures.host.CONFIG,{"service_home":str(self.root)}),patch.object(self.broker,"_start_next"):
+            self.broker._rebuild_closeout(job)
+        self.assertEqual(job["rebuild_closeout"]["status"],"complete",job["rebuild_closeout"])
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+        self.assertEqual(git("show","HEAD:README.md")+"\n",later)
+    def test_owner_abandon_retries_a_committed_release_with_orphaned_claims(self):
+        """12-22 memory-wipe-on: the close-out committed the files, then claim release refused and the claims were
+        left orphaned. The owner's abandon (no reason) retries: no new or empty commit, claims released, task complete."""
+        live=self.root/"live"
+        def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,check=True).stdout.decode().strip()
+        with patch.object(self.broker.scheduler,"verified",side_effect=ValueError("Promoted source changed after release")):
+            self.assertIn("Promoted source changed",self.closeout("committed-orphan-task",fails=True))
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="committed-orphan-task")
+        store=self.broker.scheduler.store
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(item["key"],))
+        self.assertTrue(store.get(item["key"])["scopes"])
+        head,count=git("rev-parse","HEAD"),git("rev-list","--count","HEAD")
+        self.assertEqual(git("show","HEAD:README.md"),"rebuilt")  # the first attempt already committed the files
+        # The owner first recovers the orphaned task (abandon alone answers "Task is orphaned, not owned"), then abandons.
+        value=store.get(item["key"])
+        recovered=self.call("build_work",{"action":"recover","task_id":"committed-orphan-task","request_id":"recover-committed-orphan",
+            "expected_revision":value["revision"],"expected_epoch":value["epoch"]})
+        self.assertIn("revived",recovered["effect"])
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",{"action":"abandon","task_id":"committed-orphan-task"})
+        self.assertEqual(result["closeout"]["status"],"complete",result)
+        self.assertEqual((git("rev-parse","HEAD"),git("rev-list","--count","HEAD")),(head,count))  # no new or empty commit
+        self.assertEqual(result["closeout"]["commit"],head)
+        self.assertEqual(store.get(item["key"])["scopes"],[])
+        self.assertEqual(item["status"],"closed")
+    def test_owner_abandon_keeps_orphaned_claims_on_an_unexplained_difference(self):
+        with patch.object(self.broker.scheduler,"verified",side_effect=ValueError("Promoted source changed after release")):
+            self.closeout("stray-orphan-task",fails=True)
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="stray-orphan-task")
+        store=self.broker.scheduler.store
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(item["key"],))
+        (self.root/"live"/"README.md").write_text("edited by hand after the commit\n")
+        value=store.get(item["key"])
+        self.call("build_work",{"action":"recover","task_id":"stray-orphan-task","request_id":"recover-stray-orphan",
+            "expected_revision":value["revision"],"expected_epoch":value["epoch"]})
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",{"action":"abandon","task_id":"stray-orphan-task"})
+        self.assertEqual(result["closeout"]["status"],"failed",result)
+        self.assertIn("differs",result["closeout"]["reason"])
+        self.assertTrue(store.get(item["key"])["scopes"])
+    def test_an_unexplained_shared_file_edit_still_keeps_the_claims(self):
+        self.assertIn("differs",self.closeout("stray-closeout-task",promoted="edited by hand after release\n"))
     def test_rebuild_closeout_commits_released_paths_and_releases_claims(self):
         """A completed rebuild commits exactly its released bytes; the broker's verification then frees the task."""
         subject=self.closeout("rebuild-closeout-task",rebuild={"request_id":"rebuild-closeout","mode":"dev","requested_by":"local-operator"})

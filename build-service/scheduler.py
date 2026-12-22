@@ -1089,9 +1089,19 @@ class Scheduler:
             relative=ownership.source_path(archive);expected=files.get(archive)
             data=None if expected is None else expected[1]
             path=source/relative
-            if not historical and(path.is_symlink()or(path.read_bytes()if path.exists()else None)!=data):raise ValueError("Promoted source changed after release")
+            actual=None if path.is_symlink()or not path.exists()else path.read_bytes()
+            # A shared file a later committed release (or the live committer) changed too: accepted by the close-out's
+            # own rule (host._shared_change_explained: the checkout is the committed copy plus this release's change,
+            # once). The commit must then hold the checkout's bytes, which an earlier commit already did (12-22:
+            # memory-wipe-on committed, then stranded its claims here on docs/security-spec.md).
+            # The executable-bit comparison below is skipped for such a path: shared files are documents and settings.
+            shared=(not historical and actual!=data and not path.is_symlink()
+                    and self.broker._shared_change_explained(job,archive,actual))
+            if not historical and actual!=data and not shared:raise ValueError("Promoted source changed after release")
             result=subprocess.run(["git","-C",str(source),"show",commit+":"+relative],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
-            if(result.stdout if result.returncode==0 else None)!=data:raise ValueError("Commit bytes differ from release")
+            if(result.stdout if result.returncode==0 else None)!=(actual if shared else data):raise ValueError("Commit bytes differ from release")
+            if shared:
+                earlier=True;promoted[relative]=hashlib.sha256(actual).hexdigest();continue
             if relative not in committed and data is None:
                 # A released deletion of a file git never tracked has nothing to commit (the checkout lacks it, checked
                 # above); an uncommitted deletion of a path git ever tracked is still refused.
