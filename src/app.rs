@@ -702,6 +702,7 @@ pub(crate) async fn run_process() -> Result<()> {
     store.ensure_agent_connections(&catalog.ids()).await?;
     let bridge = Arc::new(harness_bridge::Queue(store.clone()));
     warn_retired_environment(|name| std::env::var_os(name).is_some());
+    let step_parallelism = runtime.scheduler.step_parallelism;
     let app = App {
         runtime: Arc::new(RwLock::new(runtime)),
         runtime_path,
@@ -712,7 +713,7 @@ pub(crate) async fn run_process() -> Result<()> {
         chat_access: None,
         identity: None,
         abilities: Arc::new(catalog),
-        gate: Arc::new(webagent_gate::Gate::new()),
+        gate: Arc::new(webagent_gate::Gate::with_step_parallelism(step_parallelism)),
         provider: provider::Provider::new().with_bridge(bridge),
         refresh: Arc::new(Mutex::new(())),
         login: Arc::new(RwLock::new(None)),

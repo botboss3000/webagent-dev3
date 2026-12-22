@@ -224,6 +224,37 @@ gate is the same as before; only the order in which waiters are granted changed.
 `gate_sites` counts a step's wait from the moment it asked, time in the steps' line included, so
 its figures stay comparable with releases before this one.
 
+### Steps of different accounts side by side
+
+Released with broker task account-locks-r1, shipped switched off. With
+`scheduler.step_parallelism` above 1 (`config/engine/loop-runtime.json`, `docs/capacity.md`),
+`lock_step` takes the gate in shared mode, so steps of different accounts run at the same time
+in one loop process. Each step is called with the chat's owner (the account whose database the
+run lives in) and the run's requester (`requester_user_id`, the owner when absent), and waits,
+in this order, for: the owner's own step line (64 lines, chosen like the stripes), one of the
+`step_parallelism` permits, the gate in shared mode, and the stripes of the owner and the
+requester (low index first, each once). It keeps all of them until the hold ends. So two steps
+for one account, as owner or as requester, never overlap: the requester's stripe keeps one
+person's repeat protection of tool calls (kept in the requester's database) and use counts in
+order across the chats of different owners. That protection reads the requester's ledger before
+it writes (`prepare_with` in `crates/store-host/src/actions_ledger.rs`): the "consecutive" window
+takes its key from the latest recorded action and the "seconds" window from the previous slot's
+match, so two calls checked at the same time could each miss the other. Today's three protected
+tools (`source_remote_commit`, `source_publish`, `commit_and_push`) all use "forever", whose key
+comes from the call's own arguments only, with no earlier read; two such calls meet at the same
+key in the ledger's write, so they were never exposed. Test
+`runtime_tests::account_lock_tests` checks both read-first windows with their own rules. Message admissions take the gate shared and then
+their stripes, the same order; the scheduler pass, recovery and every other `lock` caller still
+take the gate exclusively and keep every step out. Nothing about access, permissions, approvals
+or tool availability is kept from one step to the next: every step reads them afresh, as before.
+At 1, the default, nothing changes: every step holds the gate exclusively as above, and the run
+is not read to find its requester.
+
+While steps run side by side their holds overlap: the summed hold time in `gate_sites` can exceed
+the clock time, and the watchdog's line starts with "N held side by side". The loop row's
+`gate_steps` counts the microseconds side-by-side steps waited for the line, a permit, the gate
+and the stripes, and the most permits in use at once (`permits_high`); all stay 0 at 1.
+
 ### Read-only windows in a model step
 
 Released with broker task run-step-hold. A model step does not hold the gate through its whole

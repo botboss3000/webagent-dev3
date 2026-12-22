@@ -3,6 +3,10 @@
 //! nothing read in a window decides access unchecked, and that a run written meanwhile restarts
 //! the step instead of being saved over.
 use super::*;
+#[allow(unused_imports)]
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
+#[allow(unused_imports)]
+use webagent_chat_host_storage::SharedChatStore;
 use axum::{routing::post, Router};
 use tokio::sync::Mutex;
 use webagent_access_host_storage::CapabilityStore;
@@ -479,5 +483,90 @@ async fn a_step_with_no_sync_change_keeps_one_window_and_stays_checked() {
         "the outside write was kept"
     );
     assert!(count(Event::StepRestart) > restarts);
+    server.abort();
+}
+
+/// Account-locks R1 test 8: with steps of different accounts side by side (step parallelism
+/// 4), a tool switched off between two of one account's steps is refused at its next step,
+/// while another account's run steps and completes meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn side_by_side_a_tool_switched_off_between_steps_is_refused_while_another_account_runs() {
+    let (_root, mut app) = fixture().await;
+    app.gate = Arc::new(webagent_gate::Gate::with_step_parallelism(4));
+    let (requests, server) = recording_provider(&mut app).await;
+    let (_, _) = run_with(&app, "side-baseline", |_, _, _| async {}).await;
+    let tool = tool_names(&requests.lock().await[0])
+        .first()
+        .expect("a plain step offers tools")
+        .clone();
+    // A second account with its own chat on the shared agent.
+    let user = app
+        .store
+        .create_user_account("side_by_side_other", "fixture-only-password-hash")
+        .await
+        .unwrap();
+    let user = user["user_id"].as_str().unwrap().to_owned();
+    app.store
+        .update_account_access(&user, 1, access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &user,
+            "shared_default",
+            access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut other = app.clone();
+    other.store = app.store.for_user(&user).await.unwrap();
+    set_tool_permission(&app, &tool, access::Permission::Auto).await;
+    requests.lock().await.clear();
+    let other_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mark = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+    let (id, _) = run_with(&app, "side-revoke", |opened, _, _| {
+        let (app, other, tool, other_done, mark, requests) = (
+            app.clone(),
+            other.clone(),
+            tool.clone(),
+            other_done.clone(),
+            mark.clone(),
+            requests.clone(),
+        );
+        let first =
+            opened == Part::Settings && !other_done.load(std::sync::atomic::Ordering::SeqCst);
+        async move {
+            if first {
+                set_tool_permission(&app, &tool, access::Permission::Off).await;
+                mark.store(
+                    requests.lock().await.len(),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+                // The other account's run steps meanwhile and completes.
+                let (other_id, _) = run_with(&other, "side-other", |_, _, _| async {}).await;
+                assert_eq!(other.run(&other_id).await.unwrap()["status"], "completed");
+                other_done.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    })
+    .await;
+    assert!(
+        other_done.load(std::sync::atomic::Ordering::SeqCst),
+        "the other account ran"
+    );
+    let mark = mark.load(std::sync::atomic::Ordering::SeqCst);
+    let after: Vec<Value> = requests.lock().await.iter().skip(mark).cloned().collect();
+    assert!(!after.is_empty(), "no model call after the switch-off");
+    for body in &after {
+        assert!(
+            !tool_names(body).contains(&tool),
+            "{tool} offered after it was switched off"
+        );
+    }
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    set_tool_permission(&app, &tool, access::Permission::Auto).await;
     server.abort();
 }

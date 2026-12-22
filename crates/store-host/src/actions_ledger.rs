@@ -7,7 +7,7 @@ use crate::store::StoreExt;
 use crate::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
-use webagent_abilities::tool_definitions::{self, Window};
+use webagent_abilities::tool_definitions::{self, DuplicateProtection, Window};
 use webagent_actions::intent::{self, field, valid_id};
 use webagent_actions::outcome;
 #[allow(unused_imports)]
@@ -26,6 +26,15 @@ pub async fn ledger_on(base: &Store, run: &Value) -> Result<Store> {
     }
 }
 
+/// A tool's repeat rules as its definition declares them: its duplicate protection and whether
+/// it is critical; `None` for a tool without a definition.
+pub type Rule<'a> = Option<(Option<&'a DuplicateProtection>, bool)>;
+
+/// The live definition's [`Rule`] for `name`, the only rules shipped code uses.
+fn live_rule(name: &str) -> Rule<'static> {
+    tool_definitions::get(name).map(|d| (d.duplicate_protection.as_ref(), d.critical))
+}
+
 /// Propose the call's action; `None` when the tool is unprotected or protection is off for
 /// a new intent. Returns the ledger's `{kind, action}` decision.
 pub async fn prepare_on(
@@ -36,7 +45,33 @@ pub async fn prepare_on(
     pending_id: &str,
     visibility: &Value,
 ) -> Result<Option<Value>> {
-    if !supported(name) {
+    prepare_with(
+        base,
+        run,
+        name,
+        args,
+        pending_id,
+        visibility,
+        live_rule(name),
+    )
+    .await
+}
+
+/// [`prepare_on`] with the tool's rules given (tests give their own windows; shipped code
+/// passes the live definition's). `supported(name)` already covers a live definition with
+/// protection or `critical`, so for live rules the extra test below changes nothing.
+pub async fn prepare_with(
+    base: &Store,
+    run: &Value,
+    name: &str,
+    args: &Value,
+    pending_id: &str,
+    visibility: &Value,
+    rule: Rule<'_>,
+) -> Result<Option<Value>> {
+    if !(supported(name)
+        || rule.is_some_and(|(protection, critical)| protection.is_some() || critical))
+    {
         if args.get("_action").is_some() {
             bail!("Tool does not support action metadata");
         }
@@ -71,13 +106,11 @@ pub async fn prepare_on(
         created_at: webagent_host_core::now(),
     });
     let mut candidate = candidate;
-    if let Some(definition) = tool_definitions::get(name) {
+    if let Some((protection, critical)) = rule {
         let resource = field(&candidate, "resource")?.to_owned();
-        let protection = definition
-            .duplicate_protection
-            .as_ref()
-            .filter(|_| settings.duplicate_protection != Some(Protection::Off));
-        if protection.is_none() && !definition.critical {
+        let protection =
+            protection.filter(|_| settings.duplicate_protection != Some(Protection::Off));
+        if protection.is_none() && !critical {
             return Ok(None);
         }
         let base = protection.map_or_else(
@@ -116,7 +149,7 @@ pub async fn prepare_on(
         };
         candidate["intent_base"] = base.into();
         candidate["intent_key"] = key.into();
-        candidate["critical"] = definition.critical.into();
+        candidate["critical"] = critical.into();
     } else if settings.duplicate_protection == Some(Protection::Off)
         && existing.is_none()
         && store
@@ -161,8 +194,21 @@ pub async fn preflight_on(
     args: &Value,
     visibility: &Value,
 ) -> Result<Option<Value>> {
+    preflight_with(base, run, name, args, visibility, live_rule(name)).await
+}
+
+/// [`preflight_on`] with the tool's rules given ([`prepare_with`]).
+pub async fn preflight_with(
+    base: &Store,
+    run: &mut Value,
+    name: &str,
+    args: &Value,
+    visibility: &Value,
+    rule: Rule<'_>,
+) -> Result<Option<Value>> {
     let pid = outcome::pending_id(run);
-    let Some(mut prepared) = prepare_on(base, run, name, args, &pid, visibility).await? else {
+    let Some(mut prepared) = prepare_with(base, run, name, args, &pid, visibility, rule).await?
+    else {
         return Ok(None);
     };
     if outcome::unsettled(&prepared["action"]) {

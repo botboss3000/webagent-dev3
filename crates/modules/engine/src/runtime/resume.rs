@@ -150,7 +150,7 @@ impl<
                 () = cancel.cancelled(), if !call_cancel.is_cancelled() => call_cancel.cancel(),
             }
         };
-        let _guard = app.handles.gate.lock_step().await;
+        let _guard = app.step_hold(id).await;
         let mut run = app.run(id).await?;
         if run["generation"] != generation || run["pending"]["id"] != pending["id"] || !marked(&run)
         {

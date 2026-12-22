@@ -85,6 +85,26 @@
       "bounds": "validator"
     },
     {
+      "id": "loop.scheduler.step_parallelism",
+      "description": "How many run steps of different accounts each agent-loop process runs side by side. 1 runs every step on its own, as before. Read when the loop starts.",
+      "type": "integer",
+      "pointer": "/scheduler/step_parallelism",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let 4 accounts' run steps run side by side"
+      ],
+      "areas": [
+        "server",
+        "performance",
+        "runs"
+      ],
+      "min": 1,
+      "max": 16,
+      "bounds": "validator"
+    },
+    {
       "id": "loop.scheduler.writer_queue",
       "description": "How many usage records each agent-loop process holds for its shared-database writer before a run step waits for room. Records are never dropped.",
       "type": "integer",

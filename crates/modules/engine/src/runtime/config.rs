@@ -50,6 +50,10 @@ pub struct Scheduler {
     /// Attachment downloads served at once; more wait up to ten seconds for a slot.
     #[serde(default = "default_max_attachment_reads")]
     pub max_attachment_reads: usize,
+    /// Run steps of different accounts that one loop process runs side by side (1 to 16;
+    /// account-locks R1). 1 keeps every step exclusive, as before. Read when the loop starts.
+    #[serde(default = "default_step_parallelism")]
+    pub step_parallelism: usize,
     /// Agent-loop processes in the loop container (1 to 16), each serving its share of the
     /// accounts. Read when the loop container starts: a change takes effect at its restart.
     /// Left out of the file at 1, so a release without this setting can still read it.
@@ -138,6 +142,9 @@ fn default_max_background_workers() -> usize {
 }
 fn default_max_media_requests() -> usize {
     4
+}
+fn default_step_parallelism() -> usize {
+    1
 }
 fn default_max_attachment_reads() -> usize {
     16
@@ -400,6 +407,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 max_background_workers: default_max_background_workers(),
                 max_media_requests: default_max_media_requests(),
                 max_attachment_reads: default_max_attachment_reads(),
+                step_parallelism: default_step_parallelism(),
                 loops: default_loops(),
                 writer_queue: default_writer_queue(),
                 writer_interval_ms: default_writer_interval_ms(),
@@ -495,6 +503,7 @@ impl<C: SchemaCatalog> Config<C> {
             || !(1..=64).contains(&self.scheduler.max_background_workers)
             || !(1..=256).contains(&self.scheduler.max_media_requests)
             || !(1..=1024).contains(&self.scheduler.max_attachment_reads)
+            || !(1..=16).contains(&self.scheduler.step_parallelism)
             || self.scheduler.max_unresolved_runs == 0
             || self.scheduler.max_unresolved_runs < self.scheduler.max_active_runs
             || self.scheduler.max_unresolved_runs > 2000

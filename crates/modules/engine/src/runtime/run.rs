@@ -1910,7 +1910,7 @@ impl<
     async fn release_window<'g>(
         &self,
         id: &str,
-        guard: &mut Option<webagent_gate::Exclusive<'g>>,
+        guard: &mut Option<webagent_gate::StepHold<'g>>,
         hold: &mut super::step_counters::Hold,
         part: super::step_counters::Part,
         held_through: bool,
@@ -1935,7 +1935,7 @@ impl<
         gate: &'g webagent_gate::Gate,
         id: &str,
         window: &mut Option<i64>,
-        guard: &mut Option<webagent_gate::Exclusive<'g>>,
+        guard: &mut Option<webagent_gate::StepHold<'g>>,
         hold: &mut super::step_counters::Hold,
         part: super::step_counters::Part,
     ) -> bool {
@@ -1943,7 +1943,7 @@ impl<
             return true;
         };
         hold.regaining(part);
-        let taken = gate.lock_step().await;
+        let taken = self.step_hold_on(gate, id).await;
         hold.regained();
         if self.store.run_counter(id).await == Some(counter) {
             *guard = Some(taken);
@@ -2170,7 +2170,7 @@ impl<
     async fn execute_tool_step(
         app: &Self,
         mut run: Value,
-        _guard: webagent_gate::Exclusive<'_>,
+        _guard: webagent_gate::StepHold<'_>,
         workflow_policy: &workflow::Policy,
         access: &access::authority::LiveAccess,
         sid: &String,
@@ -2915,7 +2915,7 @@ impl<
             None => {
                 // A user message is waiting: answer it now and let the call finish in the
                 // background. Its result reaches the model at a later step.
-                let _guard = app.handles.gate.lock_step().await;
+                let _guard = app.step_hold(&id).await;
                 let current = app.run(&id).await?;
                 if current["generation"] != *generation
                     || current["pending"]["id"] != pending_id
@@ -2948,7 +2948,7 @@ impl<
             Some(Err(error)) => Err(tools::failure::task_error(Some(&error), tool_started)),
             None => Err(tools::failure::task_error(None, tool_started)),
         };
-        let _guard = app.handles.gate.lock_step().await;
+        let _guard = app.step_hold(&id).await;
         let mut run = app
             .run_reusing(&id, super::HeldRun::after_save(run, executing_counter))
             .await?;
@@ -3248,7 +3248,7 @@ impl<
             // read the gate never covered). A rejected source pauses accepted work; it cannot
             // reuse an earlier catalog grant. The dispatch fence re-checks bundle validity.
             let catalog = app.asset_catalog();
-            let mut guard = Some(gate.lock_step().await);
+            let mut guard = Some(app.step_hold_on(&gate, &id).await);
             let mut hold = super::step_counters::Hold::start();
             let held_through = restarts >= 2;
             if restarts == 2 {
@@ -4960,7 +4960,7 @@ impl<
                         drop(guard.take());
                         let outcome =
                             Self::block_fold(&app, &fold, &models, &running, &cancel).await;
-                        let _guard = app.handles.gate.lock_step().await;
+                        let _guard = app.step_hold(&id).await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] != generation || status(&run) != "running" {
                             return Ok(());
@@ -5163,7 +5163,7 @@ impl<
                     let tokens = match app.tokens_for(&selection, &compaction_run).await {
                         Ok(value) => value,
                         Err(error) => {
-                            let _guard = app.handles.gate.lock_step().await;
+                            let _guard = app.step_hold(&id).await;
                             let mut run = app.run(&id).await?;
                             if run["generation"] == generation && status(&run) == "running" {
                                 compaction_result(
@@ -5185,7 +5185,7 @@ impl<
                     let drain =
                         tokio::spawn(async move { while receiver.recv().await.is_some() {} });
                     // Preserve the same shutoff/dispatch ordering as normal model calls.
-                    let dispatch_guard = app.handles.gate.lock_step().await;
+                    let dispatch_guard = app.step_hold(&id).await;
                     let mut current = app.run(&id).await?;
                     if current["generation"] != generation
                         || status(&current) != "running"
@@ -5316,7 +5316,7 @@ impl<
                     };
                     drop(completion);
                     let _ = drain.await;
-                    let _guard = app.handles.gate.lock_step().await;
+                    let _guard = app.step_hold(&id).await;
                     let mut run = app.run(&id).await?;
                     if run["generation"] != generation || status(&run) != "running" {
                         return Ok(());
@@ -5944,7 +5944,7 @@ impl<
                 let tokens = match app.tokens_for(&selection, &run).await {
                     Ok(v) => v,
                     Err(error) => {
-                        let _guard = app.handles.gate.lock_step().await;
+                        let _guard = app.step_hold(&id).await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] == generation && status(&run) == "running" {
                             app.trusted_model_failure(&mut run, &error, None)?;
@@ -5972,7 +5972,7 @@ impl<
                 });
 
                 // First poll initiates local dispatch while holding the same gate as shutoff.
-                let dispatch_guard = app.handles.gate.lock_step().await;
+                let dispatch_guard = app.step_hold(&id).await;
                 let mut current = app.run(&id).await?;
                 if current["generation"] != generation
                     || status(&current) != "running"
@@ -6178,7 +6178,7 @@ impl<
                 };
                 drop(completion);
                 let written = collector.await.unwrap_or_default();
-                let _guard = app.handles.gate.lock_step().await;
+                let _guard = app.step_hold(&id).await;
                 let mut run = app.run(&id).await?;
                 if run["generation"] != generation || status(&run) != "running" {
                     if response.is_err() && cancel.is_cancelled() && run["stopped_by"] == "user" {

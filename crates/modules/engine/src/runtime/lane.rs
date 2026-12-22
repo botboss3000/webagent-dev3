@@ -233,7 +233,7 @@ impl<
                 let dispatch_guard = if gate_held {
                     None
                 } else {
-                    Some(self.gate.lock_step().await)
+                    Some(self.step_hold(run["id"].as_str().unwrap_or_default()).await)
                 };
                 let (current, _) = self
                     .lane_selection(run)

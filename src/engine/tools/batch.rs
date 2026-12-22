@@ -28,7 +28,7 @@ pub(crate) async fn execute_parallel_batch(
         workflow_policy,
         access,
         run,
-        guard,
+        guard.into(),
     )
     .await
 }

@@ -804,6 +804,13 @@ impl StoreExt for Store {
         // LONG-RUN S1: this loop's exclusive gate holds by call site (claim, step top, dispatch,
         // tool authorization, ...): counts and microseconds only, the 40 with the most wait,
         // read here when the row is written (the gate already records them; no new lock).
+        // Account-locks R1: waits of side-by-side steps per part (line, permit, gate, stripes)
+        // and the most permits in use at once; all zero at step parallelism 1. Side-by-side
+        // holds overlap, so the sites' summed hold time can exceed the clock time.
+        let (part_waits, permits_high) = webagent_gate::step_waits();
+        counters["gate_steps"] = json!({"line_wait_us": part_waits[0],
+            "permit_wait_us": part_waits[1], "gate_wait_us": part_waits[2],
+            "stripes_wait_us": part_waits[3], "permits_high": permits_high});
         let mut sites = webagent_gate::sites();
         sites.sort_by_key(|site| std::cmp::Reverse(site.2.wait_us));
         counters["gate_sites"] = sites

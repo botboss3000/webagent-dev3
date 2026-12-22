@@ -29,6 +29,7 @@ pub(crate) use fixtures_tests::{
 
 mod abilities_tests;
 mod access_once_tests;
+mod account_lock_tests;
 mod approvals_tests;
 mod context_tests;
 mod gate_window_tests;

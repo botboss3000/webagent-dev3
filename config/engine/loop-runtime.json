@@ -33,6 +33,7 @@
     "poll_interval_ms": 300,
     "recovery_interval_ms": 10000,
     "slot_reconcile_seconds": 30,
+    "step_parallelism": 1,
     "writer_batch": 500,
     "writer_interval_ms": 50,
     "writer_queue": 4096

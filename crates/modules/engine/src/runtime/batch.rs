@@ -282,7 +282,7 @@ impl<
         mut tokens: std::collections::HashMap<tokio::task::Id, CancellationToken>,
         futures: BatchCalls,
     ) -> Result<()> {
-        let _guard = app.handles.gate.lock_step().await;
+        let _guard = app.step_hold(id).await;
         let mut current = app.run(id).await?;
         if current["generation"] != generation || current["status"] != "running" {
             return Ok(());
@@ -332,7 +332,7 @@ impl<
         workflow_policy: &workflow::Policy,
         access: &access::authority::LiveAccess,
         mut run: Value,
-        guard: webagent_gate::Exclusive<'_>,
+        guard: webagent_gate::StepHold<'_>,
     ) -> Result<()> {
         let calls = run["calls"]
             .as_array()
@@ -786,7 +786,7 @@ impl<
                             .unwrap_or_else(std::time::Instant::now);
                         let failure = tools::failure::task_error(Some(&error), started);
                         if let Some((idx, _, pending_id, _)) = identities.remove(&error.id()) {
-                            let _guard = app.handles.gate.lock_step().await;
+                            let _guard = app.step_hold(id).await;
                             let mut current = app.run(id).await?;
                             if current["generation"] == generation
                                 && current["batch"][idx]["pending"]["id"] == pending_id
@@ -798,7 +798,7 @@ impl<
                         return Err(failure);
                     }
                 };
-                let _result_guard = app.handles.gate.lock_step().await;
+                let _result_guard = app.step_hold(id).await;
                 let mut current = app.run(id).await?;
                 if current["generation"] != generation
                     || current["batch"][idx]["pending"]["id"] != pending_id
@@ -888,7 +888,7 @@ impl<
             if detach && !identities.is_empty() {
                 Self::detach_batch(app, id, generation, identities, tokens, futures).await?;
             }
-            let _approval_guard = app.handles.gate.lock_step().await;
+            let _approval_guard = app.step_hold(id).await;
             let mut current = app.run(id).await?;
             if current["generation"] != generation
                 || current["status"] != "running"

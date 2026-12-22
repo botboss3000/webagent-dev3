@@ -132,6 +132,60 @@ impl<
         X,
     > Runtime<S, C, B, A, H, M, X>
 {
+    /// The loop gate's hold for a step of run `id` (account-locks R1, [`webagent_gate::Gate::lock_step`]).
+    /// Every step lock goes through here or [`Self::step_hold_on`].
+    #[track_caller]
+    pub fn step_hold<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = webagent_gate::StepHold<'a>> + Send + 'a {
+        let site = std::panic::Location::caller();
+        self.step_hold_at(&self.handles.gate, id, site)
+    }
+    /// [`Self::step_hold`] on `gate` (a step that keeps its own handle to this runtime's gate).
+    #[track_caller]
+    pub fn step_hold_on<'g, 'a>(
+        &'a self,
+        gate: &'g webagent_gate::Gate,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = webagent_gate::StepHold<'g>> + Send + 'a
+    where
+        'g: 'a,
+    {
+        self.step_hold_at(gate, id, std::panic::Location::caller())
+    }
+    /// The one place a step's accounts are worked out. The owner is this scope's account (the
+    /// database the run lives in); the requester is the run's own `requester_user_id`, read now
+    /// (the owner when the run has none). When the run cannot be read, the step takes the gate
+    /// exclusively: it never runs with only its owner locked. At step parallelism 1 nothing is
+    /// read and the hold is today's exclusive one. Only who the run belongs to is used: access,
+    /// permissions and tool availability are still read afresh under the hold.
+    fn step_hold_at<'g, 'a>(
+        &'a self,
+        gate: &'g webagent_gate::Gate,
+        id: &'a str,
+        site: &'static std::panic::Location<'static>,
+    ) -> impl std::future::Future<Output = webagent_gate::StepHold<'g>> + Send + 'a
+    where
+        'g: 'a,
+    {
+        // Only the store is taken into the future (the runtime itself need not be `Sync`).
+        let store = &self.store;
+        async move {
+            let owner = store.current_user_id();
+            if gate.step_parallelism() == 1 {
+                return gate.lock_step_at(site, owner, owner).await;
+            }
+            let key = format!("run:{id}");
+            match crate::send_future(store.run_fields(&key)).await {
+                Ok(Some(run)) => {
+                    let requester = run["requester_user_id"].as_str().unwrap_or(owner);
+                    gate.lock_step_at(site, owner, requester).await
+                }
+                Ok(None) | Err(_) => gate.lock_step_alone_at(site).await,
+            }
+        }
+    }
     pub async fn run(&self, id: &str) -> Result<Value> {
         self.store
             .get(&format!("run:{id}"))

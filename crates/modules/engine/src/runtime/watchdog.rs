@@ -115,7 +115,7 @@ fn gate_holds() -> String {
     if holds.is_empty() {
         return "none".to_owned();
     }
-    holds
+    let listed = holds
         .iter()
         .map(|(file, line, held, secs)| {
             format!(
@@ -124,7 +124,13 @@ fn gate_holds() -> String {
             )
         })
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join(" | ");
+    // Steps of different accounts may hold the gate side by side (account-locks R1): their
+    // held times then overlap and can add up to more than the clock time.
+    match holds.iter().filter(|hold| hold.2).count() {
+        side if side > 1 => format!("{side} held side by side | {listed}"),
+        _ => listed,
+    }
 }
 
 pub struct Watchdog {
