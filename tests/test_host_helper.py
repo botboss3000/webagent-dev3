@@ -1173,5 +1173,206 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(([], False), (result["drain"]["waited_on"], result["drain"]["past_cap"]))
 
 
+class BootLauncherTests(unittest.TestCase):
+    """boot_launcher_update and its revert on real files in a temporary folder; only docker and systemctl are faked."""
+    OLD, NEW = b"old launcher\n", b"new launcher\n"
+
+    def setUp(self):
+        import hashlib
+        import json
+        self.json, self.sha = json, lambda b: hashlib.sha256(b).hexdigest()
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.home = root / "install/boot-supervisor"
+        self.home.mkdir(parents=True)
+        (self.home / "effects.lock").write_text("")
+        (self.home / "launcher").write_bytes(self.OLD)
+        self.receipt = {"version": 1, "release_id": "old-release", "sha256": self.sha(self.OLD), "stable": "/s", "stable_sha256": "a" * 64}
+        (self.home / "launcher.json").write_text(json.dumps(self.receipt))
+        jobs = root / "jobs"
+        (jobs / "ui-assets/releases/rev1/v3").mkdir(parents=True)
+        (jobs / "ui-assets/current").symlink_to("releases/rev1")
+        self.image_file = root / "image-launcher"
+        self.image_file.write_bytes(self.NEW)
+        self.job = {"job_id": "job-1", "operation": "build_deploy", "status": "completed", "images": {"api": "img-a", "loop": "img-l"},
+                    "runtime_preflight": {"boot_launcher_sha256": self.sha(self.NEW)}}
+        (jobs / "job-1.json").write_text(json.dumps(self.job))
+        config = root / "build.json"
+        config.write_text(json.dumps({"install_root": str(root / "install/build-service"), "instance": "development",
+                                      "state_root": str(jobs), "api_container": "api", "loop_container": "loop"}))
+        self.jobs = jobs
+        self.healthy = {self.OLD, self.NEW}
+        self.answering = {self.OLD, self.NEW}
+        self.old_writes_late = False
+        self.now = 1000.0
+        self.calls = []
+        profile = {**helper_module.DEFAULTS, "state": str(root / "state"), "build_config": str(config), "boot_health_seconds": 3}
+        self.helper = helper_module.Helper(profile, clock=lambda: self.now, runner=self.fake)
+        self.helper.sleep = self.tick
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def tick(self, seconds):
+        self.now += seconds
+
+    def fake(self, command, **kwargs):
+        import shutil
+        self.calls.append(command)
+        out, code = "", 0
+        if command[:2] == ["docker", "inspect"]:
+            out = {"api": "img-a healthy", "loop": "img-l healthy"}[command[-1]]
+        elif command[:2] == ["docker", "create"]:
+            out = "cid"
+        elif command[:2] == ["docker", "cp"]:
+            shutil.copyfile(self.image_file, command[-1])
+        elif command[:2] == ["systemctl", "stop"]:
+            if self.old_writes_late:
+                # The old boot host writes one healthy answer while it stops.
+                (self.home / "adoption.json").write_text(self.json.dumps({"mode": "live", "required": True, "component_paused": False,
+                                                                             "pending": False, "revision": "rev1"}))
+                os.utime(self.home / "adoption.json", (self.now, self.now))
+        elif command[:2] == ["systemctl", "start"]:
+            self.now += 1
+            if (self.home / "launcher").read_bytes() not in self.answering:
+                return type("R", (), {"stdout": "", "stderr": "", "returncode": 0})()
+            paused = (self.home / "launcher").read_bytes() not in self.healthy
+            (self.home / "adoption.json").write_text(self.json.dumps({"mode": "live", "required": True, "component_paused": paused,
+                                                                         "pending": False, "revision": "rev1"}))
+            os.utime(self.home / "adoption.json", (self.now, self.now))
+        elif command[:2] == ["systemctl", "is-active"]:
+            out = "active"
+        return type("R", (), {"stdout": out, "stderr": "", "returncode": code})()
+
+    def pair(self):
+        return (self.home / "launcher").read_bytes(), self.json.loads((self.home / "launcher.json").read_text())
+
+    def install(self, request_id="1"*32):
+        self.helper.save({"id": request_id, "action": "boot_launcher_update", "state": "running", "boot_disk": False,
+                          "expected": {"release_id": "job-1", "sha256": self.sha(self.NEW)}})
+        return self.helper.execute("boot_launcher_update", {}, request_id)
+
+    def test_installs_the_release_launcher_and_reverts_it(self):
+        self.assertIn(self.sha(self.NEW), self.helper.preview("boot_launcher_update", {}))
+        result = self.install()
+        self.assertEqual((True, False, "active", "img-a", "job-1"),
+                         (result["changed"], result["restored"], result["unit"], result["image"], result["job_id"]))
+        data, receipt = self.pair()
+        self.assertEqual(self.NEW, data)
+        self.assertEqual({**self.receipt, "sha256": self.sha(self.NEW), "release_id": "job-1"}, receipt)
+        self.assertEqual(0o555, (self.home / "launcher").stat().st_mode & 0o777)
+        self.assertFalse((self.helper.state / helper_module.BOOT_MARKER).exists())
+        record = self.helper.load("1"*32)
+        record.update(state="done", result=result)
+        self.helper.save(record)
+        self.helper.check("host_revert", {"request_id": "1"*32})
+        self.helper.execute("host_revert", {"request_id": "1"*32}, "2"*32)
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+        self.assertEqual("2"*32, self.helper.load("1"*32)["reverted_by"])
+
+    def test_a_revert_that_is_not_healthy_puts_the_newer_pair_back(self):
+        result = self.install()
+        record = self.helper.load("1"*32)
+        record.update(state="done", result=result)
+        self.helper.save(record)
+        self.healthy = {self.NEW}
+        with self.assertRaisesRegex(RuntimeError, "newer launcher is back"):
+            self.helper.execute("host_revert", {"request_id": "1"*32}, "2"*32)
+        self.assertEqual(self.NEW, self.pair()[0])
+
+    def test_failed_health_restores_the_old_launcher(self):
+        self.healthy = {self.OLD}
+        with self.assertRaisesRegex(RuntimeError, "old launcher put back"):
+            self.install()
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+        self.assertFalse((self.helper.state / helper_module.BOOT_MARKER).exists())
+
+    def test_sha_mismatch_symlink_and_missing_record_are_refused(self):
+        self.image_file.write_bytes(b"tampered")
+        with self.assertRaisesRegex(RuntimeError, "differs"):
+            self.install()
+        self.image_file.write_bytes(self.NEW)
+        (self.home / "launcher").rename(self.home / "real")
+        (self.home / "launcher").symlink_to(self.home / "real")
+        with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+            self.install("2"*32)
+        (self.home / "launcher").unlink()
+        (self.home / "real").rename(self.home / "launcher")
+        self.job["runtime_preflight"] = {}
+        (self.jobs / "job-1.json").write_text(self.json.dumps(self.job))
+        with self.assertRaisesRegex(RuntimeError, "before releases recorded"):
+            self.install("3"*32)
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+        with self.assertRaisesRegex(ValueError, "no arguments"):
+            self.helper.check("boot_launcher_update", {"path": "/x"})
+
+    def test_a_healthy_file_written_while_the_old_host_stops_does_not_count(self):
+        self.old_writes_late = True
+        self.answering = {self.OLD}
+        with self.assertRaisesRegex(RuntimeError, "old launcher put back"):
+            self.install()
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+
+    def test_a_failed_stop_or_start_is_not_healthy(self):
+        real = self.fake
+        self.fake = None
+        self.helper.runner = lambda command, **k: type("R", (), {"stdout": "", "stderr": "boom", "returncode": 1})() \
+            if command[:2] == ["systemctl", "start"] and (self.home / "launcher").read_bytes() == self.NEW else real(command, **k)
+        with self.assertRaisesRegex(RuntimeError, "start failed"):
+            self.install()
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+
+    def test_a_release_after_approval_is_refused(self):
+        self.helper.save({"id": "4"*32, "action": "boot_launcher_update", "state": "running", "boot_disk": False,
+                          "expected": {"release_id": "job-0", "sha256": self.sha(self.OLD)}})
+        with self.assertRaisesRegex(RuntimeError, "changed since approval"):
+            self.helper.execute("boot_launcher_update", {}, "4"*32)
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+        record = self.helper.handle(0, {"op": "request", "action": "boot_launcher_update", "requester": {"identity": "t480"}})
+        self.assertEqual({"release_id": "job-1", "sha256": self.sha(self.NEW)}, record["expected"])
+
+    def test_a_failed_swap_puts_the_kept_pair_back(self):
+        real = self.helper.boot_swap
+        calls = []
+        def failing(home, launcher, receipt):
+            calls.append(launcher)
+            if len(calls) == 1:
+                (home / "launcher").unlink()
+                (home / "launcher").write_bytes(launcher)
+                raise OSError("disk full")
+            return real(home, launcher, receipt)
+        self.helper.boot_swap = failing
+        with self.assertRaisesRegex(RuntimeError, "disk full"):
+            self.install()
+        self.assertEqual((self.OLD, self.receipt), self.pair())
+        self.assertFalse((self.helper.state / helper_module.BOOT_MARKER).exists())
+
+    def test_a_held_effects_lease_refuses(self):
+        import fcntl
+        with open(self.home / "effects.lock") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(RuntimeError, "replacing containers"):
+                self.install()
+
+    def test_an_interrupted_swap_is_undone_when_the_helper_starts(self):
+        for point in ("before", "between", "after"):
+            with self.subTest(point=point):
+                self.helper.save({"id": str(len(point)) * 32, "action": "boot_launcher_update", "state": "running", "boot_disk": False})
+                folder = self.helper.state / "snapshots" / (str(len(point)) * 32)
+                folder.mkdir(parents=True)
+                (folder / "launcher").write_bytes(self.OLD)
+                (folder / "launcher.json").write_text(self.json.dumps(self.receipt))
+                self.helper.boot_marker(str(len(point)) * 32, folder)
+                if point != "before":
+                    (self.home / "launcher").unlink()
+                    (self.home / "launcher").write_bytes(self.NEW)
+                if point == "after":
+                    (self.home / "launcher.json").write_text(self.json.dumps({**self.receipt, "sha256": self.sha(self.NEW)}))
+                self.assertEqual("active", self.helper.resume_boot_swap())
+                self.assertEqual((self.OLD, self.receipt), self.pair())
+                self.assertEqual("failed", self.helper.load(str(len(point)) * 32)["state"])
+                self.assertIsNone(self.helper.resume_boot_swap())
+
+
 if __name__ == "__main__":
     unittest.main()

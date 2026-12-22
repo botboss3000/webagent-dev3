@@ -38,7 +38,7 @@ DEFAULTS = {"host_id": socket.gethostname(), "socket": "/home/ar/webagent-dev3/r
             "editable": ["/etc/webagent/*"], "boot_disk_paths": ["/boot/*", "/etc/default/grub", "/etc/fstab", "/etc/crypttab"],
             "build_config": "/etc/webagent/development/build-service.json",
             "helper_unit": "webagent-host-helper.service", "helper_dir": "/usr/local/lib/webagent-host",
-            "unit_dir": "/etc/systemd/system", "health_seconds": 120,
+            "unit_dir": "/etc/systemd/system", "health_seconds": 120, "boot_health_seconds": 60,
             # files_grant / terminal_grant: how long an administrator may use the host file service
             # (host_files.py); the approver picks the time, up to the maximum.
             "grant_default_seconds": 3600, "grant_max_seconds": 86400, "files_unit": "webagent-host-files.service",
@@ -96,6 +96,11 @@ ACTIONS = {
     # keeps the last-known-good copy, health-tests the result and reverts it on failure.
     "broker_install": {"read": False, "undo": "exact", "boot_disk": False, "root": True},
     "supervisor_update": {"read": False, "undo": "exact", "boot_disk": False, "root": True},
+    # Installs the boot launcher the deployed release built (its api image carries it, its receipt records the sha256),
+    # restarts the boot host and puts the old launcher back by itself if the boot planner does not answer. host_revert
+    # puts the old pair back the same way; after a release that needs the newer launcher (the boot planner then refuses
+    # to start under the old one) that revert fails its health check and puts the newer pair back.
+    "boot_launcher_update": {"read": False, "undo": "exact", "boot_disk": False, "root": True},
     # Lets one administrator use the File Manager outside the checkout until it expires or is
     # revoked. It is root-equivalent while live, so it always needs the host approval
     # passphrase and no allow-all window covers it.
@@ -105,6 +110,12 @@ ACTIONS = {
     "terminal_grant": {"read": False, "undo": "exact", "boot_disk": False, "passphrase": True},
 }
 SUPERVISED = ("broker_install", "supervisor_update")
+# Where the api image carries the built boot launcher (Dockerfile; host.py BOOT_LAUNCHER_IMAGE_PATH).
+BOOT_LAUNCHER_IMAGE_PATH = "/usr/local/lib/webagent/engine/boot-supervisor/launcher"
+BOOT_LAUNCHER_MAX = 32 * 1024 * 1024
+# Written before a launcher swap and removed once the boot host answers; a helper that starts and finds it restores
+# the pair it names (an interrupted swap leaves launcher and launcher.json disagreeing and the boot planner paused).
+BOOT_MARKER = "boot-launcher-swap.json"
 # How often the helper looks for the broker's automatic revert request (Helper.auto_revert).
 ROLLBACK_SECONDS = 30
 # lifecycle.py trial's exit status for "wait, then try again" (lifecycle.TRIAL_WAIT).
@@ -139,6 +150,7 @@ class Helper:
         self.profile = profile
         self.clock = clock
         self.runner = runner
+        self.sleep = time.sleep
         self.state = Path(profile["state"])
         (self.state / "requests").mkdir(parents=True, exist_ok=True, mode=0o700)
         (self.state / "snapshots").mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -211,8 +223,9 @@ class Helper:
             return boot_disk
         if action == "host_revert":
             target = self.load(args["request_id"])
-            if target["action"] not in ("file_write", "broker_install") or target["state"] != "done" or target.get("reverted_by"):
-                raise ValueError("only a completed, not yet reverted file_write or broker_install can be reverted")
+            if target["action"] not in ("file_write", "broker_install", "boot_launcher_update") or target["state"] != "done" \
+                    or target.get("reverted_by") or not target.get("result", {}).get("changed", True):
+                raise ValueError("only a completed, not yet reverted file_write, broker_install or boot_launcher_update can be reverted")
             return target["boot_disk"]
         if action == "broker_install":
             task, tree = args["task_id"], args["tree_hash"]
@@ -249,7 +262,22 @@ class Helper:
             if target["action"] == "broker_install":
                 return ("Restore the broker release saved before request " + target["id"] + " ("
                         + Path(target["result"]["previous_release"]).name[:12] + ") and restart the broker. The broker must be idle.")
+            if target["action"] == "boot_launcher_update":
+                result = target["result"]
+                return ("Put back the boot launcher saved before request " + target["id"] + " (sha256 " + result["old_sha256"]
+                        + ", release " + str(result["old_release_id"]) + ") in place of " + result["new_sha256"]
+                        + ", and restart webagent-boot. If the boot planner does not answer under it (a later release may "
+                        "need the newer launcher), the newer launcher is put back and the revert fails.")
             return "Restore " + target["args"]["path"] + " to its content before request " + target["id"] + "."
+        if action == "boot_launcher_update":
+            source = self.boot_source()
+            home = self.boot_home()
+            old = json.loads((home / "launcher.json").read_text())
+            return ("Install the boot launcher of the deployed release " + source["release_id"] + " (job " + source["job_id"]
+                    + ", api image " + source["image"][:19] + "): sha256 " + old.get("sha256", "?") + " (release "
+                    + str(old.get("release_id")) + ") becomes " + source["sha256"] + ". Restarts " + self.boot_unit()
+                    + " and puts the old launcher back by itself if the boot planner does not answer within "
+                    + str(self.profile["boot_health_seconds"]) + " s. host_revert undoes it.")
         if action == "broker_install":
             current = Path(self.build_config()["service_dir"]).name
             return ("Install broker tree " + args["tree_hash"][:12] + " for task " + args["task_id"]
@@ -326,6 +354,10 @@ class Helper:
             else:
                 self.write(path, args["content"].encode())
             return {"path": str(path), "bytes": len(args["content"].encode()), "snapshot": request_id}
+        if action == "boot_launcher_update":
+            return self.boot_launcher_update(request_id)
+        if action == "host_revert" and self.load(args["request_id"])["action"] == "boot_launcher_update":
+            return self.boot_launcher_revert(self.load(args["request_id"]), request_id)
         if action == "host_revert" and self.load(args["request_id"])["action"] == "broker_install":
             target = self.load(args["request_id"])
             self.require_idle()
@@ -380,6 +412,252 @@ class Helper:
                 "units": {u: run(["systemctl", "is-active", u]) for u in self.profile["units"]},
                 "containers": {c: run(["docker", "inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", c])
                                for c in self.profile["containers"]}}
+
+    # Boot launcher -------------------------------------------------------------------------
+    def boot_home(self):
+        return Path(self.build_config()["install_root"]).parent / "boot-supervisor"
+
+    def boot_unit(self):
+        return "webagent-boot-" + self.build_config()["instance"] + ".service"
+
+    def boot_source(self):
+        """The completed release whose images the api and loop containers run now, and the launcher sha256 it
+        recorded. Never a caller value; a receipt without the sha (made before the image carried it) is refused."""
+        cfg = self.build_config()
+        running = {}
+        for role, name in (("api", cfg["api_container"]), ("loop", cfg["loop_container"])):
+            result = self.runner(["docker", "inspect", "-f", "{{.Image}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", name],
+                                 capture_output=True, text=True, timeout=30)
+            parts = (result.stdout or "").split()
+            if result.returncode or len(parts) != 2 or parts[1] != "healthy":
+                raise RuntimeError("container " + name + " is not running healthy; the boot launcher is not changed now")
+            running[role] = parts[0]
+        matches = []
+        for path in Path(cfg["state_root"]).glob("*.json"):
+            try:
+                job = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if job.get("operation") == "build_deploy" and job.get("status") == "completed" and job.get("images") == running:
+                matches.append(job)
+        if not matches:
+            raise RuntimeError("no completed release recorded the images the api and loop containers run now")
+        recorded = [j for j in matches if isinstance((j.get("runtime_preflight") or {}).get("boot_launcher_sha256"), str)]
+        if not recorded:
+            raise RuntimeError("the deployed release was made before releases recorded the boot launcher; release again first")
+        job = max(recorded, key=lambda j: j.get("status_updated_at") or 0)
+        sha = job["runtime_preflight"]["boot_launcher_sha256"]
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise RuntimeError("the release's boot launcher sha256 is malformed")
+        return {"job_id": job["job_id"], "release_id": job.get("release_id") or job["job_id"], "image": running["api"], "sha256": sha}
+
+    @staticmethod
+    def fsync_dir(path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def boot_swap(self, home, launcher, receipt):
+        """Put launcher bytes and receipt bytes in place: each written beside its target (root, synced), then renamed."""
+        for name, data, mode in (("launcher", launcher, 0o555), ("launcher.json", receipt, 0o644)):
+            temporary = home / ("." + name + ".new")
+            temporary.unlink(missing_ok=True)
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fchown(fd, os.geteuid(), os.getegid())
+                os.fchmod(fd, mode)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        for name in ("launcher", "launcher.json"):
+            os.replace(home / ("." + name + ".new"), home / name)
+        self.fsync_dir(home)
+
+    def boot_healthy(self, since):
+        """The unit is active and the boot host wrote adoption.json after the restart with the planner answering:
+        every reconcile asks the planner, and a refused or missing answer leaves component_paused true."""
+        deadline = self.clock() + self.profile["boot_health_seconds"]
+        cfg = self.build_config()
+        published = (Path(cfg["state_root"]) / "ui-assets/current/v3").resolve().parent.name
+        last = "no answer"
+        while True:
+            state = self.runner(["systemctl", "is-active", self.boot_unit()], capture_output=True, text=True, timeout=30).stdout.strip()
+            path = self.boot_home() / "adoption.json"
+            try:
+                written = path.stat().st_mtime
+                value = json.loads(path.read_text())
+                if state == "active" and written > since and value.get("mode") == "live" and value.get("required") is True \
+                        and value.get("component_paused") is False and value.get("pending") is False and value.get("revision") == published:
+                    return state
+                last = "unit " + state + ", adoption " + ("stale" if written <= since else json.dumps(
+                    {k: value.get(k) for k in ("mode", "required", "component_paused", "pending", "revision")}))
+            except (OSError, ValueError):
+                last = "unit " + state + ", adoption unreadable"
+            if self.clock() >= deadline:
+                raise RuntimeError("boot host not healthy: " + last)
+            self.sleep(1)
+
+    def boot_restart(self):
+        """Stop first, then take the time: the old boot host can no longer write a healthy adoption.json after it."""
+        stopped = self.runner(["systemctl", "stop", self.boot_unit()], capture_output=True, text=True, timeout=120)
+        since = self.clock()
+        if stopped.returncode:
+            raise RuntimeError("systemctl stop failed: " + (stopped.stderr or "")[-300:])
+        started = self.runner(["systemctl", "start", self.boot_unit()], capture_output=True, text=True, timeout=120)
+        if started.returncode:
+            raise RuntimeError("systemctl start failed: " + (started.stderr or "")[-300:])
+        return self.boot_healthy(since)
+
+    def boot_lock(self, home):
+        """The boot host's effects lease: the broker holds it while it replaces containers, so a held lease refuses."""
+        import fcntl
+        fd = os.open(home / "effects.lock", os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise RuntimeError("a release is replacing containers (boot effects lease held); try again after it")
+        return fd
+
+    def boot_pair(self, home):
+        """The current launcher and receipt bytes, refusing symlinks and a launcher that does not match its receipt."""
+        launcher, receipt = home / "launcher", home / "launcher.json"
+        for path in (launcher, receipt):
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError(str(path) + " is not a regular file")
+        data, meta = launcher.read_bytes(), receipt.read_bytes()
+        if hashlib.sha256(data).hexdigest() != json.loads(meta)["sha256"]:
+            raise RuntimeError("the installed launcher does not match launcher.json")
+        return data, meta
+
+    def boot_extract(self, home, image, sha):
+        """Copy the launcher out of the image (never run) and check it against the release's sha256."""
+        folder = home / ".launcher-extract"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(mode=0o700)
+        try:
+            container = self.runner(["docker", "create", "--network", "none", image], capture_output=True, text=True, timeout=60)
+            if container.returncode:
+                raise RuntimeError("docker create failed: " + (container.stderr or "")[-300:])
+            cid = container.stdout.strip()
+            try:
+                copied = self.runner(["docker", "cp", cid + ":" + BOOT_LAUNCHER_IMAGE_PATH, str(folder / "launcher")],
+                                     capture_output=True, text=True, timeout=60)
+            finally:
+                self.runner(["docker", "rm", "-f", cid], capture_output=True, text=True, timeout=60)
+            path = folder / "launcher"
+            if copied.returncode or path.is_symlink() or not path.is_file():
+                raise RuntimeError("the release image's launcher is missing or not a regular file")
+            if path.stat().st_size > BOOT_LAUNCHER_MAX:
+                raise RuntimeError("the release image's launcher is too large")
+            data = path.read_bytes()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise RuntimeError("the image's launcher sha256 differs from the one its release recorded")
+        return data
+
+    def boot_marker(self, request_id, folder):
+        marker = self.state / BOOT_MARKER
+        marker.write_text(json.dumps({"request": request_id, "restore": str(folder)}))
+        with marker.open() as stream:
+            os.fsync(stream.fileno())
+        return marker
+
+    def boot_launcher_update(self, request_id):
+        home = self.boot_home()
+        fd = self.boot_lock(home)
+        try:
+            source = self.boot_source()
+            expected = (self.load(request_id) if request_id else {}).get("expected")
+            if expected != {"release_id": source["release_id"], "sha256": source["sha256"]}:
+                raise RuntimeError("the deployed release changed since approval (approved " + json.dumps(expected) + ", now "
+                                   + source["release_id"] + " " + source["sha256"] + "); file a new request")
+            old, old_receipt = self.boot_pair(home)
+            receipt = json.loads(old_receipt)
+            result = {"old_sha256": receipt["sha256"], "old_release_id": receipt.get("release_id"), "new_sha256": source["sha256"],
+                      "release_id": source["release_id"], "job_id": source["job_id"], "image": source["image"], "restored": False}
+            if receipt["sha256"] == source["sha256"]:
+                return {**result, "changed": False, "unit": "unchanged"}
+            data = self.boot_extract(home, source["image"], source["sha256"])
+            folder = self.state / "snapshots" / request_id
+            folder.mkdir(parents=True, mode=0o700)
+            (folder / "launcher").write_bytes(old)
+            (folder / "launcher.json").write_bytes(old_receipt)
+            new_receipt = (json.dumps({**receipt, "sha256": source["sha256"], "release_id": source["release_id"]}) + "\n").encode()
+            marker = self.boot_marker(request_id, folder)
+            try:
+                self.boot_swap(home, data, new_receipt)
+                result["unit"] = self.boot_restart()
+            except Exception as error:
+                self.boot_swap(home, old, old_receipt)
+                marker.unlink()
+                try:
+                    state = self.boot_restart()
+                except Exception as again:
+                    raise RuntimeError("new launcher failed (" + str(error) + "); old launcher put back but the boot host is "
+                                       "still not healthy: " + str(again)) from again
+                raise RuntimeError("new launcher failed (" + str(error) + "); old launcher put back and the boot host is "
+                                   + state + " again") from error
+            marker.unlink()
+            return {**result, "changed": True}
+        finally:
+            os.close(fd)
+
+    def boot_launcher_revert(self, target, request_id):
+        home = self.boot_home()
+        fd = self.boot_lock(home)
+        try:
+            kept = self.state / "snapshots" / target["id"]
+            newer, newer_receipt = self.boot_pair(home)
+            folder = self.state / "snapshots" / request_id
+            folder.mkdir(parents=True, mode=0o700)
+            (folder / "launcher").write_bytes(newer)
+            (folder / "launcher.json").write_bytes(newer_receipt)
+            result = {"old_sha256": hashlib.sha256(newer).hexdigest(), "new_sha256": hashlib.sha256((kept / "launcher").read_bytes()).hexdigest(),
+                      "restored_from": target["id"], "restored": False}
+            marker = self.boot_marker(request_id, folder)
+            try:
+                self.boot_swap(home, (kept / "launcher").read_bytes(), (kept / "launcher.json").read_bytes())
+                result["unit"] = self.boot_restart()
+            except Exception as error:
+                self.boot_swap(home, newer, newer_receipt)
+                marker.unlink()
+                state = self.boot_restart()
+                raise RuntimeError("the old launcher did not become healthy (" + str(error) + "); the newer launcher is back and "
+                                   "the boot host is " + state) from error
+            marker.unlink()
+            target["reverted_by"] = request_id
+            self.save(target)
+            return result
+        finally:
+            os.close(fd)
+
+    def resume_boot_swap(self):
+        """At helper start: a swap the helper did not finish is undone (both kept files back, unit restarted)."""
+        marker = self.state / BOOT_MARKER
+        if not marker.is_file():
+            return None
+        value = json.loads(marker.read_text())
+        folder = Path(value["restore"])
+        self.boot_swap(self.boot_home(), (folder / "launcher").read_bytes(), (folder / "launcher.json").read_bytes())
+        marker.unlink()
+        try:
+            state = self.boot_restart()
+        except Exception as error:  # logged; the operator sees it on Host Admin
+            state = "not healthy: " + str(error)[-300:]
+        record = self.load(value["request"])
+        if record["state"] in ("running", "approved"):
+            record.update(state="failed", error="interrupted during the launcher swap; the kept launcher was put back (" + state + ")",
+                          finished_at=self.clock())
+            self.save(record)
+        self.log({"event": "boot_swap_restored", "id": value["request"], "unit": state})
+        return state
 
     # Install supervisor ------------------------------------------------------------------
     def build_config(self):
@@ -1170,6 +1448,9 @@ class Helper:
                             and (earlier.get("result") or {}).get("installed_release") == running):
                         return {**earlier, "repeat": True}
         record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args),
+                  # What the approver saw; boot_launcher_update refuses to install anything else.
+                  **({"expected": {k: v for k, v in self.boot_source().items() if k in ("release_id", "sha256")}}
+                     if action == "boot_launcher_update" else {}),
                   "undo": spec["undo"], "boot_disk": boot_disk, "passphrase": bool(spec.get("passphrase")),
                   "root": bool(spec.get("root")),
                   "requester": {"channel": channel, **requester},
@@ -1449,6 +1730,10 @@ def main():
         print("Host approval passphrase saved.")
         return
     helper = Helper(profile)
+    try:
+        helper.resume_boot_swap()
+    except Exception as error:  # the next start tries again; the log keeps why
+        helper.log({"event": "boot_swap_resume_failed", "error": type(error).__name__ + ": " + str(error)[-300:]})
     threading.Thread(target=watch_rollbacks, args=(helper,), daemon=True).start()
     serve(helper, profile["socket"])
 

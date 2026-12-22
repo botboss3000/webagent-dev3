@@ -150,6 +150,8 @@ COPY v3/plugins/engine /opt/v3/plugins/engine
 COPY --from=tested_builder /out/webagent-context-service /usr/local/lib/webagent/engine/context-assembly/webagent-context-service
 COPY --from=tested_builder /out/webagent-background-service /usr/local/lib/webagent/engine/background-dispatch/webagent-background-service
 COPY --from=tested_builder /out/webagent-boot-service /usr/local/lib/webagent/engine/boot-supervisor/webagent-boot-service
+# Carried only (never run here): Host Admin boot_launcher_update installs it as the boot host's launcher.
+COPY --from=tested_builder /out/webagent-boot-host /usr/local/lib/webagent/engine/boot-supervisor/launcher
 COPY --from=tested_builder /out/webagent-assets-service /usr/local/lib/webagent/engine/context-assets/webagent-assets-service
 COPY --from=tested_builder /out/webagent-capability-service /usr/local/lib/webagent/engine/capability-context/webagent-capability-service
 COPY --from=tested_builder /out/webagent-provider-service /usr/local/lib/webagent/engine/provider-projection/webagent-provider-service

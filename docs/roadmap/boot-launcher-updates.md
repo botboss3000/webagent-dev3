@@ -1,9 +1,13 @@
 ---
-status: roadmap
+status: wip
 summary: The root-installed boot launcher is never updated by a release (parked 2026-12-20)
 ---
 
 # Boot host: the launcher is never updated by a release (parked 2026-12-20)
+
+In progress (broker task `boot-launcher-update`): releases now carry and record the launcher, and Host Admin
+`boot_launcher_update` installs it (docs/host-administrator.md). This file is removed once the boot planner is
+back on `serve`.
 
 The boot host (`build-service/boot_host.py`, unit `webagent-boot-development`) starts the boot
 planner (`crates/boot-service`) through a fixed launcher,

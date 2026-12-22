@@ -71,6 +71,9 @@ def audit_sibling():
     return _audit_module
 
 
+# Where the api image carries the built boot launcher (Dockerfile; host_helper.py BOOT_LAUNCHER_IMAGE_PATH).
+BOOT_LAUNCHER_IMAGE_PATH="/usr/local/lib/webagent/engine/boot-supervisor/launcher"
+
 class LockedAudit:
     """Run every audit store call under one lock, because the store shares one SQLite connection between threads.
 
@@ -2506,6 +2509,15 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             if current["Id"]!=previous[role]["Id"]or current["Image"]!=previous[role]["Image"]:raise ValueError("Runtime changed during preflight")
         proof={"status":"passed","publication_id":selected,"source_sha256":manifest["candidate_sha256"],"images":images,
             "mounts_sha256":hashlib.sha256(canonical(plans)).hexdigest(),"checks":results}
+        if publication_id is None:
+            # The boot launcher this image carries, for Host Admin boot_launcher_update to check against. Recorded only
+            # by the release that built the image; an image without it simply has none (never computed later).
+            try:
+                output=self.command(["docker","run","--rm","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
+                    "--user","65534:65534","--entrypoint","sha256sum",images["api"],BOOT_LAUNCHER_IMAGE_PATH],timeout=60)
+                found=re.fullmatch(r"([0-9a-f]{64})  "+re.escape(BOOT_LAUNCHER_IMAGE_PATH)+r"\s*",output or "")
+                if found:proof["boot_launcher_sha256"]=found.group(1)
+            except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):pass
         job["runtime_preflight"]=proof;getattr(self,"resource_progress",lambda _:None)(job)
         return proof
 
