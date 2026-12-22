@@ -98,6 +98,8 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
                     if run.get("status")=="timed_out":failed.add("timed_out")
                 row["tests"]=len(names);row["failed_tests"]=sorted(failed)[:50]
                 row["status"]="passed"if job.get("status")=="completed"else"failed"
+                # A pre-empted group runs again on the then-current release: name the source actually tested.
+                row["inputs_sha256"]=job.get("inputs_sha256")or row["inputs_sha256"]
         except Exception as error:
             print("opt-in group "+group+": "+str(error)[:300],file=sys.stderr)
         rows.append(row)

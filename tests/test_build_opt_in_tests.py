@@ -202,6 +202,26 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(len(started), 1)
         self.assertEqual(job["status"], "running")
 
+    def test_a_put_back_published_group_runs_again_on_the_current_release(self):
+        # 12-22: group 61f37ca6 was pre-empted by a release and then cancelled as "task no longer open".
+        # A pre-emption and a broker restart both leave it queued and out of check_runs.
+        job = self.queued_group()
+        lease = time.time() + 7200
+        job.update(inputs_sha256="a" * 64, test_run_timeout=900, lease_until=lease, source="published")
+        self.broker.check_runs.clear()
+        with patch.object(self.broker, "_current_release_blob", return_value=b"current"), \
+                patch.object(host, "context_digest", side_effect=lambda blob: ("d" * 64, {})):
+            self.assertTrue(self.broker._restore_queued_check(job))
+        call = self.broker.check_runs[job["job_id"]]
+        self.assertEqual((job["status"], job["inputs_sha256"]), ("queued", "d" * 64))
+        self.assertEqual((call[1], call[2], call[3], call[5], call[6]), (None, None, b"current", "test_group", 900))
+        self.assertGreaterEqual(job["lease_until"], lease)
+        self.broker.check_runs.clear()
+        cancelled = dict(job, cancel_request=True)
+        self.assertFalse(self.broker._restore_queued_check(cancelled))
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertNotIn(job["job_id"], self.broker.check_runs)
+
     def test_published_group_takes_a_rust_check_slot_and_no_token(self):
         group = {"operation": "check", "check_task": "test_group"}
         self.assertEqual(self.broker.scheduler.job_scopes(group), set())

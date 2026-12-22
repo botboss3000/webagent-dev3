@@ -456,7 +456,10 @@ in `scheduler/pressure.jsonl` (each tick while PSI is over 1 % or free memory un
 reserve, else once a minute; rotated at 2 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 `_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
-event; `_start_next` rebuilds it from its draft and it starts when headroom allows. Its task gets one
+event; `_start_next` rebuilds it from its draft (`_restore_queued_check`, also used after a broker
+restart) and it starts when headroom allows. A test group queued without a task (the nightly opt-in
+groups) has no draft: it is rebuilt on the current published release, its `inputs_sha256` updated
+to that source, and its per-run limit kept (`test_run_timeout`); a cancelled one stays cancelled. Its task gets one
 board note. A check and a release compile never contend for cargo locks: each phase has its own
 `CARGO_TARGET_DIR` in its own output folder, and the release compile its own copy of the cargo home.
 Two releases still never compile at once (same `engine` component).

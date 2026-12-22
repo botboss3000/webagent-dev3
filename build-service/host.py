@@ -7504,27 +7504,43 @@ class Broker:
         return not state["drained"] or (trusted.get("local_caller") is True and args.get("task_id")==state.get("task_id") and state.get("task_id") is not None)
     # Rebuilds a queued check's in-memory call after a broker restart, or cancels it with a reason when it cannot run.
     def _restore_queued_check(self, job):
+        """Rebuild a queued check that is not in check_runs: after a broker restart, or after a release
+        pre-empted it (_execute_check put it back in the queue)."""
         reason = None
+        item = root = None
+        # True after a restart and after a pre-emption alike.
+        lost = "check was put back in the queue (pre-empted or broker restart)"
         try:
-            key = job.get("ownership_id") or hashlib.sha256(canonical([job["user_id"], job["workspace"], job.get("task_id")])).hexdigest()
-            item = self.work.get(key)
-            root = self.work_dir / "trees" / key
+            published = job.get("check_task") == "test_group" and job.get("task_id") is None
             if job.get("cancel_request") or job.get("revoke_reason"):
                 reason = "check cancelled before it started: " + (job.get("revoke_reason") or "cancel requested")
-            elif not item or item.get("mode") != "isolated" or item.get("status") != "open" or not root.is_dir():
-                reason = "broker restarted before the check started and its task is no longer open; nothing ran"
+            elif published:
+                # A taskless test group runs on the published release (as test_group_request takes it); the
+                # release that overtook it has usually moved that, so it runs on the current one.
+                blob = self._current_release_blob()
+                job["inputs_sha256"] = context_digest(blob)[0]
             else:
-                blob = release.snapshot(root, TASK_CONTEXT, context_digest)
-                if context_digest(blob)[0] != job.get("inputs_sha256"):
-                    reason = "broker restarted before the check started and the task changed since; nothing ran, run the check again"
+                key = job.get("ownership_id") or hashlib.sha256(canonical([job["user_id"], job["workspace"], job.get("task_id")])).hexdigest()
+                item = self.work.get(key)
+                root = self.work_dir / "trees" / key
+                if not item or item.get("mode") != "isolated" or item.get("status") != "open" or not root.is_dir():
+                    reason = lost + " and its task is no longer open; nothing ran"
+                else:
+                    blob = release.snapshot(root, TASK_CONTEXT, context_digest)
+                    if context_digest(blob)[0] != job.get("inputs_sha256"):
+                        reason = lost + " and the task changed since; nothing ran, run the check again"
         except Exception as error:
-            reason = "broker restarted before the check started and it could not be rebuilt (%s); nothing ran, run the check again" % scrub(str(error), self.runner.secrets)[:200]
+            reason = lost + " and it could not be rebuilt (%s); nothing ran, run the check again" % scrub(str(error), self.runner.secrets)[:200]
         if reason:
             job.update(status="cancelled", phase="finished", reason=reason, finished_at=time.time())
             self._save(job)
             return False
         task = job["check_task"]
-        timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
+        if task == "test_group":
+            # test_group_request keeps each run's limit here, not in check_timeout.
+            timeout = job.get("test_run_timeout") or 900
+        else:
+            timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
         job["revoked"] = False
         # Keeps the queue lease it was given (QUEUED_CHECK_SECONDS for local callers); the run window starts at start.
         job["lease_until"] = max(job.get("lease_until", 0), time.time() + (900 if task == "ui_test" else timeout) + 120)
