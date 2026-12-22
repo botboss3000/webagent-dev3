@@ -5,7 +5,7 @@ summary: Scout after the MVP (2026-12-19) - text-model stand-in, automatic Scout
 
 # Scout: after the MVP (2026-12-19)
 
-**Review 2026-12-20 (session "Roadmapper").** Packages: `work/roadmap-prs/scout-live-settings/` in the control project, `scout-section-cache/`, `scout-line-level-picks/`, `scout-text-model-fallback/`; verdicts on the rest in `scout-other-items/STATUS.md`. Draft reads: the broker half shipped in `eb235054`, but the review found the engine reads the whole text at the wrong level of the broker's reply, so a focused draft read is not narrowed (package `scout-draft-focus-read/`). Background calls are refused by design.
+**Review 2026-12-20 (session "Roadmapper").** Packages: `work/roadmap-prs/scout-live-settings/` in the control project, `scout-section-cache/`, `scout-line-level-picks/`, `scout-text-model-fallback/`; verdicts on the rest in `scout-other-items/STATUS.md`. Draft reads: the broker half shipped in `eb235054`, but the review found the engine reads the whole text at the wrong level of the broker's reply, so a focused draft read is not narrowed (package `scout-draft-focus-read/`); fixed by broker task `scout-draft-focus-read` (2026-12-22). Background calls are refused by design.
 
 Scout (`docs/scout.md`) shipped with `focus` on `file_read`, `file_search`, `web_read`,
 `shell` and `build_work` job logs, `locate` on `file_edit`, and measurements on the
@@ -30,8 +30,6 @@ Performance tracker. None of the items below is built.
   because the engine reads at most 2 MiB of a broker reply
   (`crates/modules/engine/src/tools/transport.rs`). A streamed or file-based hand-over would
   let Scout see the whole log.
-- **Draft reads.** A `file_read` with `broker_id` (a private draft) is served by the broker,
-  which does not add the whole text, so Scout returns the normal page for it.
 - **Caching sections by file hash.** A second focused read of an unchanged file rebuilds its
   sections and asks the model again; caching the sections (and recent picks) by the file's
   `sha256` would save the repeat.

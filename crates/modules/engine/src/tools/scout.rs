@@ -68,6 +68,9 @@ pub struct Source {
     pub file: bool,
     /// `build_work`: the kept lines replace the job view's `log` page, not the whole output.
     pub log: bool,
+    /// Broker draft `file_read`: the kept lines replace `output.lines`; the draft's other
+    /// fields (`total_lines`, `workspace_inputs_sha256`, ...) stay for a later edit to check.
+    pub draft: bool,
 }
 
 /// How a pick was made, for the result and the measurements.
@@ -83,7 +86,7 @@ pub enum Step {
 /// broker draft read); `build_work` the broker's
 /// whole job log (`output.scout_source`, only for `detail=log`); the others their `output`.
 pub fn source(name: &str, content: &Value) -> Option<Source> {
-    let (text, blocks, file, log) = match name {
+    let (text, blocks, file, log, draft) = match name {
         "file_read" => {
             let source = file_source(content);
             (
@@ -91,6 +94,7 @@ pub fn source(name: &str, content: &Value) -> Option<Source> {
                 source["blocks"].as_array(),
                 true,
                 false,
+                content["output"]["scout_source"].is_object(),
             )
         }
         "build_work" => (
@@ -98,8 +102,9 @@ pub fn source(name: &str, content: &Value) -> Option<Source> {
             None,
             false,
             true,
+            false,
         ),
-        _ => (content["output"].as_str()?, None, false, false),
+        _ => (content["output"].as_str()?, None, false, false, false),
     };
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     if lines.len() < MIN_LINES {
@@ -114,6 +119,7 @@ pub fn source(name: &str, content: &Value) -> Option<Source> {
         sections,
         file,
         log,
+        draft,
     })
 }
 
@@ -402,7 +408,20 @@ pub fn narrowed(
             }
         }
     }
-    if source.log {
+    if source.draft {
+        // The draft page's own shape: kept lines as `output.lines` (a separator item before each
+        // range when there are several), `output.offset` the first range's start. The other
+        // `output` fields, the digest a later edit checks among them, are left as the broker sent them.
+        let mut lines = Vec::new();
+        for (start, end) in ranges {
+            if ranges.len() > 1 {
+                lines.push(format!("--- lines {start}-{end} ---"));
+            }
+            lines.extend_from_slice(&source.lines[start - 1..*end]);
+        }
+        content["output"]["lines"] = json!(lines);
+        content["output"]["offset"] = json!(ranges[0].0);
+    } else if source.log {
         content["output"]["log"] = json!(output);
         content["output"]["offset"] = Value::Null;
         content["output"]["next_offset"] = Value::Null;
@@ -410,13 +429,15 @@ pub fn narrowed(
         content["output"] = json!(output);
     }
     content["scout"] = scout;
-    if source.file {
+    if source.file && !source.draft {
         let (start, end) = ranges[0];
         content["offset"] = json!(start);
         content["limit"] = json!(end - start + 1);
         content["next_offset"] = Value::Null;
         content["truncated"] = json!(false);
         content["returned_bytes"] = json!(output.len());
+    }
+    if source.file {
         content["hint"] = json!(
             "Scout kept only the lines matching focus (scout.kept_lines); the other sections are \
              listed in scout.other_sections. Read any of them with offset and limit. Read the \
@@ -504,6 +525,15 @@ pub fn measured(
     } else {
         &content["output"]
     };
+    // A broker draft read keeps its page as `output.lines` (one string per line).
+    let kept_bytes = match kept["lines"].as_array() {
+        Some(lines) => lines
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|line| line.len() as u64)
+            .sum(),
+        None => kept.as_str().map_or(0, |text| text.len() as u64),
+    };
     Some(crate::scout_stats::Event {
         tool: name.to_owned(),
         picked_by: scout["picked_by"].as_str().unwrap_or("none").to_owned(),
@@ -511,7 +541,7 @@ pub fn measured(
         total_lines: scout["total_lines"].as_u64().unwrap_or(0),
         kept_lines,
         source_bytes,
-        kept_bytes: kept.as_str().map_or(0, |text| text.len() as u64),
+        kept_bytes,
         millis,
     })
 }
@@ -769,5 +799,66 @@ mod tests {
         let draft = json!({"status":"success","output":{"scout_source":{"text":text,"blocks":[]}}});
         assert!(source("file_read", &draft).is_some());
         assert_eq!(source_bytes("file_read", &draft), text.len() as u64);
+    }
+
+    fn draft(lines: usize) -> Value {
+        let text: String = (1..=lines).map(|n| format!("line {n}\n")).collect();
+        json!({"status":"success","output":{"task_id":"t","path":"docs/a.md","offset":1,
+            "lines":["line 1","line 2","line 3"],"total_lines":lines,
+            "workspace_inputs_sha256":"d","scout_source":{"text":text,"blocks":[]}}})
+    }
+
+    /// The kept lines replace `output.lines`; the digest and total a later edit checks stay.
+    #[test]
+    fn draft_file_read_is_narrowed_from_output_scout_source() {
+        let content = draft(400);
+        let source = source("file_read", &content).unwrap();
+        assert!(source.draft && source.file);
+        let result = narrowed(content, &source, "x", &[(41, 43)], &Step::Search);
+        let output = &result["output"];
+        assert_eq!(output["lines"], json!(["line 41", "line 42", "line 43"]));
+        assert_eq!(output["offset"], 41);
+        assert_eq!(output["total_lines"], 400);
+        assert_eq!(output["path"], "docs/a.md");
+        assert_eq!(output["task_id"], "t");
+        assert_eq!(output["workspace_inputs_sha256"], "d");
+        assert!(output.get("scout_source").is_none());
+        assert!(result.get("scout_source").is_none());
+        assert!(result.get("limit").is_none() && result.get("offset").is_none());
+        assert_eq!(result["scout"]["kept_lines"][0], "41-43");
+        assert!(result["hint"]
+            .as_str()
+            .unwrap()
+            .contains("scout.kept_lines"));
+        let event = measured("file_read", &result, 9, 1).unwrap();
+        assert_eq!(event.kept_bytes, 21);
+        assert_eq!(event.source_bytes, 9);
+        let source = super::source("file_read", &draft(400)).unwrap();
+        let two = narrowed(draft(400), &source, "x", &[(1, 1), (5, 6)], &Step::Search);
+        assert_eq!(
+            two["output"]["lines"],
+            json!([
+                "--- lines 1-1 ---",
+                "line 1",
+                "--- lines 5-6 ---",
+                "line 5",
+                "line 6"
+            ])
+        );
+    }
+
+    #[test]
+    fn short_draft_is_not_narrowed_and_its_source_is_stripped() {
+        let mut short =
+            json!({"status":"success","output":{"lines":["a"],"scout_source":{"text":"short"}}});
+        assert!(source("file_read", &short).is_none());
+        strip(&mut short);
+        assert!(short["output"].get("scout_source").is_none());
+        assert_eq!(short["output"]["lines"][0], "a");
+    }
+
+    #[test]
+    fn worker_file_read_is_not_a_draft() {
+        assert!(!source("file_read", &file(100, json!([]))).unwrap().draft);
     }
 }

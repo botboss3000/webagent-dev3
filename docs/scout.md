@@ -20,6 +20,10 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
   page (under 200 lines) and hold no other fitting block (so a Markdown title or an `impl`
   does not swallow its sections), plus 120-line windows over
   every line no such block covers.
+  In a broker task (`broker_id`) the broker (`build-service/host.py`, `v3_source_read`) adds the
+  whole draft text and blocks as `output.scout_source` instead; the kept lines replace
+  `output.lines` (a `--- lines a-b ---` item before each range when several are kept) and
+  `output.offset`, and the other fields (`total_lines`, `workspace_inputs_sha256`) stay.
 - `build_work` `status` with `job_id` and `detail=log`: the broker (`build-service/host.py`,
   `SCOUT_LOG_BYTES`) adds the last 1 MiB of the scrubbed job log (the engine reads at most 2 MiB of
   reply) as `output.scout_source`; the
