@@ -318,14 +318,16 @@ async fn a_run_stop_stops_the_workspace_commands() {
     }
     let worker = worker().await;
     let marker = worker.workspace().join("after-run-stop");
+    let nap = format!("121.{}", std::process::id());
     let (stream, ()) = worker
         .send(
             "shell",
-            json!({"command":format!("sleep 2; touch {}", marker.display())}),
+            json!({"command":format!("sleep {nap}; touch {}", marker.display())}),
             30,
         )
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Stop only once the command runs; a loaded machine may start it late.
+    wait_for_sleeps(&nap, 1, "the command never started").await;
     let stopped = worker.call("run_stop", json!({}), 30).await;
     assert_eq!(stopped, json!({"status":"success"}));
     let mut line = Vec::new();
@@ -335,8 +337,20 @@ async fn a_run_stop_stops_the_workspace_commands() {
         .expect("reply");
     let reply: Value = serde_json::from_slice(&line).expect("reply is JSON");
     assert_eq!(reply["result"]["output"], "Session not found");
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    wait_for_sleeps(&nap, 0, "the command outlived the run stop").await;
+    // A shell that survived its sleep would write the marker a moment later.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!marker.exists(), "the command outlived the run stop");
+}
+
+/// Waits until exactly `count` of this test's `sleep` processes run, failing after a generous
+/// minute. The sleeps last 120 s, so reaching zero within it means they were stopped.
+async fn wait_for_sleeps(argument: &str, count: usize, failure: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while sleeps_running(argument) != count {
+        assert!(Instant::now() < deadline, "{failure}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 const DOUBLE_FORK: &str = "import os,time\n\
@@ -348,16 +362,21 @@ async fn a_cancelled_command_takes_its_double_forked_new_session_child_with_it()
         return;
     }
     let worker = worker().await;
-    let (stream, ()) = worker
-        .send(
-            "python",
-            json!({"code":format!("{DOUBLE_FORK}time.sleep(30)\n")}),
-            60,
-        )
-        .await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // The detached grandchild becomes a visible 120 s sleep, so the test can see it start and end.
+    // The command's own limit (300 s) is far past the 60 s wait, so only the cancel can end it in time.
+    let nap = format!("122.{}", std::process::id());
+    let code = format!(
+        "import os,time\nif os.fork()==0:\n os.setsid()\n if os.fork()!=0: os._exit(0)\n \
+         os.execvp('sh',['sh','-c','sleep {nap}; echo bad > detached-survived'])\n\
+         time.sleep(300)\n"
+    );
+    let (stream, ()) = worker.send("python", json!({ "code": code }), 300).await;
+    // Cancel only once the detached child runs; a loaded machine may start it late.
+    wait_for_sleeps(&nap, 1, "the detached child never started").await;
     drop(stream);
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    wait_for_sleeps(&nap, 0, "the detached child outlived the cancel").await;
+    // A shell that survived its sleep would write the file a moment later.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!worker.workspace().join("detached-survived").exists());
 }
 
