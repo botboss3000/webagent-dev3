@@ -1237,6 +1237,51 @@ class BootLauncherTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def hold_lock_for(self, seconds):
+        """Hold effects.lock as another process would, letting go once the fake clock passes `seconds`."""
+        import fcntl
+        fd = os.open(self.home / "effects.lock", os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        start, tick = self.now, self.tick
+        def later(step):
+            tick(step)
+            if fd is not None and self.now - start >= seconds:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        self.helper.sleep = later
+        self.addCleanup(os.close, fd)
+
+    def restarts(self):
+        return [c for c in self.calls if c[:2] == ["docker", "restart"]]
+
+    def test_container_restart_waits_for_the_effects_lock_then_restarts(self):
+        self.hold_lock_for(5)
+        self.assertEqual(self.helper.execute("container_restart", {"container": "api"}, "r" * 32), {"container": "api"})
+        self.assertEqual(self.restarts(), [["docker", "restart", "api"]])
+        self.assertGreaterEqual(self.now, 1005)
+
+    def test_container_restart_refuses_when_the_lock_stays_held(self):
+        self.hold_lock_for(10 ** 6)
+        (self.jobs / "d.json").write_text(self.json.dumps({"job_id": "deploy1234567", "status": "running", "operation": "build_deploy"}))
+        with self.assertRaisesRegex(RuntimeError, "job deploy12.*nothing was changed"):
+            self.helper.execute("container_restart", {"container": "api"}, "r" * 32)
+        self.assertEqual(self.restarts(), [])
+        self.assertGreaterEqual(self.now, 1120)
+
+    def test_container_restart_lets_go_of_the_lock_after_a_failed_restart(self):
+        import fcntl
+        def failing(command, **kwargs):
+            if command[:2] == ["docker", "restart"]:
+                raise RuntimeError("docker restart failed")
+            return self.fake(command, **kwargs)
+        self.helper.runner = failing
+        with self.assertRaisesRegex(RuntimeError, "docker restart failed"):
+            self.helper.execute("container_restart", {"container": "api"}, "r" * 32)
+        fd = os.open(self.home / "effects.lock", os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
     def test_boot_recovery_summary_is_bounded_and_unknown_when_unreadable(self):
         self.assertEqual(self.helper.boot_recovery()["state"], "unknown")
         (self.home / "adoption.json").write_text("{")
@@ -1385,7 +1430,7 @@ class BootLauncherTests(unittest.TestCase):
         import fcntl
         with open(self.home / "effects.lock") as lease:
             fcntl.flock(lease, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(RuntimeError, "replacing containers"):
+            with self.assertRaisesRegex(RuntimeError, "effects lock is held"):
                 self.install()
 
     def test_an_interrupted_swap_is_undone_when_the_helper_starts(self):

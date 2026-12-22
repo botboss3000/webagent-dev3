@@ -38,7 +38,7 @@ DEFAULTS = {"host_id": socket.gethostname(), "socket": "/home/ar/webagent-dev3/r
             "editable": ["/etc/webagent/*"], "boot_disk_paths": ["/boot/*", "/etc/default/grub", "/etc/fstab", "/etc/crypttab"],
             "build_config": "/etc/webagent/development/build-service.json",
             "helper_unit": "webagent-host-helper.service", "helper_dir": "/usr/local/lib/webagent-host",
-            "unit_dir": "/etc/systemd/system", "health_seconds": 120, "boot_health_seconds": 60,
+            "unit_dir": "/etc/systemd/system", "health_seconds": 120, "boot_health_seconds": 60, "restart_lock_seconds": 120,
             # files_grant / terminal_grant: how long an administrator may use the host file service
             # (host_files.py); the approver picks the time, up to the maximum.
             "grant_default_seconds": 3600, "grant_max_seconds": 86400, "files_unit": "webagent-host-files.service",
@@ -394,7 +394,17 @@ class Helper:
             run(["systemctl", "restart", args["unit"]], 120)
             return {"unit": args["unit"], "state": run(["systemctl", "is-active", args["unit"]])}
         if action == "container_restart":
-            run(["docker", "restart", args["container"]], 180)
+            # Waits its turn behind releases, reconfigure and boot recovery (the boot effects lock).
+            home = self.boot_home()
+            if not (home / "effects.lock").exists() and not (home / "ui.sock").exists():
+                fd = None  # no boot host on this machine: nothing to serialize with
+            else:
+                fd = self.boot_lock(home, self.profile.get("restart_lock_seconds", 120))
+            try:
+                run(["docker", "restart", args["container"]], 180)
+            finally:
+                if fd is not None:
+                    os.close(fd)
             return {"container": args["container"]}
         if action == "packages_upgrade":
             folder = self.state / "snapshots" / request_id
@@ -532,16 +542,38 @@ class Helper:
             raise RuntimeError("systemctl start failed: " + (started.stderr or "")[-300:])
         return self.boot_healthy(since)
 
-    def boot_lock(self, home):
-        """The boot host's effects lease: the broker holds it while it replaces containers, so a held lease refuses."""
+    def boot_lock(self, home, wait=0):
+        """The boot host's effects lease: the broker holds it while it replaces containers. Waits up to
+        `wait` seconds, then refuses naming the running deploy, if any; the caller closes the descriptor."""
         import fcntl
         fd = os.open(home / "effects.lock", os.O_RDONLY | os.O_NOFOLLOW)
+        deadline = self.clock() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                if self.clock() < deadline:
+                    self.sleep(0.5)
+                    continue
+                os.close(fd)
+                raise RuntimeError("the boot effects lock is held (" + self.boot_lock_holder()
+                                   + "); nothing was changed, try again after it")
+
+    def boot_lock_holder(self):
+        """Which release holds the effects lock, read only on a refusal."""
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(fd)
-            raise RuntimeError("a release is replacing containers (boot effects lease held); try again after it")
-        return fd
+            for path in Path(self.build_config()["state_root"]).glob("*.json"):
+                try:
+                    job = json.loads(path.read_bytes())
+                except (OSError, ValueError):
+                    continue
+                if job.get("status") == "running" and job.get("operation") in (
+                        "deploy", "build_deploy", "ui_deploy", "plugin_deploy", "host_service_deploy"):
+                    return "running deploy: job " + str(job.get("job_id"))[:8]
+        except (OSError, ValueError, KeyError):
+            pass
+        return "a reconfigure, boot recovery or boot launcher update"
 
     def boot_pair(self, home):
         """The current launcher and receipt bytes, refusing symlinks and a launcher that does not match its receipt."""
